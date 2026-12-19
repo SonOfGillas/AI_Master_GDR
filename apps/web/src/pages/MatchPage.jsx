@@ -18,6 +18,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [picking, setPicking] = useState(false);
   const [messages, setMessages] = useState([]);
   const [sheet, setSheet] = useState(null);
+  const [pane, setPane] = useState("chat"); // phone only: chat, or sheet and seats
   const lastId = useRef(0);
 
   useEffect(() => {
@@ -88,7 +89,11 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const colors = Object.fromEntries(seats.characters.map((ch) => [ch.id, ch.color]));
 
   return (
-    <div className="match-layout">
+    <div className="match-layout" data-pane={pane}>
+      <div className="match-tabs" role="tablist">
+        <button className={pane === "chat" ? "active" : ""} onClick={() => setPane("chat")}>Chat</button>
+        <button className={pane === "side" ? "active" : ""} onClick={() => setPane("side")}>{mine ? "Scheda e tavolo" : "Tavolo"}</button>
+      </div>
       <div className="chat-view">
         <div className="panel-head padded">
           <div>
@@ -233,7 +238,7 @@ function Composer({ matchId, disabledReason, onSent, fail, options = [], modifie
           <div className="roll-menu-head">
             {category && <button className="link-btn" onClick={() => setCategory(null)}>← categorie</button>}
             <span>{menu.title}</span>
-            <small className="muted">↑↓ per scegliere · Invio o Tab per inserire · Esc per chiudere</small>
+            <small className="muted keys-hint">↑↓ per scegliere · Invio o Tab per inserire · Esc per chiudere</small>
           </div>
           {menu.items.length === 0 && <div className="muted roll-empty">Nessun tiro con questo nome. Puoi scrivere anche dei dadi, per esempio 2d6+1.</div>}
           {menu.items.slice(0, 60).map((item, i) => (

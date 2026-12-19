@@ -14,6 +14,11 @@ export default function App() {
   const [campaigns, setCampaigns] = useState([]);
   const [error, setError] = useState(null);
   const [online, setOnline] = useState(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Any navigation closes the phone menu.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [route.name, route.params.join("/")]);
 
   const fail = useCallback((err) => setError(err?.message || String(err)), []);
 
@@ -62,7 +67,18 @@ export default function App() {
 
   return (
     <div className="app">
-      <aside className="sidebar">
+      {/* Phone: a top bar with the menu button; the sidebar slides in over the page. */}
+      <header className="mobile-bar">
+        <button className="menu-btn" onClick={() => setMenuOpen(true)} aria-label="Apri il menu">☰</button>
+        <button className="brand brand-btn" onClick={() => go("/")}>
+          <span className="brand-mark">◆</span>
+          <div>
+            <strong>AI Master</strong>
+          </div>
+        </button>
+      </header>
+      {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} />}
+      <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
         <button className="brand brand-btn" onClick={() => go("/")}>
           <span className="brand-mark">◆</span>
           <div>

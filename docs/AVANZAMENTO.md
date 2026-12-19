@@ -224,6 +224,12 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
   - il campo di scrittura con l'aiuto di `/roll`, disattivato senza posto;
   - la propria scheda con la cronologia;
   - per l'admin: liberare i posti e cambiare un valore. L'admin che non è entrato con un invito guarda la partita da spettatore.
+- **Grafica mobile first** (richiesta di Riccardo del 19/12/2026). Gli stili di base sono per il telefono; da 900 px in su un solo blocco `@media` aggiunge le colonne.
+  - Sul telefono la barra laterale diventa un menu ☰ a scomparsa, che si chiude da solo quando si cambia pagina.
+  - Nella partita, chat e «Scheda e tavolo» diventano due linguette, al posto della colonna fissa da 320 px.
+  - Il menu di `/roll` occupa tutta la larghezza, con righe alte da toccare; la scelta del personaggio è a tutto schermo.
+  - La verifica delle schede mette le due colonne una sotto l'altra, e le tabelle larghe scorrono di lato.
+  - I campi di testo sono a 16 px, così il telefono non ingrandisce la pagina quando scrivi, e si rispettano i margini dello schermo (notch, barra in basso).
 - **`tools/ingest`**: `pregens` (una scheda per pagina, `--pages`, `--scenario`, `--propose-template`) e `sheet` (tutte le pagine sono un personaggio). Legge sia il testo sia i campi del modulo PDF.
 
 ### Caricato nel gioco di prova (solo in locale)
@@ -264,7 +270,8 @@ In tutto: 73 test Worker verdi, 5 test Python verdi, il test dei suggerimenti ne
 
 ### Revisione di Riccardo
 
-1. **Prova nel browser**: entra in una partita con un link d'invito e scegli un personaggio. Scrivi un messaggio, poi scrivi `/` e prova i tiri dal menu: un'abilità con difficoltà, una caratteristica, un attacco e il suo danno. Apri la stessa partita in un'altra finestra anonima e controlla che quel personaggio risulti occupato.
-2. **Personaggi › modello di scheda**: controlla gruppi, campi e cosa vede il Master (`prompt`), poi salva se cambi qualcosa.
-3. **Regole › Prove possibili**: correggi i nomi italiani, togli o aggiungi abilità, poi approva.
-4. **Personaggi**: verifica i 10 pregenerati. Il punto da guardare è Thornhill, `Library Use`.
+1. **Prova sul telefono e sul computer**: apri la stessa pagina da tutti e due e controlla menu, partita, `/roll` e verifica delle schede. Io non ho potuto vederla: ho controllato solo che funzioni, in un browser simulato senza grafica.
+2. **Prova nel browser**: entra in una partita con un link d'invito e scegli un personaggio. Scrivi un messaggio, poi scrivi `/` e prova i tiri dal menu: un'abilità con difficoltà, una caratteristica, un attacco e il suo danno. Apri la stessa partita in un'altra finestra anonima e controlla che quel personaggio risulti occupato.
+3. **Personaggi › modello di scheda**: controlla gruppi, campi e cosa vede il Master (`prompt`), poi salva se cambi qualcosa.
+4. **Regole › Prove possibili**: correggi i nomi italiani, togli o aggiungi abilità, poi approva.
+5. **Personaggi**: verifica i 10 pregenerati. Il punto da guardare è Thornhill, `Library Use`.
