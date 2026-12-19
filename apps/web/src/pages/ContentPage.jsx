@@ -497,7 +497,9 @@ function ImagesTab({ c, fail }) {
   useEffect(() => {
     c.scenarios().then((r) => setScenarios(r.scenarios), fail);
   }, [c, fail]);
-  useEffect(() => setPage(0), [filter, text]);
+  useEffect(() => {
+    setPage(0);
+  }, [filter, text]);
   // Chapter titles of the scenarios shown, to display and edit the chapters of each image.
   useEffect(() => {
     if (!data) return;

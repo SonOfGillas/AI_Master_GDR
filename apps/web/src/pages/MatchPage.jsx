@@ -132,7 +132,9 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
 
 function Transcript({ messages, colors }) {
   const end = useRef(null);
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [messages.length]);
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
   return (
     <div className="messages">
       {messages.length === 0 && <div className="empty-state small"><p>Ancora nessun messaggio. Il Master risponderà dalla Fase 4.</p></div>}
