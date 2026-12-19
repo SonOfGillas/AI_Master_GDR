@@ -1068,7 +1068,7 @@ export class CampaignDO extends DurableObject<Env> {
       }
       return groups.map((g) => {
         const where = g.category === "map" && g.place ? ` — luogo: ${g.place}` : "";
-        const line = `- ${g.labels.map((l) => `«${l}»`).join(", ")}${where}${g.description ? `: ${g.description.slice(0, 200)}` : ""}`;
+        const line = `- ${g.labels.map((l) => `«${l}»`).join(", ")}${where}${g.description ? `: ${g.description.slice(0, g.category === "map" ? 800 : 200)}` : ""}`;
         return { line, tokens: estimateTokens(line, "en") + 1 };
       });
     };
