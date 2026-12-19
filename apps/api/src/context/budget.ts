@@ -6,8 +6,13 @@ export const BUDGET = {
   scenarioFullMax: 20_000,
   /** Long campaigns: the current chapter in its original text. */
   chapter: 15_000,
-  /** Long campaigns: reference sheets (current chapter + names cited). */
-  references: 5_000,
+  /**
+   * Long campaigns: chapter titles always, plus the section lines of the current chapter, then of
+   * the next and previous ones while they fit (the full index of Orient Express is ~39k tokens).
+   */
+  index: 4_000,
+  /** Long campaigns: reference sheets not already in the chapter text, and sheets of names cited. */
+  references: 3_000,
   /** Long campaigns: original passages found by search outside the current chapter. */
   passages: 3_000,
   passagesMax: 4,

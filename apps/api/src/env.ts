@@ -12,6 +12,8 @@ export interface Env {
   AI?: Ai;
   /** "workers-ai" (default) | "fake" (tests only) | "none" (keyword search only). */
   EMBEDDINGS?: string;
+  /** Milliseconds of work per alarm for long jobs (default 5 minutes; tests use 0: one unit per slice). */
+  JOB_SLICE_MS?: string;
   ENVIRONMENT: string;
   /** Comma-separated list of allowed browser origins. */
   ALLOWED_ORIGIN: string;

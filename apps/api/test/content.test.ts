@@ -242,6 +242,9 @@ describe("scenarios (16.1) kept whole or almost whole (16.7)", () => {
     await drainJobs(env.CAMPAIGN.get(env.CAMPAIGN.idFromName(c)));
     expect(calls.filter((x) => x.system.startsWith("In <capitolo>"))).toHaveLength(3);
     expect(calls).toHaveLength(4); // + excerpt
+    // JOB_SLICE_MS=0: one chapter per alarm, and a slice is not a failed attempt.
+    const prepJob = (await call("GET", `/admin/campaigns/${c}/jobs`)).data.jobs[0];
+    expect(prepJob).toMatchObject({ kind: "scenario_prepare", status: "done", attempts: 1 });
 
     detail = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}`);
     expect(detail.data.references).toHaveLength(6);
@@ -285,6 +288,17 @@ describe("scenarios (16.1) kept whole or almost whole (16.7)", () => {
     const scenarioTokens = ["indice_campagna", "capitolo_in_corso", "schede_scenario", "passi_scenario"]
       .reduce((n, name) => n + get(name).tokens, 0);
     expect(scenarioTokens).toBeLessThanOrEqual(25_000);
+
+    // Huge indexes (Orient Express: ~39k tokens): titles of every chapter, the current chapter's
+    // lines first (cut if needed), the others only while they fit.
+    const lines = (tag: string) => Array.from({ length: 300 }, (_, i) => `- ${tag} section ${i}: something happens here in many words.`).join("\n");
+    for (const ord of [0, 1, 2]) await call("PUT", `/admin/campaigns/${c}/scenarios/${sid}/chapters/${ord}`, { index_text: lines(`C${ord}`) });
+    preview = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?chapter=2&q=${q}`);
+    const index = get("indice_campagna");
+    expect(index.tokens).toBeLessThanOrEqual(4_000);
+    expect(index.text).toContain("1. Arrival");
+    expect(index.text).toMatch(/▶ 3\. Finale \(pp\. [^)]*\)\n- C2 section 0:/);
+    expect(index.text).not.toContain("C0 section");
   });
 });
 

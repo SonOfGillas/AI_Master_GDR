@@ -4,7 +4,7 @@ import { newId, sha256Hex } from "../auth";
 import { getMeta, migrate, setMeta } from "../db/migrate";
 import { CAMPAIGN_MIGRATIONS } from "../db/migrations";
 import { embedderFor, llmConfig, type Env } from "../env";
-import { JobQueue } from "../jobs/queue";
+import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
 import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
 import { CHAPTER_EXTRACT_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V1, DIGEST_SHORTEN_V1, EXCERPT_V1, MASTER_V1, type Prompt } from "../prompts";
@@ -140,11 +140,16 @@ export class CampaignDO extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, CAMPAIGN_MIGRATIONS);
     });
-    this.jobs = new JobQueue(ctx.storage, {
-      digest_rules: (p) => this.runDigest(p as { doc_ids: string[] }),
-      scenario_prepare: (p) => this.runScenarioPrepare(p as { scenario_id: string; version: number }),
-      embed_missing: () => this.embedMissing(),
-    });
+    const sliceMs = env.JOB_SLICE_MS !== undefined ? Number(env.JOB_SLICE_MS) : undefined;
+    this.jobs = new JobQueue(
+      ctx.storage,
+      {
+        digest_rules: (p, _job, slice) => this.runDigest(p as { doc_ids: string[] }, slice),
+        scenario_prepare: (p, _job, slice) => this.runScenarioPrepare(p as { scenario_id: string; version: number }, slice),
+        embed_missing: () => this.embedMissing(),
+      },
+      sliceMs,
+    );
   }
 
   async alarm(): Promise<void> {
@@ -751,7 +756,7 @@ export class CampaignDO extends DurableObject<Env> {
     return this.jobs.enqueue("scenario_prepare", { scenario_id: scenarioId, version: version.version });
   }
 
-  private async runScenarioPrepare(p: { scenario_id: string; version: number }): Promise<void> {
+  private async runScenarioPrepare(p: { scenario_id: string; version: number }, slice: Slice): Promise<void | "continue"> {
     const v = this.sql
       .exec<ScenarioVersionRow>("SELECT * FROM scenario_versions WHERE scenario_id = ? AND version = ?", p.scenario_id, p.version)
       .toArray()[0];
@@ -805,6 +810,7 @@ export class CampaignDO extends DurableObject<Env> {
             index.join("\n"), hash, now(), p.scenario_id, p.version, ch.ord,
           );
         });
+        if (slice.timeUp()) return "continue";
       }
     }
 
@@ -928,12 +934,34 @@ export class CampaignDO extends DurableObject<Env> {
 
     const chapters = this.chaptersOf(scenarioId, version.version);
     const current = Math.min(Math.max(opts.chapterOrd ?? 0, 0), chapters.length - 1);
-    const index = chapters
-      .map((c) => {
-        const head = `${c.ord === current ? "▶ " : ""}${c.ord + 1}. ${c.title}${c.page_from ? ` (pp. ${c.page_from}–${c.page_to ?? c.page_from})` : ""}`;
-        return c.index_text ? `${head}\n${c.index_text}` : head;
-      })
-      .join("\n\n");
+    const playLang = this.playLang();
+    const heads = chapters.map(
+      (c) => `${c.ord === current ? "▶ " : ""}${c.ord + 1}. ${c.title}${c.page_from ? ` (pp. ${c.page_from}–${c.page_to ?? c.page_from})` : ""}`,
+    );
+    // Section lines by distance from the current chapter, forward first: current, next, previous, …
+    // The current chapter always gets its lines (cut line by line if it alone is over budget).
+    const detailed = new Map<number, string>();
+    let indexUsed = estimateTokens(heads.join("\n"), playLang);
+    for (let d = 0; d < chapters.length; d++) {
+      for (const ord of d === 0 ? [current] : [current + d, current - d]) {
+        const text = chapters[ord]?.index_text;
+        if (!text) continue;
+        let kept = text;
+        if (indexUsed + estimateTokens(text, playLang) > BUDGET.index) {
+          if (ord !== current) continue;
+          const lines: string[] = [];
+          for (const line of text.split("\n")) {
+            const t = estimateTokens(line, playLang) + 1;
+            if (indexUsed + t > BUDGET.index) break;
+            indexUsed += t;
+            lines.push(line);
+          }
+          kept = lines.join("\n");
+        } else indexUsed += estimateTokens(text, playLang);
+        if (kept) detailed.set(ord, kept);
+      }
+    }
+    const index = chapters.map((c, i) => (detailed.has(c.ord) ? `${heads[i]}\n${detailed.get(c.ord)}` : heads[i])).join("\n");
 
     // Current chapter, original text: all of it, or a window around the focus section.
     const rows = this.chapterSections(scenarioId, version.version, current);
@@ -961,7 +989,11 @@ export class CampaignDO extends DurableObject<Env> {
       .toArray();
     const q = (opts.query ?? "").toLowerCase();
     const named = allRefs.filter((r) => r.chapter_ord !== current && q && q.includes(r.name.toLowerCase()));
-    const refs = fit([...allRefs.filter((r) => r.chapter_ord === current), ...named], BUDGET.references);
+    // A sheet of the current chapter whose page is inside the text already chosen would repeat it.
+    const pages = new Set<number>();
+    for (const r of chosen) for (let pg = r.page_from ?? 0; pg && pg <= (r.page_to ?? r.page_from ?? 0); pg++) pages.add(pg);
+    const outside = allRefs.filter((r) => r.chapter_ord === current && !(r.page !== null && pages.has(r.page)));
+    const refs = fit([...named, ...outside], BUDGET.references);
     const refText = refs.map((r) => `[${r.kind}] ${r.name}${r.page ? ` (p. ${r.page})` : ""}: ${r.text}`).join("\n");
 
     // Passages from the rest of the campaign.
@@ -981,7 +1013,7 @@ export class CampaignDO extends DurableObject<Env> {
     return {
       mode: "long",
       blocks: [
-        block("indice_campagna", index, this.playLang()),
+        block("indice_campagna", index, playLang),
         block("capitolo_in_corso", chapterText, lang),
         block("schede_scenario", refText, lang),
         block("passi_scenario", passages, lang),
@@ -1068,7 +1100,7 @@ export class CampaignDO extends DurableObject<Env> {
     return out;
   }
 
-  private async runDigest(p: { doc_ids: string[] }): Promise<void> {
+  private async runDigest(p: { doc_ids: string[] }, slice: Slice): Promise<void | "continue"> {
     const lang = this.playLang();
     // Map: one call per chapter, persisted so a retry resumes where it stopped.
     for (const docId of p.doc_ids) {
@@ -1088,6 +1120,7 @@ export class CampaignDO extends DurableObject<Env> {
              source_hash = excluded.source_hash, created_at = excluded.created_at`,
           docId, ch.key, ch.ord, summary, estimateTokens(summary, lang), hash, now(),
         );
+        if (slice.timeUp()) return "continue";
       }
     }
     // Reduce.

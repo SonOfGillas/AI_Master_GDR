@@ -1,8 +1,12 @@
 /**
  * Job queue on a DO's SQLite `jobs` table, driven by the DO alarm (plan 4: alarms last ≤ 15 min,
  * so jobs must be idempotent and resumable: each handler persists its own progress).
+ *
+ * Long jobs run in slices: a handler checks `slice.timeUp()` after each unit of work it has saved
+ * and returns "continue" to be resumed by the next alarm. A slice is not a failed attempt.
  */
-export type JobHandler = (payload: Record<string, unknown>, job: JobRow) => Promise<void>;
+export type Slice = { timeUp(): boolean };
+export type JobHandler = (payload: Record<string, unknown>, job: JobRow, slice: Slice) => Promise<void | "continue">;
 
 export type JobRow = {
   id: number;
@@ -20,11 +24,14 @@ const MAX_ATTEMPTS = 3;
 const BACKOFF_MS = [5_000, 30_000, 120_000];
 /** A job left "running" longer than this (crash, eviction) is retried. */
 const STALE_RUNNING_MS = 15 * 60_000;
+/** Work per alarm: well under the 15-minute alarm limit, leaving room for one slow LLM call. */
+export const DEFAULT_SLICE_MS = 5 * 60_000;
 
 export class JobQueue {
   constructor(
     private storage: DurableObjectStorage,
     private handlers: Record<string, JobHandler>,
+    private sliceMs = DEFAULT_SLICE_MS,
   ) {}
 
   private get sql() {
@@ -79,10 +86,12 @@ export class JobQueue {
 
   /** Called from the DO's alarm(): runs due jobs one at a time, then reschedules. */
   async runDue(maxJobs = 20): Promise<void> {
+    const deadline = Date.now() + this.sliceMs;
+    const slice: Slice = { timeUp: () => Date.now() >= deadline };
     const staleBefore = new Date(Date.now() - STALE_RUNNING_MS).toISOString();
     this.sql.exec("UPDATE jobs SET status = 'queued' WHERE status = 'running' AND run_after < ?", staleBefore);
 
-    for (let i = 0; i < maxJobs; i++) {
+    for (let i = 0; i < maxJobs && !(i > 0 && slice.timeUp()); i++) {
       const job = this.sql
         .exec<JobRow>(
           "SELECT * FROM jobs WHERE status = 'queued' AND run_after <= ? ORDER BY run_after, id LIMIT 1",
@@ -98,7 +107,16 @@ export class JobQueue {
       const handler = this.handlers[job.kind];
       try {
         if (!handler) throw new Error(`Nessun gestore per il job ${job.kind}`);
-        await handler(JSON.parse(job.payload_json), job);
+        const result = await handler(JSON.parse(job.payload_json), job, slice);
+        if (result === "continue") {
+          // Progress is saved by the handler: requeue without spending an attempt.
+          this.sql.exec(
+            "UPDATE jobs SET status = 'queued', attempts = attempts - 1, last_error = NULL, run_after = ? WHERE id = ?",
+            new Date().toISOString(),
+            job.id,
+          );
+          break;
+        }
         this.sql.exec(
           "UPDATE jobs SET status = 'done', last_error = NULL, finished_at = ? WHERE id = ?",
           new Date().toISOString(),
