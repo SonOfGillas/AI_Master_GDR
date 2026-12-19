@@ -121,22 +121,26 @@
 
 ## Fase 2: manuale e scenario (`versione_dev`)
 
-**Stato:** in corso, interrotta il 19/12/2026 per il limite d'uso. Non ancora approvata.
+**Stato:** il lavoro tecnico è finito. Manca la revisione di Riccardo (punto «Da fare»), poi il commit «fase 2: …» e l'attesa dell'ok.
 
 ### Fatto
 
-- **CampaignDO v2**: documenti, frammenti di regole (FTS5 + vettori int8), digest map-reduce, scenari come sezioni ordinate senza sovrapposizione (16.7), capitoli e schede per le campagne lunghe, glossario, job, `usage_log`.
-- Client LLM, embedder bge-m3, coda di job su alarm, ricerca ibrida con glossario (tra lingue diverse si usano solo i termini del glossario e i nomi propri), contesto del planner con i budget della 16.7.
-- **`tools/ingest`** (Python + PyMuPDF): `toc`, `rules` (con `--exclude-pages` e `--kind other`), `scenario` (anche campagne su più PDF con `--part`), `digest`, `status`. Ogni PDF produce una copia `.txt` in `~/gdr-materiale/`. Gestisce l'ordine di lettura a colonne, i capilettera, i riquadri, le intestazioni ripetute e le tabelle.
+- **CampaignDO v3**: documenti, frammenti di regole (FTS5 + vettori int8), digest map-reduce, scenari come sezioni ordinate senza sovrapposizione (16.7), capitoli e schede per le campagne lunghe, glossario, job, `usage_log`. In più `rules_edition` e `conversions` (16.9), `images` (16.8).
+- Client LLM, embedder bge-m3, ricerca ibrida con glossario (tra lingue diverse si usano solo i termini del glossario e i nomi propri), contesto del planner con i budget della 16.7.
+- **Job a fette**: un job lungo lavora al massimo 5 minuti per alarm (`JOB_SLICE_MS`), salva e riparte all'alarm dopo, senza contare un tentativo. Su Cloudflare un alarm dura al massimo 15 minuti. Nei test le fette sono da un capitolo, così ogni test passa per la ripresa.
+- **Indice della campagna entro 4.000 token**: i titoli di tutti i capitoli, poi le righe del capitolo in corso (tagliate se da sole non ci stanno), poi quelle dei capitoli seguenti e precedenti finché c'è posto. L'indice completo di Orient Express è ~39k token, contro i 3–5k stimati nella 16.7: le righe per sezione sono tante, non poche come sembrava dai primi capitoli. Le schede del capitolo in corso che stanno già nel testo scelto non si ripetono; budget schede 3.000.
+- **16.9**: edizione per gioco e per scenario (`--rules-edition`, oppure nella pagina dello scenario). Se sono diverse, l'admin sceglie le pagine con le note di conversione e un job genera il blocco `<conversione>` (prompt `CONVERSION_V1`, al massimo 300 parole), da approvare. Il blocco entra dopo `<digest_regole>`, e lo scenario non è giocabile finché il blocco non è approvato.
+- **16.8**: `tools/ingest images` ritaglia handout e mappe. Raggruppa le immagini sovrapposte e le allarga al testo che toccano, perché molti handout sono testo incorniciato da ornamenti. Legge etichette («LONDON HANDOUT #1») e rimandi («BOOK II, PAGE 08»). Il server collega ogni etichetta al capitolo della prima frase dello scenario che la cita, e usa quella frase come descrizione. Al planner arriva il blocco `<handout>` (≤ 300 token): solo gli handout per i giocatori, approvati, con etichetta, del capitolo in corso. Le immagini si vedono solo con la chiave admin.
+- **`tools/ingest`** (Python + PyMuPDF): `toc`, `rules` (`--exclude-pages`, `--kind other`), `scenario` (`--part` per le campagne su più PDF, `--rules-edition`), `images`, `digest`, `status`. Le copie `.txt` e le prove dei ritagli vanno in `~/gdr-materiale/`, mai nel repository.
 - **`tools/eval`**: 30 domande con le pagine attese, `run_eval.py`.
-- **Interfaccia**: pagina admin «Manuali e scenari» (`#/content/<id>`) con regole e digest, glossario, scenari (estratto, capitoli, schede, prova del contesto), job e costi.
+- **Interfaccia**: pagina admin «Manuali e scenari» (`#/content/<id>`) con le schede Regole (documenti, digest, prova della ricerca), Glossario, Scenari (estratto, edizione e conversione, capitoli, schede, prova del contesto), Immagini (approvazione, etichette, rotazione dell'anteprima) e Job e costi.
 
 ### Caricato nel gioco di prova «Call of Cthulhu» (`Ligd38qyIsBw`, solo in locale)
 
 - **Manuale base**: pp. 10–343 e 384–421 (esclusi copertina e indice, i due scenari del cap. 15 e l'indice analitico, che inizia a p. 422 e non a p. 426 come dice il TOC). 1.246 frammenti, ~344k token, caricati in 43 s.
-- **Doors to Darkness**: 5 scenari, ~13–14,6k token ciascuno, quindi interi nel prompt.
-- **Horror on the Orient Express**: Book I pp. 13–71, II 9–232, III 9–241, IV 9–170. 1.397 sezioni, ~472k token, 38 capitoli (episodi).
-- È l'edizione 7e: nessuna conversione necessaria.
+- **Doors to Darkness**: 5 scenari, ~13–14,6k token ciascuno, quindi interi nel prompt. Estratti per il narratore generati.
+- **Horror on the Orient Express**: Book I pp. 13–71, II 9–232, III 9–241, IV 9–170. 1.397 sezioni, ~472k token, 38 capitoli, tutti estratti (747 schede). È l'edizione 7e: nessuna conversione.
+- **Immagini di Orient Express**: 193 in tutto, 39 MB. Book VI Handouts 140 (74 con etichetta, tutte collegate al loro capitolo), Player Maps 13, calendario, rotte aeree, piante delle carrozze, Scroll of the Head, adesivi e cartoline, mappa d'Europa (per i giocatori), Keeper Maps 18 (solo Master). Nessuna approvata. Non caricati: le illustrazioni dentro i Book I–IV (migliaia di immagini, per lo più decorazioni) e il Travelers Companion (libretto di testo).
 
 ### Misure
 
@@ -144,22 +148,34 @@
 | --- | --- |
 | Ricerca: pagina giusta tra i primi 5 | **26/30** (obiettivo ≥ 24). 22/30 senza glossario, 23/30 col filtro tra lingue diverse |
 | Contesto del planner, scenario breve (Darkness) | ~15,5k token: scenario 13,9k + sistema 1,2k + regole 0,45k, senza digest |
-| Contesto del planner, Orient Express (Nocturne / Blood Red Fez) | ~18k token prima di indice e schede; previsti ~25–28k dopo |
-| Costi LLM | digest ~$0,056; 6 estratti ~$0,017; estrazione dei 38 capitoli di Orient Express ~$0,150 (39 chiamate, 483k token in ingresso, 145k in uscita, 747 schede). Totale ~$0,22 |
-| Test | 32 test Worker verdi, 5 test Python verdi, build web ok |
+| Contesto del planner, Orient Express | ~21,7–22,7k token: indice 4k, capitolo 14,3–14,5k, schede 0,3–1,4k, passi 1,7–1,9k, handout ≤ 0,3k. Senza il tetto all'indice erano ~60k |
+| Estrazione immagini | Book VI (193 pagine) in 13 s; ~140 KB per handout, 0,3–1 MB per mappa |
+| Costi LLM | digest ~$0,056; 6 estratti ~$0,017; estrazione dei 38 capitoli di Orient Express ~$0,150 (39 chiamate, 483k token in ingresso, 145k in uscita). Totale ~$0,22 |
+| Test | 34 test Worker verdi, 5 test Python verdi, build web ok |
 
 Il criterio dei 12.000 token è superato dalla 16.7 (scenario ≤ 25k, regole ≤ 2k).
 
-### Da fare alla ripresa
+### Differenze rispetto al piano
 
-1. **Job a fette**: su Cloudflare un alarm dura al massimo 15 minuti. I job lunghi, come l'estrazione dei 38 capitoli o il digest, devono lavorare pochi minuti, salvare e ripianificarsi senza contare un tentativo. In locale funziona già, online no.
-2. L'estrazione di Orient Express (job 9) è finita: 38/38 capitoli, 747 schede. Le righe dell'indice per capitolo sono troppo poche (una sola, invece di una per sezione). Va ritoccato il prompt `CHAPTER_EXTRACT_V1`, poi va misurato il contesto con indice e schede, per decidere se serve un tetto all'indice.
-3. **Revisione di Riccardo** nella pagina «Manuali e scenari»:
-   - digest (~920 token): da verificare «Ferita Grave … Pronto Soccorso entro un'ora»;
-   - glossario: 327 termini proposti, con errori come «Rapidità di Mano = Locksmith» e «Colpo di grazia = knock-out»;
-   - 5 estratti per il narratore: contengono qualche fatto di trama;
-   - capitoli e schede di Orient Express;
-   - le 30 domande di prova.
-4. **16.8** (handout, mappe e immagini) e **16.9** (scenari di un'altra edizione) approvate il 19/12/2026. Nella Fase 2 vanno fatti: estrazione delle immagini, indice e pagina di approvazione (16.8 punto 8); campo `rules_edition` e blocco `<conversione>` (16.9).
-5. Non fatto: OCR facoltativo (non serve per CoC).
-6. Alla fine: test, aggiornamento di questa sezione, commit «fase 2: …», attesa dell'ok.
+- Un solo prompt `CHAPTER_EXTRACT_V1` estrae indice e schede di un capitolo, al posto di `INDEX_V1` e `REFERENCE_V1`.
+- I limiti di lunghezza nei prompt sono in parole, non in token: DeepSeek ignora i limiti in token.
+- Il JSON troncato del modello viene riparato (`repairTruncatedJson`) invece di rifare la chiamata.
+- Immagini in **JPEG** e non WebP: PyMuPDF non scrive WebP, e servirebbe Pillow.
+- Le immagini sono servite solo all'admin (`/admin/campaigns/:id/images/:img/file`). La rotta per i giocatori, con il controllo «già mostrata in questa partita», arriva nella Fase 6 insieme alla partita in tempo reale.
+- L'OCR facoltativo non è fatto: non serve per CoC.
+
+### Da fare: revisione di Riccardo
+
+Tutto nella pagina «Manuali e scenari» del gioco «Call of Cthulhu»:
+
+1. **Regole › digest** (~920 token): da verificare «Ferita Grave … Pronto Soccorso entro un'ora», poi approvare.
+2. **Glossario**: 327 termini proposti, con errori come «Rapidità di Mano = Locksmith» e «Colpo di grazia = knock-out».
+3. **Scenari**: i 5 estratti per il narratore (contengono qualche fatto di trama), poi capitoli e schede di Orient Express (si possono approvare tutti insieme).
+4. **Immagini**: approvare gli handout e le mappe per i giocatori. Gli 8 handout senza una frase che li citi mostrano al Master il titolo stampato sull'handout.
+5. Le 30 domande di prova in `tools/eval/rules_questions.jsonl`.
+
+Dopo: commit «fase 2: …» e attesa dell'ok per la Fase 3.
+
+### Nota
+
+Il 19/12/2026 verso le 15:24 i file tracciati di `legacy/` sono spariti dalla cartella di lavoro: resta solo `legacy/backend/.venv`. Non è stato un comando della sessione. Le cancellazioni non sono state incluse nei commit: i file sono nella storia di git e si recuperano con `git checkout -- legacy`.
