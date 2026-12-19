@@ -41,6 +41,14 @@ const ScenarioBody = z.object({
   content_sha256: Sha,
   expected_sections: z.number().int().min(1).max(20_000),
   scenario_id: z.string().regex(ID).optional(),
+  rules_edition: z.string().trim().min(1).max(60).nullable().optional(),
+});
+const EditionBody = z.object({ rules_edition: z.string().trim().min(1).max(60).nullable() });
+const ConversionStart = z.object({
+  sources: z
+    .array(z.object({ doc_id: z.string().regex(ID), page_from: z.number().int().min(1), page_to: z.number().int().min(1) }))
+    .min(1)
+    .max(10),
 });
 const SectionsBody = z.object({ version: z.number().int().min(1), sections: z.array(Chunk).min(1).max(MAX_BATCH) });
 const ExcerptBody = z.object({ text: z.string().min(1).max(10_000) });
@@ -65,6 +73,43 @@ const GlossaryBody = z.object({
   note: z.string().max(300).nullable().optional(),
 });
 const DocPatch = z.object({ active: z.boolean() });
+const ImageKind = z.enum(["player", "keeper", "illustration"]);
+const Label = z.string().trim().min(1).max(120).nullable();
+const ImageBody = z.object({
+  source_name: z.string().max(300).nullable().optional(),
+  page: z.number().int().min(1).max(100_000),
+  ord: z.number().int().min(0).max(1000).default(0),
+  kind: ImageKind,
+  label: Label.optional(),
+  caption: z.string().max(2000).nullable().optional(),
+  description: z.string().max(1000).nullable().optional(),
+  scenario_id: z.string().regex(ID).nullable().optional(),
+  mime: z.enum(["image/jpeg", "image/png", "image/webp"]),
+  width: z.number().int().min(1).max(20_000),
+  height: z.number().int().min(1).max(20_000),
+  // 1.9 MB of bytes, as base64.
+  data_base64: z.string().min(4).max(2_600_000),
+});
+const ImagePatch = z
+  .object({
+    kind: ImageKind.optional(),
+    label: Label.optional(),
+    description: z.string().max(1000).nullable().optional(),
+    scenario_id: z.string().regex(ID).nullable().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, "nessun campo");
+const ImageApprove = z.object({ ids: z.array(z.string().regex(ID)).min(1).max(500), approved: z.boolean().default(true) });
+
+function fromBase64(b64: string): Uint8Array {
+  try {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    throw badRequest("data_base64 non valido");
+  }
+}
 
 async function campaignFor(env: Env, campaignId: string) {
   if (!ID.test(campaignId) || !(await directory(env).getCampaign(campaignId))) throw notFound("Campagna non trovata");
@@ -149,11 +194,40 @@ export const contentRoutes: [string, string, ContentHandler][] = [
         content_sha256: b.content_sha256,
         expected_sections: b.expected_sections,
         scenario_id: b.scenario_id,
+        rules_edition: b.rules_edition,
       });
       return json(res, res.existing ? 200 : 201);
     },
   ],
   ["GET", "scenarios/:id", async (_r, env, [c, s]) => json(await (await campaignFor(env, c!)).getScenario(id(s, "Scenario")))],
+  // 16.9: editions and the conversion block.
+  [
+    "PUT",
+    "rules-edition",
+    async (r, env, [c]) => json(await (await campaignFor(env, c!)).setGameRulesEdition((await parseBody(r, EditionBody)).rules_edition)),
+  ],
+  [
+    "PUT",
+    "scenarios/:id/rules-edition",
+    async (r, env, [c, s]) =>
+      json(await (await campaignFor(env, c!)).setScenarioRulesEdition(id(s, "Scenario"), (await parseBody(r, EditionBody)).rules_edition)),
+  ],
+  [
+    "POST",
+    "scenarios/:id/conversion",
+    async (r, env, [c, s]) =>
+      json({ job_id: await (await campaignFor(env, c!)).startConversion(id(s, "Scenario"), (await parseBody(r, ConversionStart)).sources) }, 202),
+  ],
+  [
+    "PUT",
+    "scenarios/:id/conversion",
+    async (r, env, [c, s]) => json(await (await campaignFor(env, c!)).updateConversion(id(s, "Scenario"), (await parseBody(r, DigestPatch)).text)),
+  ],
+  [
+    "POST",
+    "scenarios/:id/conversion/approve",
+    async (_r, env, [c, s]) => json(await (await campaignFor(env, c!)).approveConversion(id(s, "Scenario"))),
+  ],
   [
     "GET",
     "scenarios/:id/versions/:id/ords",
@@ -245,6 +319,66 @@ export const contentRoutes: [string, string, ContentHandler][] = [
       return json({ glossary: await stub.listGlossary() });
     },
   ],
+  // 16.8: handouts, maps and images. Served only to the admin here; players get them in Phase 6.
+  [
+    "GET",
+    "images",
+    async (r, env, [c]) => {
+      const u = new URL(r.url).searchParams;
+      const status = u.get("status");
+      return json(
+        await (await campaignFor(env, c!)).listImages({
+          scenario_id: u.get("scenario_id") || undefined,
+          kind: u.get("kind") || undefined,
+          status: status === "approved" || status === "pending" ? status : undefined,
+        }),
+      );
+    },
+  ],
+  [
+    "POST",
+    "images",
+    async (r, env, [c]) => {
+      const b = await parseBody(r, ImageBody);
+      const res = await (await campaignFor(env, c!)).addImage({
+        source_name: b.source_name ?? null,
+        page: b.page,
+        ord: b.ord,
+        kind: b.kind,
+        label: b.label ?? null,
+        caption: b.caption ?? null,
+        description: b.description ?? null,
+        scenario_id: b.scenario_id ?? null,
+        mime: b.mime,
+        width: b.width,
+        height: b.height,
+        data: fromBase64(b.data_base64),
+      });
+      return json(res, res.existing ? 200 : 201);
+    },
+  ],
+  [
+    "POST",
+    "images/approve",
+    async (r, env, [c]) => {
+      const b = await parseBody(r, ImageApprove);
+      return json(await (await campaignFor(env, c!)).approveImages(b.ids, b.approved));
+    },
+  ],
+  [
+    "GET",
+    "images/:id/file",
+    async (_r, env, [c, i]) => {
+      const f = await (await campaignFor(env, c!)).imageFile(id(i, "Immagine"));
+      return new Response(f.data, { headers: { "content-type": f.mime, "cache-control": "private, max-age=3600" } });
+    },
+  ],
+  [
+    "PATCH",
+    "images/:id",
+    async (r, env, [c, i]) => json(await (await campaignFor(env, c!)).updateImage(id(i, "Immagine"), await parseBody(r, ImagePatch))),
+  ],
+  ["DELETE", "images/:id", async (_r, env, [c, i]) => json(await (await campaignFor(env, c!)).deleteImage(id(i, "Immagine")))],
   ["GET", "jobs", async (_r, env, [c]) => json({ jobs: await (await campaignFor(env, c!)).listJobs() })],
   [
     "POST",

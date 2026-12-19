@@ -94,6 +94,24 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
     reasoning_tokens INTEGER, estimated_prompt_tokens INTEGER, cost_usd REAL, est_cost_usd REAL,
     latency_ms INTEGER, ok INTEGER NOT NULL, error TEXT, created_at TEXT NOT NULL);
   `,
+  // v3 — Phase 2: rules edition and conversion block (16.9), handouts, maps and images (16.8).
+  `
+  ALTER TABLE scenarios ADD COLUMN rules_edition TEXT;
+  CREATE TABLE conversions (
+    scenario_id TEXT PRIMARY KEY REFERENCES scenarios(id), sources_json TEXT NOT NULL,
+    text TEXT NOT NULL, tokens INTEGER NOT NULL, source_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL, approved_at TEXT);
+  -- Never shown to players unless kind = 'player' AND approved (16.8 point 2).
+  CREATE TABLE images (
+    id TEXT PRIMARY KEY, doc_id TEXT REFERENCES documents(id), source_name TEXT,
+    page INTEGER NOT NULL, ord INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL CHECK (kind IN ('player','keeper','illustration')),
+    label TEXT, caption TEXT, description TEXT,
+    scenario_id TEXT REFERENCES scenarios(id), chapter_ord INTEGER,
+    mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL UNIQUE, data BLOB NOT NULL, approved_at TEXT, created_at TEXT NOT NULL);
+  CREATE INDEX images_by_scenario ON images(scenario_id, kind, chapter_ord);
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [

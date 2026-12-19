@@ -10,6 +10,7 @@ const TABS = [
   ["rules", "Regole"],
   ["glossary", "Glossario"],
   ["scenarios", "Scenari"],
+  ["images", "Immagini"],
   ["jobs", "Job e costi"],
 ];
 
@@ -37,6 +38,7 @@ export default function ContentPage({ campaignId, isAdmin, fail }) {
         {tab === "rules" && <RulesTab c={c} fail={fail} />}
         {tab === "glossary" && <GlossaryTab c={c} fail={fail} />}
         {tab === "scenarios" && <ScenariosTab c={c} fail={fail} />}
+        {tab === "images" && <ImagesTab c={c} fail={fail} />}
         {tab === "jobs" && <JobsTab c={c} fail={fail} />}
       </div>
     </div>
@@ -321,6 +323,8 @@ function ScenarioDetail({ c, fail, id, onBack }) {
         )}
       </section>
 
+      <EditionSection c={c} fail={fail} id={id} data={data} reload={reload} />
+
       {long && (
         <section className="extension-form">
           <div className="card-title">
@@ -338,6 +342,82 @@ function ScenarioDetail({ c, fail, id, onBack }) {
 
       <ContextPreview c={c} fail={fail} id={id} chapters={long ? chapters : null} chapter={chapter} setChapter={setChapter} />
     </>
+  );
+}
+
+// 16.9: a scenario written for another edition of the rules needs an approved conversion block.
+function EditionSection({ c, fail, id, data, reload }) {
+  const [game, setGame] = useState(data.game_rules_edition ?? "");
+  const [own, setOwn] = useState(data.scenario.rules_edition ?? "");
+  const [docs, setDocs] = useState(null);
+  const [src, setSrc] = useState({ doc_id: "", page_from: "", page_to: "" });
+  const [text, setText] = useState(null);
+  const conv = data.conversion;
+  useEffect(() => {
+    if (data.needs_conversion && !docs)
+      c.documents().then((r) => setDocs(r.documents.filter((d) => d.kind !== "scenario")), fail);
+  }, [data.needs_conversion, docs, c, fail]);
+  const val = (x) => (x.trim() ? x.trim() : null);
+
+  return (
+    <section className="extension-form">
+      <div className="card-title">
+        <strong>Edizione delle regole</strong>
+        {data.needs_conversion &&
+          (conv?.approved_at ? <span className="tag ok">conversione approvata</span> : <span className="tag">serve una conversione</span>)}
+      </div>
+      <div className="form-row">
+        <label>Gioco <input value={game} onChange={(e) => setGame(e.target.value)} placeholder="es. CoC 7e" /></label>
+        <button onClick={act(fail, () => c.setGameEdition(val(game)), reload)}>Salva</button>
+        <label>Scenario <input value={own} onChange={(e) => setOwn(e.target.value)} placeholder="es. CoC 5.5" /></label>
+        <button onClick={act(fail, () => c.setScenarioEdition(id, val(own)), reload)}>Salva</button>
+      </div>
+      {!data.needs_conversion && <p className="muted">Stessa edizione, o non indicata: nessuna conversione.</p>}
+      {data.needs_conversion && (
+        <>
+          <p className="muted">
+            Scegli le pagine con le note di conversione: il capitolo del manuale («Converting to 7th Edition Rules»), le note dello scenario o un
+            vecchio manuale caricato con <code>--kind other</code>. Il blocco entra nel prompt dopo il riassunto delle regole, solo per questo scenario.
+          </p>
+          <div className="form-row">
+            <select value={src.doc_id} onChange={(e) => setSrc({ ...src, doc_id: e.target.value })} aria-label="Documento">
+              <option value="">Documento…</option>
+              {(docs ?? []).map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
+            </select>
+            <input type="number" min="1" value={src.page_from} onChange={(e) => setSrc({ ...src, page_from: e.target.value })} placeholder="da p." />
+            <input type="number" min="1" value={src.page_to} onChange={(e) => setSrc({ ...src, page_to: e.target.value })} placeholder="a p." />
+            <button
+              className="primary"
+              disabled={!src.doc_id || !src.page_from}
+              onClick={act(fail, () =>
+                c.startConversion(id, [{ doc_id: src.doc_id, page_from: Number(src.page_from), page_to: Number(src.page_to || src.page_from) }]),
+              reload)}
+            >
+              Genera
+            </button>
+          </div>
+          {conv && text === null && (
+            <>
+              <p className="muted">~{conv.tokens} token (obiettivo 600).</p>
+              <div className="prose">{conv.text}</div>
+              <div className="form-row">
+                <button onClick={() => setText(conv.text)}>Modifica</button>
+                {!conv.approved_at && <button className="primary" onClick={act(fail, () => c.approveConversion(id), reload)}>Approva</button>}
+              </div>
+            </>
+          )}
+          {text !== null && (
+            <>
+              <textarea className="log-editor tall" value={text} onChange={(e) => setText(e.target.value)} />
+              <div className="form-row">
+                <button onClick={() => setText(null)}>Annulla</button>
+                <button className="primary" onClick={act(fail, () => c.updateConversion(id, text), async () => { setText(null); await reload(); })}>Salva</button>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -408,6 +488,144 @@ function ContextPreview({ c, fail, id, chapters, chapter, setChapter }) {
         </>
       )}
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- images (16.8)
+
+const KIND = { player: "per i giocatori", keeper: "solo Master", illustration: "illustrazione" };
+const PAGE_SIZE = 24;
+
+function ImagesTab({ c, fail }) {
+  const [filter, setFilter] = useState({ kind: "player", status: "pending", scenario_id: "" });
+  const [text, setText] = useState("");
+  const [page, setPage] = useState(0);
+  const [scenarios, setScenarios] = useState([]);
+  const loader = useCallback(() => c.images(filter), [c, filter]);
+  const [data, reload] = useLoad(loader, fail);
+  useEffect(() => {
+    c.scenarios().then((r) => setScenarios(r.scenarios), fail);
+  }, [c, fail]);
+  useEffect(() => setPage(0), [filter, text]);
+  if (!data) return <p className="muted">Caricamento…</p>;
+  const f = text.trim().toLowerCase();
+  const shown = data.images.filter((i) => !f || `${i.label ?? ""} ${i.caption ?? ""} ${i.description ?? ""}`.toLowerCase().includes(f));
+  const slice = shown.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const pages = Math.ceil(shown.length / PAGE_SIZE);
+  const set = (k) => (e) => setFilter({ ...filter, [k]: e.target.value });
+
+  return (
+    <section className="extension-form">
+      <p className="muted">
+        Ritagliate dai PDF con <code>tools/ingest images</code>. Un'immagine arriva ai giocatori solo se è «per i giocatori», ha un'etichetta ed è
+        approvata. Il Master vede solo etichetta e descrizione degli handout del capitolo in corso. In tutto {data.totals.n} immagini,{" "}
+        {(data.totals.bytes / 1e6).toFixed(1)} MB.
+      </p>
+      <div className="form-row">
+        <select value={filter.kind} onChange={set("kind")} aria-label="Tipo">
+          <option value="">Tutti i tipi</option>
+          {Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <select value={filter.status} onChange={set("status")} aria-label="Stato">
+          <option value="pending">Da approvare</option>
+          <option value="approved">Approvate</option>
+          <option value="">Tutte</option>
+        </select>
+        <select value={filter.scenario_id} onChange={set("scenario_id")} aria-label="Scenario">
+          <option value="">Tutti gli scenari</option>
+          {scenarios.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
+        </select>
+        <input className="grow-input" value={text} onChange={(e) => setText(e.target.value)} placeholder="Cerca nell'etichetta o nel testo" />
+        {filter.status === "pending" && slice.some((i) => i.label) && (
+          <button onClick={act(fail, () => c.approveImages(slice.filter((i) => i.label).map((i) => i.id)), reload)}>
+            Approva le {slice.filter((i) => i.label).length} con etichetta di questa pagina
+          </button>
+        )}
+      </div>
+      <div className="image-grid">
+        {slice.map((img) => <ImageCard key={img.id} c={c} fail={fail} img={img} reload={reload} />)}
+      </div>
+      {shown.length === 0 && <p className="muted">Nessuna immagine.</p>}
+      {pages > 1 && (
+        <div className="form-row">
+          <button disabled={page === 0} onClick={() => setPage(page - 1)}>←</button>
+          <span className="muted">pagina {page + 1} di {pages} ({shown.length} immagini)</span>
+          <button disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>→</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ImageCard({ c, fail, img, reload }) {
+  const [url, setUrl] = useState(null);
+  const [edit, setEdit] = useState(null);
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    let u = null;
+    let live = true;
+    c.imageUrl(img.id).then((x) => {
+      u = x;
+      if (live) setUrl(x);
+      else URL.revokeObjectURL(x);
+    }, fail);
+    return () => {
+      live = false;
+      if (u) URL.revokeObjectURL(u);
+    };
+  }, [c, img.id, fail]);
+  const save = act(fail, () => c.updateImage(img.id, {
+    label: edit.label.trim() || null, kind: edit.kind, description: edit.description.trim() || null,
+  }), async () => { setEdit(null); await reload(); });
+
+  return (
+    <div className="image-card">
+      <a href={url ?? undefined} target="_blank" rel="noreferrer" className="image-frame" title="Apri a grandezza piena">
+        {url ? <img src={url} alt={img.label ?? `p. ${img.page}`} style={{ transform: `rotate(${turn}deg)` }} /> : <span className="muted">…</span>}
+      </a>
+      <div className="card-title">
+        <strong>{img.label ?? <em className="muted">senza etichetta</em>}</strong>
+        {img.approved_at ? <span className="tag ok">approvata</span> : <span className="tag">da approvare</span>}
+      </div>
+      <small className="muted">
+        {KIND[img.kind]} · {img.source_name} p. {img.page}{img.chapter_ord !== null ? ` · capitolo ${img.chapter_ord + 1}` : ""} · {Math.round(img.bytes / 1024)} KB
+      </small>
+      {edit === null ? (
+        <>
+          {img.description && <p className="small">{img.description}</p>}
+          {!img.description && img.caption && <p className="small muted">{img.caption.slice(0, 200)}</p>}
+          <div className="form-row">
+            <button onClick={() => setTurn((turn + 90) % 360)} title="Ruota solo l'anteprima">⟳</button>
+            <button onClick={() => setEdit({ label: img.label ?? "", kind: img.kind, description: img.description ?? "" })}>Modifica</button>
+            {img.approved_at ? (
+              <button onClick={act(fail, () => c.approveImages([img.id], false), reload)}>Ritira</button>
+            ) : (
+              <button className="primary" disabled={!img.label} title={img.label ? "" : "Serve un'etichetta"} onClick={act(fail, () => c.approveImages([img.id]), reload)}>
+                Approva
+              </button>
+            )}
+            <button
+              className="danger-text"
+              onClick={() => window.confirm("Eliminare questa immagine? Si può ricaricare con tools/ingest images.") && act(fail, () => c.deleteImage(img.id), reload)()}
+            >
+              Elimina
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <input value={edit.label} onChange={(e) => setEdit({ ...edit, label: e.target.value })} placeholder="Etichetta, come la cita lo scenario" />
+          <select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })} aria-label="Tipo">
+            {Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <textarea value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} placeholder="Una riga per il Master" rows={3} />
+          <div className="form-row">
+            <button onClick={() => setEdit(null)}>Annulla</button>
+            <button className="primary" onClick={save}>Salva</button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

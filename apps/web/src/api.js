@@ -51,6 +51,17 @@ async function request(method, path, { body, asPlayer = false } = {}) {
   return data;
 }
 
+/** Binary GET with the same keys as request(): returns an object URL (images need the admin key). */
+async function requestBlobUrl(path) {
+  const headers = {};
+  const admin = adminKey();
+  if (admin) headers["x-admin-key"] = admin;
+  else headers["x-player-key"] = playerKey();
+  const response = await fetch(API_URL + path, { headers });
+  if (!response.ok) throw new ApiError(response.status, "error", `Errore ${response.status}`);
+  return URL.createObjectURL(await response.blob());
+}
+
 export const api = {
   baseUrl: API_URL,
   health: () => request("GET", "/health"),
@@ -96,8 +107,18 @@ export const api = {
       updateChapter: (id, ord, index_text) => request("PUT", `${base}/scenarios/${id}/chapters/${ord}`, { body: { index_text } }),
       updateReference: (id, refId, patch) => request("PATCH", `${base}/scenarios/${id}/reference/${refId}`, { body: patch }),
       approve: (id, what, chapter) => request("POST", `${base}/scenarios/${id}/approve`, { body: { what, chapter } }),
+      setGameEdition: (rules_edition) => request("PUT", `${base}/rules-edition`, { body: { rules_edition } }),
+      setScenarioEdition: (id, rules_edition) => request("PUT", `${base}/scenarios/${id}/rules-edition`, { body: { rules_edition } }),
+      startConversion: (id, sources) => request("POST", `${base}/scenarios/${id}/conversion`, { body: { sources } }),
+      updateConversion: (id, text) => request("PUT", `${base}/scenarios/${id}/conversion`, { body: { text } }),
+      approveConversion: (id) => request("POST", `${base}/scenarios/${id}/conversion/approve`),
       contextPreview: (id, text, chapter) =>
         request("GET", `${base}/scenarios/${id}/context-preview?${q({ q: text, chapter })}`),
+      images: (filter) => request("GET", `${base}/images?${q(filter)}`),
+      imageUrl: (imgId) => requestBlobUrl(`${base}/images/${imgId}/file`),
+      updateImage: (imgId, patch) => request("PATCH", `${base}/images/${imgId}`, { body: patch }),
+      approveImages: (ids, approved = true) => request("POST", `${base}/images/approve`, { body: { ids, approved } }),
+      deleteImage: (imgId) => request("DELETE", `${base}/images/${imgId}`),
       jobs: () => request("GET", `${base}/jobs`),
       retryJob: (id) => request("POST", `${base}/jobs/${id}/retry`),
       usage: () => request("GET", `${base}/usage`),

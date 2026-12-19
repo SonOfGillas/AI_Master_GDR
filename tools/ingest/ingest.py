@@ -4,6 +4,7 @@
   python ingest.py toc      <pdf>
   python ingest.py rules    <pdf> --campaign ID --title "Core Rulebook" --lang en [--pages A-B]
   python ingest.py scenario <pdf> --campaign ID --title "Genius Loci" --pages 36-57 --lang en [--prepare]
+  python ingest.py images   <pdf> --campaign ID --kind player [--scenario ID] [--pages A-B]
   python ingest.py digest   --campaign ID
   python ingest.py status   --campaign ID
 
@@ -22,7 +23,10 @@ from pathlib import Path
 
 import pymupdf
 
+import base64
+
 from client import REPO, ApiError, Client, admin_key
+from pdfimages import extract_images
 from pdftext import (
     SEP,
     chunk,
@@ -216,7 +220,8 @@ def cmd_scenario(args):
         "POST", f"/admin/campaigns/{args.campaign}/scenarios",
         {"title": args.title, "doc_id": docs[0]["id"],
          "page_from": info[0]["first"] if single else None, "page_to": info[0]["last"] if single else None,
-         "lang": args.lang, "content_sha256": content, "expected_sections": len(chunks)},
+         "lang": args.lang, "content_sha256": content, "expected_sections": len(chunks),
+         **({"rules_edition": args.rules_edition} if args.rules_edition else {})},
     )
     sid, version = res["scenario"]["id"], res["version"]
     print(f"Scenario {sid}, versione {version}" + (" (già presente)" if res["existing"] else "") + ".")
@@ -234,6 +239,46 @@ def cmd_scenario(args):
         job = client.call("POST", f"/admin/campaigns/{args.campaign}/scenarios/{sid}/prepare")
         print(f"Preparazione avviata (job {job['job_id']}): estratto per il narratore"
               + (" e indice/schede per capitolo." if tokens > 20_000 else "."))
+
+
+def cmd_images(args):
+    """16.8: crops handouts and maps, uploads them as not showable until the admin approves them."""
+    pdf = Path(args.pdf)
+    with pymupdf.open(pdf) as doc:
+        count = len(doc)
+    first, last = parse_pages(args.pages, count)
+    pages = list(range(first, last + 1))
+    exclude = parse_exclude(args.exclude_pages, count)
+    t0 = time.time()
+    # Book illustrations sit in the body text: only handouts and maps take the text around them.
+    crops = extract_images(str(pdf), pages=pages, exclude=exclude, dpi=args.dpi, min_px=args.min_px,
+                           absorb_text=args.kind != "illustration")
+    labelled = sum(1 for c in crops if c.label)
+    size = sum(len(c.data) for c in crops)
+    print(f"{len(crops)} immagini ({labelled} con etichetta), {size / 1e6:.1f} MB, in {time.time() - t0:.0f} s.")
+    if args.dry_run:
+        folder = Path(args.save_dir).expanduser() if args.save_dir else Path.home() / "gdr-materiale" / "immagini" / pdf.stem
+        if REPO in folder.resolve().parents or folder.resolve() == REPO:
+            raise SystemExit("Le immagini non vanno nel repository: scegli una cartella fuori.")
+        folder.mkdir(parents=True, exist_ok=True)
+        for c in crops:
+            name = f"p{c.page:03d}_{c.ord}{'_' + re.sub(r'[^A-Za-z0-9]+', '_', c.label) if c.label else ''}.jpg"
+            (folder / name).write_bytes(c.data)
+        print(f"Prova: ritagli salvati in {folder}, nulla caricato.")
+        return
+    client = Client(args.api, admin_key())
+    tick = progress_bar("Caricamento", len(crops))
+    new = 0
+    for i, c in enumerate(crops, 1):
+        res = client.call("POST", f"/admin/campaigns/{args.campaign}/images", {
+            "source_name": pdf.name, "page": c.page, "ord": c.ord, "kind": args.kind, "label": c.label,
+            "caption": c.caption or None, "scenario_id": args.scenario, "mime": "image/jpeg",
+            "width": c.width, "height": c.height, "data_base64": base64.b64encode(c.data).decode("ascii"),
+        })
+        new += 0 if res["existing"] else 1
+        tick(i)
+    print(f"Caricate {new} immagini nuove ({len(crops) - new} già presenti). Nessuna è mostrabile finché non la approvi "
+          f"nella pagina «Manuali e scenari» › Immagini.")
 
 
 def cmd_digest(args):
@@ -286,10 +331,25 @@ def main(argv=None):
                            help="other: materiale di supporto ricercabile (supplementi, note di conversione), escluso dal digest")
         if name == "scenario":
             s.add_argument("--book-title", help="titolo del libro che contiene lo scenario")
+            s.add_argument("--rules-edition", help='edizione per cui è scritto, se diversa dal manuale: "CoC 5.5" (16.9)')
             s.add_argument("--part", action="append",
                            help='campagna su più PDF, in ordine: --part "II=BOOK_II.pdf:9-232" (ripetibile)')
             s.add_argument("--prepare", action="store_true", help="avvia subito la preparazione (chiamate LLM)")
         s.set_defaults(fn=fn)
+
+    im = sub.add_parser("images", help="ritaglia handout e mappe da un PDF e li carica, da approvare (16.8)")
+    im.add_argument("pdf")
+    im.add_argument("--campaign", required=True)
+    im.add_argument("--kind", required=True, choices=["player", "keeper", "illustration"],
+                    help="player: handout e mappe per i giocatori; keeper: solo per il Master; illustration: immagini dei libri")
+    im.add_argument("--scenario", help="ID dello scenario: le etichette citate nel testo collegano l'immagine al capitolo")
+    im.add_argument("--pages", help="pagine del PDF, per esempio 9-196")
+    im.add_argument("--exclude-pages", help="pagine da saltare, per esempio 1-3 (copertine)")
+    im.add_argument("--dpi", type=int, default=150)
+    im.add_argument("--min-px", type=int, default=150, help="lato minimo, in pixel, di un'immagine da tenere")
+    im.add_argument("--dry-run", action="store_true", help="salva i ritagli in una cartella, senza caricare")
+    im.add_argument("--save-dir", help="cartella per --dry-run (default ~/gdr-materiale/immagini/<pdf>)")
+    im.set_defaults(fn=cmd_images)
 
     for name, fn in [("digest", cmd_digest), ("status", cmd_status)]:
         s = sub.add_parser(name)

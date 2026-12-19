@@ -111,6 +111,17 @@ Restituisci SOLO un oggetto JSON:
 - Non inventare nulla e non aggiungere commenti.`,
 };
 
+/** 16.9: practical conversion rules when a scenario is written for another edition. */
+export const CONVERSION_V1: Prompt = {
+  version: "CONVERSION_V1",
+  text: `Uno scenario di gioco di ruolo è scritto per l'edizione indicata in <edizione_scenario>; si gioca con quella in <edizione_gioco>. In <note_conversione> ci sono le note ufficiali per convertire.
+Scrivi in italiano le regole pratiche che servono al Master durante il gioco, al massimo 300 parole, frasi telegrafiche:
+- come convertire caratteristiche, abilità, punti ferita, Sanità, armi e danni dei PNG e dei mostri;
+- cosa cambia nelle prove che lo scenario chiede (per esempio tiri sulla tabella di resistenza);
+- numeri e formule esattamente come nella fonte, termini di gioco nella forma 'termine italiano (termine originale)'.
+Non inventare regole che non sono nelle note. Restituisci solo il testo.`,
+};
+
 /** 11.9 second prompt, kept by 16.7: narrator excerpt, no secrets. */
 export const EXCERPT_V1: Prompt = {
   version: "EXCERPT_V1",

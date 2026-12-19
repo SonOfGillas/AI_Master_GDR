@@ -7,7 +7,7 @@ import { embedderFor, llmConfig, type Env } from "../env";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
 import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
-import { CHAPTER_EXTRACT_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V1, DIGEST_SHORTEN_V1, EXCERPT_V1, MASTER_V1, type Prompt } from "../prompts";
+import { CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V1, DIGEST_SHORTEN_V1, EXCERPT_V1, MASTER_V1, type Prompt } from "../prompts";
 import { bridgeQuery, ftsQuery, rrf, vectorRank, type GlossaryEntry } from "../retrieval/search";
 import { quantize, toBlob } from "../retrieval/vectors";
 import { estimateTokens, indexText, type Lang } from "../text/normalize";
@@ -66,6 +66,7 @@ export type ScenarioRow = {
   summary: string | null;
   created_at: string;
   archived: number;
+  rules_edition: string | null;
 };
 
 export type ScenarioVersionRow = {
@@ -126,6 +127,9 @@ const CHAPTER_SEP = " › ";
 const DIGEST_MAX_TOKENS = 900;
 /** A chapter larger than this is digested in parts (DeepSeek context is large, but cost and latency are not). */
 const MAP_PART_CHARS = 160_000;
+/** DO SQLite limits a value to 2 MB. */
+const MAX_IMAGE_BYTES = 1_900_000;
+export type ImageKind = "player" | "keeper" | "illustration";
 
 /**
  * One game: documents, rules index, digest, scenarios (16.1, 16.7), glossary (16.5), settings.
@@ -146,6 +150,7 @@ export class CampaignDO extends DurableObject<Env> {
       {
         digest_rules: (p, _job, slice) => this.runDigest(p as { doc_ids: string[] }, slice),
         scenario_prepare: (p, _job, slice) => this.runScenarioPrepare(p as { scenario_id: string; version: number }, slice),
+        scenario_conversion: (p) => this.runConversion(p as { scenario_id: string }),
         embed_missing: () => this.embedMissing(),
       },
       sliceMs,
@@ -190,6 +195,13 @@ export class CampaignDO extends DurableObject<Env> {
 
   private playLang(): Lang {
     return this.setting<Lang>("play_lang", "it");
+  }
+
+  private setSetting(key: string, value: unknown): void {
+    this.sql.exec(
+      "INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+      key, JSON.stringify(value),
+    );
   }
 
   private logUsage(u: UsageRecord): void {
@@ -502,6 +514,7 @@ export class CampaignDO extends DurableObject<Env> {
     content_sha256: string;
     expected_sections: number;
     scenario_id?: string;
+    rules_edition?: string | null;
   }) {
     if (input.doc_id) this.requireDoc(input.doc_id);
     let scenarioId = input.scenario_id;
@@ -527,11 +540,12 @@ export class CampaignDO extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       if (isNew) {
         this.sql.exec(
-          "INSERT INTO scenarios (id, title, doc_id, page_from, page_to, lang, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          id, input.title, input.doc_id, input.page_from, input.page_to, input.lang, now(),
+          "INSERT INTO scenarios (id, title, doc_id, page_from, page_to, lang, rules_edition, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          id, input.title, input.doc_id, input.page_from, input.page_to, input.lang, input.rules_edition ?? null, now(),
         );
       } else {
         this.sql.exec("UPDATE scenarios SET page_from = ?, page_to = ? WHERE id = ?", input.page_from, input.page_to, id);
+        if (input.rules_edition !== undefined) this.sql.exec("UPDATE scenarios SET rules_edition = ? WHERE id = ?", input.rules_edition, id);
       }
       this.sql.exec(
         "INSERT INTO scenario_versions (scenario_id, version, content_sha256, expected_sections, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -692,6 +706,7 @@ export class CampaignDO extends DurableObject<Env> {
   /** 16.7 point 6: short → the narrator excerpt is approved; long → every chapter approved too. */
   private isPlayable(scenarioId: string, v: ScenarioVersionRow): boolean {
     if (!v.complete_at || !v.excerpt_approved_at) return false;
+    if (this.needsConversion(scenarioId) && !this.approvedConversion(scenarioId)) return false;
     if (!this.isLong(v)) return true;
     const pending = this.sql
       .exec<{ n: number }>(
@@ -727,6 +742,8 @@ export class CampaignDO extends DurableObject<Env> {
       full_tokens: r.full_tokens,
       mode: r.complete_at ? (this.isLong(r) ? "long" : "full") : "incomplete",
       playable: this.isPlayable(r.id, r),
+      rules_edition: r.rules_edition,
+      needs_conversion: this.needsConversion(r.id),
     }));
   }
 
@@ -746,7 +763,296 @@ export class CampaignDO extends DurableObject<Env> {
       playable: this.isPlayable(scenarioId, version),
       chapters,
       references,
+      game_rules_edition: this.gameRulesEdition(),
+      needs_conversion: this.needsConversion(scenarioId),
+      conversion: this.sql.exec("SELECT * FROM conversions WHERE scenario_id = ?", scenarioId).toArray()[0] ?? null,
     };
+  }
+
+  // ======================= handouts, maps, images (16.8) =======================
+
+  /** Idempotent on the image bytes. A label cited in the scenario links the image to that chapter. */
+  async addImage(input: {
+    source_name: string | null;
+    page: number;
+    ord: number;
+    kind: ImageKind;
+    label: string | null;
+    caption: string | null;
+    description: string | null;
+    scenario_id: string | null;
+    mime: string;
+    width: number;
+    height: number;
+    data: Uint8Array;
+  }) {
+    if (input.scenario_id) this.requireScenario(input.scenario_id);
+    if (input.data.byteLength > MAX_IMAGE_BYTES) throw new Error("bad_request: immagine oltre 1,9 MB: riducila");
+    const sha = await sha256Hex(input.data);
+    const existing = this.sql.exec<{ id: string }>("SELECT id FROM images WHERE sha256 = ?", sha).toArray()[0];
+    if (existing) return { image: this.imageMeta(existing.id), existing: true };
+    const id = newId();
+    const link = this.linkHandout(input.scenario_id, input.label);
+    this.sql.exec(
+      `INSERT INTO images (id, source_name, page, ord, kind, label, caption, description, scenario_id, chapter_ord,
+                           mime, width, height, bytes, sha256, data, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, input.source_name, input.page, input.ord, input.kind, input.label, input.caption,
+      input.description ?? link.context, input.scenario_id, link.chapter_ord,
+      input.mime, input.width, input.height, input.data.byteLength, sha, input.data, now(),
+    );
+    return { image: this.imageMeta(id), existing: false };
+  }
+
+  /**
+   * First section of the scenario that cites the label ("London Handout #1", not "#10"): its chapter
+   * and the sentence around the mention, used as the default one-line description.
+   */
+  private linkHandout(scenarioId: string | null, label: string | null): { chapter_ord: number | null; context: string | null } {
+    if (!scenarioId || !label) return { chapter_ord: null, context: null };
+    const version = this.requireScenario(scenarioId).version.version;
+    const rows = this.sql
+      .exec<{ chapter: string; text: string }>(
+        "SELECT chapter, text FROM scenario_sections WHERE scenario_id = ? AND version = ? AND instr(lower(text), lower(?)) > 0 ORDER BY ord",
+        scenarioId, version, label,
+      )
+      .toArray();
+    const re = new RegExp(`${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}(?![0-9A-Za-z])`, "gi");
+    const anyLabel = /\b[A-Za-z]+\s+HANDOUT\s*#\s*\d+[A-Za-z]?/gi;
+    let fallback: number | null | undefined;
+    for (const r of rows) {
+      for (const m of r.text.matchAll(re)) {
+        const at = m.index ?? 0;
+        // Sentence around the mention: from the last ". " (or "?", "!", newline after them) to the next one.
+        let sentenceStart = 0;
+        for (const b of r.text.slice(0, at).matchAll(/[.!?]["”’)]?\s+/g)) sentenceStart = (b.index ?? 0) + b[0].length;
+        const after = /[.!?]["”’)]?(\s|$)/.exec(r.text.slice(at + m[0].length));
+        const sentenceEnd = after ? at + m[0].length + after.index + 1 : r.text.length;
+        // "(Belgrade Handout #1)." alone after the sentence it belongs to: take that sentence too.
+        const words = (from: number, to: number) =>
+          r.text.slice(from, to).replace(anyLabel, "").split(/\s+/).filter((w) => /[A-Za-z]{2}/.test(w)).length;
+        if (words(sentenceStart, sentenceEnd) < 4 && sentenceStart > 0) {
+          let prev = 0;
+          for (const b of r.text.slice(0, Math.max(sentenceStart - 2, 0)).matchAll(/[.!?]["”’)]?\s+/g)) prev = (b.index ?? 0) + b[0].length;
+          sentenceStart = prev;
+        }
+        let start = Math.max(sentenceStart, at - 120);
+        let end = Math.min(sentenceEnd, at + m[0].length + 120);
+        if (start > sentenceStart) start = r.text.indexOf(" ", start) + 1 || start;
+        if (end < sentenceEnd) end = Math.max(r.text.lastIndexOf(" ", end), at + m[0].length);
+        const context = r.text.slice(start, end).replace(/\s+/g, " ").trim();
+        const chapterOrd =
+          this.sql
+            .exec<{ ord: number }>("SELECT ord FROM scenario_chapters WHERE scenario_id = ? AND version = ? AND title = ?", scenarioId, version, r.chapter)
+            .toArray()[0]?.ord ?? null;
+        // A caption left in the text ("ZAGREB HANDOUT #7") is not a citation: it gives the chapter
+        // only if no real sentence cites the handout.
+        if (words(start, end) < 4) {
+          fallback ??= chapterOrd;
+          continue;
+        }
+        return { chapter_ord: chapterOrd, context: `${start > sentenceStart ? "…" : ""}${context}${end < sentenceEnd ? "…" : ""}` };
+      }
+    }
+    if (fallback !== undefined) return { chapter_ord: fallback, context: null };
+    return { chapter_ord: null, context: null };
+  }
+
+  private imageMeta(id: string) {
+    const row = this.sql
+      .exec(
+        `SELECT id, source_name, page, ord, kind, label, caption, description, scenario_id, chapter_ord, mime, width, height, bytes,
+                approved_at, created_at FROM images WHERE id = ?`,
+        id,
+      )
+      .toArray()[0];
+    if (!row) throw new Error("not_found: immagine");
+    return row;
+  }
+
+  listImages(filter: { scenario_id?: string; kind?: string; status?: "approved" | "pending" }) {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (filter.scenario_id) {
+      where.push("scenario_id = ?");
+      args.push(filter.scenario_id);
+    }
+    if (filter.kind) {
+      where.push("kind = ?");
+      args.push(filter.kind);
+    }
+    if (filter.status) where.push(filter.status === "approved" ? "approved_at IS NOT NULL" : "approved_at IS NULL");
+    const images = this.sql
+      .exec(
+        `SELECT id, source_name, page, ord, kind, label, caption, description, scenario_id, chapter_ord, mime, width, height, bytes,
+                approved_at, created_at FROM images ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+          ORDER BY source_name, page, ord`,
+        ...args,
+      )
+      .toArray();
+    const totals = this.sql.exec<{ n: number; bytes: number }>("SELECT count(*) AS n, coalesce(sum(bytes), 0) AS bytes FROM images").one();
+    return { images, totals };
+  }
+
+  imageFile(id: string): { mime: string; data: ArrayBuffer } {
+    const row = this.sql.exec<{ mime: string; data: ArrayBuffer }>("SELECT mime, data FROM images WHERE id = ?", id).toArray()[0];
+    if (!row) throw new Error("not_found: immagine");
+    return row;
+  }
+
+  /** Any edit removes the approval; changing label or scenario links the image again. */
+  updateImage(id: string, patch: { kind?: ImageKind; label?: string | null; description?: string | null; scenario_id?: string | null }) {
+    const img = this.imageMeta(id) as { label: string | null; scenario_id: string | null; description: string | null };
+    if (patch.scenario_id) this.requireScenario(patch.scenario_id);
+    const label = patch.label !== undefined ? patch.label : img.label;
+    const scenarioId = patch.scenario_id !== undefined ? patch.scenario_id : img.scenario_id;
+    const relink = patch.label !== undefined || patch.scenario_id !== undefined;
+    const link = relink ? this.linkHandout(scenarioId, label) : null;
+    this.sql.exec(
+      `UPDATE images SET kind = coalesce(?, kind), label = ?, scenario_id = ?, description = ?,
+              chapter_ord = CASE WHEN ? THEN ? ELSE chapter_ord END, approved_at = NULL WHERE id = ?`,
+      patch.kind ?? null, label, scenarioId,
+      patch.description !== undefined ? patch.description : (link?.context ?? img.description),
+      relink ? 1 : 0, link?.chapter_ord ?? null, id,
+    );
+    return this.imageMeta(id);
+  }
+
+  approveImages(ids: string[], approved: boolean) {
+    let changed = 0;
+    for (const id of ids) {
+      changed += this.sql
+        .exec("UPDATE images SET approved_at = ? WHERE id = ? RETURNING id", approved ? now() : null, id)
+        .toArray().length;
+    }
+    return { changed };
+  }
+
+  deleteImage(id: string) {
+    const changed = this.sql.exec("DELETE FROM images WHERE id = ? RETURNING id", id).toArray().length;
+    if (!changed) throw new Error("not_found: immagine");
+    return { deleted: id };
+  }
+
+  /**
+   * 16.8 point 3: what the planner may show. Only approved `player` images with a label, of the current
+   * chapter (long campaign) or of the whole scenario (short one). Never the images themselves.
+   */
+  /** Without a description, the text printed on the handout (its title) stands in. */
+  showableHandouts(scenarioId: string, chapterOrd: number | null): { id: string; label: string; description: string | null }[] {
+    return this.sql
+      .exec<{ id: string; label: string; description: string | null }>(
+        `SELECT id, label, coalesce(description, caption) AS description FROM images
+          WHERE scenario_id = ? AND kind = 'player' AND approved_at IS NOT NULL AND label IS NOT NULL
+            AND (? IS NULL OR chapter_ord = ?)
+          ORDER BY page, ord`,
+        scenarioId, chapterOrd, chapterOrd,
+      )
+      .toArray();
+  }
+
+  private handoutsBlock(scenarioId: string, chapterOrd: number | null): Block {
+    const lines = this.showableHandouts(scenarioId, chapterOrd).map((h) => {
+      const line = `- ${h.label}${h.description ? `: ${h.description.slice(0, 160)}` : ""}`;
+      return { line, tokens: estimateTokens(line, "en") + 1 };
+    });
+    // Labels and descriptions come from the scenario: counted in its language, like the lines.
+    return block("handout", fit(lines, BUDGET.handouts).map((l) => l.line).join("\n"), "en");
+  }
+
+  // ======================= rules editions (16.9) =======================
+
+  /** The edition of the loaded rulebook, e.g. "CoC 7e"; null when not stated. */
+  gameRulesEdition(): string | null {
+    return this.setting<string | null>("rules_edition", null);
+  }
+
+  setGameRulesEdition(edition: string | null) {
+    this.setSetting("rules_edition", edition);
+    return { rules_edition: edition };
+  }
+
+  setScenarioRulesEdition(scenarioId: string, edition: string | null) {
+    this.requireScenario(scenarioId);
+    this.sql.exec("UPDATE scenarios SET rules_edition = ? WHERE id = ?", edition, scenarioId);
+    return this.getScenario(scenarioId);
+  }
+
+  /** Both editions stated and different (case and spaces ignored). */
+  needsConversion(scenarioId: string): boolean {
+    const sc = this.sql.exec<{ rules_edition: string | null }>("SELECT rules_edition FROM scenarios WHERE id = ?", scenarioId).toArray()[0];
+    const game = this.gameRulesEdition();
+    const norm = (x: string) => x.toLowerCase().replace(/\s+/g, "");
+    return Boolean(sc?.rules_edition && game && norm(sc.rules_edition) !== norm(game));
+  }
+
+  /**
+   * Admin-triggered: builds the conversion block from page ranges of loaded documents (the
+   * rulebook's own conversion chapter, the scenario's notes, an old rulebook loaded as "other").
+   */
+  async startConversion(scenarioId: string, sources: { doc_id: string; page_from: number; page_to: number }[]): Promise<number> {
+    this.requireScenario(scenarioId);
+    if (!this.needsConversion(scenarioId)) throw new Error("bad_request: le edizioni dello scenario e del gioco coincidono o non sono indicate");
+    for (const src of sources) this.requireDoc(src.doc_id);
+    const chars = this.conversionMaterial(sources).length;
+    if (!chars) throw new Error("bad_request: nessun testo nelle pagine indicate");
+    if (chars > MAP_PART_CHARS) throw new Error("bad_request: troppe pagine per le note di conversione: scegline meno");
+    return this.jobs.enqueue("scenario_conversion", { scenario_id: scenarioId, sources });
+  }
+
+  private conversionMaterial(sources: { doc_id: string; page_from: number; page_to: number }[]): string {
+    return sources
+      .flatMap((src) =>
+        this.sql
+          .exec<{ heading_path: string; text: string; page_from: number | null }>(
+            `SELECT heading_path, text, page_from FROM rules_chunks
+              WHERE doc_id = ? AND page_from <= ? AND coalesce(page_to, page_from) >= ? ORDER BY ord`,
+            src.doc_id, src.page_to, src.page_from,
+          )
+          .toArray(),
+      )
+      .map((r) => `### ${r.heading_path} [p. ${r.page_from ?? ""}]\n${r.text}`)
+      .join("\n\n");
+  }
+
+  private async runConversion(p: { scenario_id: string; sources?: { doc_id: string; page_from: number; page_to: number }[] }) {
+    const sc = this.sql.exec<ScenarioRow>("SELECT * FROM scenarios WHERE id = ?", p.scenario_id).toArray()[0];
+    if (!sc) return;
+    const sources = p.sources ?? [];
+    const material = this.conversionMaterial(sources);
+    const user = `<edizione_scenario>${sc.rules_edition}</edizione_scenario>\n<edizione_gioco>${this.gameRulesEdition()}</edizione_gioco>\n<note_conversione>\n${material}\n</note_conversione>`;
+    const text = (await this.llm("scenario_conversion", CONVERSION_V1, user, 1400, false)).trim();
+    this.sql.exec(
+      `INSERT INTO conversions (scenario_id, sources_json, text, tokens, source_hash, created_at, approved_at) VALUES (?, ?, ?, ?, ?, ?, NULL)
+       ON CONFLICT(scenario_id) DO UPDATE SET sources_json = excluded.sources_json, text = excluded.text, tokens = excluded.tokens,
+         source_hash = excluded.source_hash, created_at = excluded.created_at, approved_at = NULL`,
+      p.scenario_id, JSON.stringify(sources), text, estimateTokens(text, this.playLang()), await sha256Hex(user), now(),
+    );
+  }
+
+  updateConversion(scenarioId: string, text: string) {
+    this.requireScenario(scenarioId);
+    this.sql.exec(
+      `INSERT INTO conversions (scenario_id, sources_json, text, tokens, source_hash, created_at, approved_at) VALUES (?, '[]', ?, ?, 'manual', ?, NULL)
+       ON CONFLICT(scenario_id) DO UPDATE SET text = excluded.text, tokens = excluded.tokens, approved_at = NULL`,
+      scenarioId, text, estimateTokens(text, this.playLang()), now(),
+    );
+    return this.getScenario(scenarioId);
+  }
+
+  approveConversion(scenarioId: string) {
+    this.requireScenario(scenarioId);
+    const changed = this.sql.exec("UPDATE conversions SET approved_at = ? WHERE scenario_id = ? RETURNING scenario_id", now(), scenarioId).toArray().length;
+    if (!changed) throw new Error("bad_request: blocco di conversione non ancora generato");
+    return this.getScenario(scenarioId);
+  }
+
+  /** Approved conversion text for the planner prompt, only while the editions differ. */
+  approvedConversion(scenarioId: string): string | null {
+    if (!this.needsConversion(scenarioId)) return null;
+    return (
+      this.sql.exec<{ text: string }>("SELECT text FROM conversions WHERE scenario_id = ? AND approved_at IS NOT NULL", scenarioId).toArray()[0]?.text ?? null
+    );
   }
 
   /** Admin-triggered (it costs LLM calls): chapter extraction for long campaigns + narrator excerpt. */
@@ -1047,14 +1353,21 @@ export class CampaignDO extends DurableObject<Env> {
     const { scenario } = this.requireScenario(scenarioId);
     const sc = await this.scenarioContext(scenarioId, opts);
     const rules = await this.rulesContext(opts.query, sc.sourceText, scenario.lang);
+    // 16.9: right after <digest_regole>, only for scenarios of another edition.
+    const conversion = block("conversione", this.approvedConversion(scenarioId) ?? "", this.playLang());
+    rules.splice(rules.findIndex((b) => b.name === "digest_regole") + 1, 0, conversion);
     const action = block("azione", opts.query, this.playLang());
     const system = block("system", MASTER_V1.text, "it");
-    const blocks = [system, ...sc.blocks, ...rules, action];
+    const { version } = this.requireScenario(scenarioId);
+    const chapters = this.isLong(version) ? this.chaptersOf(scenarioId, version.version) : [];
+    const current = chapters.length ? Math.min(Math.max(opts.chapterOrd ?? 0, 0), chapters.length - 1) : null;
+    const handouts = this.handoutsBlock(scenarioId, current);
+    const blocks = [system, ...sc.blocks, handouts, ...rules, action];
     return {
       mode: sc.mode,
       blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens, text: b.text })),
       tokens: blocks.reduce((n, b) => n + b.tokens, 0),
-      prompt: render([...sc.blocks, ...rules, action]),
+      prompt: render([...sc.blocks, handouts, ...rules, action]),
     };
   }
 

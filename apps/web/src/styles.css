@@ -210,3 +210,8 @@ button { cursor: pointer; }
 table.usage { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.usage th, table.usage td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a2a36; }
 table.usage th { color: #8b8ba3; font-weight: 500; }
+.image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }
+.image-card { border: 1px solid #2a2a36; border-radius: 8px; padding: 8px; background: #17171f; display: flex; flex-direction: column; gap: 6px; }
+.image-card input, .image-card select, .image-card textarea { width: 100%; }
+.image-frame { display: flex; align-items: center; justify-content: center; height: 220px; background: #0f0f15; border-radius: 6px; overflow: hidden; }
+.image-frame img { max-width: 100%; max-height: 100%; object-fit: contain; transition: transform 0.2s; }

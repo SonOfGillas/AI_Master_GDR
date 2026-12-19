@@ -302,6 +302,117 @@ describe("scenarios (16.1) kept whole or almost whole (16.7)", () => {
   });
 });
 
+describe("handouts, maps and images (16.8)", () => {
+  it("links handouts to the chapter that cites them; the planner sees only approved player handouts of that chapter", async () => {
+    const c = await newCampaign();
+    const sections: Section[] = [];
+    const add = (chapter: string, n: number, page: number, extra = "") => {
+      for (let i = 0; i < n; i++) {
+        sections.push({
+          ord: sections.length, heading_path: `${chapter} › Part ${i}`, page_from: page + i, page_to: page + i,
+          text: (i === 1 ? extra + " " : "") + filler(`${chapter} clue ${i}`, 36),
+        });
+      }
+    };
+    add("London", 20, 10, "When they read the paper, give the players London Handout #10. Then they go home.");
+    add("Paris", 20, 40, "The diary is in the desk. Give them London Handout #1, the newspaper clipping about Makryat. They gasp.");
+    const sid = await uploadScenario(c, "Orient", sections);
+    const img = (label: string | null, kind: string, page: number, byte: number) => ({
+      source_name: "Handouts.pdf", page, ord: 0, kind, label, scenario_id: sid, mime: "image/jpeg", width: 300, height: 400,
+      data_base64: btoa(String.fromCharCode(0xff, 0xd8, byte, byte, 0xff, 0xd9)),
+    });
+
+    const h1 = await call("POST", `/admin/campaigns/${c}/images`, img("London Handout #1", "player", 11, 1));
+    expect(h1.status).toBe(201);
+    expect(h1.data.image).toMatchObject({ chapter_ord: 1, approved_at: null }); // "#1" is not "#10"
+    expect(h1.data.image.description).toBe("Give them London Handout #1, the newspaper clipping about Makryat.");
+    expect((await call("POST", `/admin/campaigns/${c}/images`, img("London Handout #1", "player", 11, 1))).status).toBe(200); // same bytes
+    const h10 = (await call("POST", `/admin/campaigns/${c}/images`, img("London Handout #10", "player", 12, 2))).data.image;
+    expect(h10.chapter_ord).toBe(0);
+    const keeper = (await call("POST", `/admin/campaigns/${c}/images`, img("Paris Keeper Map", "keeper", 90, 3))).data.image;
+
+    // The bytes, only with the admin key.
+    const file = await exports.default.fetch(new Request(`https://api.test/admin/campaigns/${c}/images/${h1.data.image.id}/file`, { headers: { "x-admin-key": ADMIN } }));
+    expect(file.headers.get("content-type")).toBe("image/jpeg");
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xd8, 1, 1, 0xff, 0xd9]));
+    expect((await exports.default.fetch(new Request(`https://api.test/admin/campaigns/${c}/images/${h1.data.image.id}/file`))).status).toBe(401);
+
+    const handouts = async (chapter: number) => {
+      const p = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?chapter=${chapter}&q=${encodeURIComponent("leggo il giornale")}`);
+      return p.data.blocks.find((b: { name: string }) => b.name === "handout").text as string;
+    };
+    expect(await handouts(1)).toBe(""); // nothing approved: nothing showable
+    await call("POST", `/admin/campaigns/${c}/images/approve`, { ids: [h1.data.image.id, h10.id, keeper.id] });
+    expect(await handouts(1)).toBe("- London Handout #1: Give them London Handout #1, the newspaper clipping about Makryat.");
+    expect(await handouts(0)).toContain("London Handout #10");
+    expect(await handouts(0)).not.toContain("Keeper Map"); // keeper material is never showable
+
+    // An edit removes the approval; a new label links the image again.
+    const edited = await call("PATCH", `/admin/campaigns/${c}/images/${h10.id}`, { label: "London Handout #1" });
+    expect(edited.data).toMatchObject({ approved_at: null, chapter_ord: 1 });
+    expect(await handouts(0)).toBe("");
+    const list = await call("GET", `/admin/campaigns/${c}/images?status=approved`);
+    expect(list.data.images.map((x: { label: string }) => x.label).sort()).toEqual(["London Handout #1", "Paris Keeper Map"]);
+    expect(list.data.images[0].data).toBeUndefined();
+    expect((await call("DELETE", `/admin/campaigns/${c}/images/${keeper.id}`)).status).toBe(200);
+    expect((await call("GET", `/admin/campaigns/${c}/images`)).data.totals.n).toBe(2);
+  });
+});
+
+describe("scenario written for another edition (16.9)", () => {
+  it("needs an approved conversion block, built from chosen pages, placed after the digest", async () => {
+    const c = await newCampaign();
+    const docId = await loadRules(c);
+    const sections: Section[] = [
+      { ord: 0, heading_path: "Introduction", page_from: 3, page_to: 3, text: "An old scenario with STR 14 cultists." },
+    ];
+    const created = await call("POST", `/admin/campaigns/${c}/scenarios`, {
+      title: "Old One", page_from: 3, page_to: 3, lang: "en", rules_edition: "CoC 5.5",
+      content_sha256: await contentSha(sections), expected_sections: 1,
+    });
+    const sid = created.data.scenario.id as string;
+    await call("POST", `/admin/campaigns/${c}/scenarios/${sid}/sections`, { version: 1, sections });
+    const calls = mockLlm((system) => (system.startsWith("Uno scenario") ? "Caratteristiche ×5 (characteristics ×5)." : "Tono cupo."));
+    const sources = [{ doc_id: docId, page_from: 80, page_to: 92 }];
+
+    // Same edition as the game, or game edition unknown: nothing to convert.
+    expect((await call("POST", `/admin/campaigns/${c}/scenarios/${sid}/conversion`, { sources })).status).toBe(400);
+    await call("PUT", `/admin/campaigns/${c}/rules-edition`, { rules_edition: "CoC 7e" });
+    let detail = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}`);
+    expect(detail.data).toMatchObject({ needs_conversion: true, game_rules_edition: "CoC 7e", conversion: null });
+
+    await call("POST", `/admin/campaigns/${c}/scenarios/${sid}/prepare`);
+    await call("POST", `/admin/campaigns/${c}/scenarios/${sid}/approve`, { what: "excerpt" });
+    await drainJobs(env.CAMPAIGN.get(env.CAMPAIGN.idFromName(c)));
+    await call("POST", `/admin/campaigns/${c}/scenarios/${sid}/approve`, { what: "excerpt" });
+    expect((await call("GET", `/admin/campaigns/${c}/scenarios/${sid}`)).data.playable).toBe(false); // conversion missing
+
+    expect((await call("POST", `/admin/campaigns/${c}/scenarios/${sid}/conversion`, { sources })).status).toBe(202);
+    await drainJobs(env.CAMPAIGN.get(env.CAMPAIGN.idFromName(c)));
+    const conv = calls.find((x) => x.system.startsWith("Uno scenario"))!;
+    expect(conv.user).toContain("<edizione_scenario>CoC 5.5</edizione_scenario>");
+    expect(conv.user).toContain("Regular success"); // p. 82
+    expect(conv.user).toContain("bonus die"); // p. 91
+    expect(conv.user).not.toContain("Stealth is the art"); // p. 76, outside the pages chosen
+    detail = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}`);
+    expect(detail.data.conversion.approved_at).toBeNull();
+    let preview = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?q=${encodeURIComponent("attacco")}`);
+    const names = () => preview.data.blocks.map((b: { name: string }) => b.name);
+    const conversion = () => preview.data.blocks.find((b: { name: string }) => b.name === "conversione");
+    expect(conversion().text).toBe(""); // not approved: never in the prompt
+    await call("POST", `/admin/campaigns/${c}/scenarios/${sid}/conversion/approve`);
+    expect((await call("GET", `/admin/campaigns/${c}/scenarios/${sid}`)).data.playable).toBe(true);
+    preview = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?q=${encodeURIComponent("attacco")}`);
+    expect(conversion().text).toContain("×5");
+    expect(names().indexOf("conversione")).toBe(names().indexOf("digest_regole") + 1);
+
+    // Same edition again (corrected by the admin): the block leaves the prompt.
+    await call("PUT", `/admin/campaigns/${c}/scenarios/${sid}/rules-edition`, { rules_edition: "coc 7E" });
+    preview = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?q=${encodeURIComponent("attacco")}`);
+    expect(conversion().text).toBe("");
+  });
+});
+
 describe("rules compressed (16.7)", () => {
   it("puts the approved digest, at most 2 relevant chunks and only the glossary terms in use", async () => {
     const c = await newCampaign();
