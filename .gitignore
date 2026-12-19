@@ -1,0 +1,20 @@
+# Dependencies and builds
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.wrangler/
+
+# Secrets (never commit)
+.env
+.dev.vars
+*.dev.vars
+
+# Game data: manuals, scenarios, sheets and transcripts never go in the public repo
+web/data/
+data/
+*.pdf
+
+# Windows download markers
+*:Zone.Identifier
