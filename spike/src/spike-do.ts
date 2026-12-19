@@ -5,7 +5,7 @@ import { cosineInt8, DIMS, quantize, randomUnitVector, TopK } from "./vectors";
 
 export interface Env {
   SPIKE: DurableObjectNamespace<SpikeDO>;
-  AI: Ai;
+  AI?: Ai;
   HF_TOKEN: string;
   ADMIN_KEY: string;
   LLM_BASE_URL: string;
@@ -152,6 +152,7 @@ export class SpikeDO extends DurableObject<Env> {
   // ---------- 2. Embeddings ----------
 
   private async embed(texts: string[]): Promise<number[][]> {
+    if (!this.env.AI) throw new Error("Workers AI is not bound (offline mode): embeddings need a Cloudflare account");
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += EMBED_BATCH) {
       const result = (await this.env.AI.run(EMBED_MODEL, { text: texts.slice(i, i + EMBED_BATCH) })) as {

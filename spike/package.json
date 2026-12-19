@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "dev:offline": "wrangler dev --env offline",
     "deploy": "wrangler deploy",
     "tail": "wrangler tail --format json",
     "typecheck": "tsc --noEmit"

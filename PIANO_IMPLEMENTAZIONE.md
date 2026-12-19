@@ -904,3 +904,67 @@ Claude Code non può fare questi passi. Quando servono, chiedili esplicitamente,
 3. Modalità di pianificazione predefinita: `always`, `auto` o `off`? (Fase 5)
 4. Tetto di spesa giornaliero per campagna: va bene 0,50 $? (Fase 6)
 5. Quali campagne vecchie importare? (Fase 4)
+
+---
+
+## 16. Modifiche del 19/12/2026 (richieste da Riccardo)
+
+Queste modifiche hanno la precedenza sulle sezioni precedenti quando le contraddicono.
+
+### 16.1 Più scenari in un manuale: selettore dello scenario
+
+Un manuale di scenari contiene spesso più avventure. Lo scenario diventa quindi un'entità con un suo ID, e ogni partita ne sceglie uno.
+
+- Al posto della tabella `scenario` (6.2) c'è:
+  ```sql
+  CREATE TABLE scenarios (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, doc_id TEXT REFERENCES documents(id),
+    page_from INTEGER, page_to INTEGER, summary TEXT, created_at TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE scenario_versions (
+    scenario_id TEXT NOT NULL REFERENCES scenarios(id), version INTEGER NOT NULL,
+    full_text TEXT NOT NULL, full_tokens INTEGER NOT NULL,
+    canon_public TEXT, canon_secret TEXT, canon_tokens INTEGER, canon_approved_at TEXT,
+    narrator_excerpt TEXT, excerpt_approved_at TEXT, created_at TEXT NOT NULL,
+    PRIMARY KEY (scenario_id, version));
+  ```
+  `scenario_sections` e `scenario_fts` portano anche `scenario_id`. La ricerca sulle sezioni filtra sempre per lo scenario della partita.
+- **Individuazione**: la CLI `tools/ingest scenario <pdf>` legge il TOC e propone l'elenco degli scenari (titolo + intervallo di pagine). L'admin lo conferma o lo corregge (da riga di comando o nell'interfaccia) prima del caricamento. Uno scenario si può anche caricare da solo con `--pages A-B --title "…"`.
+- **Selettore**: "Nuova partita" richiede di scegliere lo scenario tra quelli con canone approvato. `meta('scenario_id')` del MatchDO lo registra. Cambiarlo a partita iniziata non si può: si crea una nuova partita.
+- Canone, estratto per il narratore e segreti (8.2) sono **per scenario**. Il prompt riceve solo lo scenario della partita: gli altri scenari dello stesso manuale non entrano mai nel contesto, così i loro segreti non trapelano.
+- L'interfaccia mostra lo scenario in corso nell'intestazione della partita.
+
+### 16.2 Solo personaggi pregenerati, per ora
+
+Si parte dai personaggi già pronti nei manuali. La creazione di personaggi personalizzati arriva in una fase successiva, non pianificata.
+
+- `characters` riceve `scenario_id TEXT` (nullable: un pregenerato può valere per tutto il gioco o per uno scenario) e `origin TEXT NOT NULL DEFAULT 'pregen' CHECK (origin IN ('pregen','custom','sequel'))`.
+- La CLI `tools/ingest pregens <pdf> --pages A-B` estrae le schede pregenerate dalle pagine indicate (testo, tabelle e campi modulo se ci sono), una scheda per personaggio. Poi segue il flusso di 7.2: mappatura sul modello, controlli deterministici, verifica a due colonne.
+- Il modello di scheda (7.1) si ricava dalla prima scheda pregenerata del manuale, al posto di una scheda di esempio fornita a parte.
+- La finestra "Scegli il tuo personaggio" mostra solo i pregenerati dello scenario della partita, più quelli validi per tutto il gioco.
+- Non si costruiscono per ora l'interfaccia di creazione di un personaggio né le regole di creazione. Lo schema però non lo impedisce.
+- Il seguito (7.7) resta valido: copia anche personaggi pregenerati giocati.
+
+### 16.3 Prima la `versione_dev` locale, poi la produzione
+
+Tutto lo sviluppo e tutte le verifiche delle fasi 1–5 avvengono in locale. L'hosting arriva solo in una fase finale dedicata.
+
+- **Stesso codice, due ambienti**: il backend resta un Worker con Durable Objects, eseguito in locale con `wrangler dev` (Miniflare: SQLite e WebSocket dei DO girano sul PC). Il frontend gira con `vite dev`. Così il passaggio in produzione non richiede di riscrivere niente.
+- `wrangler.jsonc` ha due ambienti:
+  - `dev` (predefinito in locale): CORS solo su `http://localhost:5173`, dati in `.wrangler/state` (git li ignora);
+  - `prod`: usato solo nella fase finale.
+- **Servizi esterni anche in locale**:
+  - LLM: il router Hugging Face serve già dalla Fase 1, con `HF_TOKEN` in `.dev.vars`;
+  - embedding: Workers AI chiama Cloudflare anche da `wrangler dev`, quindi serve l'account gratuito e un `CLOUDFLARE_API_TOKEN` (da qui il login interattivo non funziona). Gli embedding passano da un'interfaccia `Embedder`, così si può sostituire il provider. Ripiego se l'account non c'è ancora: ricerca solo FTS5 con un avviso.
+- **Misure CPU**: le misure dello spike in locale non valgono come limiti Cloudflare. In locale lo spike verifica solo che FTS5, scansione int8, WebSocket e streaming funzionino. La misura dei tempi CPU (Fase 0, punto 4 di 13) e la scelta tra versione A e B si spostano alla fase di produzione. Fino ad allora si usa la versione B (due stadi), più prudente sui limiti.
+- **Fasi riviste** (sostituiscono la sezione 13 dove diverge):
+  - **Fase 0**: stato attuale + spike funzionante in locale (misure CPU rinviate).
+  - **Fase 1**: scheletro in locale: monorepo, `apps/api` con i tre DO, migrazioni, autenticazione, "Nuovo gioco", partite, client API. **Senza** workflow GitHub Actions e senza deploy. Verifica: due browser in locale (o un browser normale e una finestra in incognito) entrano con un link d'invito; le rotte admin rispondono 401 senza chiave; il test di isolamento tra campagne passa.
+  - **Fasi 2–5**: come in 13, tutte verificate in locale, con le modifiche 16.1 e 16.2.
+  - **Fase 6**: tempo reale, limiti e consumi, ancora in locale. La prova di un'ora con un amico si fa in produzione.
+  - **Fase 7 (prod)**: spike CPU su Cloudflare e scelta A/B, ambiente `prod`, secret con `wrangler secret put`, GitHub Pages, workflow di deploy, prova di un'ora con un amico da reti diverse.
+- I prerequisiti della sezione 14 su GitHub Pages e sui secret del repository si spostano alla Fase 7.
+
+### 16.4 Domande aperte aggiunte
+
+6. Nei manuali di scenari, il TOC separa bene le singole avventure, o serve indicare a mano gli intervalli di pagine? (Fase 2)
+7. I pregenerati di un manuale sono legati a uno scenario specifico o valgono per tutto il gioco? (Fase 3)

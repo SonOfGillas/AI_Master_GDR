@@ -48,4 +48,4 @@ Alla fine interrompi `tail` e riassumi:
 
 Se `cpuTime` non compare nell'output di `tail`, leggi il tempo CPU in Dashboard → Workers → ai-master-gdr-spike → Metrics (percentili CPU) e nella scheda del Durable Object.
 
-Per sviluppo locale (`npm run dev`) copia `.dev.vars.example` in `.dev.vars`. Workers AI in locale chiama comunque l'API remota, e i tempi CPU locali **non** valgono come misura.
+Per sviluppo locale senza account Cloudflare c'è `npm run dev:offline`: tutto funziona tranne gli embedding. Con l'account si usa `npm run dev`. In entrambi i casi copia `.dev.vars.example` in `.dev.vars`. Workers AI in locale chiama comunque l'API remota, e i tempi CPU locali **non** valgono come misura.

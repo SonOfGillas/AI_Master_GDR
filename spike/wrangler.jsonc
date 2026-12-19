@@ -14,6 +14,19 @@
   "vars": {
     "LLM_BASE_URL": "https://router.huggingface.co/v1",
     "LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash"
+  },
+  "env": {
+    // `npm run dev:offline`: no Cloudflare account needed; Workers AI is not bound,
+    // so /spike/embed and qsource=ai fail with a clear error, everything else works.
+    "offline": {
+      "durable_objects": {
+        "bindings": [{ "name": "SPIKE", "class_name": "SpikeDO" }]
+      },
+      "vars": {
+        "LLM_BASE_URL": "https://router.huggingface.co/v1",
+        "LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash"
+      }
+    }
   }
   // Secrets (never in the repo): HF_TOKEN, ADMIN_KEY
   //   local:      spike/.dev.vars
