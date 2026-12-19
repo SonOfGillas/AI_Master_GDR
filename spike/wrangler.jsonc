@@ -1,0 +1,21 @@
+{
+  // Phase 0 spike: measures CPU of FTS5, bge-m3 embeddings, int8 cosine scan
+  // and LLM streaming fan-out inside a SQLite-backed Durable Object.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-master-gdr-spike",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-10-01",
+  "observability": { "enabled": true },
+  "ai": { "binding": "AI" },
+  "durable_objects": {
+    "bindings": [{ "name": "SPIKE", "class_name": "SpikeDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SpikeDO"] }],
+  "vars": {
+    "LLM_BASE_URL": "https://router.huggingface.co/v1",
+    "LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash"
+  }
+  // Secrets (never in the repo): HF_TOKEN, ADMIN_KEY
+  //   local:      spike/.dev.vars
+  //   production: npx wrangler secret put HF_TOKEN / ADMIN_KEY
+}
