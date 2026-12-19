@@ -1091,7 +1091,7 @@ Una campagna da 400 pagine vale ~250–300k token: non entra intera, e un canone
    - Il capitolo in corso è salvato nel MatchDO (`meta('current_section')`). Lo imposta l'admin; il planner o il Master plan possono proporre di avanzare, e il cambio si registra nel log.
    - Budget scenario per turno: ≤ ~25.000 token.
 3. **Regole compresse di più:**
-   - Digest delle regole ≤ 800 token (prima 1.200).
+   - Digest delle regole ≤ 800 token (prima 1.200). **Portato a ≤ 1.600 token da Riccardo il 19/12/2026.**
    - Passi del manuale recuperati: al massimo 2 frammenti, ≤ 900 token, e solo se superano una soglia di punteggio della ricerca.
    - Glossario filtrato: solo i termini che compaiono nell'azione o nel testo di scenario in prompt, ≤ 300 token.
    - Budget regole per turno: ≤ ~2.000 token.

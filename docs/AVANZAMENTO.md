@@ -132,6 +132,7 @@
 - **16.9**: edizione per gioco e per scenario (`--rules-edition`, oppure nella pagina dello scenario). Se sono diverse, l'admin sceglie le pagine con le note di conversione e un job genera il blocco `<conversione>` (prompt `CONVERSION_V1`, al massimo 300 parole), da approvare. Il blocco entra dopo `<digest_regole>`, e lo scenario non è giocabile finché il blocco non è approvato.
 - **16.8**: `tools/ingest images` ritaglia handout e mappe. Raggruppa le immagini sovrapposte e le allarga al testo che toccano, perché molti handout sono testo incorniciato da ornamenti. Legge etichette («LONDON HANDOUT #1») e rimandi («BOOK II, PAGE 08»). Il server collega ogni etichetta al capitolo della prima frase dello scenario che la cita, e usa quella frase come descrizione. Al planner arriva il blocco `<handout>` (≤ 300 token): solo gli handout per i giocatori, approvati, con etichetta, del capitolo in corso. Le immagini si vedono solo con la chiave admin.
 - **`tools/ingest`** (Python + PyMuPDF): `toc`, `rules` (`--exclude-pages`, `--kind other`), `scenario` (`--part` per le campagne su più PDF, `--rules-edition`), `images`, `digest`, `status`. Le copie `.txt` e le prove dei ritagli vanno in `~/gdr-materiale/`, mai nel repository.
+- **Digest delle regole a 1.600 token** (richiesta di Riccardo del 19/12/2026, prima 800): reduce e accorciamento chiedono al massimo 900 parole, l'accorciamento scatta oltre 1.800 token stimati. La versione del prompt entra nell'hash, così un prompt nuovo rigenera il digest senza rifare il riassunto dei capitoli. Rigenerato: 851 parole, ~1.665 token stimati, $0,002.
 - **`tools/eval`**: 30 domande con le pagine attese, `run_eval.py`.
 - **Interfaccia**: pagina admin «Manuali e scenari» (`#/content/<id>`) con le schede Regole (documenti, digest, prova della ricerca), Glossario, Scenari (estratto, edizione e conversione, capitoli, schede, prova del contesto), Immagini (approvazione, etichette, rotazione dell'anteprima) e Job e costi.
 
@@ -153,7 +154,7 @@
 | Costi LLM | digest ~$0,056; 6 estratti ~$0,017; estrazione dei 38 capitoli di Orient Express ~$0,150 (39 chiamate, 483k token in ingresso, 145k in uscita). Totale ~$0,22 |
 | Test | 34 test Worker verdi, 5 test Python verdi, build web ok |
 
-Il criterio dei 12.000 token è superato dalla 16.7 (scenario ≤ 25k, regole ≤ 2k).
+Il criterio dei 12.000 token è superato dalla 16.7: scenario ≤ 25k, regole ≤ ~2,8k con il digest a 1.600.
 
 ### Differenze rispetto al piano
 
@@ -168,7 +169,7 @@ Il criterio dei 12.000 token è superato dalla 16.7 (scenario ≤ 25k, regole �
 
 Tutto nella pagina «Manuali e scenari» del gioco «Call of Cthulhu»:
 
-1. **Regole › digest** (~920 token): da verificare «Ferita Grave … Pronto Soccorso entro un'ora», poi approvare.
+1. **Regole › digest** (~1.665 token): da correggere «con Ferita Grave: in fin di vita (Dying), Primo Soccorso (First Aid) entro un'ora». Sul manuale (p. 120) l'ora vale per il Primo Soccorso normale; il personaggio in fin di vita segue il paragrafo «Dying». Poi approvare.
 2. **Glossario**: 327 termini proposti, con errori come «Rapidità di Mano = Locksmith» e «Colpo di grazia = knock-out».
 3. **Scenari**: i 5 estratti per il narratore (contengono qualche fatto di trama), poi capitoli e schede di Orient Express (si possono approvare tutti insieme).
 4. **Immagini**: approvare gli handout e le mappe per i giocatori. Gli 8 handout senza una frase che li citi mostrano al Master il titolo stampato sull'handout.

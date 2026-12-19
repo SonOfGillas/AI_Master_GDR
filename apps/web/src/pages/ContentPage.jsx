@@ -111,7 +111,7 @@ function RulesTab({ c, fail }) {
         {!d && <p className="muted">Non ancora generato.</p>}
         {d && !editing && (
           <>
-            <p className="muted">~{d.tokens} token stimati (obiettivo 800). Entra in ogni prompt del Master: controlla soprattutto i numeri.</p>
+            <p className="muted">~{d.tokens} token stimati (obiettivo 1.600). Entra in ogni prompt del Master: controlla soprattutto i numeri.</p>
             <div className="prose">{d.text}</div>
             <div className="form-row">
               <button onClick={() => setText(d.text)}>Modifica</button>

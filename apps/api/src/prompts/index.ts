@@ -80,18 +80,18 @@ Restituisci SOLO un oggetto JSON:
 };
 
 /** 11.11 reduce step. */
-export const DIGEST_REDUCE_V1: Prompt = {
-  version: "DIGEST_REDUCE_V1",
-  text: `In <sintesi_capitoli> ci sono le sintesi delle meccaniche di ogni capitolo di un manuale. Scrivi il digest finale delle regole, in italiano, di al massimo 450 parole: le meccaniche che servono quasi a ogni turno, raggruppate per tema (prove e livelli di successo, dadi bonus e penalità, combattimento, sanità mentale o risorse analoghe, riposo e recupero).
+export const DIGEST_REDUCE_V2: Prompt = {
+  version: "DIGEST_REDUCE_V3",
+  text: `In <sintesi_capitoli> ci sono le sintesi delle meccaniche di ogni capitolo di un manuale. Scrivi il digest finale delle regole, in italiano, di al massimo 900 parole: le meccaniche che servono quasi a ogni turno, raggruppate per tema (prove e livelli di successo, dadi bonus e penalità, combattimento, sanità mentale o risorse analoghe, riposo e recupero).
 - Mantieni ogni termine di gioco nella forma 'termine italiano (termine originale)' la prima volta che compare.
 - Niente esempi, niente regole rare, niente ripetizioni. Non aggiungere nulla che non sia nelle sintesi.
 - Restituisci solo il testo del digest, senza titoli in markdown.`,
 };
 
-/** Second pass when the reduce overshoots the 800-token budget (16.7). */
-export const DIGEST_SHORTEN_V1: Prompt = {
-  version: "DIGEST_SHORTEN_V1",
-  text: `In <digest> c'è un riassunto delle regole di un gioco di ruolo troppo lungo. Riscrivilo lungo circa la metà, al massimo 450 parole, in italiano, senza perdere nessuna meccanica: togli ripetizioni, spiegazioni, esempi e casi rari, usa frasi telegrafiche. Mantieni la forma 'termine italiano (termine originale)' alla prima occorrenza di ogni termine. Non aggiungere nulla. Restituisci solo il testo.`,
+/** Second pass when the reduce overshoots the 1,600-token budget (16.7, doubled by Riccardo on 19/12/2026). */
+export const DIGEST_SHORTEN_V2: Prompt = {
+  version: "DIGEST_SHORTEN_V3",
+  text: `In <digest> c'è un riassunto delle regole di un gioco di ruolo troppo lungo. Riscrivilo più corto di circa un terzo, al massimo 900 parole, in italiano, senza perdere nessuna meccanica: togli ripetizioni, spiegazioni, esempi e casi rari, usa frasi telegrafiche. Mantieni la forma 'termine italiano (termine originale)' alla prima occorrenza di ogni termine. Non aggiungere nulla. Restituisci solo il testo.`,
 };
 
 /**

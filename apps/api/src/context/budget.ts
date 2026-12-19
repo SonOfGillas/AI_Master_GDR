@@ -16,7 +16,7 @@ export const BUDGET = {
   /** Long campaigns: original passages found by search outside the current chapter. */
   passages: 3_000,
   passagesMax: 4,
-  /** Rules: approved digest ≤ 800 tokens is enforced by the prompt; retrieved chunks below. */
+  /** Rules: approved digest ≤ 1,600 tokens is enforced by the prompt; retrieved chunks below. */
   rulesChunks: 900,
   rulesChunksMax: 2,
   glossary: 300,
