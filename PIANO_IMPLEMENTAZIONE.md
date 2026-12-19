@@ -982,3 +982,83 @@ Modifiche, da confermare nelle fasi indicate:
 - **Dadi** (Fase 3): `dice_system: "d100_levels"`, con livelli `critical/extreme/hard/regular/failure/fumble`, dadi bonus e penalità, perdita di SAN `a/b` e prove contrapposte. Lo schema "prove" del piano riceve `difficolta` e `dadi_bonus`.
 - **Stima dei token** per lingua: 4 caratteri per token in inglese, 3,5 in italiano.
 - **Handout**: fuori dal perimetro per ora.
+
+### 16.6 Master plan: il piano del Master che collega passato e futuro (richiesta del 19/12/2026)
+
+Il **canone** dice cosa *dovrebbe* succedere nello scenario. La **memoria** dice cosa *è successo*. Il Master plan è il documento in cui il Master allinea le due cose: come le azioni passate dei PG ritornano più avanti sotto forma di conseguenze e colpi di scena, e come la storia arriva alle svolte dello scenario partendo da dove si trova davvero.
+
+**Dove vive.** Ce n'è uno per partita, quindi uno per ogni scenario giocato. Due partite dello stesso scenario divergono, quindi divergono anche i loro piani. Sta nel MatchDO ed è versionato. Non si perde mai una versione: ogni aggiornamento ne crea una nuova.
+
+```sql
+CREATE TABLE master_plans (
+  version INTEGER PRIMARY KEY, based_on_turn INTEGER NOT NULL, trigger TEXT NOT NULL
+    CHECK (trigger IN ('start','periodic','chapter','twist','admin','rebuild')),
+  plan_json TEXT NOT NULL, evaluation_json TEXT, tokens INTEGER NOT NULL,
+  locked_json TEXT,            -- voci bloccate dall'admin, che l'LLM non può cambiare
+  created_at TEXT NOT NULL);
+```
+
+**Contenuto** (JSON, al massimo circa 700 token nel prompt):
+
+| Campo | Cosa contiene |
+| --- | --- |
+| `punto_della_storia` | Dove sono i PG rispetto alla struttura dello scenario (atto, scena, svolte già avvenute e mancanti) |
+| `semi` | Azioni passate dei PG da far tornare: `{ fatto_id, cosa, ritorno_previsto, maturo_dopo_turno }` |
+| `colpi_di_scena` | Svolte future costruite su semi e segreti: `{ descrizione, innesco, prerequisiti, segreti_coinvolti }` |
+| `agende_png` | Cosa fanno i PNG principali fuori scena, aggiornato in base agli eventi |
+| `divergenze` | Dove la partita si è allontanata dal canone e come ricollegarla **senza forzare i giocatori** (2–3 strade alternative, mai una sola) |
+| `orologi` | Minacce che avanzano col tempo: `{ nome, passi_fatti, passi_totali, cosa_succede_alla_fine }` |
+| `ritmo` | Indicazione per i prossimi turni (tensione da alzare o scaricare, PG rimasti in disparte da coinvolgere) |
+
+**Valutazione.** Ogni aggiornamento produce anche `evaluation_json`, che l'admin legge in "Dietro le quinte":
+- coerenza con canone e memoria (contraddizioni trovate);
+- semi rimasti senza seguito da troppi turni;
+- colpi di scena già maturi;
+- rischio di "binari", cioè un esito imposto ai giocatori;
+- equità tra i PG;
+- un punteggio 1–5 per tensione, sorpresa e uso delle azioni passate.
+
+**Quando si aggiorna** (job `update_master_plan`, nella coda dei job con alarm):
+- `start`: alla creazione della partita, dal canone approvato (prima versione, senza passato);
+- `periodic`: ogni `master_plan_every_turns` turni narrativi (predefinito **5**, in `settings`);
+- `chapter`: a fine capitolo, dopo riassunto e sinossi (9.2);
+- `twist`: quando l'archivista registra un fatto con importanza 5;
+- `admin`: con il pulsante "Aggiorna ora".
+
+Due aggiornamenti non partono mai in parallelo, e un job già in coda assorbe gli inneschi successivi.
+
+**Ingresso della chiamata**: canone pubblico + segreti, Master plan precedente (con le voci bloccate), sinossi, ultimo riassunto di capitolo, fatti dall'ultimo aggiornamento (anche quelli `gm`), schede delle entità toccate, `world_state`, profili brevi dei PG. Circa 6.000–8.000 token in ingresso, al massimo 900 in uscita. Con un aggiornamento ogni 5 turni il costo aggiunto per turno è basso. È l'unico ruolo in cui provare anche il ragionamento nativo del modello (`reasoning_effort` configurabile per ruolo, con `max_tokens` più alto). Da decidere con il banco di prova.
+
+**Chi lo vede.**
+- Solo il **pianificatore**, in `<master_plan>`, subito dopo `<estensioni_attive>`: cambia di rado, quindi non rompe la cache del prefisso più stabile. In modalità a chiamata unica (`plan_mode = off`) va nella stessa posizione.
+- **Mai** al narratore, a Fuori gioco, al diario o ai giocatori: contiene segreti. Il narratore riceve solo le battute del turno decise dal pianificatore.
+- L'admin lo legge e lo modifica in "Dietro le quinte" e può **bloccare** singole voci. La vista `GET /admin/matches/:id/master-plan.md` lo rende in markdown, insieme alla valutazione.
+
+**Regole.**
+1. Nell'ordine di autorità (11.1) sta **sotto** scenario, estensioni, regole e memoria: è un'intenzione del Master, non un fatto. Se contraddice la memoria, vince la memoria e la valutazione lo segnala.
+2. Non contiene numeri delle schede e non decide esiti: i colpi di scena hanno inneschi, non certezze. I giocatori restano liberi.
+3. La riscrittura integrale è ammessa perché è a dimensione fissa e ogni versione resta salvata, come la sinossi (9.2). Non sostituisce né modifica fatti, log o canone.
+4. **Annulla** (9.3) cancella le versioni con `based_on_turn` maggiore o uguale al turno annullato. **Ricostruisci** (9.4) le rigenera alla fine.
+
+**Prompt 11.12: Master plan**
+
+```text
+Sei il Master che prepara le prossime sessioni. In <canone> c'è lo scenario (anche i segreti), in <memoria>, <sinossi> e <fatti_recenti> c'è ciò che è davvero accaduto, in <master_plan_precedente> il tuo piano attuale (le voci in <bloccate> non si cambiano).
+Aggiorna il piano e restituisci SOLO un JSON secondo lo schema.
+- Collega il passato al futuro: ogni azione significativa dei PG può diventare un seme che ritorna più avanti come conseguenza, alleato, nemico o rivelazione.
+- Prepara colpi di scena credibili: devono poggiare su fatti già accaduti e su segreti del canone, mai su elementi inventati dal nulla.
+- Dove la partita si è allontanata dallo scenario, proponi 2-3 strade per ricollegarla senza costringere i PG; se la deviazione è più interessante dell'originale, adatta lo scenario.
+- Fai avanzare le agende dei PNG e gli orologi delle minacce in base al tempo passato e alle azioni dei PG.
+- Niente numeri delle schede, niente esiti decisi: inneschi e possibilità.
+- Poi valuta il piano: contraddizioni con canone o memoria, semi trascurati, colpi di scena maturi, rischio di binari, equità tra i PG, e un voto 1-5 per tensione, sorpresa e uso del passato.
+```
+
+**Fasi.**
+- **Fase 4**: tabella, job, inneschi, iniezione nel contesto, vista admin, annulla e ricostruisci.
+- **Fase 5**: taratura sul banco di prova (frequenza, budget, ragionamento sì o no).
+
+**Verifica** in Fase 4:
+- il blocco `<master_plan>` non compare mai nel prompt del narratore, di Fuori gioco o nel diario (test sui prompt costruiti);
+- un annulla elimina le versioni nate da quel turno;
+- 10 aggiornamenti consecutivi producono JSON valido sotto il budget;
+- una voce bloccata resta identica dopo un aggiornamento.
