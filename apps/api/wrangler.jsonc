@@ -6,6 +6,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-10-01",
   "observability": { "enabled": true },
+  // Workers AI (bge-m3) calls Cloudflare even from `wrangler dev`: needs CLOUDFLARE_API_TOKEN + ACCOUNT_ID
+  // in the environment (scripts/dev.sh loads ~/.config/ai-master-gdr/cloudflare.env).
+  "ai": { "binding": "AI" },
   "durable_objects": {
     "bindings": [
       { "name": "DIRECTORY", "class_name": "DirectoryDO" },
@@ -21,5 +24,4 @@
     "LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash"
   }
   // Secrets (never in the repo): ADMIN_KEY, HF_TOKEN -> apps/api/.dev.vars locally.
-  // Workers AI binding is added in Phase 2 (needs CLOUDFLARE_API_TOKEN even in dev).
 }

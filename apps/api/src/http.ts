@@ -25,6 +25,14 @@ export function json(data: unknown, status = 200, headers: HeadersInit = {}): Re
 
 export function errorResponse(err: unknown): Response {
   if (err instanceof ApiError) return json({ error: err.code, message: err.message }, err.status);
+  // Durable Object RPC errors cross the boundary as plain Errors: "<code>: <message>".
+  const msg = err instanceof Error ? err.message : "";
+  const m = /^(not_found|bad_request): (.*)$/s.exec(msg);
+  if (m) {
+    const status = m[1] === "not_found" ? 404 : 400;
+    const text = m[1] === "not_found" ? `Non trovato: ${m[2]}` : m[2]!;
+    return json({ error: m[1], message: text }, status);
+  }
   console.error("unhandled", err);
   return json({ error: "internal", message: "Errore interno del server" }, 500);
 }

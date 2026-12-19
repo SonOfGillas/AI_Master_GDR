@@ -1062,3 +1062,42 @@ Aggiorna il piano e restituisci SOLO un JSON secondo lo schema.
 - un annulla elimina le versioni nate da quel turno;
 - 10 aggiornamenti consecutivi producono JSON valido sotto il budget;
 - una voce bloccata resta identica dopo un aggiornamento.
+
+### 16.7 Scenario quasi intatto, regole compatte (approvata da Riccardo il 19/12/2026)
+
+Richiesta di Riccardo: gli scenari di *Doors to Darkness* sono brevi, ma esistono campagne da 400 pagine. Lo scenario va riassunto il meno possibile; a comprimersi devono essere le regole.
+
+**Misure reali** (testo estratto, inglese, ~4 caratteri per token):
+
+| Scenario | Pagine | Token stimati |
+|---|---|---|
+| The Darkness Beneath the Hill | 15–35 | ~13.800 |
+| Genius Loci | 36–57 | ~14.100 |
+| Servants of the Lake | 58–76 | ~15.200 |
+| Ties that Bind | 77–96 | ~13.600 |
+| None more Black | 97–111 | ~14.300 |
+| Manuale base (per confronto) | 448 | ~406.000 |
+
+Una campagna da 400 pagine vale ~250–300k token: non entra intera, e un canone da 3.000 token la ridurrebbe all'1%.
+
+**Proposta, sostituisce la soglia di 4.000 token della 8.2 e il canone unico della 11.9:**
+
+1. **Scenario fino a 20.000 token: entra intero, testo originale.** Nessun riassunto. Vale per tutti e cinque gli scenari di Doors to Darkness. Basta che l'admin confermi le pagine di inizio e fine.
+2. **Campagna più lunga: nessun riassunto globale.** Nel prompt del planner entrano:
+   - **Indice della campagna**: capitoli e sezioni con pagine e 1–2 righe ciascuno, generato capitolo per capitolo (solo map, nessun reduce). ~3–5k token per 400 pagine.
+   - **Schede di riferimento estratte, non condensate**: PNG, luoghi, indizi e segreti, con pagina e frasi originali, divise per capitolo. Entrano solo quelle del capitolo in corso e quelle citate nella memoria della partita.
+   - **Capitolo in corso, testo originale**, fino a 15.000 token. Se il capitolo è più lungo entrano la sezione in corso e quelle adiacenti.
+   - **Passi originali dal resto della campagna** trovati con la ricerca ibrida: al massimo 4 sezioni, ≤ 3.000 token.
+   - Il capitolo in corso è salvato nel MatchDO (`meta('current_section')`). Lo imposta l'admin; il planner o il Master plan possono proporre di avanzare, e il cambio si registra nel log.
+   - Budget scenario per turno: ≤ ~25.000 token.
+3. **Regole compresse di più:**
+   - Digest delle regole ≤ 800 token (prima 1.200).
+   - Passi del manuale recuperati: al massimo 2 frammenti, ≤ 900 token, e solo se superano una soglia di punteggio della ricerca.
+   - Glossario filtrato: solo i termini che compaiono nell'azione o nel testo di scenario in prompt, ≤ 300 token.
+   - Budget regole per turno: ≤ ~2.000 token.
+4. **Narratore**: non riceve lo scenario intero. Riceve le battute del planner, l'estratto per il narratore (tono e voci dei PNG, ≤ 600 token, senza segreti) e i passi originali della scena che il planner cita (≤ 2.000 token).
+5. **Ordine per la cache del prefisso**: prompt di sistema → scenario (stabile per tutto il capitolo) → digest delle regole → parti variabili. Lo scenario fa parte del prefisso che il provider rimette in cache.
+6. **Approvazione**: per gli scenari brevi si approva solo l'estratto per il narratore. Per le campagne lunghe l'admin approva indice e schede capitolo per capitolo, e può correggerle.
+7. **Costo stimato** (prezzi della Fase 0, ~$0,15/M token in ingresso): planner ~22k token in ingresso ≈ $0,003 a turno, meno con la cache; narratore ~5k ≈ $0,001. Con 60 turni in un'ora di gioco: ≈ $0,25, prima della cache.
+
+**Impatto sul codice della Fase 2**: il prompt `CANON_V1` viene sostituito da `INDEX_V1` e `REFERENCE_V1` (estrazione per capitolo). `scenarioForPrompt` sceglie fra intero e indice + capitolo + passi. La soglia diventa 20.000. Il reduce del digest scende a 800 token. Le tabelle esistenti bastano, più una tabella `scenario_reference(scenario_id, version, chapter, kind, name, page, text, approved_at)`.

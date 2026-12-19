@@ -1,0 +1,139 @@
+/**
+ * Job queue on a DO's SQLite `jobs` table, driven by the DO alarm (plan 4: alarms last ≤ 15 min,
+ * so jobs must be idempotent and resumable: each handler persists its own progress).
+ */
+export type JobHandler = (payload: Record<string, unknown>, job: JobRow) => Promise<void>;
+
+export type JobRow = {
+  id: number;
+  kind: string;
+  payload_json: string;
+  status: "queued" | "running" | "done" | "failed";
+  attempts: number;
+  run_after: string;
+  last_error: string | null;
+  created_at: string;
+  finished_at: string | null;
+};
+
+const MAX_ATTEMPTS = 3;
+const BACKOFF_MS = [5_000, 30_000, 120_000];
+/** A job left "running" longer than this (crash, eviction) is retried. */
+const STALE_RUNNING_MS = 15 * 60_000;
+
+export class JobQueue {
+  constructor(
+    private storage: DurableObjectStorage,
+    private handlers: Record<string, JobHandler>,
+  ) {}
+
+  private get sql() {
+    return this.storage.sql;
+  }
+
+  /** Enqueues unless an identical job (kind + payload) is already queued or running. */
+  async enqueue(kind: string, payload: Record<string, unknown> = {}, delayMs = 0): Promise<number> {
+    const payloadJson = JSON.stringify(payload);
+    const existing = this.sql
+      .exec<{ id: number }>(
+        "SELECT id FROM jobs WHERE kind = ? AND payload_json = ? AND status IN ('queued','running')",
+        kind,
+        payloadJson,
+      )
+      .toArray()[0];
+    if (existing) return existing.id;
+    const runAfter = new Date(Date.now() + delayMs).toISOString();
+    const id = this.sql
+      .exec<{ id: number }>(
+        "INSERT INTO jobs (kind, payload_json, status, run_after, created_at) VALUES (?, ?, 'queued', ?, ?) RETURNING id",
+        kind,
+        payloadJson,
+        runAfter,
+        new Date().toISOString(),
+      )
+      .one().id;
+    await this.schedule();
+    return id;
+  }
+
+  get(id: number): JobRow | null {
+    return this.sql.exec<JobRow>("SELECT * FROM jobs WHERE id = ?", id).toArray()[0] ?? null;
+  }
+
+  list(limit = 50): JobRow[] {
+    return this.sql.exec<JobRow>("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", limit).toArray();
+  }
+
+  /** Sets the alarm to the earliest pending job. */
+  async schedule(): Promise<void> {
+    const next = this.sql
+      .exec<{ run_after: string }>(
+        "SELECT run_after FROM jobs WHERE status = 'queued' ORDER BY run_after LIMIT 1",
+      )
+      .toArray()[0];
+    if (!next) return;
+    const at = Math.max(Date.parse(next.run_after), Date.now());
+    const current = await this.storage.getAlarm();
+    if (current === null || current > at) await this.storage.setAlarm(at);
+  }
+
+  /** Called from the DO's alarm(): runs due jobs one at a time, then reschedules. */
+  async runDue(maxJobs = 20): Promise<void> {
+    const staleBefore = new Date(Date.now() - STALE_RUNNING_MS).toISOString();
+    this.sql.exec("UPDATE jobs SET status = 'queued' WHERE status = 'running' AND run_after < ?", staleBefore);
+
+    for (let i = 0; i < maxJobs; i++) {
+      const job = this.sql
+        .exec<JobRow>(
+          "SELECT * FROM jobs WHERE status = 'queued' AND run_after <= ? ORDER BY run_after, id LIMIT 1",
+          new Date().toISOString(),
+        )
+        .toArray()[0];
+      if (!job) break;
+      this.sql.exec(
+        "UPDATE jobs SET status = 'running', attempts = attempts + 1, run_after = ? WHERE id = ?",
+        new Date().toISOString(),
+        job.id,
+      );
+      const handler = this.handlers[job.kind];
+      try {
+        if (!handler) throw new Error(`Nessun gestore per il job ${job.kind}`);
+        await handler(JSON.parse(job.payload_json), job);
+        this.sql.exec(
+          "UPDATE jobs SET status = 'done', last_error = NULL, finished_at = ? WHERE id = ?",
+          new Date().toISOString(),
+          job.id,
+        );
+      } catch (err) {
+        const attempts = job.attempts + 1;
+        const message = String(err instanceof Error ? err.message : err).slice(0, 1000);
+        if (attempts >= MAX_ATTEMPTS) {
+          this.sql.exec(
+            "UPDATE jobs SET status = 'failed', last_error = ?, finished_at = ? WHERE id = ?",
+            message,
+            new Date().toISOString(),
+            job.id,
+          );
+        } else {
+          const delay = BACKOFF_MS[attempts - 1] ?? 120_000;
+          this.sql.exec(
+            "UPDATE jobs SET status = 'queued', last_error = ?, run_after = ? WHERE id = ?",
+            message,
+            new Date(Date.now() + delay).toISOString(),
+            job.id,
+          );
+        }
+      }
+    }
+    await this.schedule();
+  }
+
+  /** Re-queues a failed job (admin "Riprova"). */
+  async retry(id: number): Promise<boolean> {
+    const changed = this.sql
+      .exec("UPDATE jobs SET status = 'queued', attempts = 0, run_after = ? WHERE id = ? AND status = 'failed' RETURNING id", new Date().toISOString(), id)
+      .toArray().length;
+    if (changed) await this.schedule();
+    return changed > 0;
+  }
+}

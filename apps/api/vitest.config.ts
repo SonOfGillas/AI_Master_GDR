@@ -5,7 +5,17 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
-      miniflare: { bindings: { ADMIN_KEY: "test-admin-key", HF_TOKEN: "" } },
+      // Tests never call Cloudflare: Workers AI is replaced by a deterministic fake embedder.
+      remoteBindings: false,
+      miniflare: { bindings: {
+          ADMIN_KEY: "test-admin-key",
+          HF_TOKEN: "hf_test",
+          EMBEDDINGS: "fake",
+          // Unroutable: a test that forgets to mock fetch fails instead of calling the real provider.
+          LLM_BASE_URL: "https://llm.invalid/v1",
+        }, },
     }),
   ],
+  // workerd cold start under WSL can exceed the default 5 s on the first test of a file.
+  test: { testTimeout: 20_000 },
 });

@@ -1,11 +1,17 @@
 import type { CampaignDO } from "./do/campaign";
 import type { DirectoryDO } from "./do/directory";
 import type { MatchDO } from "./do/match";
+import type { LlmConfig } from "./llm/client";
+import { FakeEmbedder, WorkersAiEmbedder, type Embedder } from "./retrieval/embed";
 
 export interface Env {
   DIRECTORY: DurableObjectNamespace<DirectoryDO>;
   CAMPAIGN: DurableObjectNamespace<CampaignDO>;
   MATCH: DurableObjectNamespace<MatchDO>;
+  /** Workers AI (bge-m3). Absent in offline/test setups. */
+  AI?: Ai;
+  /** "workers-ai" (default) | "fake" (tests only) | "none" (keyword search only). */
+  EMBEDDINGS?: string;
   ENVIRONMENT: string;
   /** Comma-separated list of allowed browser origins. */
   ALLOWED_ORIGIN: string;
@@ -19,3 +25,14 @@ export interface Env {
 export const directory = (env: Env) => env.DIRECTORY.get(env.DIRECTORY.idFromName("directory"));
 export const campaignStub = (env: Env, campaignId: string) => env.CAMPAIGN.get(env.CAMPAIGN.idFromName(campaignId));
 export const matchStub = (env: Env, matchId: string) => env.MATCH.get(env.MATCH.idFromName(matchId));
+
+export function embedderFor(env: Env): Embedder | null {
+  const mode = env.EMBEDDINGS ?? "workers-ai";
+  if (mode === "fake") return new FakeEmbedder();
+  if (mode === "none" || !env.AI) return null;
+  return new WorkersAiEmbedder(env.AI);
+}
+
+export function llmConfig(env: Env, model?: string): LlmConfig {
+  return { baseUrl: env.LLM_BASE_URL, apiKey: env.HF_TOKEN, model: model ?? env.LLM_MODEL };
+}

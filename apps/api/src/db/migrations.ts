@@ -27,6 +27,73 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
   `,
+  // v2 — Phase 2: documents, rules index, digest, scenarios (16.1), glossary (16.5), jobs, usage.
+  `
+  CREATE TABLE documents (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('rules','scenario','sheet','other')),
+    title TEXT NOT NULL, source_name TEXT, pages INTEGER, sha256 TEXT NOT NULL UNIQUE,
+    lang TEXT NOT NULL DEFAULT 'it' CHECK (lang IN ('it','en')),
+    active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+  CREATE TABLE rules_chunks (
+    id INTEGER PRIMARY KEY, doc_id TEXT NOT NULL REFERENCES documents(id), ord INTEGER NOT NULL,
+    heading_path TEXT NOT NULL, page_from INTEGER, page_to INTEGER, text TEXT NOT NULL,
+    tokens INTEGER NOT NULL, sha256 TEXT NOT NULL UNIQUE,
+    emb BLOB, emb_scale REAL, emb_model TEXT);
+  CREATE INDEX rules_chunks_by_doc ON rules_chunks(doc_id, ord);
+  CREATE VIRTUAL TABLE rules_fts USING fts5(stems, heading_stems, tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TABLE digests (
+    kind TEXT PRIMARY KEY, text TEXT NOT NULL, tokens INTEGER NOT NULL, source_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL, approved_at TEXT);
+  CREATE TABLE digest_parts (
+    doc_id TEXT NOT NULL, chapter TEXT NOT NULL, ord INTEGER NOT NULL, text TEXT NOT NULL,
+    tokens INTEGER NOT NULL, source_hash TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (doc_id, chapter));
+  CREATE TABLE scenarios (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, doc_id TEXT REFERENCES documents(id),
+    page_from INTEGER, page_to INTEGER, lang TEXT NOT NULL DEFAULT 'it', summary TEXT,
+    created_at TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+  -- 16.7: the scenario text is never summarized. A version is the ordered set of its sections, uploaded
+  -- in batches WITHOUT overlap, so joining them gives back the original text.
+  CREATE TABLE scenario_versions (
+    scenario_id TEXT NOT NULL REFERENCES scenarios(id), version INTEGER NOT NULL,
+    content_sha256 TEXT NOT NULL, expected_sections INTEGER NOT NULL,
+    full_tokens INTEGER, complete_at TEXT,
+    narrator_excerpt TEXT, excerpt_approved_at TEXT, created_at TEXT NOT NULL,
+    PRIMARY KEY (scenario_id, version));
+  CREATE TABLE scenario_sections (
+    id INTEGER PRIMARY KEY, scenario_id TEXT NOT NULL, version INTEGER NOT NULL, ord INTEGER NOT NULL,
+    chapter TEXT NOT NULL, heading_path TEXT NOT NULL, page_from INTEGER, page_to INTEGER, text TEXT NOT NULL,
+    tokens INTEGER NOT NULL, secret INTEGER NOT NULL DEFAULT 1, sha256 TEXT NOT NULL,
+    emb BLOB, emb_scale REAL, emb_model TEXT,
+    UNIQUE (scenario_id, version, ord));
+  CREATE INDEX scenario_sections_by_scenario ON scenario_sections(scenario_id, version, ord);
+  CREATE VIRTUAL TABLE scenario_fts USING fts5(stems, tokenize = 'unicode61 remove_diacritics 2');
+  -- Long campaigns only (over 20,000 tokens): per-chapter index lines and reference sheets, extracted not condensed.
+  CREATE TABLE scenario_chapters (
+    scenario_id TEXT NOT NULL, version INTEGER NOT NULL, ord INTEGER NOT NULL, title TEXT NOT NULL,
+    page_from INTEGER, page_to INTEGER, tokens INTEGER NOT NULL,
+    index_text TEXT, source_hash TEXT, extracted_at TEXT, approved_at TEXT,
+    PRIMARY KEY (scenario_id, version, ord));
+  CREATE TABLE scenario_reference (
+    id INTEGER PRIMARY KEY, scenario_id TEXT NOT NULL, version INTEGER NOT NULL, chapter_ord INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('npc','place','clue','secret','item','other')),
+    name TEXT NOT NULL, page INTEGER, text TEXT NOT NULL, tokens INTEGER NOT NULL);
+  CREATE INDEX scenario_reference_by_chapter ON scenario_reference(scenario_id, version, chapter_ord);
+  CREATE TABLE glossary (
+    term_play TEXT NOT NULL, term_source TEXT NOT NULL, note TEXT,
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','approved','rejected')),
+    created_at TEXT NOT NULL, PRIMARY KEY (term_play, term_source));
+  CREATE TABLE jobs (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued','running','done','failed')) DEFAULT 'queued',
+    attempts INTEGER NOT NULL DEFAULT 0, run_after TEXT NOT NULL, last_error TEXT,
+    created_at TEXT NOT NULL, finished_at TEXT);
+  CREATE TABLE usage_log (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, role TEXT NOT NULL, prompt_version TEXT, model TEXT NOT NULL,
+    provider TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cached_tokens INTEGER,
+    reasoning_tokens INTEGER, estimated_prompt_tokens INTEGER, cost_usd REAL, est_cost_usd REAL,
+    latency_ms INTEGER, ok INTEGER NOT NULL, error TEXT, created_at TEXT NOT NULL);
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [

@@ -1,22 +1,136 @@
 import { DurableObject } from "cloudflare:workers";
 
+import { newId, sha256Hex } from "../auth";
 import { getMeta, migrate, setMeta } from "../db/migrate";
 import { CAMPAIGN_MIGRATIONS } from "../db/migrations";
-import type { Env } from "../env";
+import { embedderFor, llmConfig, type Env } from "../env";
+import { JobQueue } from "../jobs/queue";
+import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
+import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
+import { CHAPTER_EXTRACT_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V1, EXCERPT_V1, MASTER_V1, type Prompt } from "../prompts";
+import { bridgeQuery, ftsQuery, rrf, vectorRank, type GlossaryEntry } from "../retrieval/search";
+import { quantize, toBlob } from "../retrieval/vectors";
+import { estimateTokens, indexText, type Lang } from "../text/normalize";
 
 export interface CampaignInfo {
   campaign_id: string;
   title: string;
   created_at: string;
   schema_version: number;
+  play_lang: Lang;
 }
 
+export type DocKind = "rules" | "scenario" | "sheet" | "other";
+
+export type DocumentRow = {
+  id: string;
+  kind: DocKind;
+  title: string;
+  source_name: string | null;
+  pages: number | null;
+  sha256: string;
+  lang: Lang;
+  active: number;
+  created_at: string;
+};
+
+export interface ChunkIn {
+  ord: number;
+  heading_path: string;
+  page_from: number | null;
+  page_to: number | null;
+  text: string;
+}
+
+export interface SearchResult {
+  id: number;
+  score: number;
+  vector_rank: number | null;
+  vector_score: number | null;
+  lexical_rank: number | null;
+  heading_path: string;
+  page_from: number | null;
+  page_to: number | null;
+  doc_title: string;
+  tokens: number;
+  text: string;
+}
+
+export type ScenarioRow = {
+  id: string;
+  title: string;
+  doc_id: string | null;
+  page_from: number | null;
+  page_to: number | null;
+  lang: Lang;
+  summary: string | null;
+  created_at: string;
+  archived: number;
+};
+
+export type ScenarioVersionRow = {
+  scenario_id: string;
+  version: number;
+  content_sha256: string;
+  expected_sections: number;
+  full_tokens: number | null;
+  complete_at: string | null;
+  narrator_excerpt: string | null;
+  excerpt_approved_at: string | null;
+  created_at: string;
+};
+
+export type SectionRow = {
+  id: number;
+  ord: number;
+  chapter: string;
+  heading_path: string;
+  page_from: number | null;
+  page_to: number | null;
+  text: string;
+  tokens: number;
+};
+
+export type ChapterRow = {
+  scenario_id: string;
+  version: number;
+  ord: number;
+  title: string;
+  page_from: number | null;
+  page_to: number | null;
+  tokens: number;
+  index_text: string | null;
+  source_hash: string | null;
+  extracted_at: string | null;
+  approved_at: string | null;
+};
+
+export type ReferenceRow = {
+  id: number;
+  chapter_ord: number;
+  kind: string;
+  name: string;
+  page: number | null;
+  text: string;
+  tokens: number;
+};
+
+const REFERENCE_KINDS = new Set(["npc", "place", "clue", "secret", "item", "other"]);
+
+/** Same rule as the CLI (tools/ingest): sha256 of "<heading_path>\n<text>". */
+const sectionSha = (heading: string, text: string) => sha256Hex(`${heading}\n${text}`);
+
+const now = () => new Date().toISOString();
+const CHAPTER_SEP = " › ";
+/** A chapter larger than this is digested in parts (DeepSeek context is large, but cost and latency are not). */
+const MAP_PART_CHARS = 160_000;
+
 /**
- * One game: documents, rules index, scenarios, characters, extensions, settings.
- * Phase 1 only stores its identity; the rest arrives in Phases 2-3.
+ * One game: documents, rules index, digest, scenarios (16.1, 16.7), glossary (16.5), settings.
  */
 export class CampaignDO extends DurableObject<Env> {
   private sql: SqlStorage;
+  private jobs: JobQueue;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -24,9 +138,19 @@ export class CampaignDO extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, CAMPAIGN_MIGRATIONS);
     });
+    this.jobs = new JobQueue(ctx.storage, {
+      digest_rules: (p) => this.runDigest(p as { doc_ids: string[] }),
+      scenario_prepare: (p) => this.runScenarioPrepare(p as { scenario_id: string; version: number }),
+      embed_missing: () => this.embedMissing(),
+    });
   }
 
-  /** Idempotent: a second call with the same id is a no-op, a different id is refused. */
+  async alarm(): Promise<void> {
+    await this.jobs.runDue();
+  }
+
+  // ======================= identity & settings =======================
+
   init(campaignId: string, title: string): CampaignInfo {
     const existing = getMeta(this.sql, "campaign_id");
     if (existing && existing !== campaignId) throw new Error("CampaignDO already bound to another campaign");
@@ -34,7 +158,7 @@ export class CampaignDO extends DurableObject<Env> {
       this.ctx.storage.transactionSync(() => {
         setMeta(this.sql, "campaign_id", campaignId);
         setMeta(this.sql, "title", title);
-        setMeta(this.sql, "created_at", new Date().toISOString());
+        setMeta(this.sql, "created_at", now());
       });
     }
     return this.info();
@@ -48,6 +172,996 @@ export class CampaignDO extends DurableObject<Env> {
       title: getMeta(this.sql, "title") ?? "",
       created_at: getMeta(this.sql, "created_at") ?? "",
       schema_version: Number(getMeta(this.sql, "schema_version") ?? 0),
+      play_lang: this.playLang(),
     };
+  }
+
+  private setting<T>(key: string, fallback: T): T {
+    const row = this.sql.exec<{ value_json: string }>("SELECT value_json FROM settings WHERE key = ?", key).toArray()[0];
+    return row ? (JSON.parse(row.value_json) as T) : fallback;
+  }
+
+  private playLang(): Lang {
+    return this.setting<Lang>("play_lang", "it");
+  }
+
+  private logUsage(u: UsageRecord): void {
+    this.sql.exec(
+      `INSERT INTO usage_log (role, prompt_version, model, provider, prompt_tokens, completion_tokens, cached_tokens,
+        reasoning_tokens, estimated_prompt_tokens, cost_usd, latency_ms, ok, error, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      u.role, u.prompt_version, u.model, u.provider, u.prompt_tokens, u.completion_tokens, u.cached_tokens,
+      u.reasoning_tokens, u.estimated_prompt_tokens, u.cost_usd, u.latency_ms, u.ok ? 1 : 0, u.error, now(),
+    );
+  }
+
+  private async llm(role: string, prompt: Prompt, user: string, maxTokens: number, json: boolean): Promise<string> {
+    const messages: ChatMessage[] = [
+      { role: "system", content: prompt.text },
+      { role: "user", content: user },
+    ];
+    const res = await chat(
+      llmConfig(this.env),
+      { role, promptVersion: prompt.version, messages, maxTokens, temperature: 0.2, json },
+      (u) => this.logUsage(u),
+    );
+    return res.text;
+  }
+
+  // ======================= documents & rules chunks =======================
+
+  /** Idempotent on sha256: uploading the same PDF twice returns the existing document. */
+  createDocument(input: {
+    kind: DocKind;
+    title: string;
+    source_name: string | null;
+    pages: number | null;
+    sha256: string;
+    lang: Lang;
+  }): { document: DocumentRow; existing: boolean } {
+    const found = this.sql.exec<DocumentRow>("SELECT * FROM documents WHERE sha256 = ?", input.sha256).toArray()[0];
+    if (found) return { document: found, existing: true };
+    const row: DocumentRow = { id: newId(), ...input, active: 1, created_at: now() };
+    this.sql.exec(
+      "INSERT INTO documents (id, kind, title, source_name, pages, sha256, lang, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+      row.id, row.kind, row.title, row.source_name, row.pages, row.sha256, row.lang, row.created_at,
+    );
+    return { document: row, existing: false };
+  }
+
+  listDocuments() {
+    return this.sql
+      .exec(
+        `SELECT d.*,
+           (SELECT count(*) FROM rules_chunks r WHERE r.doc_id = d.id) AS chunks,
+           (SELECT count(*) FROM rules_chunks r WHERE r.doc_id = d.id AND r.emb IS NOT NULL) AS embedded,
+           (SELECT coalesce(sum(tokens), 0) FROM rules_chunks r WHERE r.doc_id = d.id) AS tokens
+         FROM documents d ORDER BY d.created_at`,
+      )
+      .toArray();
+  }
+
+  private requireDoc(docId: string): DocumentRow {
+    const doc = this.sql.exec<DocumentRow>("SELECT * FROM documents WHERE id = ?", docId).toArray()[0];
+    if (!doc) throw new Error("not_found: documento");
+    return doc;
+  }
+
+  chunkHashes(docId: string): string[] {
+    this.requireDoc(docId);
+    return this.sql
+      .exec<{ sha256: string }>("SELECT sha256 FROM rules_chunks WHERE doc_id = ? ORDER BY ord", docId)
+      .toArray()
+      .map((r) => r.sha256);
+  }
+
+  /**
+   * Adds a batch of rule chunks (plan 8.3: small batches, idempotent on sha256, resumable).
+   * Embeddings are computed now; if Workers AI fails the chunks stay searchable by keywords and
+   * an `embed_missing` job fills the gap later.
+   */
+  async addRuleChunks(docId: string, chunks: ChunkIn[]) {
+    const doc = this.requireDoc(docId);
+    if (doc.kind !== "rules" && doc.kind !== "other") throw new Error("bad_request: documento non di regole");
+    const fresh: (ChunkIn & { sha: string; tokens: number })[] = [];
+    for (const c of chunks) {
+      const sha = await sha256Hex(`${docId}\n${c.heading_path}\n${c.text}`);
+      const exists = this.sql.exec("SELECT 1 FROM rules_chunks WHERE sha256 = ?", sha).toArray().length;
+      if (!exists) fresh.push({ ...c, sha, tokens: estimateTokens(c.text, doc.lang) });
+    }
+    let vectors: number[][] | null = null;
+    let embedError: string | null = null;
+    const embedder = embedderFor(this.env);
+    if (fresh.length && embedder) {
+      try {
+        vectors = await embedder.embed(fresh.map((c) => `${c.heading_path}\n${c.text}`));
+      } catch (err) {
+        embedError = String(err instanceof Error ? err.message : err);
+      }
+    }
+    this.ctx.storage.transactionSync(() => {
+      fresh.forEach((c, i) => {
+        const v = vectors?.[i];
+        const q = v ? quantize(v) : null;
+        const id = this.sql
+          .exec<{ id: number }>(
+            `INSERT INTO rules_chunks (doc_id, ord, heading_path, page_from, page_to, text, tokens, sha256, emb, emb_scale, emb_model)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+            docId, c.ord, c.heading_path, c.page_from, c.page_to, c.text, c.tokens, c.sha,
+            q ? toBlob(q.q) : null, q ? q.scale : null, q ? embedder!.model : null,
+          )
+          .one().id;
+        this.sql.exec(
+          "INSERT INTO rules_fts (rowid, stems, heading_stems) VALUES (?, ?, ?)",
+          id, indexText(c.text, doc.lang), indexText(c.heading_path, doc.lang),
+        );
+      });
+    });
+    if (fresh.length && (!vectors || embedError) && embedder) await this.jobs.enqueue("embed_missing", {}, 60_000);
+    return { inserted: fresh.length, skipped: chunks.length - fresh.length, embedded: vectors ? fresh.length : 0, embed_error: embedError };
+  }
+
+  setDocumentActive(docId: string, active: boolean): DocumentRow {
+    this.requireDoc(docId);
+    this.sql.exec("UPDATE documents SET active = ? WHERE id = ?", active ? 1 : 0, docId);
+    return this.requireDoc(docId);
+  }
+
+  /** Fills embeddings that failed at upload time (rules and scenario sections). */
+  async embedMissing(): Promise<void> {
+    const embedder = embedderFor(this.env);
+    if (!embedder) return;
+    for (const table of ["rules_chunks", "scenario_sections"] as const) {
+      for (;;) {
+        const rows = this.sql
+          .exec<{ id: number; heading_path: string; text: string }>(
+            `SELECT id, heading_path, text FROM ${table} WHERE emb IS NULL OR emb_model != ? LIMIT 20`,
+            embedder.model,
+          )
+          .toArray();
+        if (!rows.length) break;
+        const vectors = await embedder.embed(rows.map((r) => `${r.heading_path}\n${r.text}`));
+        this.ctx.storage.transactionSync(() => {
+          rows.forEach((r, i) => {
+            const q = quantize(vectors[i]!);
+            this.sql.exec(`UPDATE ${table} SET emb = ?, emb_scale = ?, emb_model = ? WHERE id = ?`, toBlob(q.q), q.scale, embedder.model, r.id);
+          });
+        });
+      }
+    }
+  }
+
+  // ======================= glossary (16.5) =======================
+
+  listGlossary(status?: string) {
+    return status
+      ? this.sql.exec("SELECT * FROM glossary WHERE status = ? ORDER BY term_play", status).toArray()
+      : this.sql.exec("SELECT * FROM glossary ORDER BY status, term_play").toArray();
+  }
+
+  upsertGlossary(termPlay: string, termSource: string, status: "proposed" | "approved" | "rejected", note: string | null = null) {
+    this.sql.exec(
+      `INSERT INTO glossary (term_play, term_source, note, status, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(term_play, term_source) DO UPDATE SET status = excluded.status, note = coalesce(excluded.note, glossary.note)`,
+      termPlay.trim(), termSource.trim(), note, status, now(),
+    );
+  }
+
+  /** Proposals from the LLM never overwrite an admin decision. */
+  private proposeGlossary(items: { it?: unknown; orig?: unknown }[]): void {
+    for (const g of items) {
+      const play = typeof g.it === "string" ? g.it.trim() : "";
+      const source = typeof g.orig === "string" ? g.orig.trim() : "";
+      if (!play || !source || play.length > 80 || source.length > 80) continue;
+      this.sql.exec(
+        "INSERT OR IGNORE INTO glossary (term_play, term_source, status, created_at) VALUES (?, ?, 'proposed', ?)",
+        play, source, now(),
+      );
+    }
+  }
+
+  private searchGlossary(): GlossaryEntry[] {
+    return this.sql
+      .exec<GlossaryEntry>("SELECT term_play, term_source FROM glossary WHERE status IN ('approved','proposed')")
+      .toArray();
+  }
+
+  // ======================= search =======================
+
+  /**
+   * Hybrid search (8.4): int8 cosine over all vectors + FTS5 per document language, the play-language
+   * query bridged through the glossary when the source is in another language; fused with RRF.
+   */
+  async search(query: string, opts: { kind: "rules" | "scenario"; scenarioId?: string; k?: number; excludeIds?: number[] }) {
+    const k = Math.min(Math.max(opts.k ?? 5, 1), 20);
+    const embedder = embedderFor(this.env);
+    const playLang = this.playLang();
+    const glossary = this.searchGlossary();
+    let queryVec: number[] | null = null;
+    let warning: string | null = null;
+    if (embedder) {
+      try {
+        queryVec = (await embedder.embed([query]))[0] ?? null;
+      } catch (err) {
+        warning = `Ricerca solo per parole chiave: embedding non disponibile (${String(err)})`;
+      }
+    } else warning = "Ricerca solo per parole chiave: nessun servizio di embedding configurato";
+
+    let vectorHits: { id: number; score: number }[] = [];
+    const lexicalIds: number[] = [];
+    const bridged: Record<string, string> = {};
+
+    if (opts.kind === "rules") {
+      if (queryVec && embedder) {
+        const rows = this.sql.exec<{ id: number; emb: ArrayBuffer }>(
+          `SELECT r.id, r.emb FROM rules_chunks r JOIN documents d ON d.id = r.doc_id
+            WHERE d.active = 1 AND r.emb IS NOT NULL AND r.emb_model = ?`,
+          embedder.model,
+        );
+        vectorHits = vectorRank(rows, queryVec);
+      }
+      const langs = this.sql
+        .exec<{ lang: Lang }>("SELECT DISTINCT lang FROM documents WHERE active = 1 AND kind IN ('rules','other')")
+        .toArray()
+        .map((r) => r.lang);
+      for (const lang of langs) {
+        const q = lang === playLang ? query : bridgeQuery(query, playLang, glossary);
+        bridged[lang] = q;
+        const match = ftsQuery(q, lang);
+        if (!match) continue;
+        for (const row of this.sql.exec<{ id: number }>(
+          `SELECT r.id FROM rules_fts JOIN rules_chunks r ON r.id = rules_fts.rowid JOIN documents d ON d.id = r.doc_id
+            WHERE rules_fts MATCH ? AND d.active = 1 AND d.lang = ? ORDER BY bm25(rules_fts, 1.0, 2.0) LIMIT 50`,
+          match, lang,
+        )) lexicalIds.push(row.id);
+      }
+    } else {
+      const sc = opts.scenarioId ? this.latestScenarioVersion(opts.scenarioId) : null;
+      if (!sc) throw new Error("not_found: scenario");
+      const lang = sc.scenario.lang;
+      if (queryVec && embedder) {
+        const rows = this.sql.exec<{ id: number; emb: ArrayBuffer }>(
+          `SELECT id, emb FROM scenario_sections WHERE scenario_id = ? AND version = ? AND emb IS NOT NULL AND emb_model = ?`,
+          sc.scenario.id, sc.version.version, embedder.model,
+        );
+        vectorHits = vectorRank(rows, queryVec);
+      }
+      const q = lang === playLang ? query : bridgeQuery(query, playLang, glossary);
+      bridged[lang] = q;
+      const match = ftsQuery(q, lang);
+      if (match) {
+        for (const row of this.sql.exec<{ id: number }>(
+          `SELECT s.id FROM scenario_fts JOIN scenario_sections s ON s.id = scenario_fts.rowid
+            WHERE scenario_fts MATCH ? AND s.scenario_id = ? AND s.version = ? ORDER BY bm25(scenario_fts) LIMIT 50`,
+          match, sc.scenario.id, sc.version.version,
+        )) lexicalIds.push(row.id);
+      }
+    }
+
+    const exclude = new Set(opts.excludeIds ?? []);
+    const fused = rrf(
+      vectorHits.filter((h) => !exclude.has(h.id)),
+      lexicalIds.filter((id) => !exclude.has(id)),
+    ).slice(0, k);
+    const results: SearchResult[] = fused.map((h) => {
+      const row =
+        opts.kind === "rules"
+          ? this.sql
+              .exec<{ heading_path: string; page_from: number | null; page_to: number | null; doc_title: string; tokens: number; text: string }>(
+                `SELECT r.heading_path, r.page_from, r.page_to, d.title AS doc_title, r.tokens, r.text
+                   FROM rules_chunks r JOIN documents d ON d.id = r.doc_id WHERE r.id = ?`,
+                h.id,
+              )
+              .one()
+          : this.sql
+              .exec<{ heading_path: string; page_from: number | null; page_to: number | null; doc_title: string; tokens: number; text: string }>(
+                `SELECT s.heading_path, s.page_from, s.page_to, sc.title AS doc_title, s.tokens, s.text
+                   FROM scenario_sections s JOIN scenarios sc ON sc.id = s.scenario_id WHERE s.id = ?`,
+                h.id,
+              )
+              .one();
+      return { ...h, ...row };
+    });
+    return { query, bridged, warning, results };
+  }
+
+  // ======================= scenarios (16.1, 16.7) =======================
+
+  private latestScenarioVersion(scenarioId: string): { scenario: ScenarioRow; version: ScenarioVersionRow } | null {
+    const scenario = this.sql.exec<ScenarioRow>("SELECT * FROM scenarios WHERE id = ?", scenarioId).toArray()[0];
+    if (!scenario) return null;
+    const version = this.sql
+      .exec<ScenarioVersionRow>("SELECT * FROM scenario_versions WHERE scenario_id = ? ORDER BY version DESC LIMIT 1", scenarioId)
+      .toArray()[0];
+    return version ? { scenario, version } : null;
+  }
+
+  private requireScenario(scenarioId: string) {
+    const latest = this.latestScenarioVersion(scenarioId);
+    if (!latest) throw new Error("not_found: scenario");
+    return latest;
+  }
+
+  /**
+   * Creates a scenario (or a new version when the content changed). The text arrives afterwards as
+   * sections; `content_sha256` is the sha256 of the lines "<ord>\t<section sha256>" joined by "\n".
+   */
+  createScenario(input: {
+    title: string;
+    doc_id: string | null;
+    page_from: number | null;
+    page_to: number | null;
+    lang: Lang;
+    content_sha256: string;
+    expected_sections: number;
+    scenario_id?: string;
+  }) {
+    if (input.doc_id) this.requireDoc(input.doc_id);
+    let scenarioId = input.scenario_id;
+    if (scenarioId) this.requireScenario(scenarioId);
+    else {
+      scenarioId = this.sql
+        .exec<{ id: string }>(
+          "SELECT id FROM scenarios WHERE title = ? AND coalesce(doc_id, '') = coalesce(?, '') AND archived = 0",
+          input.title, input.doc_id,
+        )
+        .toArray()[0]?.id;
+    }
+    if (scenarioId) {
+      const latest = this.requireScenario(scenarioId);
+      if (latest.version.content_sha256 === input.content_sha256) {
+        return { scenario: latest.scenario, version: latest.version.version, existing: true, complete: Boolean(latest.version.complete_at) };
+      }
+    }
+    const id = scenarioId ?? newId();
+    const isNew = !scenarioId;
+    const version =
+      (this.sql.exec<{ v: number | null }>("SELECT max(version) AS v FROM scenario_versions WHERE scenario_id = ?", id).one().v ?? 0) + 1;
+    this.ctx.storage.transactionSync(() => {
+      if (isNew) {
+        this.sql.exec(
+          "INSERT INTO scenarios (id, title, doc_id, page_from, page_to, lang, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          id, input.title, input.doc_id, input.page_from, input.page_to, input.lang, now(),
+        );
+      } else {
+        this.sql.exec("UPDATE scenarios SET page_from = ?, page_to = ? WHERE id = ?", input.page_from, input.page_to, id);
+      }
+      this.sql.exec(
+        "INSERT INTO scenario_versions (scenario_id, version, content_sha256, expected_sections, created_at) VALUES (?, ?, ?, ?, ?)",
+        id, version, input.content_sha256, input.expected_sections, now(),
+      );
+    });
+    const scenario = this.sql.exec<ScenarioRow>("SELECT * FROM scenarios WHERE id = ?", id).one();
+    return { scenario, version, existing: false, complete: false };
+  }
+
+  /**
+   * Adds sections (idempotent on ord; the same ord with different content is refused). When the last
+   * one arrives the version is checked against content_sha256 and split into chapters.
+   */
+  async addScenarioSections(scenarioId: string, version: number, sections: ChunkIn[]) {
+    const sc = this.sql.exec<ScenarioRow>("SELECT * FROM scenarios WHERE id = ?", scenarioId).toArray()[0];
+    if (!sc) throw new Error("not_found: scenario");
+    const v = this.sql
+      .exec<ScenarioVersionRow>("SELECT * FROM scenario_versions WHERE scenario_id = ? AND version = ?", scenarioId, version)
+      .toArray()[0];
+    if (!v) throw new Error("not_found: versione dello scenario");
+    if (v.complete_at) return { inserted: 0, skipped: sections.length, embed_error: null, complete: true };
+
+    const fresh: (ChunkIn & { sha: string; tokens: number })[] = [];
+    for (const s of sections) {
+      if (s.ord >= v.expected_sections) throw new Error(`bad_request: sezione ${s.ord} oltre le ${v.expected_sections} previste`);
+      const sha = await sectionSha(s.heading_path, s.text);
+      const existing = this.sql
+        .exec<{ sha256: string }>("SELECT sha256 FROM scenario_sections WHERE scenario_id = ? AND version = ? AND ord = ?", scenarioId, version, s.ord)
+        .toArray()[0];
+      if (existing && existing.sha256 !== sha) throw new Error(`bad_request: la sezione ${s.ord} è già stata caricata con un altro testo`);
+      if (!existing) fresh.push({ ...s, sha, tokens: estimateTokens(s.text, sc.lang) });
+    }
+    const embedder = embedderFor(this.env);
+    let vectors: number[][] | null = null;
+    let embedError: string | null = null;
+    if (fresh.length && embedder) {
+      try {
+        vectors = await embedder.embed(fresh.map((s) => `${s.heading_path}\n${s.text}`));
+      } catch (err) {
+        embedError = String(err instanceof Error ? err.message : err);
+      }
+    }
+    this.ctx.storage.transactionSync(() => {
+      fresh.forEach((s, i) => {
+        const vec = vectors?.[i];
+        const q = vec ? quantize(vec) : null;
+        const id = this.sql
+          .exec<{ id: number }>(
+            `INSERT INTO scenario_sections (scenario_id, version, ord, chapter, heading_path, page_from, page_to, text, tokens, secret, sha256, emb, emb_scale, emb_model)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?) RETURNING id`,
+            scenarioId, version, s.ord, s.heading_path.split(CHAPTER_SEP)[0] || sc.title, s.heading_path, s.page_from, s.page_to,
+            s.text, s.tokens, s.sha, q ? toBlob(q.q) : null, q ? q.scale : null, q ? embedder!.model : null,
+          )
+          .one().id;
+        this.sql.exec("INSERT INTO scenario_fts (rowid, stems) VALUES (?, ?)", id, indexText(`${s.heading_path}\n${s.text}`, sc.lang));
+      });
+    });
+    if (fresh.length && (!vectors || embedError) && embedder) await this.jobs.enqueue("embed_missing", {}, 60_000);
+    const complete = await this.completeIfReady(scenarioId, version);
+    return { inserted: fresh.length, skipped: sections.length - fresh.length, embed_error: embedError, complete };
+  }
+
+  /** Ords already stored, so the CLI can resume an interrupted upload. */
+  scenarioSectionOrds(scenarioId: string, version: number): number[] {
+    return this.sql
+      .exec<{ ord: number }>("SELECT ord FROM scenario_sections WHERE scenario_id = ? AND version = ? ORDER BY ord", scenarioId, version)
+      .toArray()
+      .map((r) => r.ord);
+  }
+
+  private async completeIfReady(scenarioId: string, version: number): Promise<boolean> {
+    const v = this.sql
+      .exec<ScenarioVersionRow>("SELECT * FROM scenario_versions WHERE scenario_id = ? AND version = ?", scenarioId, version)
+      .one();
+    const rows = this.sql
+      .exec<{ ord: number; sha256: string; chapter: string; page_from: number | null; page_to: number | null; tokens: number }>(
+        "SELECT ord, sha256, chapter, page_from, page_to, tokens FROM scenario_sections WHERE scenario_id = ? AND version = ? ORDER BY ord",
+        scenarioId, version,
+      )
+      .toArray();
+    if (rows.length < v.expected_sections) return false;
+    const hash = await sha256Hex(rows.map((r) => `${r.ord}\t${r.sha256}`).join("\n"));
+    if (hash !== v.content_sha256) throw new Error("bad_request: il contenuto caricato non corrisponde a content_sha256");
+
+    // Chapters: consecutive runs of the same first heading segment.
+    const chapters: { title: string; page_from: number | null; page_to: number | null; tokens: number }[] = [];
+    for (const r of rows) {
+      const last = chapters[chapters.length - 1];
+      if (last && last.title === r.chapter) {
+        last.tokens += r.tokens;
+        last.page_to = r.page_to ?? last.page_to;
+      } else chapters.push({ title: r.chapter, page_from: r.page_from, page_to: r.page_to, tokens: r.tokens });
+    }
+    this.ctx.storage.transactionSync(() => {
+      chapters.forEach((c, i) =>
+        this.sql.exec(
+          "INSERT OR REPLACE INTO scenario_chapters (scenario_id, version, ord, title, page_from, page_to, tokens) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          scenarioId, version, i, c.title, c.page_from, c.page_to, c.tokens,
+        ),
+      );
+      this.sql.exec(
+        "UPDATE scenario_versions SET full_tokens = ?, complete_at = ? WHERE scenario_id = ? AND version = ?",
+        rows.reduce((n, r) => n + r.tokens, 0), now(), scenarioId, version,
+      );
+    });
+    return true;
+  }
+
+  private sections(scenarioId: string, version: number, where = "", ...args: SqlStorageValue[]): SectionRow[] {
+    return this.sql
+      .exec<SectionRow>(
+        `SELECT id, ord, chapter, heading_path, page_from, page_to, text, tokens FROM scenario_sections
+          WHERE scenario_id = ? AND version = ? ${where} ORDER BY ord`,
+        scenarioId, version, ...args,
+      )
+      .toArray();
+  }
+
+  private chaptersOf(scenarioId: string, version: number): ChapterRow[] {
+    return this.sql
+      .exec<ChapterRow>("SELECT * FROM scenario_chapters WHERE scenario_id = ? AND version = ? ORDER BY ord", scenarioId, version)
+      .toArray();
+  }
+
+  /** Sections of a chapter, by chapter ord (chapters are consecutive runs, so names may repeat). */
+  private chapterSections(scenarioId: string, version: number, chapterOrd: number): SectionRow[] {
+    const all = this.sections(scenarioId, version);
+    let ord = -1;
+    let prev: string | null = null;
+    return all.filter((s) => {
+      if (s.chapter !== prev) {
+        ord++;
+        prev = s.chapter;
+      }
+      return ord === chapterOrd;
+    });
+  }
+
+  /** The original text, with a heading line wherever the heading changes. */
+  private static joinSections(rows: SectionRow[]): string {
+    let last = "";
+    const out: string[] = [];
+    for (const r of rows) {
+      if (r.heading_path !== last) {
+        out.push(`### ${r.heading_path}${r.page_from ? ` [p. ${r.page_from}]` : ""}`);
+        last = r.heading_path;
+      }
+      out.push(r.text);
+    }
+    return out.join("\n\n");
+  }
+
+  private isLong(v: ScenarioVersionRow): boolean {
+    return (v.full_tokens ?? 0) > BUDGET.scenarioFullMax;
+  }
+
+  /** 16.7 point 6: short → the narrator excerpt is approved; long → every chapter approved too. */
+  private isPlayable(scenarioId: string, v: ScenarioVersionRow): boolean {
+    if (!v.complete_at || !v.excerpt_approved_at) return false;
+    if (!this.isLong(v)) return true;
+    const pending = this.sql
+      .exec<{ n: number }>(
+        "SELECT count(*) AS n FROM scenario_chapters WHERE scenario_id = ? AND version = ? AND approved_at IS NULL",
+        scenarioId, v.version,
+      )
+      .one().n;
+    return pending === 0;
+  }
+
+  listScenarios() {
+    const rows = this.sql
+      .exec<ScenarioRow & ScenarioVersionRow & { sections: number; chapters: number }>(
+        `SELECT s.*, v.version, v.expected_sections, v.full_tokens, v.complete_at, v.excerpt_approved_at,
+                (SELECT count(*) FROM scenario_sections x WHERE x.scenario_id = s.id AND x.version = v.version) AS sections,
+                (SELECT count(*) FROM scenario_chapters c WHERE c.scenario_id = s.id AND c.version = v.version) AS chapters
+           FROM scenarios s JOIN scenario_versions v ON v.scenario_id = s.id
+          WHERE s.archived = 0 AND v.version = (SELECT max(version) FROM scenario_versions WHERE scenario_id = s.id)
+          ORDER BY s.page_from, s.created_at`,
+      )
+      .toArray();
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      doc_id: r.doc_id,
+      page_from: r.page_from,
+      page_to: r.page_to,
+      lang: r.lang,
+      version: r.version,
+      sections: r.sections,
+      expected_sections: r.expected_sections,
+      chapters: r.chapters,
+      full_tokens: r.full_tokens,
+      mode: r.complete_at ? (this.isLong(r) ? "long" : "full") : "incomplete",
+      playable: this.isPlayable(r.id, r),
+    }));
+  }
+
+  getScenario(scenarioId: string) {
+    const { scenario, version } = this.requireScenario(scenarioId);
+    const chapters = this.chaptersOf(scenarioId, version.version);
+    const references = this.sql
+      .exec<ReferenceRow>(
+        "SELECT id, chapter_ord, kind, name, page, text, tokens FROM scenario_reference WHERE scenario_id = ? AND version = ? ORDER BY chapter_ord, id",
+        scenarioId, version.version,
+      )
+      .toArray();
+    return {
+      scenario,
+      version,
+      mode: version.complete_at ? (this.isLong(version) ? "long" : "full") : "incomplete",
+      playable: this.isPlayable(scenarioId, version),
+      chapters,
+      references,
+    };
+  }
+
+  /** Admin-triggered (it costs LLM calls): chapter extraction for long campaigns + narrator excerpt. */
+  async startScenarioPrepare(scenarioId: string): Promise<number> {
+    const { version } = this.requireScenario(scenarioId);
+    if (!version.complete_at) throw new Error("bad_request: scenario non ancora caricato per intero");
+    return this.jobs.enqueue("scenario_prepare", { scenario_id: scenarioId, version: version.version });
+  }
+
+  private async runScenarioPrepare(p: { scenario_id: string; version: number }): Promise<void> {
+    const v = this.sql
+      .exec<ScenarioVersionRow>("SELECT * FROM scenario_versions WHERE scenario_id = ? AND version = ?", p.scenario_id, p.version)
+      .toArray()[0];
+    if (!v?.complete_at) return;
+    const sc = this.sql.exec<ScenarioRow>("SELECT * FROM scenarios WHERE id = ?", p.scenario_id).one();
+    if (this.isLong(v)) {
+      // One call per chapter (parts for huge chapters); each chapter is saved, so a retry resumes.
+      for (const ch of this.chaptersOf(p.scenario_id, p.version)) {
+        const rows = this.chapterSections(p.scenario_id, p.version, ch.ord);
+        const text = CampaignDO.joinSections(rows);
+        const hash = await sha256Hex(text);
+        if (ch.extracted_at && ch.source_hash === hash) continue;
+        const parts: string[] = [];
+        for (let i = 0; i < text.length; i += MAP_PART_CHARS) parts.push(text.slice(i, i + MAP_PART_CHARS));
+        const index: string[] = [];
+        const refs: { kind: string; name: string; page: number | null; text: string }[] = [];
+        for (const part of parts) {
+          const raw = await this.llm(
+            "scenario_extract",
+            CHAPTER_EXTRACT_V1,
+            `<capitolo titolo="${ch.title.replace(/"/g, "'")}">\n${part}\n</capitolo>`,
+            6000,
+            true,
+          );
+          const parsed = extractJson(raw) as { indice?: unknown; schede?: unknown };
+          for (const it of Array.isArray(parsed.indice) ? (parsed.indice as Record<string, unknown>[]) : []) {
+            const title = typeof it.sezione === "string" ? it.sezione.trim() : "";
+            const lines = typeof it.righe === "string" ? it.righe.trim() : "";
+            if (title && lines) index.push(`- ${title}${typeof it.pagina === "number" ? ` (p. ${it.pagina})` : ""}: ${lines}`);
+          }
+          for (const it of Array.isArray(parsed.schede) ? (parsed.schede as Record<string, unknown>[]) : []) {
+            const name = typeof it.nome === "string" ? it.nome.trim().slice(0, 120) : "";
+            const body = typeof it.testo === "string" ? it.testo.trim().slice(0, 4000) : "";
+            if (!name || !body) continue;
+            const kind = typeof it.tipo === "string" && REFERENCE_KINDS.has(it.tipo) ? it.tipo : "other";
+            refs.push({ kind, name, page: typeof it.pagina === "number" ? Math.trunc(it.pagina) : null, text: body });
+          }
+        }
+        if (!index.length) throw new Error(`Estrazione vuota per il capitolo «${ch.title}»`);
+        this.ctx.storage.transactionSync(() => {
+          this.sql.exec("DELETE FROM scenario_reference WHERE scenario_id = ? AND version = ? AND chapter_ord = ?", p.scenario_id, p.version, ch.ord);
+          for (const r of refs) {
+            this.sql.exec(
+              "INSERT INTO scenario_reference (scenario_id, version, chapter_ord, kind, name, page, text, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+              p.scenario_id, p.version, ch.ord, r.kind, r.name, r.page, r.text, estimateTokens(r.text, sc.lang),
+            );
+          }
+          this.sql.exec(
+            `UPDATE scenario_chapters SET index_text = ?, source_hash = ?, extracted_at = ?, approved_at = NULL
+              WHERE scenario_id = ? AND version = ? AND ord = ?`,
+            index.join("\n"), hash, now(), p.scenario_id, p.version, ch.ord,
+          );
+        });
+      }
+    }
+
+    if (!v.narrator_excerpt) {
+      // Short scenario: the whole text. Long campaign: first chapter + NPC and place sheets.
+      let material: string;
+      if (!this.isLong(v)) material = CampaignDO.joinSections(this.sections(p.scenario_id, p.version));
+      else {
+        const first = CampaignDO.joinSections(this.chapterSections(p.scenario_id, p.version, 0)).slice(0, MAP_PART_CHARS / 2);
+        const sheets = this.sql
+          .exec<{ kind: string; name: string; text: string }>(
+            "SELECT kind, name, text FROM scenario_reference WHERE scenario_id = ? AND version = ? AND kind IN ('npc','place') ORDER BY chapter_ord, id",
+            p.scenario_id, p.version,
+          )
+          .toArray()
+          .map((r) => `[${r.kind}] ${r.name}: ${r.text}`)
+          .join("\n")
+          .slice(0, MAP_PART_CHARS / 2);
+        material = `${first}\n\n${sheets}`;
+      }
+      const excerpt = (await this.llm("scenario_excerpt", EXCERPT_V1, `<scenario>\n${material}\n</scenario>`, 1000, false)).trim();
+      this.sql.exec(
+        "UPDATE scenario_versions SET narrator_excerpt = ?, excerpt_approved_at = NULL WHERE scenario_id = ? AND version = ?",
+        excerpt, p.scenario_id, p.version,
+      );
+    }
+  }
+
+  /** Admin edits remove the approval of what changed. */
+  updateExcerpt(scenarioId: string, text: string) {
+    const { version } = this.requireScenario(scenarioId);
+    this.sql.exec(
+      "UPDATE scenario_versions SET narrator_excerpt = ?, excerpt_approved_at = NULL WHERE scenario_id = ? AND version = ?",
+      text, scenarioId, version.version,
+    );
+    return this.getScenario(scenarioId);
+  }
+
+  updateChapterIndex(scenarioId: string, chapterOrd: number, indexText: string) {
+    const { version } = this.requireScenario(scenarioId);
+    const changed = this.sql
+      .exec(
+        "UPDATE scenario_chapters SET index_text = ?, approved_at = NULL WHERE scenario_id = ? AND version = ? AND ord = ? RETURNING ord",
+        indexText, scenarioId, version.version, chapterOrd,
+      )
+      .toArray().length;
+    if (!changed) throw new Error("not_found: capitolo");
+    return this.getScenario(scenarioId);
+  }
+
+  /** Edits or deletes one reference sheet; its chapter loses the approval. */
+  updateReference(scenarioId: string, refId: number, patch: { kind?: string; name?: string; text?: string; delete?: boolean }) {
+    const { scenario, version } = this.requireScenario(scenarioId);
+    const ref = this.sql
+      .exec<ReferenceRow>("SELECT * FROM scenario_reference WHERE id = ? AND scenario_id = ? AND version = ?", refId, scenarioId, version.version)
+      .toArray()[0];
+    if (!ref) throw new Error("not_found: scheda");
+    if (patch.kind !== undefined && !REFERENCE_KINDS.has(patch.kind)) throw new Error("bad_request: tipo di scheda non valido");
+    this.ctx.storage.transactionSync(() => {
+      if (patch.delete) this.sql.exec("DELETE FROM scenario_reference WHERE id = ?", refId);
+      else {
+        const text = patch.text ?? ref.text;
+        this.sql.exec(
+          "UPDATE scenario_reference SET kind = ?, name = ?, text = ?, tokens = ? WHERE id = ?",
+          patch.kind ?? ref.kind, patch.name ?? ref.name, text, estimateTokens(text, scenario.lang), refId,
+        );
+      }
+      this.sql.exec(
+        "UPDATE scenario_chapters SET approved_at = NULL WHERE scenario_id = ? AND version = ? AND ord = ?",
+        scenarioId, version.version, ref.chapter_ord,
+      );
+    });
+    return this.getScenario(scenarioId);
+  }
+
+  approveScenario(scenarioId: string, what: "excerpt" | "chapter" | "all_chapters", chapterOrd?: number) {
+    const { version } = this.requireScenario(scenarioId);
+    if (what === "excerpt") {
+      if (!version.narrator_excerpt) throw new Error("bad_request: estratto per il narratore non ancora generato");
+      this.sql.exec(
+        "UPDATE scenario_versions SET excerpt_approved_at = ? WHERE scenario_id = ? AND version = ?",
+        now(), scenarioId, version.version,
+      );
+    } else {
+      const notExtracted = this.sql
+        .exec(
+          `SELECT ord FROM scenario_chapters WHERE scenario_id = ? AND version = ? AND extracted_at IS NULL ${what === "chapter" ? "AND ord = ?" : ""}`,
+          scenarioId, version.version, ...(what === "chapter" ? [chapterOrd ?? -1] : []),
+        )
+        .toArray().length;
+      if (notExtracted) throw new Error("bad_request: capitolo non ancora estratto");
+      const changed = this.sql
+        .exec(
+          `UPDATE scenario_chapters SET approved_at = ? WHERE scenario_id = ? AND version = ? ${what === "chapter" ? "AND ord = ?" : ""} RETURNING ord`,
+          now(), scenarioId, version.version, ...(what === "chapter" ? [chapterOrd ?? -1] : []),
+        )
+        .toArray().length;
+      if (!changed) throw new Error("not_found: capitolo");
+    }
+    return this.getScenario(scenarioId);
+  }
+
+  // ======================= planner context (16.7) =======================
+
+  /**
+   * Scenario part of the planner prompt. Short scenario: the whole original text. Long campaign:
+   * index + reference sheets + current chapter (original) + passages found by search.
+   */
+  async scenarioContext(scenarioId: string, opts: { chapterOrd?: number; focusSectionOrd?: number; query?: string }): Promise<{
+    mode: "full" | "long";
+    blocks: Block[];
+    sourceText: string;
+  }> {
+    const { scenario, version } = this.requireScenario(scenarioId);
+    if (!version.complete_at) throw new Error("bad_request: scenario non ancora caricato per intero");
+    const lang = scenario.lang;
+    if (!this.isLong(version)) {
+      const text = CampaignDO.joinSections(this.sections(scenarioId, version.version));
+      return { mode: "full", blocks: [block("scenario", text, lang)], sourceText: text };
+    }
+
+    const chapters = this.chaptersOf(scenarioId, version.version);
+    const current = Math.min(Math.max(opts.chapterOrd ?? 0, 0), chapters.length - 1);
+    const index = chapters
+      .map((c) => {
+        const head = `${c.ord === current ? "▶ " : ""}${c.ord + 1}. ${c.title}${c.page_from ? ` (pp. ${c.page_from}–${c.page_to ?? c.page_from})` : ""}`;
+        return c.index_text ? `${head}\n${c.index_text}` : head;
+      })
+      .join("\n\n");
+
+    // Current chapter, original text: all of it, or a window around the focus section.
+    const rows = this.chapterSections(scenarioId, version.version, current);
+    let chosen = rows;
+    // Each section also costs its "### heading [p. n]" line in the joined text.
+    const cost = (r: SectionRow) => r.tokens + estimateTokens(`### ${r.heading_path} [p. ${r.page_from ?? ""}]`, lang) + 1;
+    if (rows.reduce((n, r) => n + cost(r), 0) > BUDGET.chapter) {
+      const focus = Math.max(0, rows.findIndex((r) => r.ord === opts.focusSectionOrd));
+      let lo = focus;
+      let hi = focus;
+      let used = cost(rows[focus]!);
+      // What comes next in the story first, then what came just before.
+      while (hi + 1 < rows.length && used + cost(rows[hi + 1]!) <= BUDGET.chapter) used += cost(rows[++hi]!);
+      while (lo > 0 && used + cost(rows[lo - 1]!) <= BUDGET.chapter) used += cost(rows[--lo]!);
+      chosen = rows.slice(lo, hi + 1);
+    }
+    const chapterText = CampaignDO.joinSections(chosen);
+
+    // Reference sheets: current chapter first, then sheets from other chapters named in the query.
+    const allRefs = this.sql
+      .exec<ReferenceRow>(
+        "SELECT id, chapter_ord, kind, name, page, text, tokens FROM scenario_reference WHERE scenario_id = ? AND version = ? ORDER BY chapter_ord, id",
+        scenarioId, version.version,
+      )
+      .toArray();
+    const q = (opts.query ?? "").toLowerCase();
+    const named = allRefs.filter((r) => r.chapter_ord !== current && q && q.includes(r.name.toLowerCase()));
+    const refs = fit([...allRefs.filter((r) => r.chapter_ord === current), ...named], BUDGET.references);
+    const refText = refs.map((r) => `[${r.kind}] ${r.name}${r.page ? ` (p. ${r.page})` : ""}: ${r.text}`).join("\n");
+
+    // Passages from the rest of the campaign.
+    let passages = "";
+    if (opts.query) {
+      const found = await this.search(opts.query, {
+        kind: "scenario",
+        scenarioId,
+        k: 10,
+        excludeIds: chosen.map((r) => r.id),
+      });
+      passages = fit(found.results, BUDGET.passages, BUDGET.passagesMax)
+        .map((r) => `### ${r.heading_path}${r.page_from ? ` [p. ${r.page_from}]` : ""}\n${r.text}`)
+        .join("\n\n");
+    }
+
+    return {
+      mode: "long",
+      blocks: [
+        block("indice_campagna", index, this.playLang()),
+        block("capitolo_in_corso", chapterText, lang),
+        block("schede_scenario", refText, lang),
+        block("passi_scenario", passages, lang),
+      ],
+      sourceText: `${chapterText}\n${refText}\n${passages}`,
+    };
+  }
+
+  /** Rules part (16.7 point 3): approved digest, ≤ 2 relevant chunks, filtered glossary. */
+  async rulesContext(query: string, sourceText: string, sourceLang: Lang): Promise<Block[]> {
+    const playLang = this.playLang();
+    const digest = this.approvedDigest() ?? "";
+    const found = await this.search(query, { kind: "rules", k: 6 });
+    // Relevant: semantically close, or the best keyword match (glossary-bridged across languages).
+    const relevant = found.results.filter((r) => (r.vector_score ?? 0) >= RULES_MIN_COSINE || r.lexical_rank === 1);
+    const chunks = fit(relevant, BUDGET.rulesChunks, BUDGET.rulesChunksMax);
+    const rulesText = chunks
+      .map((r) => `### ${r.doc_title} › ${r.heading_path}${r.page_from ? ` [p. ${r.page_from}]` : ""}\n${r.text}`)
+      .join("\n\n");
+    const glossary = relevantGlossary(this.approvedGlossary(), query, playLang, `${sourceText}\n${rulesText}`, sourceLang)
+      .map((g) => `${g.term_play} = ${g.term_source}`)
+      .join("\n");
+    return [block("digest_regole", digest, playLang), block("glossario", glossary, playLang), block("regole", rulesText, sourceLang)];
+  }
+
+  /**
+   * Phase 2 measurement: the planner prompt without character, state, memory and Master plan (they
+   * arrive in Phases 3–5). Order follows 16.7 point 5: stable prefix first.
+   */
+  async plannerContextPreview(scenarioId: string, opts: { chapterOrd?: number; focusSectionOrd?: number; query: string }) {
+    const { scenario } = this.requireScenario(scenarioId);
+    const sc = await this.scenarioContext(scenarioId, opts);
+    const rules = await this.rulesContext(opts.query, sc.sourceText, scenario.lang);
+    const action = block("azione", opts.query, this.playLang());
+    const system = block("system", MASTER_V1.text, "it");
+    const blocks = [system, ...sc.blocks, ...rules, action];
+    return {
+      mode: sc.mode,
+      blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens, text: b.text })),
+      tokens: blocks.reduce((n, b) => n + b.tokens, 0),
+      prompt: render([...sc.blocks, ...rules, action]),
+    };
+  }
+
+  // ======================= rules digest (11.11, map-reduce) =======================
+
+  async startDigest(): Promise<number> {
+    const docIds = this.sql
+      .exec<{ id: string }>("SELECT id FROM documents WHERE kind = 'rules' AND active = 1 ORDER BY created_at")
+      .toArray()
+      .map((r) => r.id);
+    if (!docIds.length) throw new Error("bad_request: nessun manuale di regole caricato");
+    return this.jobs.enqueue("digest_rules", { doc_ids: docIds });
+  }
+
+  /** Chapters = first segment of heading_path, in reading order; huge chapters split in parts. */
+  private chapters(docId: string): { key: string; ord: number; text: string }[] {
+    const rows = this.sql
+      .exec<{ heading_path: string; text: string; page_from: number | null }>(
+        "SELECT heading_path, text, page_from FROM rules_chunks WHERE doc_id = ? ORDER BY ord",
+        docId,
+      )
+      .toArray();
+    const out: { key: string; ord: number; text: string }[] = [];
+    let current: { name: string; parts: string[]; size: number; part: number } | null = null;
+    const flush = () => {
+      if (current && current.parts.length) {
+        out.push({ key: current.part ? `${current.name} #${current.part + 1}` : current.name, ord: out.length, text: current.parts.join("\n\n") });
+      }
+    };
+    for (const r of rows) {
+      const name = r.heading_path.split(CHAPTER_SEP)[0] || "(senza titolo)";
+      if (!current || current.name !== name) {
+        flush();
+        current = { name, parts: [], size: 0, part: 0 };
+      } else if (current.size + r.text.length > MAP_PART_CHARS) {
+        flush();
+        current = { name, parts: [], size: 0, part: current.part + 1 };
+      }
+      current.parts.push(`[${r.heading_path}${r.page_from ? `, p. ${r.page_from}` : ""}]\n${r.text}`);
+      current.size += r.text.length;
+    }
+    flush();
+    return out;
+  }
+
+  private async runDigest(p: { doc_ids: string[] }): Promise<void> {
+    const lang = this.playLang();
+    // Map: one call per chapter, persisted so a retry resumes where it stopped.
+    for (const docId of p.doc_ids) {
+      for (const ch of this.chapters(docId)) {
+        const hash = await sha256Hex(ch.text);
+        const done = this.sql
+          .exec("SELECT 1 FROM digest_parts WHERE doc_id = ? AND chapter = ? AND source_hash = ?", docId, ch.key, hash)
+          .toArray().length;
+        if (done) continue;
+        const raw = await this.llm("digest_map", DIGEST_MAP_V1, `<capitolo titolo="${ch.key}">\n${ch.text}\n</capitolo>`, 1200, true);
+        const parsed = extractJson(raw) as { sintesi?: unknown; glossario?: unknown };
+        const summary = typeof parsed.sintesi === "string" ? parsed.sintesi.trim() : "";
+        if (Array.isArray(parsed.glossario)) this.proposeGlossary(parsed.glossario as { it?: unknown; orig?: unknown }[]);
+        this.sql.exec(
+          `INSERT INTO digest_parts (doc_id, chapter, ord, text, tokens, source_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(doc_id, chapter) DO UPDATE SET ord = excluded.ord, text = excluded.text, tokens = excluded.tokens,
+             source_hash = excluded.source_hash, created_at = excluded.created_at`,
+          docId, ch.key, ch.ord, summary, estimateTokens(summary, lang), hash, now(),
+        );
+      }
+    }
+    // Reduce.
+    const parts = this.sql
+      .exec<{ chapter: string; text: string }>(
+        `SELECT chapter, text FROM digest_parts WHERE doc_id IN (${p.doc_ids.map(() => "?").join(",")}) AND text != '' ORDER BY doc_id, ord`,
+        ...p.doc_ids,
+      )
+      .toArray();
+    const input = parts.map((x) => `## ${x.chapter}\n${x.text}`).join("\n\n");
+    const sourceHash = await sha256Hex(input);
+    const existing = this.sql.exec<{ source_hash: string }>("SELECT source_hash FROM digests WHERE kind = 'rules'").toArray()[0];
+    if (existing?.source_hash === sourceHash) return;
+    const digest = (await this.llm("digest_reduce", DIGEST_REDUCE_V1, `<sintesi_capitoli>\n${input}\n</sintesi_capitoli>`, 1800, false)).trim();
+    this.sql.exec(
+      `INSERT INTO digests (kind, text, tokens, source_hash, created_at, approved_at) VALUES ('rules', ?, ?, ?, ?, NULL)
+       ON CONFLICT(kind) DO UPDATE SET text = excluded.text, tokens = excluded.tokens, source_hash = excluded.source_hash,
+         created_at = excluded.created_at, approved_at = NULL`,
+      digest, estimateTokens(digest, lang), sourceHash, now(),
+    );
+  }
+
+  getDigest() {
+    const digest = this.sql.exec("SELECT * FROM digests WHERE kind = 'rules'").toArray()[0] ?? null;
+    const parts = this.sql.exec("SELECT doc_id, chapter, ord, tokens, text FROM digest_parts ORDER BY doc_id, ord").toArray();
+    return { digest, parts };
+  }
+
+  updateDigest(text: string) {
+    const lang = this.playLang();
+    this.sql.exec(
+      `INSERT INTO digests (kind, text, tokens, source_hash, created_at, approved_at) VALUES ('rules', ?, ?, 'manual', ?, NULL)
+       ON CONFLICT(kind) DO UPDATE SET text = excluded.text, tokens = excluded.tokens, approved_at = NULL`,
+      text, estimateTokens(text, lang), now(),
+    );
+    return this.getDigest();
+  }
+
+  approveDigest() {
+    const changed = this.sql.exec("UPDATE digests SET approved_at = ? WHERE kind = 'rules' RETURNING kind", now()).toArray().length;
+    if (!changed) throw new Error("bad_request: digest non ancora generato");
+    return this.getDigest();
+  }
+
+  /** Approved digest text for prompts, or null. */
+  approvedDigest(): string | null {
+    return (
+      this.sql.exec<{ text: string }>("SELECT text FROM digests WHERE kind = 'rules' AND approved_at IS NOT NULL").toArray()[0]?.text ?? null
+    );
+  }
+
+  approvedGlossary(): GlossaryEntry[] {
+    return this.sql
+      .exec<GlossaryEntry>("SELECT term_play, term_source FROM glossary WHERE status = 'approved' ORDER BY term_play")
+      .toArray();
+  }
+
+  // ======================= jobs & usage =======================
+
+  listJobs() {
+    return this.jobs.list();
+  }
+
+  retryJob(id: number) {
+    return this.jobs.retry(id);
+  }
+
+  usageSummary() {
+    return this.sql
+      .exec(
+        `SELECT role, count(*) AS calls, sum(ok) AS ok, sum(prompt_tokens) AS prompt_tokens,
+                sum(completion_tokens) AS completion_tokens, sum(cached_tokens) AS cached_tokens,
+                sum(estimated_prompt_tokens) AS estimated_prompt_tokens, round(sum(cost_usd), 6) AS cost_usd,
+                avg(latency_ms) AS avg_latency_ms
+           FROM usage_log GROUP BY role ORDER BY role`,
+      )
+      .toArray();
   }
 }

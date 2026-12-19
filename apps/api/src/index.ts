@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { identify, randomToken, sha256Hex, type Caller } from "./auth";
 import { campaignStub, directory, matchStub, type Env } from "./env";
+import { contentRoutes } from "./routes/content";
 import {
   allowedOrigin,
   ApiError,
@@ -158,6 +159,12 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminCreateInvite],
   ["GET", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminListInvites],
   ["DELETE", new RegExp(`^/admin/campaigns/${SEG}/invites/${SEG}$`), adminRevokeInvite],
+  // Phase 2 content routes: /admin/campaigns/:id/<suffix>, ":id" segments become params.
+  ...contentRoutes.map(([method, suffix, handler]): [string, RegExp, Handler] => [
+    method,
+    new RegExp(`^/admin/campaigns/${SEG}/${suffix.replace(/:id/g, SEG)}$`),
+    async ({ request, env, params }) => handler(request, env, params),
+  ]),
 ];
 
 async function route(request: Request, env: Env): Promise<Response> {
