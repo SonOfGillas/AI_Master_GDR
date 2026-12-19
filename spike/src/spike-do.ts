@@ -262,6 +262,9 @@ export class SpikeDO extends DurableObject<Env> {
         stream_options: { include_usage: true },
         temperature: 0.95,
         top_p: 0.95,
+        // DeepSeek V4.1 reasons by default and spends the whole budget on hidden tokens.
+        // Verified 19/12/2026 on the HF router: "none" gives 0 reasoning tokens on all listed providers.
+        reasoning_effort: "none",
         max_tokens: Math.min(body.max_tokens ?? 300, 700),
         messages: [
           { role: "system", content: "Sei il Master di un gioco di ruolo in italiano. Rispondi in 120-200 parole." },

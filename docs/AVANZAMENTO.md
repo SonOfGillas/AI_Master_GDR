@@ -2,7 +2,7 @@
 
 ## Fase 0: stato attuale e spike Cloudflare
 
-**Stato:** spike verificato in locale per tutto ciò che non richiede account. Streaming LLM ed embedding attendono i token (`docs/GUIDA_ACCOUNT.md`). Le misure CPU sono rinviate alla Fase 7 (prod), come da sezione 16.3 del piano.
+**Stato:** **completa per la `versione_dev`.** Lo spike funziona in locale su tutti e quattro i punti, compresi embedding e streaming. Le misure CPU su Cloudflare sono rinviate alla Fase 7 (prod), come da sezione 16.3 del piano. In attesa dell'ok di Riccardo.
 
 ### Fatto
 
@@ -27,8 +27,27 @@
 | Scansione completa (A) | ok, 2.000 vettori letti, top 10 |
 | Scansione a due stadi (B) | ok, 50 vettori letti |
 | 2 client WebSocket (Hibernation API), `hello` → `presence` | ok, il DO vede 2 socket |
-| Embedding bge-m3 | non provato: Workers AI richiede l'account Cloudflare anche in `wrangler dev` |
-| Streaming LLM → WebSocket | non provato: manca `HF_TOKEN` |
+| Embedding bge-m3 (`npm run dev`, Workers AI remoto) | ok: 1.024 dimensioni, vettori già normalizzati (norma ≈ 1,0003); 50 testi (circa 21.800 token) in circa 2,1 s di tempo reale |
+| 200 frammenti con embedding veri + query con embedding vero | ok. La scansione completa (A) e quella a due stadi (B) hanno 7 risultati su 10 in comune nei primi 10 (dati sintetici, molto simili tra loro) |
+| Streaming LLM → 2 WebSocket | ok: primo delta dopo circa 0,5 s, 300 token in circa 2,7 s, testo identico sui due client; costo dichiarato dal router 0,000067 $ |
+
+### Scoperte che cambiano il codice delle fasi successive
+
+1. **DeepSeek V4.1 Flash ragiona per impostazione predefinita.** Senza parametri, tutti i `max_tokens` finiscono in token di ragionamento nascosti e la risposta resta **vuota** (`reasoning_tokens` = 300 su 300, `content` = ""). Ho provato le varianti:
+
+   | Parametro | Ragionamento | Testo |
+   | --- | --- | --- |
+   | nessuno | 200/200 | vuoto |
+   | `reasoning_effort: "none"` | 0 | ok |
+   | `reasoning_effort: "low"` | 200/200 | vuoto |
+   | `reasoning: {enabled: false}` | 0 | ok |
+   | `chat_template_kwargs: {thinking: false}` | 200/200 | vuoto |
+   | `thinking: {type: "disabled"}` | 138 | ok ma parziale |
+
+   **Decisione:** `reasoning_effort: "none"` (il parametro standard OpenAI) per narratore, pianificatore, archivista e Fuori gioco, salvo prove contrarie nel banco di prova della Fase 5. Funziona con tutti e sei i provider (DeepInfra, CoreWeave, Fireworks, Reka, Cohere, DigitalOcean) scelti con il suffisso `:provider`. Il client LLM deve anche segnalare `finish_reason = "length"` con testo vuoto come errore, non come risposta valida.
+2. L'intestazione `x-inference-provider` vale sempre `openrouter`, anche quando si forza il provider con `:deepinfra`. **Non serve a sapere chi ha risposto**, quindi in `usage_log.provider` va salvato il provider richiesto (se c'è il suffisso) o "auto".
+3. Il router restituisce già `usage.cost` in dollari e `prompt_tokens_details.cached_tokens`. `usage_log` può salvare il costo vero al posto della stima, che resta come ripiego.
+4. Workers AI da `wrangler dev` richiede `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` nell'ambiente: si caricano da `~/.config/ai-master-gdr/cloudflare.env`.
 
 ### Tempi CPU su Cloudflare (rinviati alla Fase 7)
 
@@ -47,6 +66,6 @@
 
 1. **`progetto.md` non esiste.** Il piano chiede di confrontarlo con il codice. Per ora `STATO_ATTUALE.md` confronta il codice con le ipotesi del piano.
 2. ~~Node.js mancante~~: installato Node 22.24 con nvm (`~/.nvm`).
-3. Account HF e Cloudflare: guida in `docs/GUIDA_ACCOUNT.md`. Il token HF va in `spike/.dev.vars`, quelli Cloudflare in `~/.config/ai-master-gdr/cloudflare.env` (fuori dal repository).
+3. ~~Account HF e Cloudflare~~: creati e verificati il 19/12/2026. Token HF fine-grained, token Cloudflare attivo con Workers AI Edit, sottodominio `sonofgillas-gdr.workers.dev`.
 4. `web/data/` è vuota: non ci sono campagne vecchie da importare (9.6). Va confermato che i dati non stiano altrove.
 5. Piano aggiornato con la sezione 16: selettore dello scenario, solo pregenerati, prima la `versione_dev` locale. È stato aggiunto anche l'ambiente `offline` di wrangler per lo spike, senza Workers AI.

@@ -40,7 +40,7 @@ Non serve l'abbonamento PRO.
 
 1. Apri **https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash**.
 2. Nel riquadro a destra ("Inference Providers") guarda quali provider lo offrono.
-3. Vai su **https://huggingface.co/settings/inference-providers** e controlla che almeno uno di quei provider sia **attivo**. L'ordine conta poco: il router sceglie da solo, e la prima volta va bene lasciare l'ordine predefinito.
+3. Non c'è niente da aggiungere: i provider sono già tutti attivi di default, e la pagina **https://huggingface.co/settings/inference-providers** serve solo a cambiarne l'ordine o a disattivarne qualcuno. Non toccarla. Basta che i provider del passo 2 non siano stati disattivati.
 4. Scrivimi i nomi dei provider che vedi al passo 2 (i nomi, non il token).
 
 ### 1.5 Salva il token sul PC
@@ -73,9 +73,12 @@ Per salvare e uscire: `Ctrl+O`, `Invio`, `Ctrl+X`.
 
 ### 2.2 Scegli il sottodominio `workers.dev`
 
+**Facoltativo per la `versione_dev`**: il sottodominio serve solo per pubblicare online (Fase 7). Se non lo trovi, salta questo passo.
+
 1. Nel menu a sinistra apri **"Workers & Pages"** (a volte si trova sotto "Compute").
-2. La prima volta ti chiede di scegliere un sottodominio, per esempio `riccardo-gdr`. L'app finirà su `https://<nome>.<sottodominio>.workers.dev`. Sceglilo con calma: cambiarlo dopo è scomodo.
-3. Scrivimi il sottodominio scelto.
+2. **Non** cliccare "Create application": l'applicazione la crea `wrangler` da sola quando serve.
+3. Nella colonna di destra cerca la voce **"Subdomain"** (`<qualcosa>.workers.dev`). Spesso Cloudflare l'ha già assegnato da solo, partendo dal nome dell'account. Se non c'è, verrà creato al primo deploy.
+4. Se c'è e ti piace, scrivimelo. Se vuoi cambiarlo, c'è "Change" accanto.
 
 ### 2.3 Trova l'Account ID
 
