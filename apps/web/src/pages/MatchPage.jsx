@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../api.js";
 import { go } from "../router.js";
+import { suggest } from "../rollSuggest.js";
 import { BaseSkills } from "./CharactersTab.jsx";
 
 // Phase 3: seats (7.6), messages and /roll, the own sheet. The Master's replies arrive in Phase 4;
@@ -106,6 +107,8 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
             setMessages((prev) => [...prev, ...msgs]);
           }}
           fail={fail}
+          options={sheet?.roll_options}
+          modifiers={sheet?.check_modifiers}
         />
       </div>
       <aside className="side-panel">
@@ -156,15 +159,44 @@ function Transcript({ messages, colors }) {
   );
 }
 
-function Composer({ matchId, disabledReason, onSent, fail }) {
+const KIND_LABEL = { abilita: "abilità", caratteristica: "caratteristica", attacco: "attacco", danno: "danno", dadi: "dadi" };
+
+function Composer({ matchId, disabledReason, onSent, fail, options = [], modifiers = [] }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [category, setCategory] = useState(null);
+  const [active, setActive] = useState(null); // null: the menu's default
+  const [closed, setClosed] = useState(false);
+  const input = useRef(null);
+  const menu = closed || disabledReason ? { items: [], title: null } : suggest(text, options, modifiers, category);
+  // Modifiers are optional: after a space nothing is highlighted, so Enter sends the roll.
+  const start = menu.defaultIndex ?? 0;
+  const current = Math.min(active ?? start, menu.items.length - 1);
+
+  const change = (value) => {
+    setText(value);
+    setActive(null);
+    setClosed(false);
+    if (!/^\/(roll|tira)\s/i.test(value)) setCategory(null);
+  };
+  const pick = (item) => {
+    if (item.type === "category") {
+      setCategory(item.kind);
+      setActive(null);
+    } else {
+      setText(item.apply(text));
+      if (item.type !== "modifier") setCategory(null);
+      setActive(null);
+    }
+    input.current?.focus();
+  };
   const send = async () => {
     if (!text.trim() || busy) return;
     setBusy(true);
     try {
-      const res = await api.postMessage(matchId, text);
+      const res = await api.postMessage(matchId, text.trim());
       setText("");
+      setCategory(null);
       onSent(res.messages);
     } catch (err) {
       fail(err);
@@ -172,26 +204,70 @@ function Composer({ matchId, disabledReason, onSent, fail }) {
       setBusy(false);
     }
   };
+  const onKeyDown = (e) => {
+    const n = menu.items.length;
+    if (n && e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive(current + 1 >= n ? 0 : current + 1);
+    } else if (n && e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive(current <= 0 ? n - 1 : current - 1);
+    } else if (e.key === "Escape") {
+      if (category) setCategory(null);
+      else setClosed(true);
+    } else if (n && e.key === "Tab") {
+      e.preventDefault();
+      pick(menu.items[Math.max(current, 0)]);
+    } else if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      const item = current >= 0 ? menu.items[current] : null;
+      if (item && (item.type === "category" || item.apply(text).trim() !== text.trim())) pick(item);
+      else send();
+    }
+  };
+
   return (
     <div className="composer">
+      {(menu.title || menu.items.length > 0) && (
+        <div className="roll-menu" role="listbox">
+          <div className="roll-menu-head">
+            {category && <button className="link-btn" onClick={() => setCategory(null)}>← categorie</button>}
+            <span>{menu.title}</span>
+            <small className="muted">↑↓ per scegliere · Invio o Tab per inserire · Esc per chiudere</small>
+          </div>
+          {menu.items.length === 0 && <div className="muted roll-empty">Nessun tiro con questo nome. Puoi scrivere anche dei dadi, per esempio 2d6+1.</div>}
+          {menu.items.slice(0, 60).map((item, i) => (
+            <button
+              key={`${item.type}-${item.label}`}
+              className={`roll-item ${i === current ? "active" : ""}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(item)}
+              onMouseEnter={() => setActive(i)}
+            >
+              <span className="roll-name">
+                {item.type === "category" ? <strong>{item.label} →</strong> : item.label}
+                {item.value !== null && item.value !== undefined && <strong className="roll-value">{item.value}</strong>}
+                {item.type === "option" && !category && <span className="tag">{item.base ? "valore base" : KIND_LABEL[item.kind]}</span>}
+              </span>
+              <small className="muted">{item.detail}</small>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="mode-switch">
         <span className="mode-hint">
-          {disabledReason ?? "Tiri: /roll 1d6+2 · /roll Stealth · /roll Spot Hidden difficile bonus · /roll 1d10+@abilita.dodge"}
+          {disabledReason ?? "Scrivi cosa fa il tuo personaggio. Per tirare i dadi scrivi / e scegli dal menu."}
         </span>
       </div>
       <div className="input-row">
         <textarea
+          ref={input}
           rows={2}
           value={text}
           disabled={!!disabledReason || busy}
-          placeholder={disabledReason ?? "Cosa fa il tuo personaggio?"}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
+          placeholder={disabledReason ?? "Cosa fa il tuo personaggio? (/ per i tiri)"}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={onKeyDown}
         />
         <button className="primary" onClick={send} disabled={!!disabledReason || busy || !text.trim()}>Invia</button>
       </div>

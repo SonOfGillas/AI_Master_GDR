@@ -200,6 +200,12 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
   - il Master riceve a ogni turno il blocco `<prove_possibili>`, dopo il digest e al massimo 1.000 token;
   - ogni personaggio ha anche le **abilità al valore base**, cioè tutte quelle senza punti sulla scheda, con il valore calcolato su di lui (Dodge = metà della sua DEX, Language (Own) = la sua EDU). Nell'interfaccia sono un blocco separato da quelle della scheda. Il Master le legge solo per il PG che agisce;
   - `/roll Ascoltare` accetta anche il nome italiano o la sola specializzazione (`/roll Rissa`), e usa il valore della scheda o, se manca, quello base.
+- **Suggerimenti per `/roll`** (richiesta di Riccardo del 19/12/2026). Basta scrivere `/` nella chat e si apre un menu.
+  - Prima chiede cosa tirare: abilità, caratteristica, attacco, danno o dadi semplici.
+  - Poi mostra i nomi del proprio personaggio con il valore, e li completa mentre scrivi: «furt» trova «Furtività (Stealth) 30».
+  - Infine propone difficoltà e dadi bonus o penalità.
+  - Gli attacchi hanno accanto il tiro del danno, preso dalla scheda con il bonus al danno (Brawl → `1d3+1d6`).
+  - Si usa con frecce, Invio, Tab ed Esc. L'elenco lo prepara il server (`roll_options`); la logica del menu è in `apps/web/src/rollSuggest.js`, con il suo test (`npm test` in `apps/web`).
 - **MatchDO v2**: posti, messaggi, tiri, stato dinamico con la sua cronologia. Ogni browser ha al più un posto per partita. Chi scrive è sempre il personaggio del posto: un `character_id` nel corpo viene ignorato. Senza posto il server risponde 403 `character_required`. Due browser non possono prendere lo stesso posto (409 `seat_taken`). Per cambiare personaggio serve una conferma esplicita (409 `already_seated`, poi `switch: true`).
 - **`/roll` e `/tira`** nella chat: un'espressione di dadi (`/roll 1d6+2`, `/roll 1d10+@abilita.dodge`) o, con d100, il nome di un'abilità con difficoltà e dadi bonus o penalità (`/roll Spot Hidden difficile bonus`). Il risultato è un messaggio di sistema che mostra tutto il calcolo, ed è salvato in `rolls`.
 - **Stato in partita** (7.3): parte dalla scheda; l'admin lo cambia a mano con un motivo. Il server controlla e limita il valore, lo registra nella cronologia e lo annuncia al tavolo («Ada Ferri: PF 11 → 0 (motivo)»). Ogni giocatore vede solo la propria scheda.
@@ -232,7 +238,7 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
 | Un `character_id` falso nel corpo viene ignorato | `characters.test.ts` |
 | Due browser non possono occupare lo stesso posto | `characters.test.ts` (`seat_taken`, `already_seated`, cambio con `switch`) |
 
-In tutto: 66 test Worker verdi, 5 test Python verdi, `tsc` pulito, build web ok.
+In tutto: 68 test Worker verdi, 5 test Python verdi, il test dei suggerimenti nel web, `tsc` pulito, build web ok.
 
 ### Differenze rispetto al piano
 
@@ -244,7 +250,7 @@ In tutto: 66 test Worker verdi, 5 test Python verdi, `tsc` pulito, build web ok.
 
 ### Revisione di Riccardo
 
-1. **Prova nel browser**: entra in una partita con un link d'invito e scegli un personaggio. Scrivi un messaggio, prova `/roll Stealth difficile`, `/roll 1d6+2` e `/roll Ascoltare`; quest'ultimo funziona dopo il punto 3. Apri la stessa partita in un'altra finestra anonima e controlla che quel personaggio risulti occupato.
+1. **Prova nel browser**: entra in una partita con un link d'invito e scegli un personaggio. Scrivi un messaggio, poi scrivi `/` e prova i tiri dal menu: un'abilità con difficoltà, una caratteristica, un attacco e il suo danno. Apri la stessa partita in un'altra finestra anonima e controlla che quel personaggio risulti occupato.
 2. **Personaggi › modello di scheda**: controlla gruppi, campi e cosa vede il Master (`prompt`), poi salva se cambi qualcosa.
 3. **Regole › Prove possibili**: correggi i nomi italiani, togli o aggiungi abilità, poi approva.
 4. **Personaggi**: verifica i 10 pregenerati. Il punto da guardare è Thornhill, `Library Use`.

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { checkSheet } from "../src/sheets/checks";
 import { renderSheet } from "../src/sheets/render";
+import { damageExpression, rollOptions } from "../src/sheets/options";
 import { baseSkills, findCatalogSkill, normalizeRollables } from "../src/sheets/rollables";
 import { findRollable, initialState, parseTemplate, resolveRef, validateStateValue } from "../src/sheets/template";
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
@@ -142,5 +143,26 @@ describe("skills at base value (Riccardo, 19/12/2026)", () => {
     ]);
     expect(findCatalogSkill(cat, "Rissa")?.nome).toBe("Fighting (Brawl)");
     expect(normalizeRollables({ abilita: [{ nome: "X", base: "half FOO" }] }, "").issues[0]!.message).toMatch(/non è un numero né una formula/);
+  });
+});
+
+const TEMPLATE_T = parseTemplate(TEMPLATE);
+
+describe("what to suggest after /roll (Riccardo, 19/12/2026)", () => {
+  it("turns sheet damage into dice, with the damage bonus", () => {
+    expect(damageExpression("1D3+DB", "+1D4")).toBe("1d3+1d4");
+    expect(damageExpression("1D3 + DB", "0")).toBe("1d3");
+    expect(damageExpression("1D6+DB", "-1")).toBe("1d6-1");
+    expect(damageExpression("1D3+1D6", null)).toBe("1d3+1d6");
+    expect(damageExpression("stun", "+1D4")).toBeNull();
+  });
+
+  it("lists characteristics, attacks with their damage, skills and plain dice", () => {
+    const opts = rollOptions(TEMPLATE_T, EXTRACTED, initialState(TEMPLATE_T, EXTRACTED), null);
+    const byKind = (k: string) => opts.filter((o) => o.kind === k).map((o) => o.insert);
+    expect(byKind("caratteristica")).toEqual(expect.arrayContaining(["DEX"]));
+    expect(byKind("abilita")).toEqual(expect.arrayContaining(["Spot Hidden", "Stealth"]));
+    expect(byKind("dadi")).toContain("1d100");
+    expect(opts.find((o) => o.insert === "Stealth")).toMatchObject({ value: 40, check: true, base: false });
   });
 });

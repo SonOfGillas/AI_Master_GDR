@@ -40,7 +40,7 @@ Errori con un codice: `character_required` (403), `seat_taken` e `already_seated
 | `POST /matches/:id/seats/:cid/release` | giocatore (il suo), admin (qualsiasi) | `{ characters, my_character_id }` |
 | `POST /matches/:id/messages` | giocatore con posto | Corpo `{ content }` (gli altri campi si ignorano) → 201 `{ messages }`. `/roll …` o `/tira …` è un tiro. 403 `character_required` senza posto |
 | `GET /matches/:id/messages?after=&limit=` | membro, admin | `{ messages }` dopo l'id `after` |
-| `GET /matches/:id/characters/:cid` | il giocatore del posto, admin | `{ character, render, base_skills, state, history }` |
+| `GET /matches/:id/characters/:cid` | il giocatore del posto, admin | `{ character, render, base_skills, roll_options, check_modifiers, state, history }`. `roll_options` sono i tiri da suggerire dopo `/roll`: `{ kind, label, insert, value, check, base, detail }`, con `kind` tra `caratteristica`, `abilita`, `attacco`, `danno`, `dadi` |
 | `PUT /admin/matches/:id/characters/:cid/state` | admin | Corpo `{ key, value, reason }`: solo campi `dynamic`, limitati ai loro `min`/`max` |
 | `GET`, `PUT /admin/campaigns/:id/sheet-template` | admin | Il modello di scheda (`{ version, template, draft }`); `PUT` salva una nuova versione |
 | `POST /admin/campaigns/:id/sheet-template/propose` | admin | Corpo `{ source_text }`: bozza proposta dall'LLM |

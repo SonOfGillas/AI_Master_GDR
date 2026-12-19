@@ -77,7 +77,7 @@ export function normalizeRollables(raw: unknown, material: string): Pick<Rollabl
 /** Finds a catalogue skill by its name or Italian name, ignoring "(any)"-style specialisations. */
 export function findCatalogSkill(cat: Pick<RollableCatalog, "abilita">, query: string): RollableSkill | undefined {
   const q = slug(query);
-  const bare = (s: string) => slug(s.replace(/\((any|qualsiasi|una qualsiasi)\)/i, ""));
+  const bare = (s: string) => slug(s.replace(/\((speciali[sz]ations?|any|qualsiasi|altre|una qualsiasi)\)/i, ""));
   const spec = (s: string | null) => (s ? slug(s.match(/\(([^)]+)\)/)?.[1] ?? "") : "");
   return (
     cat.abilita.find((a) => slug(a.nome) === q || (a.nome_it && slug(a.nome_it) === q)) ??

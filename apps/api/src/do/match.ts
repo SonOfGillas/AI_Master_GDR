@@ -7,6 +7,7 @@ import { getMeta, migrate, setMeta } from "../db/migrate";
 import { MATCH_MIGRATIONS } from "../db/migrations";
 import { campaignStub, type Env } from "../env";
 import { renderSheet } from "../sheets/render";
+import { CHECK_MODIFIERS, rollOptions } from "../sheets/options";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, type RollableCatalog } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
 import type { CampaignInfo, PlayCharacter } from "./campaign";
@@ -356,6 +357,8 @@ export class MatchDO extends DurableObject<Env> {
       // The skills with points are in the render; the ones at base value come apart (two blocks in the UI).
       render: renderSheet(c.template, c.data, state, { mode: "full", name: c.name, concept: c.concept, verified: c.verified }),
       base_skills: base,
+      roll_options: rollOptions(c.template, c.data, state, cat),
+      check_modifiers: c.template.dice_system === "d100_levels" ? CHECK_MODIFIERS : [],
       state,
       history,
     };
