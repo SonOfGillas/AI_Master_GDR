@@ -206,6 +206,15 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
   - Infine propone difficoltà e dadi bonus o penalità.
   - Gli attacchi hanno accanto il tiro del danno, preso dalla scheda con il bonus al danno (Brawl → `1d3+1d6`).
   - Si usa con frecce, Invio, Tab ed Esc. L'elenco lo prepara il server (`roll_options`); la logica del menu è in `apps/web/src/rollSuggest.js`, con il suo test (`npm test` in `apps/web`).
+- **Valori calcolati dal server** (richieste di Riccardo del 19/12/2026). Nel modello un campo può avere:
+  - `derived`, una formula: PF massimi `floor((con + siz) / 10)`, PM massimi `floor(pow / 5)`, Movimento con la regola di DEX e STR contro TAG e il malus per l'età (`sign`, `min`, `max`);
+  - `table`, una tabella: Bonus al danno e Corporatura dalla Tabella 1 su STR+TAG (p. 33), estesa oltre 524 come dice il manuale;
+  - `default`, il valore iniziale quando la scheda non lo riporta (Fortuna 50).
+
+  Se la scheda stampa un valore diverso da quello calcolato, viene segnalata (`derived_mismatch`); «+1d4» e «+1D4», «None» e «0» contano come uguali.
+- **Schede e versioni del modello**: «Aggiorna le schede» porta tutte le schede all'ultima versione del modello e rifà i controlli sul testo originale. Una scheda verificata resta verificata se non compaiono problemi nuovi.
+- **Valori mancanti**: un campo numerico vuoto viene segnalato (`missing_value`) se il testo ne stampa il nome seguito da un numero («Luck: 60»). Era il caso di Jessica Brooks, a cui l'estrazione aveva perso tutti i derivati. Se la scheda viene corretta a partita iniziata, la partita prende il valore che prima era vuoto.
+- **Tabelle da tirare**: il catalogo delle prove possibili ha una terza lista, con le tabelle e le durate su cui si tira (attacchi di follia, Tabelle VII e VIII). Nel menu di `/roll` sono la categoria «Tabelle e follia». `/roll 1d10 # etichetta` scrive nel risultato a cosa serviva il tiro.
 - **MatchDO v2**: posti, messaggi, tiri, stato dinamico con la sua cronologia. Ogni browser ha al più un posto per partita. Chi scrive è sempre il personaggio del posto: un `character_id` nel corpo viene ignorato. Senza posto il server risponde 403 `character_required`. Due browser non possono prendere lo stesso posto (409 `seat_taken`). Per cambiare personaggio serve una conferma esplicita (409 `already_seated`, poi `switch: true`).
 - **`/roll` e `/tira`** nella chat: un'espressione di dadi (`/roll 1d6+2`, `/roll 1d10+@abilita.dodge`) o, con d100, il nome di un'abilità con difficoltà e dadi bonus o penalità (`/roll Spot Hidden difficile bonus`). Il risultato è un messaggio di sistema che mostra tutto il calcolo, ed è salvato in `rolls`.
 - **Stato in partita** (7.3): parte dalla scheda; l'admin lo cambia a mano con un motivo. Il server controlla e limita il valore, lo registra nella cronologia e lo annuncia al tavolo («Ada Ferri: PF 11 → 0 (motivo)»). Ogni giocatore vede solo la propria scheda.
@@ -220,12 +229,17 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
 ### Caricato nel gioco di prova (solo in locale)
 
 - **Modello di scheda v1**, dalla bozza dell'LLM corretta a mano: identità, caratteristiche, derivati (PF, SAN, Fortuna e PM dinamici), combattimento, abilità, retroscena, equipaggiamento, note. **Da controllare.**
-- **I 10 pregenerati di Doors to Darkness** (pp. 2–11): 9 senza segnalazioni. Thornhill ne ha una, `Library Use (12/10)`: è un refuso della scheda stampata (la metà di 50 è 25), quindi la segnalazione è giusta. Nessuno è ancora verificato.
-- **Prove possibili**, estratte da pp. 30–32, 54–80 e 154 del manuale, per $0,01 circa:
+- **I 10 pregenerati di Doors to Darkness** (pp. 2–11), sul modello v3 con i valori calcolati. Le formule riproducono i valori stampati su 8 schede su 10. Restano tre segnalazioni, tutte refusi delle schede stampate:
+  - Thornhill, `Library Use (12/10)`: la metà di 50 è 25;
+  - Lucas, Movimento 6: STR 45 e DEX 70 sono sotto TAG 75 e ha 37 anni, quindi 7;
+  - Parker, Movimento 8: STR 60 e DEX 75 sono sopra TAG 45 e ha 39 anni, quindi 9.
+
+  Lucas e Parker vanno verificati di nuovo. A Jessica Brooks l'estrazione aveva perso tutti i derivati: li ho rimessi dal testo della scheda.
+- **Prove possibili**, estratte da pp. 30–32, 54–80 e 154 del manuale, per $0,01 circa, più le 5 voci degli attacchi di follia (pp. 157–159) aggiunte a mano. Approvato da Riccardo; riapprovato dopo l'aggiunta delle tabelle:
   - 10 caratteristiche (la Sanità l'ho aggiunta a mano: l'estrazione l'aveva saltata);
   - 69 abilità, comprese tutte le specializzazioni di Fighting e Firearms;
   - nessun valore base segnalato; il blocco per il Master è di ~772 token;
-  - **non approvato.** Prima dell'approvazione vanno controllati i nomi italiani: l'LLM ha scelto «Lotta» per Fighting e «Osservare» per Spot Hidden, che non sono nel glossario.
+  - i nomi italiani li ha scelti l'LLM: per esempio «Lotta» per Fighting e «Osservare» per Spot Hidden, che non sono nel glossario.
   - Con il catalogo approvato, Stanley Ace ha 53 abilità al valore base e Jacob Gibson 54: circa 600 token in più nel contesto, solo per il PG che agisce.
 
 ### Test di accettazione (piano, Fase 3)
@@ -238,7 +252,7 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
 | Un `character_id` falso nel corpo viene ignorato | `characters.test.ts` |
 | Due browser non possono occupare lo stesso posto | `characters.test.ts` (`seat_taken`, `already_seated`, cambio con `switch`) |
 
-In tutto: 68 test Worker verdi, 5 test Python verdi, il test dei suggerimenti nel web, `tsc` pulito, build web ok.
+In tutto: 73 test Worker verdi, 5 test Python verdi, il test dei suggerimenti nel web, `tsc` pulito, build web ok.
 
 ### Differenze rispetto al piano
 

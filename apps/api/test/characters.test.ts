@@ -204,6 +204,10 @@ describe("catalogue of possible checks (Riccardo, 19/12/2026)", () => {
       { nome: "Flying", base: "99", nome_it: "Volare", uso: "inventata" },
       { nome: "Listen", base: "20" },
     ],
+    tabelle: [
+      { nome: "Table VII: Bouts of Madness—Real Time", dadi: "1D10", nome_it: "Attacco di follia in tempo reale (Tabella VII)", uso: "cosa fa durante l'attacco" },
+      { nome: "Bad Table", dadi: "lots" },
+    ],
   };
 
   it("extracts every check from the rulebook, checks base values, and lets /roll use bases and Italian names", async () => {
@@ -226,7 +230,11 @@ describe("catalogue of possible checks (Riccardo, 19/12/2026)", () => {
     const cat = (await call("GET", `/admin/campaigns/${c}/rollables`)).data.rollables;
     expect(cat.abilita.map((a: { nome: string }) => a.nome)).toEqual(["Listen", "Dodge", "Stealth", "Flying"]);
     expect(cat.abilita[1].base).toBe("DEX/2");
-    expect(cat.issues).toEqual([{ nome: "Flying", message: "valore base 99 non trovato nelle pagine" }]);
+    expect(cat.issues).toEqual([
+      { nome: "Flying", message: "valore base 99 non trovato nelle pagine" },
+      { nome: "Bad Table", message: "«lots» non è un tiro di dadi" },
+    ]);
+    expect(cat.tabelle).toEqual([expect.objectContaining({ nome: "Table VII: Bouts of Madness—Real Time", dadi: "1d10" })]);
     expect(cat.approved_at).toBeNull();
 
     // The admin removes the invented skill, approves; the edit withdrew any earlier approval.
@@ -241,9 +249,12 @@ describe("catalogue of possible checks (Riccardo, 19/12/2026)", () => {
     expect(await roll("Furtività")).toMatch(/^Tiro di Ada Ferri, Stealth 40: /); // on the sheet: its value wins
     expect(await roll("Destrezza")).toMatch(/^Tiro di Ada Ferri, DEX 70: /);
     expect((await call("POST", `/matches/${m}/messages`, { content: "/roll Volare" }, as(KEY_A))).status).toBe(400);
+    expect(await roll("1d10 # Attacco di follia in tempo reale (Tabella VII)")).toMatch(/^Tiro di Ada Ferri, Attacco di follia in tempo reale \(Tabella VII\): 1d10 \(\d+\) = \d+$/);
+    expect(await roll("Stealth difficile # per non farsi sentire")).toMatch(/^Tiro di Ada Ferri, per non farsi sentire: Stealth 40 \(prova difficile\): /);
 
     // Every skill is on the character: with points from the sheet, the others at base value computed on it.
     const view = (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data;
+    expect(view.roll_options).toContainEqual(expect.objectContaining({ kind: "tabella", insert: "1d10 # Attacco di follia in tempo reale (Tabella VII)" }));
     expect(view.base_skills).toEqual([
       { nome: "Listen", nome_it: "Ascoltare", value: 20 },
       { nome: "Dodge", nome_it: "Schivare", value: 35 },
@@ -251,5 +262,44 @@ describe("catalogue of possible checks (Riccardo, 19/12/2026)", () => {
     const admin = (await call("GET", `/admin/campaigns/${c}/characters/${ada}`)).data;
     expect(admin.render_full).toMatch(/\nAbilità al valore base: Ascoltare \(Listen\) 20; Schivare \(Dodge\) 35$/);
     expect(admin.render_short).not.toContain("valore base");
+  });
+});
+
+describe("a new template version for sheets already imported (Riccardo, 19/12/2026)", () => {
+  it("computes maxima from characteristics, defaults Luck to 50 and keeps verified sheets verified", async () => {
+    const { c, m } = await setup();
+    const { ada, bruno } = await importTwo(c);
+    const sheet = (await call("GET", `/admin/campaigns/${c}/characters/${ada}`)).data.sheet;
+    expect((await call("PUT", `/admin/campaigns/${c}/characters/${ada}/sheet`, { data: sheet.data, verify: true })).status).toBe(200);
+    // Bruno's sheet has no Luck.
+    const b = (await call("GET", `/admin/campaigns/${c}/characters/${bruno}`)).data.sheet;
+    b.data.derivati.luck = null;
+    await call("PUT", `/admin/campaigns/${c}/characters/${bruno}/sheet`, { data: b.data, verify: false });
+
+    const t2 = structuredClone(TEMPLATE);
+    const der = t2.groups.find((g: { key: string }) => g.key === "derivati");
+    der.fields.find((f: { key: string }) => f.key === "hp_max").derived = "floor((con + 50) / 10)";
+    der.fields.find((f: { key: string }) => f.key === "luck").default = 50;
+    expect((await call("PUT", `/admin/campaigns/${c}/sheet-template`, t2)).data.version).toBe(2);
+    expect((await call("GET", `/admin/campaigns/${c}/sheet-template`)).data.outdated).toBe(2);
+
+    const up = await call("POST", `/admin/campaigns/${c}/sheet-template/upgrade-sheets`);
+    expect(up.data).toEqual({ upgraded: 2, unverified: [] });
+    expect((await call("GET", `/admin/campaigns/${c}/sheet-template`)).data.outdated).toBe(0);
+    const after = (await call("GET", `/admin/campaigns/${c}/characters/${ada}`)).data;
+    expect(after.sheet).toMatchObject({ version: 3, template_version: 2 });
+    expect(after.sheet.verified_at).not.toBeNull();
+    expect(after.sheet.data.derivati.hp_max).toBe(11); // (CON 60 + 50) / 10, as printed: HP 11
+
+    await call("POST", `/matches/${m}/seats/${bruno}/claim`, { display_name: "Riccardo" }, as(KEY_A));
+    const view = (await call("GET", `/matches/${m}/characters/${bruno}`, undefined, as(KEY_A))).data;
+    expect(view.state["derivati.luck"]).toBe(50);
+    expect(view.render).toMatch(/PF 11\/11/);
+
+    // A formula that disagrees with the printed value is flagged, and the sheet needs a new check.
+    const t3 = structuredClone(t2);
+    t3.groups.find((g: { key: string }) => g.key === "derivati").fields.find((f: { key: string }) => f.key === "hp_max").derived = "floor(con / 5)";
+    await call("PUT", `/admin/campaigns/${c}/sheet-template`, t3);
+    expect((await call("POST", `/admin/campaigns/${c}/sheet-template/upgrade-sheets`)).data.unverified).toEqual(["Ada Ferri"]);
   });
 });

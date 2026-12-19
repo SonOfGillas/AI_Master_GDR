@@ -43,6 +43,7 @@ Errori con un codice: `character_required` (403), `seat_taken` e `already_seated
 | `GET /matches/:id/characters/:cid` | il giocatore del posto, admin | `{ character, render, base_skills, roll_options, check_modifiers, state, history }`. `roll_options` sono i tiri da suggerire dopo `/roll`: `{ kind, label, insert, value, check, base, detail }`, con `kind` tra `caratteristica`, `abilita`, `attacco`, `danno`, `dadi` |
 | `PUT /admin/matches/:id/characters/:cid/state` | admin | Corpo `{ key, value, reason }`: solo campi `dynamic`, limitati ai loro `min`/`max` |
 | `GET`, `PUT /admin/campaigns/:id/sheet-template` | admin | Il modello di scheda (`{ version, template, draft }`); `PUT` salva una nuova versione |
+| `POST /admin/campaigns/:id/sheet-template/upgrade-sheets` | admin | Porta tutte le schede all'ultima versione del modello → `{ upgraded, unverified }` (quelle che hanno perso la verifica) |
 | `POST /admin/campaigns/:id/sheet-template/propose` | admin | Corpo `{ source_text }`: bozza proposta dall'LLM |
 | `GET /admin/campaigns/:id/characters?scenario_id=&archived=1` | admin | `{ characters }` con `issues` e `verified_at` |
 | `POST /admin/campaigns/:id/characters` | admin | Corpo `{ source_text, form_fields?, source_name?, scenario_id?, origin? }` → 201, o 200 se lo stesso testo era già importato |
@@ -57,6 +58,7 @@ Errori con un codice: `character_required` (403), `seat_taken` e `already_seated
 ### Sintassi di `/roll`
 
 - Dadi: `/roll 1d20+5`, `/roll 2d20kh1`, `/roll 4d6kl3`, `/roll d%`, `/roll 1d10+@abilita.dodge`, `/roll 1d6+@derivati.damage_bonus`. Con `dice_system: "pool"` anche `/roll 8d10>=7`.
+- Etichetta: quello che segue `#` dice a cosa serve il tiro, per esempio `/roll 1d10 # Attacco di follia in tempo reale (Tabella VII)`.
 - Prove d100: `/roll <abilità o caratteristica> [difficile|estrema] [bonus [n]] [penalità [n]]`. Il nome può essere quello del manuale, quello italiano del catalogo o la sola specializzazione (`Rissa`).
 
 ## Esempi

@@ -5,7 +5,7 @@ import { isDiceExpression } from "../dice/expr";
 import { baseSkills, findCatalogSkill, type RollableCatalog } from "./rollables";
 import { findRollable, slug, type SheetData, type SheetTemplate, type StateMap } from "./template";
 
-export type OptionKind = "caratteristica" | "abilita" | "attacco" | "danno" | "dadi";
+export type OptionKind = "caratteristica" | "abilita" | "attacco" | "danno" | "tabella" | "dadi";
 
 export interface RollOption {
   kind: OptionKind;
@@ -47,7 +47,7 @@ export function damageExpression(raw: string, damageBonus: string | null): strin
   return s && isDiceExpression(s) ? s : null;
 }
 
-export function rollOptions(t: SheetTemplate, data: SheetData, state: StateMap, cat: Pick<RollableCatalog, "caratteristiche" | "abilita"> | null): RollOption[] {
+export function rollOptions(t: SheetTemplate, data: SheetData, state: StateMap, cat: Pick<RollableCatalog, "caratteristiche" | "abilita" | "tabelle"> | null): RollOption[] {
   const out: RollOption[] = [];
   const seen = new Set<string>();
   const push = (o: RollOption) => {
@@ -99,6 +99,12 @@ export function rollOptions(t: SheetTemplate, data: SheetData, state: StateMap, 
       const insert = s.nome.replace(/\s*\((altre|qualsiasi)\)/, "");
       push({ kind: ATTACK_SKILL.test(s.nome) ? "attacco" : "abilita", label: s.nome_it && s.nome_it !== s.nome ? `${s.nome_it} (${s.nome})` : s.nome, insert, value: s.value, check: d100, base: true, detail: `valore base, nessun punto: ${checkDetail(s.value)}` });
     }
+  }
+
+  // Tables and durations of the rulebook (bouts of madness): the dice with a label after "#".
+  for (const x of cat?.tabelle ?? []) {
+    const label = x.nome_it || x.nome;
+    push({ kind: "tabella", label: `${label}: ${x.dadi}`, insert: `${x.dadi} # ${label}`, value: null, check: false, base: false, detail: x.uso ?? x.nome });
   }
 
   for (const d of PLAIN_DICE[t.dice_system] ?? PLAIN_DICE.d100_levels!) {

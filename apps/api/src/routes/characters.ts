@@ -40,6 +40,7 @@ async function body(r: Request): Promise<unknown> {
 export const characterRoutes: [string, string, ContentHandler][] = [
   ["GET", "sheet-template", async (_r, env: Env, [c]) => json(await (await campaignFor(env, c!)).sheetTemplate())],
   ["PUT", "sheet-template", async (r, env, [c]) => json(await (await campaignFor(env, c!)).saveSheetTemplate(await body(r)))],
+  ["POST", "sheet-template/upgrade-sheets", async (_r, env, [c]) => json(await (await campaignFor(env, c!)).upgradeSheets())],
   [
     "POST",
     "sheet-template/propose",

@@ -166,3 +166,58 @@ describe("what to suggest after /roll (Riccardo, 19/12/2026)", () => {
     expect(opts.find((o) => o.insert === "Stealth")).toMatchObject({ value: 40, check: true, base: false });
   });
 });
+
+describe("numbers the extraction left empty (missing_value)", () => {
+  it("flags an empty field whose name the sheet prints with a number", () => {
+    const raw = structuredClone(EXTRACTED) as any;
+    const scalar = TEMPLATE_T.groups.find((g) => g.type !== "list" && g.fields!.some((f) => f.key === "dex"))!;
+    raw[scalar.key].dex = null;
+    const { report } = checkSheet(TEMPLATE_T, raw, SOURCE);
+    expect(report.issues).toContainEqual(expect.objectContaining({ path: `${scalar.key}.dex`, code: "missing_value" }));
+    expect(checkSheet(TEMPLATE_T, EXTRACTED, SOURCE).report.issues.filter((i) => i.code === "missing_value")).toEqual([]);
+  });
+});
+
+describe("fields computed from a table (Riccardo, 19/12/2026)", () => {
+  const rows = [
+    { upto: 64, value: "-2" }, { upto: 84, value: "-1" }, { upto: 124, value: "0" }, { upto: 164, value: "+1D4" },
+    { upto: 204, value: "+1D6" }, { upto: null, value: "+2D6" },
+  ];
+  const t = parseTemplate({
+    dice_system: "d100_levels",
+    name_field: "id.nome",
+    groups: [
+      { key: "id", label: "Identità", fields: [{ key: "nome", label: "Nome", type: "text" }, { key: "eta", label: "Età", type: "int" }] },
+      { key: "car", label: "Caratteristiche", fields: ["str", "siz", "dex"].map((k) => ({ key: k, label: k.toUpperCase(), type: "int" })) },
+      { key: "der", label: "Derivati", fields: [
+        { key: "db", label: "Bonus al danno", type: "dice", table: { of: "str + siz", rows } },
+        { key: "build", label: "Corporatura", type: "int", table: { of: "str + siz", rows: rows.map((r, i) => ({ upto: r.upto, value: i - 2 })) } },
+        { key: "move", label: "Movimento", type: "int",
+          derived: "8 + max(0, sign(min(dex - siz, str - siz))) - max(0, sign(-max(dex - siz, str - siz))) - max(0, min(5, floor(eta / 10) - 3))" },
+      ] },
+    ],
+  });
+  const sheet = (str: number, siz: number, dex: number, eta: number, printed: Record<string, unknown> = {}) =>
+    checkSheet(t, { id: { nome: "X", eta }, car: { str, siz, dex }, der: printed }, `X ${eta} ${str} ${siz} ${dex}`);
+
+  it("computes damage bonus, build and movement as in the rulebook", () => {
+    expect(sheet(90, 75, 65, 25).data.der).toEqual({ db: "+1D6", build: 2, move: 8 }); // Stanley Ace
+    expect(sheet(40, 40, 50, 30).data.der).toEqual({ db: "-1", build: -1, move: 8 }); // STR equal to SIZ: 8
+    expect(sheet(60, 50, 70, 45).data.der).toEqual({ db: "0", build: 0, move: 8 }); // both greater (9), in the 40s (-1)
+    expect(sheet(30, 60, 40, 22).data.der).toEqual({ db: "0", build: 0, move: 7 }); // 90: no bonus; both less than SIZ
+    expect(sheet(100, 120, 50, 85).data.der).toEqual({ db: "+2D6", build: 3, move: 2 }); // last row; both less (7), 80s (-5)
+  });
+
+  it("flags a printed value that disagrees, and accepts the usual ways of writing it", () => {
+    expect(sheet(90, 75, 65, 25, { db: "+1d6", build: 2, move: 8 }).report.issues).toEqual([]);
+    expect(sheet(60, 50, 70, 45, { db: "None" }).report.issues).toEqual([]);
+    expect(sheet(90, 75, 65, 25, { db: "+1D4", build: 1 }).report.issues.map((i) => i.message)).toEqual([
+      "la scheda riporta +1D4, il calcolo dà +1D6",
+      "la scheda riporta 1, il calcolo dà 2",
+    ]);
+  });
+
+  it("refuses tables whose rows do not grow", () => {
+    expect(() => parseTemplate({ ...t, groups: [{ key: "a", label: "A", fields: [{ key: "x", label: "X", type: "int", table: { of: "1", rows: [{ upto: 10, value: 1 }, { upto: 5, value: 2 }] } }] }] })).toThrow(/devono crescere/);
+  });
+});

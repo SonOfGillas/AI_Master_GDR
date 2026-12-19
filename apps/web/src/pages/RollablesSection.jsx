@@ -17,7 +17,7 @@ export default function RollablesSection({ c, fail, docs }) {
   const [cat, reload] = useLoad(loader, fail);
   const rulesDocs = docs.filter((d) => d.kind === "rules");
   const [docId, setDocId] = useState("");
-  const [pages, setPages] = useState("30-32, 54-80, 154");
+  const [pages, setPages] = useState("30-32, 54-80, 154-159");
   const [edit, setEdit] = useState(null);
   const [queued, setQueued] = useState(false);
 
@@ -32,8 +32,9 @@ export default function RollablesSection({ c, fail, docs }) {
     next[group][i] = { ...next[group][i], [key]: value === "" ? null : value };
     setEdit(next);
   };
-  const addRow = (group) => setEdit({ ...structuredClone(data), [group]: [...data[group], { nome: "", nome_it: null, base: null, uso: null }] });
-  const delRow = (group, i) => setEdit({ ...structuredClone(data), [group]: data[group].filter((_, j) => j !== i) });
+  const rows = (group) => data?.[group] ?? [];
+  const addRow = (group) => setEdit({ ...structuredClone(data), [group]: [...rows(group), { nome: "", nome_it: null, base: null, dadi: null, uso: null }] });
+  const delRow = (group, i) => setEdit({ ...structuredClone(data), [group]: rows(group).filter((_, j) => j !== i) });
   const save = act(fail, () => c.saveRollables(edit), async () => { setEdit(null); await reload(); });
   const approve = act(fail, () => c.approveRollables(), reload);
 
@@ -44,7 +45,7 @@ export default function RollablesSection({ c, fail, docs }) {
         {cat && (cat.approved_at ? <span className="tag ok">approvato</span> : <span className="tag">da approvare</span>)}
       </div>
       <p className="muted">
-        Tutte le caratteristiche e tutte le abilità del manuale con il loro valore base. Il Master le legge a ogni turno, così sa
+        Tutte le caratteristiche e tutte le abilità del manuale con il loro valore base, e le tabelle su cui si tira (attacchi di follia e loro durata). Il Master le legge a ogni turno, così sa
         sempre quali prove esistono; <code>/roll Ascoltare</code> usa il valore della scheda o, se l'abilità non c'è, quello base.
       </p>
       <div className="form-row">
@@ -62,19 +63,19 @@ export default function RollablesSection({ c, fail, docs }) {
           {data.issues?.length > 0 && (
             <p className="warn-text small">Da controllare: {data.issues.map((i) => `${i.nome}: ${i.message}`).join(" · ")}</p>
           )}
-          {[["caratteristiche", "Caratteristiche", false], ["abilita", "Abilità", true]].map(([group, label, withBase]) => (
+          {[["caratteristiche", "Caratteristiche", null], ["abilita", "Abilità", ["base", "Base"]], ["tabelle", "Tabelle e durate da tirare", ["dadi", "Dadi"]]].map(([group, label, extra]) => (
             <details key={group} className="sub-card">
-              <summary>{label} ({data[group].length})</summary>
+              <summary>{label} ({rows(group).length})</summary>
               <table className="sheet-list">
                 <thead>
-                  <tr><th>Nome nel manuale</th><th>Nome italiano</th>{withBase && <th>Base</th>}<th>A cosa serve</th><th /></tr>
+                  <tr><th>Nome nel manuale</th><th>Nome italiano</th>{extra && <th>{extra[1]}</th>}<th>A cosa serve</th><th /></tr>
                 </thead>
                 <tbody>
-                  {data[group].map((r, i) => (
+                  {rows(group).map((r, i) => (
                     <tr key={i} className={data.issues?.some((x) => x.nome === r.nome) ? "flagged" : ""}>
                       <td><input value={r.nome ?? ""} onChange={(e) => setRow(group, i, "nome", e.target.value)} /></td>
                       <td><input value={r.nome_it ?? ""} onChange={(e) => setRow(group, i, "nome_it", e.target.value)} /></td>
-                      {withBase && <td style={{ width: 70 }}><input value={r.base ?? ""} onChange={(e) => setRow(group, i, "base", e.target.value)} /></td>}
+                      {extra && <td style={{ width: 80 }}><input value={r[extra[0]] ?? ""} onChange={(e) => setRow(group, i, extra[0], e.target.value)} /></td>}
                       <td><input value={r.uso ?? ""} onChange={(e) => setRow(group, i, "uso", e.target.value)} /></td>
                       <td><button className="danger-text" onClick={() => delRow(group, i)} title="Togli">×</button></td>
                     </tr>

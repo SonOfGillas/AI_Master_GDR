@@ -159,7 +159,7 @@ function Transcript({ messages, colors }) {
   );
 }
 
-const KIND_LABEL = { abilita: "abilità", caratteristica: "caratteristica", attacco: "attacco", danno: "danno", dadi: "dadi" };
+const KIND_LABEL = { abilita: "abilità", caratteristica: "caratteristica", attacco: "attacco", danno: "danno", tabella: "tabella", dadi: "dadi" };
 
 function Composer({ matchId, disabledReason, onSent, fail, options = [], modifiers = [] }) {
   const [text, setText] = useState("");

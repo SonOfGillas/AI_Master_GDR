@@ -140,6 +140,7 @@ export const api = {
       approveRollables: () => request("POST", `${base}/rollables/approve`),
       sheetTemplate: () => request("GET", `${base}/sheet-template`),
       saveSheetTemplate: (template) => request("PUT", `${base}/sheet-template`, { body: template }),
+      upgradeSheets: () => request("POST", `${base}/sheet-template/upgrade-sheets`),
       proposeSheetTemplate: (source_text) => request("POST", `${base}/sheet-template/propose`, { body: { source_text } }),
       characters: (archived) => request("GET", `${base}/characters?${q({ archived: archived ? "1" : undefined })}`),
       character: (id) => request("GET", `${base}/characters/${id}`),

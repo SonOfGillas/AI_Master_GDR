@@ -3,6 +3,7 @@
 
 import {
   computeDerived,
+  isComputed,
   normalizeSheet,
   slug,
   type SheetData,
@@ -49,7 +50,7 @@ export function checkSheet(
     if (g.type === "list") continue;
     const obj = data[g.key] as Record<string, unknown>;
     for (const f of g.fields!) {
-      if (f.derived) continue;
+      if (isComputed(f)) continue;
       const formValue = forms.get(f.key) ?? forms.get(slug(f.label));
       if (formValue === undefined || formValue === "") continue;
       formUsed++;
@@ -64,7 +65,7 @@ export function checkSheet(
   if (formUsed) computeDerived(t, data);
 
   // 2. Every extracted number must appear in the source as an isolated integer.
-  const numeric = (f: TemplateField) => (f.type === "int" || f.type === "number") && !f.derived;
+  const numeric = (f: TemplateField) => (f.type === "int" || f.type === "number") && !isComputed(f);
   for (const g of t.groups) {
     if (g.type === "list") {
       const nameKey = g.item_fields!.find((f) => f.type === "text")?.key;
@@ -102,11 +103,45 @@ export function checkSheet(
     if (!m) continue;
     const container = m[2] !== undefined ? (data[m[1]!] as Record<string, unknown>[])[Number(m[2])] : (data[m[1]!] as Record<string, unknown>);
     const computed = container?.[m[3]!];
-    const p = typeof printed === "string" ? Number(printed.replace(/[^\d.-]/g, "")) : printed;
-    if (typeof computed === "number" && typeof p === "number" && p !== computed) {
-      issues.push({ path, code: "derived_mismatch", message: `la scheda riporta ${String(printed)}, il calcolo dà ${computed}` });
+    if (computed === null || computed === undefined) continue;
+    if (typeof computed === "number") {
+      const p = typeof printed === "string" ? Number(printed.replace(/[–—−]/g, "-").replace(/[^\d.-]/g, "")) : printed;
+      if (typeof p === "number" && p !== computed) {
+        issues.push({ path, code: "derived_mismatch", message: `la scheda riporta ${String(printed)}, il calcolo dà ${computed}` });
+      }
+    } else if (sameText(printed) !== sameText(computed)) {
+      issues.push({ path, code: "derived_mismatch", message: `la scheda riporta ${String(printed)}, il calcolo dà ${String(computed)}` });
+    }
+  }
+
+  // 4. A number the sheet prints but the extraction left empty ("Luck: 60" with luck null).
+  for (const g of t.groups) {
+    if (g.type === "list") continue;
+    const obj = data[g.key] as Record<string, unknown>;
+    for (const f of g.fields!) {
+      if (!numeric(f) || f.init_from || obj[f.key] !== null) continue;
+      const seen = printedValue(sourceText, [f.key, f.key.replace(/_/g, " "), f.label]);
+      if (seen) issues.push({ path: `${g.key}.${f.key}`, code: "missing_value", message: `vuoto, ma nel testo c'è «${seen}»` });
     }
   }
 
   return { data, report: { issues, form_fields_used: formUsed, checked_at: new Date().toISOString() } };
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** "Luck: 60" for the names ["luck", "Fortuna"]: a name followed by a number, as a whole word. */
+export function printedValue(text: string, names: string[]): string | null {
+  for (const name of names) {
+    if (name.trim().length < 2) continue;
+    const m = text.match(new RegExp(`(?<![\\p{L}\\d])${escapeRe(name.trim())}\\s*[:=]?\\s*[+-]?\\d+`, "iu"));
+    if (m) return m[0].replace(/\s+/g, " ");
+  }
+  return null;
+}
+
+/** "+1D4", "1d4" and " +1D4 " are the same damage bonus; "None", "nessuno" and "0" too. */
+function sameText(v: unknown): string {
+  const s = String(v ?? "").replace(/[–—−]/g, "-").replace(/\s+/g, "").toUpperCase().replace(/^\+/, "");
+  return /^(NONE|NESSUNO|NULLO|0|\+0|-)$/.test(s) ? "0" : s;
 }

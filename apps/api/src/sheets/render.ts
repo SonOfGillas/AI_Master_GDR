@@ -61,7 +61,7 @@ function listLines(g: TemplateGroup, data: SheetData, mode: RenderMode): string 
       if (f === nameField || !included(f, "full")) continue;
       const v = fmt(it[f.key]);
       if (v === null) continue;
-      if (f.derived) derived.push(v);
+      if (f.derived) derived.push(v); // half and fifth in brackets; tables (damage bonus) are plain values
       else if (f.type === "int" || f.type === "number") main.push(v);
       else rest.push(`${f.label.toLowerCase()} ${v}`);
     }

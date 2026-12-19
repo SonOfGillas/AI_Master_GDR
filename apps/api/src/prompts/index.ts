@@ -177,17 +177,19 @@ export const TEMPLATE_SCHEMA_EXAMPLE = `{
 Tipi: int, number, text, longtext, bool, dice. "prompt": full | short | names_only | retrieval | hidden. "derived" usa + - * / ( ) floor ceil round min max e le chiavi di altri campi.`;
 
 /**
- * Catalogue of everything a character can roll (requested by Riccardo on 19/12/2026): characteristics and
- * every skill of the rulebook with its base value, so the Master knows all possible checks.
+ * Catalogue of everything a character can roll (requested by Riccardo on 19/12/2026): characteristics,
+ * every skill of the rulebook with its base value, and the tables to roll on (bouts of madness).
  */
-export const ROLLABLES_V1: Prompt = {
-  version: "ROLLABLES_V1",
-  text: `In <manuale> ci sono i titoli e l'inizio delle sezioni di un manuale di gioco di ruolo, dalle pagine che descrivono caratteristiche e abilità. Restituisci SOLO un oggetto JSON:
+export const ROLLABLES_V2: Prompt = {
+  version: "ROLLABLES_V2",
+  text: `In <manuale> ci sono i titoli e l'inizio delle sezioni di un manuale di gioco di ruolo, dalle pagine che descrivono caratteristiche, abilità e le tabelle su cui si tira. Restituisci SOLO un oggetto JSON:
 {"caratteristiche": [{"nome": "STR", "nome_it": "Forza", "uso": "..."}],
- "abilita": [{"nome": "Spot Hidden", "base": "25", "nome_it": "Individuare", "uso": "..."}]}
+ "abilita": [{"nome": "Spot Hidden", "base": "25", "nome_it": "Individuare", "uso": "..."}],
+ "tabelle": [{"nome": "Table VII: Bouts of Madness—Real Time", "dadi": "1D10", "nome_it": "Attacco di follia in tempo reale (Tabella VII)", "uso": "..."}]}
 - "caratteristiche": ogni caratteristica su cui si può tirare, comprese Fortuna e Sanità se il manuale prevede quei tiri.
 - "abilita": una voce per ogni abilità, comprese le specializzazioni generiche (Art/Craft (any), Science (any)) e quelle di combattimento (Fighting (Brawl), Firearms (Handgun)).
+- "tabelle": ogni tabella su cui un giocatore tira ("roll 1D10"), e ogni durata o quantità che il manuale fa tirare in quelle regole ("lasts for 1D10 combat rounds"). "dadi" esattamente come nel manuale.
 - "nome": esatto come nel manuale. "base": il valore base come lo scrive il manuale, un numero ("05") oppure una formula sulle caratteristiche ("half DEX" diventa "DEX/2", "equals EDU" diventa "EDU"); null se il manuale non lo dà.
 - "nome_it": il nome italiano; se c'è in <glossario> usa quello. "uso": a cosa serve, al massimo 10 parole in italiano.
-- Copia i valori esattamente. Non inventare abilità che non sono nel testo.`,
+- Copia i valori esattamente. Non inventare voci che non sono nel testo.`,
 };

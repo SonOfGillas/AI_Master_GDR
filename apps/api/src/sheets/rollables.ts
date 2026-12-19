@@ -1,6 +1,7 @@
 // The catalogue of every possible check (Riccardo, 19/12/2026): characteristics and all the skills of the
 // rulebook with their base value. Sheets list only improved skills; any other skill rolls at its base.
 
+import { isDiceExpression } from "../dice/expr";
 import { numberInText } from "./checks";
 import { evalDerived, findRollable, slug, type Rollable, type SheetData, type SheetTemplate, type StateMap } from "./template";
 
@@ -15,6 +16,11 @@ export interface RollableSkill extends RollableStat {
   base: string | null;
 }
 
+/** A table or a duration to roll on: "Table VII: Bouts of Madness—Real Time", 1D10. */
+export interface RollableTable extends RollableStat {
+  dadi: string;
+}
+
 export interface RollableIssue {
   nome: string;
   message: string;
@@ -22,6 +28,7 @@ export interface RollableIssue {
 
 export interface RollableCatalog {
   caratteristiche: RollableStat[];
+  tabelle: RollableTable[];
   abilita: RollableSkill[];
   issues: RollableIssue[];
   sources: { doc_id: string; page_from: number; page_to: number }[];
@@ -32,7 +39,7 @@ export interface RollableCatalog {
 const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 
 /** Cleans the LLM output (or the admin's edit): names required, bases numbers or formulas, checked on the source. */
-export function normalizeRollables(raw: unknown, material: string): Pick<RollableCatalog, "caratteristiche" | "abilita" | "issues"> {
+export function normalizeRollables(raw: unknown, material: string): Pick<RollableCatalog, "caratteristiche" | "abilita" | "tabelle" | "issues"> {
   const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const issues: RollableIssue[] = [];
   const list = (v: unknown) => (Array.isArray(v) ? v : []).filter((x): x is Record<string, unknown> => !!x && typeof x === "object");
@@ -71,7 +78,18 @@ export function normalizeRollables(raw: unknown, material: string): Pick<Rollabl
     }
     abilita.push({ ...s, base });
   }
-  return { caratteristiche, abilita, issues };
+  const tabelle: RollableTable[] = [];
+  for (const x of list(src.tabelle)) {
+    const s = stat(x);
+    if (!s) continue;
+    const dadi = typeof x.dadi === "string" ? x.dadi.replace(/\s+/g, "").toLowerCase() : "";
+    if (!isDiceExpression(dadi)) {
+      issues.push({ nome: s.nome, message: `«${String(x.dadi ?? "")}» non è un tiro di dadi` });
+      continue;
+    }
+    tabelle.push({ ...s, dadi });
+  }
+  return { caratteristiche, abilita, tabelle, issues };
 }
 
 /** Finds a catalogue skill by its name or Italian name, ignoring "(any)"-style specialisations. */

@@ -6,6 +6,7 @@ export const CATEGORIES = [
   { kind: "caratteristica", label: "Caratteristica", detail: "una prova su Forza, Destrezza, Fortuna, Sanità…" },
   { kind: "attacco", label: "Attacco", detail: "per colpire con un'arma o a mani nude" },
   { kind: "danno", label: "Danno", detail: "il danno di un'arma, dopo che hai colpito" },
+  { kind: "tabella", label: "Tabelle e follia", detail: "un tiro su una tabella del manuale: attacchi di follia e loro durata" },
   { kind: "dadi", label: "Dadi semplici", detail: "1d6, 1d100… senza usare la scheda" },
 ];
 

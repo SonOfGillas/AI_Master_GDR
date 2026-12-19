@@ -66,6 +66,8 @@ function TemplateSection({ c, fail, tpl, reload }) {
     }
     await c.saveSheetTemplate(parsed);
   }, reload);
+  const [upgraded, setUpgraded] = useState(null);
+  const upgrade = act(fail, async () => setUpgraded(await c.upgradeSheets()), reload);
   const propose = act(fail, async () => {
     setBusy(true);
     try {
@@ -84,7 +86,7 @@ function TemplateSection({ c, fail, tpl, reload }) {
       <p className="muted">
         I campi di una scheda di questo gioco. <code>prompt</code> dice cosa vede il Master: <code>full</code> per il PG che agisce,{" "}
         <code>short</code> anche per gli altri, <code>retrieval</code> solo quando serve, <code>hidden</code> mai. <code>dynamic</code> sono i
-        valori che cambiano in partita. <code>derived</code> li calcola il server (metà e un quinto di un'abilità).
+        valori che cambiano in partita. <code>derived</code> li calcola il server con una formula, per esempio <code>floor((con + siz) / 10)</code>. <code>table</code> li ricava da una tabella del manuale (bonus al danno e Corporatura da STR+TAG). <code>default</code> è il valore iniziale quando la scheda non ce l'ha (Fortuna 50). Se la scheda stampa un valore diverso da quello calcolato, viene segnalata.
       </p>
       {tpl.draft && (
         <p className={tpl.draft.error ? "warn-text small" : "ok-text small"}>
@@ -94,8 +96,20 @@ function TemplateSection({ c, fail, tpl, reload }) {
       <textarea className="log-editor" style={{ minHeight: 260 }} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
       <div className="card-actions">
         <button className="primary" onClick={save} disabled={!text.trim()}>Salva il modello</button>
-        {tpl.template && <small className="muted">Le schede già importate tengono la versione con cui sono nate.</small>}
+        {tpl.template && <small className="muted">Le schede già importate tengono la versione con cui sono nate, finché non le aggiorni.</small>}
       </div>
+      {tpl.outdated > 0 && (
+        <div className="card-actions">
+          <span className="warn-text small">{tpl.outdated} schede usano una versione precedente del modello.</span>
+          <button onClick={upgrade}>Aggiorna le schede alla versione {tpl.version}</button>
+        </div>
+      )}
+      {upgraded && (
+        <p className="muted">
+          Aggiornate {upgraded.upgraded} schede.{" "}
+          {upgraded.unverified.length > 0 ? `Da verificare di nuovo, perché i controlli hanno trovato qualcosa: ${upgraded.unverified.join(", ")}.` : "Quelle verificate restano verificate."}
+        </p>
+      )}
       <details className="sub-card">
         <summary>Proponi un modello da una scheda di esempio</summary>
         <textarea rows={6} value={example} onChange={(e) => setExample(e.target.value)} placeholder="Incolla il testo di una scheda" />
@@ -163,7 +177,7 @@ function CharacterReview({ c, fail, id, onBack }) {
                   return (
                     <label key={f.key} className={`field-row ${msgs ? "flagged" : ""}`}>
                       <span>{f.label}{f.dynamic ? " ·" : ""}</span>
-                      {f.derived ? (
+                      {f.derived || f.table ? (
                         <input value={asText(value)} disabled title="Calcolato dal server" />
                       ) : f.type === "longtext" ? (
                         <textarea rows={2} value={asText(value)} onChange={(e) => change(g.key, f.key, e.target.value)} />
@@ -198,8 +212,8 @@ function CharacterReview({ c, fail, id, onBack }) {
 }
 
 function ListGroup({ g, items, issues, onChange, onItems }) {
-  const editable = g.item_fields.filter((f) => !f.derived);
-  const derived = g.item_fields.filter((f) => f.derived);
+  const editable = g.item_fields.filter((f) => !f.derived && !f.table);
+  const derived = g.item_fields.filter((f) => f.derived || f.table);
   return (
     <fieldset className="sheet-group">
       <legend>{g.label} ({items.length})</legend>

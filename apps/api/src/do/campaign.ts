@@ -9,7 +9,7 @@ import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/cl
 import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
 import {
   CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V1,
-  ROLLABLES_V1, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V2, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
+  ROLLABLES_V2, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V2, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
 } from "../prompts";
 import { checkSheet, type ExtractionReport } from "../sheets/checks";
 import { baseSkills, baseSkillsLine, normalizeRollables, type RollableCatalog } from "../sheets/rollables";
@@ -1714,7 +1714,7 @@ export class CampaignDO extends DurableObject<Env> {
     const material = this.rollablesMaterial(p.sources);
     const glossary = this.approvedGlossary().map((g) => `${g.term_play} = ${g.term_source}`).join("\n");
     const user = `<glossario>\n${glossary}\n</glossario>\n\n<manuale>\n${material}\n</manuale>`;
-    const raw = extractJson(await this.llm("rollables", ROLLABLES_V1, user, 6000, true, 0));
+    const raw = extractJson(await this.llm("rollables", ROLLABLES_V2, user, 6000, true, 0));
     this.saveRollables(normalizeRollables(raw, material), p.sources, null);
   }
 
@@ -1768,7 +1768,12 @@ export class CampaignDO extends DurableObject<Env> {
         `Abilità, con il valore base che vale per chi non l'ha sulla scheda: ${cat.abilita
           .map((a) => `${name(a)} ${a.base ?? "–"}${withUse && a.uso ? `: ${a.uso}` : ""}`)
           .join("; ")}.`,
-      ].join("\n");
+        (cat.tabelle ?? []).length
+          ? `Tabelle e durate da tirare: ${cat.tabelle.map((x) => `${name(x)} ${x.dadi}${withUse && x.uso ? `: ${x.uso}` : ""}`).join("; ")}.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
     const full = block("prove_possibili", render(true));
     return full.tokens <= BUDGET.rollables ? full : block("prove_possibili", render(false));
   }
@@ -1776,7 +1781,7 @@ export class CampaignDO extends DurableObject<Env> {
   // ======================= characters (Phase 3: 7.1, 7.2, 16.2) =======================
 
   /** Current template, its version and the draft proposed by the LLM (not active until saved). */
-  sheetTemplate(): { version: number | null; template: SheetTemplate | null; draft: { json: string; error: string | null } | null } {
+  sheetTemplate(): { version: number | null; template: SheetTemplate | null; draft: { json: string; error: string | null } | null; outdated: number } {
     const row = this.sql
       .exec<{ version: number; template_json: string }>("SELECT version, template_json FROM sheet_templates ORDER BY version DESC LIMIT 1")
       .toArray()[0];
@@ -1784,7 +1789,46 @@ export class CampaignDO extends DurableObject<Env> {
       version: row?.version ?? null,
       template: row ? (JSON.parse(row.template_json) as SheetTemplate) : null,
       draft: this.setting<{ json: string; error: string | null } | null>("sheet_template_draft", null),
+      // Sheets still on an older version of the template: upgradeSheets() moves them.
+      outdated: row
+        ? this.sql
+            .exec<{ n: number }>(
+              `SELECT count(*) AS n FROM characters c WHERE c.archived = 0 AND (SELECT s.template_version FROM character_sheets s
+                WHERE s.character_id = c.id ORDER BY s.version DESC LIMIT 1) < ?`,
+              row.version,
+            )
+            .one().n
+        : 0,
     };
+  }
+
+  /**
+   * Moves every sheet to the latest template: a new sheet version, derived values computed and the
+   * checks redone on the original text. A verified sheet stays verified if no new issue appears.
+   */
+  upgradeSheets(): { upgraded: number; unverified: string[] } {
+    const { version, template } = this.sheetTemplate();
+    if (!version || !template) throw new Error("bad_request: manca il modello di scheda");
+    const t = parseTemplate(template);
+    const ids = this.sql.exec<{ id: string }>("SELECT id FROM characters WHERE archived = 0 ORDER BY created_at").toArray().map((r) => r.id);
+    let upgraded = 0;
+    const unverified: string[] = [];
+    this.ctx.storage.transactionSync(() => {
+      for (const id of ids) {
+        const prev = this.latestSheet(id);
+        if (prev.template_version >= version) continue;
+        const { data, report } = checkSheet(t, prev.data, prev.source_text ?? "");
+        const key = (i: { path: string; code: string }) => `${i.path}|${i.code}`;
+        const old = new Set((prev.report?.issues ?? []).map(key));
+        const fresh = report.issues.filter((i) => !old.has(key(i)));
+        const verifiedAt = prev.verified_at && fresh.length === 0 ? prev.verified_at : null;
+        if (prev.verified_at && !verifiedAt) unverified.push(this.characterRow(id).name);
+        this.insertSheet(id, prev.version + 1, version, data, prev.source_text, report, verifiedAt);
+        this.sql.exec("UPDATE characters SET sheet_version = ? WHERE id = ?", prev.version + 1, id);
+        upgraded++;
+      }
+    });
+    return { upgraded, unverified };
   }
 
   private templateVersion(version: number): SheetTemplate {

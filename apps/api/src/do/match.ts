@@ -229,7 +229,16 @@ export class MatchDO extends DurableObject<Env> {
   private ensureState(c: PlayCharacter) {
     const have = this.loadState(c.id);
     for (const [key, value] of Object.entries(initialState(c.template, c.data))) {
-      if (key in have) continue;
+      if (key in have && !(have[key] === null && value !== null)) continue;
+      if (key in have) {
+        // The sheet was corrected after the match started: an empty value takes the sheet's.
+        this.sql.exec("UPDATE character_state SET value_json = ? WHERE character_id = ? AND key = ?", JSON.stringify(value), c.id, key);
+        this.sql.exec(
+          "INSERT INTO character_state_history (character_id, key, old_json, new_json, source, reason, created_at) VALUES (?, ?, 'null', ?, 'sheet', 'scheda corretta', ?)",
+          c.id, key, JSON.stringify(value), now(),
+        );
+        continue;
+      }
       this.sql.exec("INSERT INTO character_state (character_id, key, value_json) VALUES (?, ?, ?)", c.id, key, JSON.stringify(value));
       this.sql.exec(
         "INSERT INTO character_state_history (character_id, key, old_json, new_json, source, reason, created_at) VALUES (?, ?, NULL, ?, 'init', 'inizio partita', ?)",
@@ -243,8 +252,13 @@ export class MatchDO extends DurableObject<Env> {
    * The result becomes a system message; references are resolved from the sheet and the match state.
    */
   private async roll(seat: SeatRow, args: string): Promise<MessageRow> {
+    // "/roll 1d10 # Attacco di follia (Tabella VII)": what follows "#" says what the roll is for.
+    const hash = args.indexOf("#");
+    const note = hash >= 0 ? args.slice(hash + 1).trim().slice(0, 100) : "";
+    args = (hash >= 0 ? args.slice(0, hash) : args).trim();
     if (!args) throw new Error("bad_request: scrivi cosa tirare, per esempio /roll 1d6+2 o /roll Stealth");
     const c = await this.playable(seat.character_id);
+    this.ensureState(c);
     const state = this.loadState(c.id);
     const t = c.template;
     const resolve = (ref: string) => resolveRef(t, c.data, state, ref);
@@ -253,8 +267,8 @@ export class MatchDO extends DurableObject<Env> {
     try {
       if (isDiceExpression(args, { allowSuccessCount: t.dice_system === "pool" })) {
         const r = rollDice(args, this.rng, resolve, { allowSuccessCount: t.dice_system === "pool" });
-        text = `Tiro di ${c.name}: ${r.resolved} = ${r.total}`;
-        row = { label: args, expression: r.expression, resolved: r.resolved, dice: r.dice, total: r.total, comparison: null, target: null, outcome: "none", level: null };
+        text = `Tiro di ${c.name}${note ? `, ${note}` : ""}: ${r.resolved} = ${r.total}`;
+        row = { label: note || args, expression: r.expression, resolved: r.resolved, dice: r.dice, total: r.total, comparison: null, target: null, outcome: "none", level: null };
       } else if (t.dice_system === "d100_levels") {
         let difficulty: Difficulty = "regular";
         let bonus = 0;
@@ -284,7 +298,7 @@ export class MatchDO extends DurableObject<Env> {
           r.net > 0 ? `${r.net} dad${r.net > 1 ? "i" : "o"} bonus` : null,
           r.net < 0 ? `${-r.net} dad${r.net < -1 ? "i" : "o"} penalità` : null,
         ].filter(Boolean);
-        text = `Tiro di ${c.name}, ${found.label} ${found.value}${extras.length ? ` (${extras.join(", ")})` : ""}: ${r.resolved}, ${LEVEL_IT[r.level]}`;
+        text = `Tiro di ${c.name}, ${note ? `${note}: ` : ""}${found.label} ${found.value}${extras.length ? ` (${extras.join(", ")})` : ""}: ${r.resolved}, ${LEVEL_IT[r.level]}`;
         if (difficulty !== "regular" || r.level === "fumble" || r.level === "critical") text += ` → ${r.success ? "riuscita" : "fallita"}`;
         row = {
           label: found.label, expression: `1d100 <= @${found.ref}`, resolved: r.resolved, dice: { tens: r.tens, units: r.units },
@@ -346,6 +360,7 @@ export class MatchDO extends DurableObject<Env> {
 
   private async viewOf(characterId: string) {
     const c = await this.playable(characterId);
+    this.ensureState(c);
     const state = this.loadState(c.id);
     const history = this.sql
       .exec("SELECT key, old_json, new_json, source, reason, created_at FROM character_state_history WHERE character_id = ? ORDER BY id DESC LIMIT 50", c.id)

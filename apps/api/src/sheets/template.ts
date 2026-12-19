@@ -20,10 +20,22 @@ const Field = z.object({
   prompt: PromptMode.default("full"),
   /** Changes during play (HP, SAN, ammo): lives in the match's character_state. */
   dynamic: z.boolean().optional(),
-  /** For dynamic fields: the field whose sheet value is the starting value. */
+  /** For dynamic fields: the field whose sheet value is the starting value when the sheet has none. */
   init_from: z.string().optional(),
+  /** For dynamic fields: the starting value when neither the sheet nor init_from has one (Luck 50). */
+  default: z.union([z.number(), z.string(), z.boolean()]).optional(),
   /** Computed by the server: + - * / ( ) floor ceil round min max over other fields. */
   derived: z.string().max(200).optional(),
+  /**
+   * Computed by the server from a table: the first row whose `upto` is at least the value of `of`
+   * ("str + siz"); `upto: null` is the last row. For values that are not numbers ("+1D4").
+   */
+  table: z
+    .object({
+      of: z.string().max(200),
+      rows: z.array(z.object({ upto: z.number().nullable(), value: z.union([z.number(), z.string()]) })).min(1).max(40),
+    })
+    .optional(),
   /** For derived fields: the sheet prints this value too, so the import compares it. */
   verify: z.boolean().optional(),
 });
@@ -56,6 +68,7 @@ export interface SheetIssue {
     | "type_mismatch"
     | "out_of_range"
     | "unknown_field"
+    | "missing_value"
     | "not_found_in_source"
     | "form_override"
     | "derived_mismatch"
@@ -82,9 +95,20 @@ export function parseTemplate(raw: unknown): SheetTemplate {
     const keys = new Set(fields.map((f) => f.key));
     if (keys.size !== fields.length) problems.push(`${g.key}: chiavi di campo ripetute`);
     for (const f of fields) {
-      if (f.derived) {
+      if (f.derived && f.table) problems.push(`${g.key}.${f.key}: derived e table insieme`);
+      if (f.table) {
+        const ups = f.table.rows.map((r) => r.upto);
+        if (ups.slice(0, -1).some((u) => u === null) || ups.some((u, i) => i > 0 && u !== null && ups[i - 1]! >= u)) {
+          problems.push(`${g.key}.${f.key}: le righe della tabella devono crescere, e solo l'ultima può avere upto null`);
+        }
+        for (const r of f.table.rows) {
+          if ((f.type === "int" || f.type === "number") && typeof r.value !== "number") problems.push(`${g.key}.${f.key}: «${r.value}» non è un numero`);
+        }
+      }
+      const formula = f.derived ?? f.table?.of;
+      if (formula) {
         try {
-          for (const name of derivedNames(f.derived)) {
+          for (const name of derivedNames(formula)) {
             if (!keys.has(name) && !(isList ? false : scalarPath(t, g.key, name)) && !(name.includes(".") && fieldByPath(t, name))) {
               problems.push(`${g.key}.${f.key}: il calcolo usa «${name}», che non esiste`);
             }
@@ -162,7 +186,7 @@ export function evalDerived(expr: string, lookup: (name: string) => Num): Num {
   let i = 0;
   let hasNull = false;
   const FUN: Record<string, (...a: number[]) => number> = {
-    floor: Math.floor, ceil: Math.ceil, round: Math.round, min: Math.min, max: Math.max,
+    floor: Math.floor, ceil: Math.ceil, round: Math.round, min: Math.min, max: Math.max, sign: Math.sign,
   };
   const peek = () => toks[i];
   const take = (s?: string) => {
@@ -267,7 +291,7 @@ export function normalizeSheet(t: SheetTemplate, raw: unknown): { data: SheetDat
       if (!fields.some((f) => f.key === k)) issues.push({ path: `${prefix}.${k}`, code: "unknown_field", message: "campo non previsto: ignorato" });
     }
     for (const f of fields) {
-      if (f.derived) {
+      if (isComputed(f)) {
         if (obj[f.key] !== undefined && obj[f.key] !== null) printedDerived.set(`${prefix}.${f.key}`, obj[f.key]);
         continue;
       }
@@ -291,6 +315,17 @@ export function normalizeSheet(t: SheetTemplate, raw: unknown): { data: SheetDat
   return { data, issues, printedDerived };
 }
 
+/** A field the server computes: a formula (derived) or a table. */
+export const isComputed = (f: TemplateField) => !!(f.derived || f.table);
+
+/** The value of a computed field; null when an input is missing or no row of the table fits. */
+function computeField(f: TemplateField, lookup: (name: string) => Num): unknown {
+  if (f.derived) return evalDerived(f.derived, lookup);
+  const v = evalDerived(f.table!.of, lookup);
+  if (v === null) return null;
+  return f.table!.rows.find((r) => r.upto === null || v <= r.upto)?.value ?? null;
+}
+
 /** Fills every derived field in place, in template order (a derived field may use an earlier one). */
 export function computeDerived(t: SheetTemplate, data: SheetData): void {
   const scalar = (path: string): Num => {
@@ -302,8 +337,8 @@ export function computeDerived(t: SheetTemplate, data: SheetData): void {
     if (g.type === "list") {
       for (const item of data[g.key] as Record<string, unknown>[]) {
         for (const f of g.item_fields!) {
-          if (!f.derived) continue;
-          item[f.key] = evalDerived(f.derived, (n) =>
+          if (!isComputed(f)) continue;
+          item[f.key] = computeField(f, (n) =>
             typeof item[n] === "number" ? (item[n] as number) : n in item ? null : scalar(scalarPath(t, g.key, n) ?? n),
           );
         }
@@ -311,8 +346,8 @@ export function computeDerived(t: SheetTemplate, data: SheetData): void {
     } else {
       const obj = data[g.key] as Record<string, unknown>;
       for (const f of g.fields!) {
-        if (!f.derived) continue;
-        obj[f.key] = evalDerived(f.derived, (n) => scalar(scalarPath(t, g.key, n) ?? n));
+        if (!isComputed(f)) continue;
+        obj[f.key] = computeField(f, (n) => scalar(scalarPath(t, g.key, n) ?? n));
       }
     }
   }
@@ -354,7 +389,10 @@ function checkRanges(t: SheetTemplate, data: SheetData): SheetIssue[] {
 
 export type StateMap = Record<string, unknown>;
 
-/** Every dynamic field with its starting value: init_from's sheet value, or the field's own. */
+/**
+ * Every dynamic field with its starting value: the sheet's own (a pregen printing current HP), else
+ * init_from's (HP from max HP), else the field's default.
+ */
 export function initialState(t: SheetTemplate, data: SheetData): StateMap {
   const out: StateMap = {};
   for (const g of t.groups) {
@@ -364,7 +402,7 @@ export function initialState(t: SheetTemplate, data: SheetData): StateMap {
       if (!f.dynamic) continue;
       const from = f.init_from ? (f.init_from.includes(".") ? f.init_from : `${g.key}.${f.init_from}`) : `${g.key}.${f.key}`;
       const [fg, ff] = from.split(".");
-      out[`${g.key}.${f.key}`] = (data[fg!] as Record<string, unknown>)?.[ff!] ?? obj[f.key] ?? null;
+      out[`${g.key}.${f.key}`] = obj[f.key] ?? (data[fg!] as Record<string, unknown>)?.[ff!] ?? f.default ?? null;
     }
   }
   return out;
@@ -397,7 +435,7 @@ export function validateStateValue(t: SheetTemplate, data: SheetData, state: Sta
 
 /** Main number of a list item: its first int field that is not derived ("value" of a skill). */
 function itemValueField(g: TemplateGroup): TemplateField | undefined {
-  return g.item_fields?.find((f) => (f.type === "int" || f.type === "number") && !f.derived);
+  return g.item_fields?.find((f) => (f.type === "int" || f.type === "number") && !isComputed(f));
 }
 
 /**
