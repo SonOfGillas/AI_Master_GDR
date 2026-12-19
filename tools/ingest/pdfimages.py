@@ -18,6 +18,8 @@ import fitz  # PyMuPDF
 
 LABEL_RE = re.compile(r"\b([A-Za-z]+)\s+HANDOUT\s*#\s*(\d+[A-Za-z]?)\b", re.I)
 REF_RE = re.compile(r"\bBOOK\s+([IVX]+)\s*,\s*PAGE\s*(\d+)\b", re.I)
+# "London Players' Map", "Dreamlands Map": the page is a map of that place.
+MAP_TITLE_RE = re.compile(r"^(?:handouts book\s+|book \d+ maps\s+)*(.{3,60}?)\s+(?:Players['’]\s+)?Map$", re.I)
 
 # DO SQLite limits a value to 2 MB.
 MAX_BYTES = 1_900_000
@@ -29,7 +31,8 @@ class Crop:
     ord: int
     rect: fitz.Rect
     label: str | None = None
-    refs: list[str] = field(default_factory=list)
+    refs: list[tuple[str, int]] = field(default_factory=list)  # (book, printed page)
+    map_title: str | None = None
     inside_text: str = ""
     width: int = 0
     height: int = 0
@@ -42,8 +45,10 @@ class Crop:
     @property
     def caption(self) -> str:
         parts = []
+        if self.map_title:
+            parts.append(f"{self.map_title} Map")
         if self.refs:
-            parts.append(", ".join(self.refs))
+            parts.append(", ".join(f"Book {b}, p. {n}" for b, n in self.refs))
         if self.inside_text:
             parts.append(self.inside_text)
         return " · ".join(parts)[:2000]
@@ -209,7 +214,8 @@ def extract_images(
         groups = [[rects[i] for i in g] for g in _clusters(rects)]
         lines = _lines(page)
         labels = [(r, normalize_label(*m.groups())) for r, t in lines for m in LABEL_RE.finditer(t)]
-        refs = [(r, f"Book {m.group(1).upper()}, p. {int(m.group(2))}") for r, t in lines for m in REF_RE.finditer(t)]
+        refs = [(r, (m.group(1).upper(), int(m.group(2)))) for r, t in lines for m in REF_RE.finditer(t)]
+        titles = [m.group(1).strip() for _, t in lines if (m := MAP_TITLE_RE.match(t))]
         if absorb_text:
             groups = _absorb_text(page, groups)
 
@@ -251,7 +257,11 @@ def extract_images(
         for ord_, (rect, label) in enumerate(items):
             crop = Crop(page=pno + 1, ord=ord_, rect=rect, label=label)
             crop.inside_text = " ".join(t for r, t in lines if rect.contains(r) and not LABEL_RE.search(t))[:600]
-            crop.refs = [name for r, name in refs if rect.x0 - 10 <= (r.x0 + r.x1) / 2 <= rect.x1 + 10 and -15 <= r.y0 - rect.y1 <= 40]
+            crop.refs = [ref for r, ref in refs if rect.x0 - 10 <= (r.x0 + r.x1) / 2 <= rect.x1 + 10 and -15 <= r.y0 - rect.y1 <= 40]
+            if titles and not label:
+                # A map page: its title is the place; the page references are the map's.
+                crop.map_title = titles[0]
+                crop.refs = crop.refs or [ref for _, ref in refs]
             if render:
                 crop.data, crop.width, crop.height = _render(page, rect, dpi, max_side)
             crops.append(crop)

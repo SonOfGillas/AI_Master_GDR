@@ -270,8 +270,11 @@ def cmd_images(args):
     tick = progress_bar("Caricamento", len(crops))
     new = 0
     for i, c in enumerate(crops, 1):
+        category = args.category if args.category != "auto" else ("map" if c.map_title else "handout")
+        refs = [{"part": book, "page": printed + args.printed_offset} for book, printed in c.refs]
         res = client.call("POST", f"/admin/campaigns/{args.campaign}/images", {
             "source_name": pdf.name, "page": c.page, "ord": c.ord, "kind": args.kind, "label": c.label,
+            "category": category, "place": c.map_title, "refs": refs,
             "caption": c.caption or None, "scenario_id": args.scenario, "mime": "image/jpeg",
             "width": c.width, "height": c.height, "data_base64": base64.b64encode(c.data).decode("ascii"),
         })
@@ -345,6 +348,11 @@ def main(argv=None):
     im.add_argument("--scenario", help="ID dello scenario: le etichette citate nel testo collegano l'immagine al capitolo")
     im.add_argument("--pages", help="pagine del PDF, per esempio 9-196")
     im.add_argument("--exclude-pages", help="pagine da saltare, per esempio 1-3 (copertine)")
+    im.add_argument("--category", default="auto", choices=["auto", "handout", "map", "prop"],
+                    help="come si usa al tavolo; auto: mappa se la pagina ha un titolo «… Map», altrimenti handout")
+    im.add_argument("--printed-offset", type=int, default=0,
+                    help="pagina del PDF meno pagina stampata nei libri dello scenario (Orient Express: 2), "
+                         "per tradurre i rimandi «BOOK II, PAGE 12»")
     im.add_argument("--dpi", type=int, default=150)
     im.add_argument("--min-px", type=int, default=150, help="lato minimo, in pixel, di un'immagine da tenere")
     im.add_argument("--dry-run", action="store_true", help="salva i ritagli in una cartella, senza caricare")

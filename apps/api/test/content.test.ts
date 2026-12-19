@@ -324,11 +324,11 @@ describe("handouts, maps and images (16.8)", () => {
 
     const h1 = await call("POST", `/admin/campaigns/${c}/images`, img("London Handout #1", "player", 11, 1));
     expect(h1.status).toBe(201);
-    expect(h1.data.image).toMatchObject({ chapter_ord: 1, approved_at: null }); // "#1" is not "#10"
+    expect(h1.data.image).toMatchObject({ chapters: [1], category: "handout", approved_at: null }); // "#1" is not "#10"
     expect(h1.data.image.description).toBe("Give them London Handout #1, the newspaper clipping about Makryat.");
     expect((await call("POST", `/admin/campaigns/${c}/images`, img("London Handout #1", "player", 11, 1))).status).toBe(200); // same bytes
     const h10 = (await call("POST", `/admin/campaigns/${c}/images`, img("London Handout #10", "player", 12, 2))).data.image;
-    expect(h10.chapter_ord).toBe(0);
+    expect(h10.chapters).toEqual([0]);
     const keeper = (await call("POST", `/admin/campaigns/${c}/images`, img("Paris Keeper Map", "keeper", 90, 3))).data.image;
 
     // The bytes, only with the admin key.
@@ -343,19 +343,69 @@ describe("handouts, maps and images (16.8)", () => {
     };
     expect(await handouts(1)).toBe(""); // nothing approved: nothing showable
     await call("POST", `/admin/campaigns/${c}/images/approve`, { ids: [h1.data.image.id, h10.id, keeper.id] });
-    expect(await handouts(1)).toBe("- London Handout #1: Give them London Handout #1, the newspaper clipping about Makryat.");
+    expect(await handouts(1)).toBe("- «London Handout #1»: Give them London Handout #1, the newspaper clipping about Makryat.");
     expect(await handouts(0)).toContain("London Handout #10");
     expect(await handouts(0)).not.toContain("Keeper Map"); // keeper material is never showable
 
+    // Labels are what the planner writes in `mostra`: unique within the scenario.
+    expect((await call("PATCH", `/admin/campaigns/${c}/images/${h10.id}`, { label: "london handout #1" })).status).toBe(400);
     // An edit removes the approval; a new label links the image again.
-    const edited = await call("PATCH", `/admin/campaigns/${c}/images/${h10.id}`, { label: "London Handout #1" });
-    expect(edited.data).toMatchObject({ approved_at: null, chapter_ord: 1 });
+    const edited = await call("PATCH", `/admin/campaigns/${c}/images/${h10.id}`, { label: "London Handout #1b" });
+    expect(edited.data).toMatchObject({ approved_at: null, chapters: [0] }); // not cited: keeps its chapter
     expect(await handouts(0)).toBe("");
     const list = await call("GET", `/admin/campaigns/${c}/images?status=approved`);
     expect(list.data.images.map((x: { label: string }) => x.label).sort()).toEqual(["London Handout #1", "Paris Keeper Map"]);
     expect(list.data.images[0].data).toBeUndefined();
     expect((await call("DELETE", `/admin/campaigns/${c}/images/${keeper.id}`)).status).toBe(200);
     expect((await call("GET", `/admin/campaigns/${c}/images`)).data.totals.n).toBe(2);
+  });
+});
+
+describe("maps as places (16.8)", () => {
+  it("links a map to its chapter and place through the book page it refers to; whole-campaign maps show everywhere", async () => {
+    const c = await newCampaign();
+    const sections: Section[] = [];
+    const add = (chapter: string, n: number, page: number, heading = "") => {
+      for (let i = 0; i < n; i++) {
+        sections.push({
+          ord: sections.length, heading_path: `II · ${chapter} › ${i === 1 && heading ? heading : `Part ${i}`}`, page_from: page + i, page_to: page + i,
+          text: filler(`${chapter} clue ${i}`, 36),
+        });
+      }
+    };
+    add("Dancers: London 1923", 20, 10, "London 1923 Map");
+    add("Les Fleurs Du Mal: Paris 1923", 20, 100);
+    const sid = await uploadScenario(c, "Orient", sections);
+    const img = (extra: Record<string, unknown>, byte: number) => ({
+      source_name: "Handouts.pdf", page: 55, kind: "player", scenario_id: sid, mime: "image/jpeg", width: 900, height: 1200,
+      data_base64: btoa(String.fromCharCode(0xff, 0xd8, byte, 0xff, 0xd9)), ...extra,
+    });
+    // "BOOK II, PAGE 9" printed = PDF page 11 of Book II: the "London 1923 Map" section.
+    // No category given: an unlabelled image pointing at a "… Map" page is a map.
+    const london = (await call("POST", `/admin/campaigns/${c}/images`, img({ refs: [{ part: "II", page: 11 }] }, 1))).data.image;
+    expect(london).toMatchObject({ category: "map", place: "London 1923", chapters: [0], label: null });
+    const train = (await call("POST", `/admin/campaigns/${c}/images`, img({ category: "map", label: "Pianta del treno: vagone letto", place: "Orient Express" }, 2))).data.image;
+    expect(train.chapters).toBeNull(); // no reference: the whole campaign
+
+    // Names for the table: the admin labels the map; it can serve more than one chapter.
+    await call("PATCH", `/admin/campaigns/${c}/images/${london.id}`, { label: "Mappa di Londra (1923)", description: "Le zone della città e i luoghi numerati." });
+    expect((await call("PATCH", `/admin/campaigns/${c}/images/${london.id}`, { chapters: [0, 7] })).status).toBe(400); // only 2 chapters
+    const both = await call("PATCH", `/admin/campaigns/${c}/images/${london.id}`, { chapters: [1, 0] });
+    expect(both.data).toMatchObject({ chapters: [0, 1], place: "London 1923", label: "Mappa di Londra (1923)" });
+    await call("POST", `/admin/campaigns/${c}/images/approve`, { ids: [london.id, train.id] });
+
+    const maps = async (chapter: number) => {
+      const p = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?chapter=${chapter}&q=${encodeURIComponent("dove siamo?")}`);
+      return p.data.blocks.find((b: { name: string }) => b.name === "mappe").text as string;
+    };
+    expect(await maps(1)).toBe(
+      "- «Mappa di Londra (1923)» — luogo: London 1923: Le zone della città e i luoghi numerati.\n" +
+      "- «Pianta del treno: vagone letto» — luogo: Orient Express",
+    );
+    await call("PATCH", `/admin/campaigns/${c}/images/${london.id}`, { chapters: [0] });
+    await call("POST", `/admin/campaigns/${c}/images/approve`, { ids: [london.id] });
+    expect(await maps(1)).toBe("- «Pianta del treno: vagone letto» — luogo: Orient Express");
+    expect((await call("GET", `/admin/campaigns/${c}/images?category=map`)).data.images).toHaveLength(2);
   });
 });
 

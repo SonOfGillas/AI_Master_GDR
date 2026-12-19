@@ -22,6 +22,8 @@ export const BUDGET = {
   glossary: 300,
   /** 16.8: list of showable handouts of the current chapter (label + one line). */
   handouts: 300,
+  /** 16.8: maps and travel material usable in the current chapter (label, place, one line). */
+  maps: 400,
   /** 16.9: conversion block, only for scenarios written for another edition. */
   conversion: 600,
 } as const;

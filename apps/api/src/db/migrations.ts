@@ -112,6 +112,14 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
     sha256 TEXT NOT NULL UNIQUE, data BLOB NOT NULL, approved_at TEXT, created_at TEXT NOT NULL);
   CREATE INDEX images_by_scenario ON images(scenario_id, kind, chapter_ord);
   `,
+  // v4 — Phase 2: maps as places (16.8). category says how the image is used at the table; place is the
+  // location as the scenario names it; chapters (",19,36,") replaces chapter_ord: NULL = whole campaign.
+  `
+  ALTER TABLE images ADD COLUMN category TEXT NOT NULL DEFAULT 'handout' CHECK (category IN ('handout','map','prop'));
+  ALTER TABLE images ADD COLUMN place TEXT;
+  ALTER TABLE images ADD COLUMN chapters TEXT;
+  UPDATE images SET chapters = ',' || chapter_ord || ',' WHERE chapter_ord IS NOT NULL;
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [

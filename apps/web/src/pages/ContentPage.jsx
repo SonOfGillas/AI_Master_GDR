@@ -494,10 +494,19 @@ function ContextPreview({ c, fail, id, chapters, chapter, setChapter }) {
 // ---------------------------------------------------------------- images (16.8)
 
 const KIND = { player: "per i giocatori", keeper: "solo Master", illustration: "illustrazione" };
+const CATEGORY = { handout: "handout", map: "mappa o pianta", prop: "materiale del viaggio" };
+
+/** "20, 37" (as shown, from 1) → [19, 36]; empty → null (the whole campaign). */
+function parseChapters(text) {
+  const nums = text.split(/[\s,;]+/).filter(Boolean).map(Number);
+  if (nums.some((n) => !Number.isInteger(n) || n < 1)) throw new Error("Capitoli: numeri separati da virgole, da 1");
+  return nums.length ? nums.map((n) => n - 1) : null;
+}
 const PAGE_SIZE = 24;
 
 function ImagesTab({ c, fail }) {
-  const [filter, setFilter] = useState({ kind: "player", status: "pending", scenario_id: "" });
+  const [filter, setFilter] = useState({ kind: "player", category: "", status: "pending", scenario_id: "" });
+  const [chapterTitles, setChapterTitles] = useState({});
   const [text, setText] = useState("");
   const [page, setPage] = useState(0);
   const [scenarios, setScenarios] = useState([]);
@@ -507,9 +516,17 @@ function ImagesTab({ c, fail }) {
     c.scenarios().then((r) => setScenarios(r.scenarios), fail);
   }, [c, fail]);
   useEffect(() => setPage(0), [filter, text]);
+  // Chapter titles of the scenarios shown, to display and edit the chapters of each image.
+  useEffect(() => {
+    if (!data) return;
+    const missing = [...new Set(data.images.map((i) => i.scenario_id).filter((id) => id && !(id in chapterTitles)))];
+    if (!missing.length) return;
+    Promise.all(missing.map((id) => c.scenario(id).then((d) => [id, d.chapters.map((ch) => ch.title)])))
+      .then((pairs) => setChapterTitles((prev) => ({ ...prev, ...Object.fromEntries(pairs) })), fail);
+  }, [data, chapterTitles, c, fail]);
   if (!data) return <p className="muted">Caricamento…</p>;
   const f = text.trim().toLowerCase();
-  const shown = data.images.filter((i) => !f || `${i.label ?? ""} ${i.caption ?? ""} ${i.description ?? ""}`.toLowerCase().includes(f));
+  const shown = data.images.filter((i) => !f || `${i.label ?? ""} ${i.place ?? ""} ${i.caption ?? ""} ${i.description ?? ""}`.toLowerCase().includes(f));
   const slice = shown.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const pages = Math.ceil(shown.length / PAGE_SIZE);
   const set = (k) => (e) => setFilter({ ...filter, [k]: e.target.value });
@@ -518,13 +535,18 @@ function ImagesTab({ c, fail }) {
     <section className="extension-form">
       <p className="muted">
         Ritagliate dai PDF con <code>tools/ingest images</code>. Un'immagine arriva ai giocatori solo se è «per i giocatori», ha un'etichetta ed è
-        approvata. Il Master vede solo etichetta e descrizione degli handout del capitolo in corso. In tutto {data.totals.n} immagini,{" "}
-        {(data.totals.bytes / 1e6).toFixed(1)} MB.
+        approvata. Il Master non vede le immagini: vede l'etichetta, il luogo (per le mappe) e una riga di descrizione, solo per i capitoli
+        indicati. Senza capitoli vale per tutta la campagna. L'etichetta è il nome che il Master userà al tavolo: per le mappe «Mappa di Londra
+        (1923)», per le piante «Pianta: …». In tutto {data.totals.n} immagini, {(data.totals.bytes / 1e6).toFixed(1)} MB.
       </p>
       <div className="form-row">
         <select value={filter.kind} onChange={set("kind")} aria-label="Tipo">
           <option value="">Tutti i tipi</option>
           {Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <select value={filter.category} onChange={set("category")} aria-label="Uso">
+          <option value="">Tutti gli usi</option>
+          {Object.entries(CATEGORY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select value={filter.status} onChange={set("status")} aria-label="Stato">
           <option value="pending">Da approvare</option>
@@ -543,7 +565,7 @@ function ImagesTab({ c, fail }) {
         )}
       </div>
       <div className="image-grid">
-        {slice.map((img) => <ImageCard key={img.id} c={c} fail={fail} img={img} reload={reload} />)}
+        {slice.map((img) => <ImageCard key={img.id} c={c} fail={fail} img={img} reload={reload} titles={chapterTitles[img.scenario_id] ?? []} />)}
       </div>
       {shown.length === 0 && <p className="muted">Nessuna immagine.</p>}
       {pages > 1 && (
@@ -557,7 +579,7 @@ function ImagesTab({ c, fail }) {
   );
 }
 
-function ImageCard({ c, fail, img, reload }) {
+function ImageCard({ c, fail, img, reload, titles }) {
   const [url, setUrl] = useState(null);
   const [edit, setEdit] = useState(null);
   const [turn, setTurn] = useState(0);
@@ -575,8 +597,12 @@ function ImageCard({ c, fail, img, reload }) {
     };
   }, [c, img.id, fail]);
   const save = act(fail, () => c.updateImage(img.id, {
-    label: edit.label.trim() || null, kind: edit.kind, description: edit.description.trim() || null,
+    label: edit.label.trim() || null, kind: edit.kind, category: edit.category, place: edit.place.trim() || null,
+    description: edit.description.trim() || null, chapters: parseChapters(edit.chapters),
   }), async () => { setEdit(null); await reload(); });
+  const chapterText = img.chapters
+    ? img.chapters.map((n) => `${n + 1}${titles[n] ? ` ${titles[n].replace(/^[IVX]+ · /, "").split(":")[0]}` : ""}`).join(", ")
+    : "tutta la campagna";
 
   return (
     <div className="image-card">
@@ -588,7 +614,9 @@ function ImageCard({ c, fail, img, reload }) {
         {img.approved_at ? <span className="tag ok">approvata</span> : <span className="tag">da approvare</span>}
       </div>
       <small className="muted">
-        {KIND[img.kind]} · {img.source_name} p. {img.page}{img.chapter_ord !== null ? ` · capitolo ${img.chapter_ord + 1}` : ""} · {Math.round(img.bytes / 1024)} KB
+        {CATEGORY[img.category]} {KIND[img.kind]}{img.place ? ` · luogo: ${img.place}` : ""} · capitoli: {chapterText}
+        <br />
+        {img.source_name} p. {img.page} · {Math.round(img.bytes / 1024)} KB
       </small>
       {edit === null ? (
         <>
@@ -596,7 +624,14 @@ function ImageCard({ c, fail, img, reload }) {
           {!img.description && img.caption && <p className="small muted">{img.caption.slice(0, 200)}</p>}
           <div className="form-row">
             <button onClick={() => setTurn((turn + 90) % 360)} title="Ruota solo l'anteprima">⟳</button>
-            <button onClick={() => setEdit({ label: img.label ?? "", kind: img.kind, description: img.description ?? "" })}>Modifica</button>
+            <button
+              onClick={() => setEdit({
+                label: img.label ?? "", kind: img.kind, category: img.category, place: img.place ?? "",
+                description: img.description ?? "", chapters: (img.chapters ?? []).map((n) => n + 1).join(", "),
+              })}
+            >
+              Modifica
+            </button>
             {img.approved_at ? (
               <button onClick={act(fail, () => c.approveImages([img.id], false), reload)}>Ritira</button>
             ) : (
@@ -615,9 +650,21 @@ function ImageCard({ c, fail, img, reload }) {
       ) : (
         <>
           <input value={edit.label} onChange={(e) => setEdit({ ...edit, label: e.target.value })} placeholder="Etichetta, come la cita lo scenario" />
-          <select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })} aria-label="Tipo">
+          <select value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })} aria-label="Chi la vede">
             {Object.entries(KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
+          <select value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })} aria-label="Uso">
+            {Object.entries(CATEGORY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <input value={edit.place} onChange={(e) => setEdit({ ...edit, place: e.target.value })} placeholder="Luogo, come lo chiama lo scenario (London 1923)" />
+          <input
+            value={edit.chapters}
+            onChange={(e) => setEdit({ ...edit, chapters: e.target.value })}
+            placeholder="Capitoli, per esempio 20, 37 (vuoto: tutta la campagna)"
+          />
+          {titles.length > 0 && (
+            <small className="muted">{titles.map((t, i) => `${i + 1}. ${t.replace(/^[IVX]+ · /, "")}`).join(" · ")}</small>
+          )}
           <textarea value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} placeholder="Una riga per il Master" rows={3} />
           <div className="form-row">
             <button onClick={() => setEdit(null)}>Annulla</button>

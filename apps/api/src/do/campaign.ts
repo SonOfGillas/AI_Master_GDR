@@ -130,6 +130,16 @@ const MAP_PART_CHARS = 160_000;
 /** DO SQLite limits a value to 2 MB. */
 const MAX_IMAGE_BYTES = 1_900_000;
 export type ImageKind = "player" | "keeper" | "illustration";
+/** How the image is used at the table: a document to hand over, a map or plan, travel material. */
+export type ImageCategory = "handout" | "map" | "prop";
+
+const chaptersText = (ords: number[]): string | null => (ords.length ? `,${[...new Set(ords)].sort((a, b) => a - b).join(",")},` : null);
+
+/** API shape of an image row: chapters as a list (null = whole campaign). */
+function publicImage(row: Record<string, unknown>) {
+  const raw = row.chapters as string | null;
+  return { ...row, chapters: raw ? raw.split(",").filter(Boolean).map(Number) : null };
+}
 
 /**
  * One game: documents, rules index, digest, scenarios (16.1, 16.7), glossary (16.5), settings.
@@ -771,16 +781,23 @@ export class CampaignDO extends DurableObject<Env> {
 
   // ======================= handouts, maps, images (16.8) =======================
 
-  /** Idempotent on the image bytes. A label cited in the scenario links the image to that chapter. */
+  /**
+   * Idempotent on the image bytes. Chapters come from the label cited in the scenario (handouts) or
+   * from the book pages the image refers to ("BOOK II, PAGE 12", maps); a map heading at that page
+   * ("London 1923 Map") gives the place.
+   */
   async addImage(input: {
     source_name: string | null;
     page: number;
     ord: number;
     kind: ImageKind;
+    category: ImageCategory;
     label: string | null;
+    place: string | null;
     caption: string | null;
     description: string | null;
     scenario_id: string | null;
+    refs: { part: string | null; page: number }[];
     mime: string;
     width: number;
     height: number;
@@ -791,17 +808,65 @@ export class CampaignDO extends DurableObject<Env> {
     const sha = await sha256Hex(input.data);
     const existing = this.sql.exec<{ id: string }>("SELECT id FROM images WHERE sha256 = ?", sha).toArray()[0];
     if (existing) return { image: this.imageMeta(existing.id), existing: true };
+    if (input.label) this.requireUniqueLabel(input.scenario_id, input.label, null);
     const id = newId();
     const link = this.linkHandout(input.scenario_id, input.label);
+    const byRef = this.linkRefs(input.scenario_id, input.refs);
+    const chapters = link.chapter_ord !== null ? [link.chapter_ord] : byRef.chapters;
+    // An unlabelled image referring to a page headed "… Map" is that map, even without a printed title.
+    const category = input.category === "handout" && !input.label && byRef.place ? "map" : input.category;
     this.sql.exec(
-      `INSERT INTO images (id, source_name, page, ord, kind, label, caption, description, scenario_id, chapter_ord,
-                           mime, width, height, bytes, sha256, data, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, input.source_name, input.page, input.ord, input.kind, input.label, input.caption,
-      input.description ?? link.context, input.scenario_id, link.chapter_ord,
+      `INSERT INTO images (id, source_name, page, ord, kind, category, label, place, caption, description, scenario_id,
+                           chapter_ord, chapters, mime, width, height, bytes, sha256, data, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, input.source_name, input.page, input.ord, input.kind, category, input.label, input.place ?? byRef.place,
+      input.caption, input.description ?? link.context, input.scenario_id, chapters[0] ?? null, chaptersText(chapters),
       input.mime, input.width, input.height, input.data.byteLength, sha, input.data, now(),
     );
     return { image: this.imageMeta(id), existing: false };
+  }
+
+  /** A label is what the planner writes in `mostra`: unique within the scenario, case ignored. */
+  private requireUniqueLabel(scenarioId: string | null, label: string, exceptId: string | null) {
+    const clash = this.sql
+      .exec<{ id: string }>(
+        "SELECT id FROM images WHERE coalesce(scenario_id, '') = coalesce(?, '') AND lower(label) = lower(?) AND id != coalesce(?, '')",
+        scenarioId, label, exceptId,
+      )
+      .toArray()[0];
+    if (clash) throw new Error(`bad_request: l'etichetta «${label}» è già usata da un'altra immagine di questo scenario`);
+  }
+
+  /**
+   * Book references → chapters, using the scenario's own page numbers (the CLI turns printed pages
+   * into PDF pages). In a campaign of several books the part is the heading prefix ("II · …").
+   */
+  private linkRefs(scenarioId: string | null, refs: { part: string | null; page: number }[]): { chapters: number[]; place: string | null } {
+    if (!scenarioId || !refs.length) return { chapters: [], place: null };
+    const version = this.requireScenario(scenarioId).version.version;
+    const chapters = new Set<number>();
+    let place: string | null = null;
+    for (const ref of refs) {
+      const rows = this.sql
+        .exec<{ chapter: string; heading_path: string }>(
+          `SELECT chapter, heading_path FROM scenario_sections
+            WHERE scenario_id = ? AND version = ? AND page_from <= ? AND coalesce(page_to, page_from) >= ?
+              AND (? IS NULL OR heading_path LIKE ? || ' · %')
+            ORDER BY ord`,
+          scenarioId, version, ref.page, ref.page, ref.part, ref.part,
+        )
+        .toArray();
+      for (const r of rows) {
+        const ord = this.sql
+          .exec<{ ord: number }>("SELECT ord FROM scenario_chapters WHERE scenario_id = ? AND version = ? AND title = ?", scenarioId, version, r.chapter)
+          .toArray()[0]?.ord;
+        if (ord !== undefined) chapters.add(ord);
+        // "II · Dancers in an Evening Fog: London 1923 › London 1923 Map" → "London 1923".
+        const mapHeading = r.heading_path.split(" › ").find((seg) => / Map$/i.test(seg.trim()));
+        if (!place && mapHeading) place = mapHeading.trim().replace(/\s+Map$/i, "").replace(/^The\s+/i, "");
+      }
+    }
+    return { chapters: [...chapters].sort((a, b) => a - b), place };
   }
 
   /**
@@ -861,16 +926,16 @@ export class CampaignDO extends DurableObject<Env> {
   private imageMeta(id: string) {
     const row = this.sql
       .exec(
-        `SELECT id, source_name, page, ord, kind, label, caption, description, scenario_id, chapter_ord, mime, width, height, bytes,
-                approved_at, created_at FROM images WHERE id = ?`,
+        `SELECT id, source_name, page, ord, kind, category, label, place, caption, description, scenario_id, chapters,
+                mime, width, height, bytes, approved_at, created_at FROM images WHERE id = ?`,
         id,
       )
       .toArray()[0];
     if (!row) throw new Error("not_found: immagine");
-    return row;
+    return publicImage(row);
   }
 
-  listImages(filter: { scenario_id?: string; kind?: string; status?: "approved" | "pending" }) {
+  listImages(filter: { scenario_id?: string; kind?: string; category?: string; status?: "approved" | "pending" }) {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (filter.scenario_id) {
@@ -881,15 +946,20 @@ export class CampaignDO extends DurableObject<Env> {
       where.push("kind = ?");
       args.push(filter.kind);
     }
+    if (filter.category) {
+      where.push("category = ?");
+      args.push(filter.category);
+    }
     if (filter.status) where.push(filter.status === "approved" ? "approved_at IS NOT NULL" : "approved_at IS NULL");
     const images = this.sql
       .exec(
-        `SELECT id, source_name, page, ord, kind, label, caption, description, scenario_id, chapter_ord, mime, width, height, bytes,
-                approved_at, created_at FROM images ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+        `SELECT id, source_name, page, ord, kind, category, label, place, caption, description, scenario_id, chapters,
+                mime, width, height, bytes, approved_at, created_at FROM images ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
           ORDER BY source_name, page, ord`,
         ...args,
       )
-      .toArray();
+      .toArray()
+      .map(publicImage);
     const totals = this.sql.exec<{ n: number; bytes: number }>("SELECT count(*) AS n, coalesce(sum(bytes), 0) AS bytes FROM images").one();
     return { images, totals };
   }
@@ -900,20 +970,49 @@ export class CampaignDO extends DurableObject<Env> {
     return row;
   }
 
-  /** Any edit removes the approval; changing label or scenario links the image again. */
-  updateImage(id: string, patch: { kind?: ImageKind; label?: string | null; description?: string | null; scenario_id?: string | null }) {
-    const img = this.imageMeta(id) as { label: string | null; scenario_id: string | null; description: string | null };
+  /**
+   * Any edit removes the approval. A new label or scenario links the image again, unless the same
+   * edit sets the chapters by hand. chapters: null = the whole campaign.
+   */
+  updateImage(
+    id: string,
+    patch: {
+      kind?: ImageKind;
+      category?: ImageCategory;
+      label?: string | null;
+      place?: string | null;
+      description?: string | null;
+      scenario_id?: string | null;
+      chapters?: number[] | null;
+    },
+  ) {
+    const img = this.sql
+      .exec<{ label: string | null; scenario_id: string | null; description: string | null; chapters: string | null }>(
+        "SELECT label, scenario_id, description, chapters FROM images WHERE id = ?",
+        id,
+      )
+      .toArray()[0];
+    if (!img) throw new Error("not_found: immagine");
     if (patch.scenario_id) this.requireScenario(patch.scenario_id);
     const label = patch.label !== undefined ? patch.label : img.label;
     const scenarioId = patch.scenario_id !== undefined ? patch.scenario_id : img.scenario_id;
-    const relink = patch.label !== undefined || patch.scenario_id !== undefined;
+    if (label) this.requireUniqueLabel(scenarioId, label, id);
+    const relink = (patch.label !== undefined || patch.scenario_id !== undefined) && patch.chapters === undefined;
     const link = relink ? this.linkHandout(scenarioId, label) : null;
+    let chapters = img.chapters;
+    if (patch.chapters !== undefined) chapters = chaptersText(patch.chapters ?? []);
+    else if (link && link.chapter_ord !== null) chapters = chaptersText([link.chapter_ord]);
+    if (patch.chapters && scenarioId) {
+      const n = this.chaptersOf(scenarioId, this.requireScenario(scenarioId).version.version).length;
+      if (patch.chapters.some((c) => c >= n)) throw new Error(`bad_request: lo scenario ha ${n} capitoli`);
+    }
     this.sql.exec(
-      `UPDATE images SET kind = coalesce(?, kind), label = ?, scenario_id = ?, description = ?,
-              chapter_ord = CASE WHEN ? THEN ? ELSE chapter_ord END, approved_at = NULL WHERE id = ?`,
-      patch.kind ?? null, label, scenarioId,
+      `UPDATE images SET kind = coalesce(?, kind), category = coalesce(?, category), label = ?, scenario_id = ?,
+              place = CASE WHEN ? THEN ? ELSE place END, description = ?, chapters = ?, approved_at = NULL WHERE id = ?`,
+      patch.kind ?? null, patch.category ?? null, label, scenarioId,
+      patch.place !== undefined ? 1 : 0, patch.place ?? null,
       patch.description !== undefined ? patch.description : (link?.context ?? img.description),
-      relink ? 1 : 0, link?.chapter_ord ?? null, id,
+      chapters, id,
     );
     return this.imageMeta(id);
   }
@@ -935,29 +1034,48 @@ export class CampaignDO extends DurableObject<Env> {
   }
 
   /**
-   * 16.8 point 3: what the planner may show. Only approved `player` images with a label, of the current
-   * chapter (long campaign) or of the whole scenario (short one). Never the images themselves.
+   * 16.8 point 3: what the planner may show. Only approved `player` images with a label, usable in the
+   * current chapter (or in the whole campaign); in a short scenario, all of them. Never the images themselves.
    */
-  /** Without a description, the text printed on the handout (its title) stands in. */
-  showableHandouts(scenarioId: string, chapterOrd: number | null): { id: string; label: string; description: string | null }[] {
+  showableImages(scenarioId: string, chapterOrd: number | null) {
     return this.sql
-      .exec<{ id: string; label: string; description: string | null }>(
-        `SELECT id, label, coalesce(description, caption) AS description FROM images
+      .exec<{ id: string; category: ImageCategory; label: string; place: string | null; chapters: string | null; description: string | null }>(
+        `SELECT id, category, label, place, chapters, coalesce(description, caption) AS description FROM images
           WHERE scenario_id = ? AND kind = 'player' AND approved_at IS NOT NULL AND label IS NOT NULL
-            AND (? IS NULL OR chapter_ord = ?)
+            AND (? IS NULL OR chapters IS NULL OR instr(chapters, ',' || CAST(? AS INTEGER) || ',') > 0)
           ORDER BY page, ord`,
         scenarioId, chapterOrd, chapterOrd,
       )
       .toArray();
   }
 
-  private handoutsBlock(scenarioId: string, chapterOrd: number | null): Block {
-    const lines = this.showableHandouts(scenarioId, chapterOrd).map((h) => {
-      const line = `- ${h.label}${h.description ? `: ${h.description.slice(0, 160)}` : ""}`;
-      return { line, tokens: estimateTokens(line, "en") + 1 };
-    });
-    // Labels and descriptions come from the scenario: counted in its language, like the lines.
-    return block("handout", fit(lines, BUDGET.handouts).map((l) => l.line).join("\n"), "en");
+  /**
+   * Two blocks: <handout> (documents to hand over, ≤ 300 tokens) and <mappe> (maps, plans and travel
+   * material, ≤ 400 tokens). A map line names its place, so the Master can tie the scene to it and give
+   * directions on it ("on the map of London, the shop is south of the river").
+   */
+  private imageBlocks(scenarioId: string, chapterOrd: number | null): Block[] {
+    const all = this.showableImages(scenarioId, chapterOrd);
+    // Chapter maps first, then campaign-wide maps, then travel material. Images sharing place and
+    // description (the four calendar pages, the five car plans) take one line.
+    const rank = (i: (typeof all)[number]) => (i.category === "prop" ? 2 : i.chapters === null ? 1 : 0);
+    const lines = (cats: ImageCategory[]) => {
+      const groups: { labels: string[]; place: string | null; description: string | null; category: ImageCategory }[] = [];
+      for (const i of all.filter((x) => cats.includes(x.category)).sort((a, b) => rank(a) - rank(b))) {
+        const g = groups.find((x) => x.category === i.category && x.place === i.place && x.description === i.description);
+        if (g) g.labels.push(i.label);
+        else groups.push({ labels: [i.label], place: i.place, description: i.description, category: i.category });
+      }
+      return groups.map((g) => {
+        const where = g.category === "map" && g.place ? ` — luogo: ${g.place}` : "";
+        const line = `- ${g.labels.map((l) => `«${l}»`).join(", ")}${where}${g.description ? `: ${g.description.slice(0, 200)}` : ""}`;
+        return { line, tokens: estimateTokens(line, "en") + 1 };
+      });
+    };
+    return [
+      block("handout", fit(lines(["handout"]), BUDGET.handouts).map((l) => l.line).join("\n"), "en"),
+      block("mappe", fit(lines(["map", "prop"]), BUDGET.maps).map((l) => l.line).join("\n"), "en"),
+    ];
   }
 
   // ======================= rules editions (16.9) =======================
@@ -1361,13 +1479,13 @@ export class CampaignDO extends DurableObject<Env> {
     const { version } = this.requireScenario(scenarioId);
     const chapters = this.isLong(version) ? this.chaptersOf(scenarioId, version.version) : [];
     const current = chapters.length ? Math.min(Math.max(opts.chapterOrd ?? 0, 0), chapters.length - 1) : null;
-    const handouts = this.handoutsBlock(scenarioId, current);
-    const blocks = [system, ...sc.blocks, handouts, ...rules, action];
+    const images = this.imageBlocks(scenarioId, current);
+    const blocks = [system, ...sc.blocks, ...images, ...rules, action];
     return {
       mode: sc.mode,
       blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens, text: b.text })),
       tokens: blocks.reduce((n, b) => n + b.tokens, 0),
-      prompt: render([...sc.blocks, handouts, ...rules, action]),
+      prompt: render([...sc.blocks, ...images, ...rules, action]),
     };
   }
 

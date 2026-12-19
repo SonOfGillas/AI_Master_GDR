@@ -74,13 +74,20 @@ const GlossaryBody = z.object({
 });
 const DocPatch = z.object({ active: z.boolean() });
 const ImageKind = z.enum(["player", "keeper", "illustration"]);
+const ImageCategory = z.enum(["handout", "map", "prop"]);
+const Place = z.string().trim().min(1).max(120).nullable();
+const Chapters = z.array(z.number().int().min(0).max(10_000)).max(200).nullable();
 const Label = z.string().trim().min(1).max(120).nullable();
 const ImageBody = z.object({
   source_name: z.string().max(300).nullable().optional(),
   page: z.number().int().min(1).max(100_000),
   ord: z.number().int().min(0).max(1000).default(0),
   kind: ImageKind,
+  category: ImageCategory.default("handout"),
   label: Label.optional(),
+  place: Place.optional(),
+  // Pages of the scenario the image belongs to (PDF pages; part = heading prefix of a multi-book campaign).
+  refs: z.array(z.object({ part: z.string().max(20).nullable(), page: z.number().int().min(1).max(100_000) })).max(20).default([]),
   caption: z.string().max(2000).nullable().optional(),
   description: z.string().max(1000).nullable().optional(),
   scenario_id: z.string().regex(ID).nullable().optional(),
@@ -93,9 +100,12 @@ const ImageBody = z.object({
 const ImagePatch = z
   .object({
     kind: ImageKind.optional(),
+    category: ImageCategory.optional(),
     label: Label.optional(),
+    place: Place.optional(),
     description: z.string().max(1000).nullable().optional(),
     scenario_id: z.string().regex(ID).nullable().optional(),
+    chapters: Chapters.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, "nessun campo");
 const ImageApprove = z.object({ ids: z.array(z.string().regex(ID)).min(1).max(500), approved: z.boolean().default(true) });
@@ -330,6 +340,7 @@ export const contentRoutes: [string, string, ContentHandler][] = [
         await (await campaignFor(env, c!)).listImages({
           scenario_id: u.get("scenario_id") || undefined,
           kind: u.get("kind") || undefined,
+          category: u.get("category") || undefined,
           status: status === "approved" || status === "pending" ? status : undefined,
         }),
       );
@@ -345,7 +356,10 @@ export const contentRoutes: [string, string, ContentHandler][] = [
         page: b.page,
         ord: b.ord,
         kind: b.kind,
+        category: b.category,
         label: b.label ?? null,
+        place: b.place ?? null,
+        refs: b.refs,
         caption: b.caption ?? null,
         description: b.description ?? null,
         scenario_id: b.scenario_id ?? null,
