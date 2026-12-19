@@ -1,0 +1,197 @@
+import { z } from "zod";
+
+import { identify, randomToken, sha256Hex, type Caller } from "./auth";
+import { campaignStub, directory, matchStub, type Env } from "./env";
+import {
+  allowedOrigin,
+  ApiError,
+  errorResponse,
+  forbidden,
+  json,
+  notFound,
+  parseBody,
+  preflight,
+  unauthorized,
+  withCors,
+} from "./http";
+
+export { CampaignDO } from "./do/campaign";
+export { DirectoryDO } from "./do/directory";
+export { MatchDO } from "./do/match";
+
+const ID = /^[A-Za-z0-9_-]{6,64}$/;
+
+const Title = z.string().trim().min(1).max(120);
+const JoinBody = z.object({ campaign_id: z.string().regex(ID), invite_token: z.string().min(20).max(200) });
+const NewCampaignBody = z.object({ title: Title, first_match_title: Title.optional() });
+const NewMatchBody = z.object({ title: Title, scenario_id: z.string().regex(ID).optional() });
+
+interface Ctx {
+  request: Request;
+  env: Env;
+  caller: Caller;
+  params: string[];
+}
+
+type Handler = (ctx: Ctx) => Promise<Response>;
+
+// ---------- guards ----------
+
+function requireAdmin(caller: Caller): void {
+  if (caller.kind !== "admin") throw unauthorized("Serve la chiave admin");
+}
+
+function requirePlayerOrAdmin(caller: Caller): void {
+  if (caller.kind === "anonymous") throw unauthorized("Serve la chiave giocatore o admin");
+}
+
+/** Members read their campaigns; the admin reads everything. 404 if the campaign does not exist. */
+async function requireCampaignAccess(env: Env, caller: Caller, campaignId: string) {
+  requirePlayerOrAdmin(caller);
+  if (!ID.test(campaignId)) throw notFound("Campagna non trovata");
+  const dir = directory(env);
+  const campaign = await dir.getCampaign(campaignId);
+  if (!campaign) throw notFound("Campagna non trovata");
+  if (caller.kind === "player" && !(await dir.isMember(campaignId, caller.keyHash))) {
+    throw forbidden("Non fai parte di questa campagna: serve un link d'invito");
+  }
+  return campaign;
+}
+
+// ---------- handlers ----------
+
+const health: Handler = async ({ env }) => json({ status: "ok", environment: env.ENVIRONMENT });
+
+const whoami: Handler = async ({ caller }) => json({ role: caller.kind });
+
+const join: Handler = async ({ request, env, caller }) => {
+  if (caller.kind !== "player") throw unauthorized("Serve la chiave giocatore (X-Player-Key)");
+  const body = await parseBody(request, JoinBody);
+  const result = await directory(env).join(body.campaign_id, await sha256Hex(body.invite_token), caller.keyHash);
+  if (result !== "ok") throw new ApiError(403, "invalid_invite", "Invito non valido o revocato");
+  const campaign = await directory(env).getCampaign(body.campaign_id);
+  return json({ campaign });
+};
+
+const listCampaigns: Handler = async ({ env, caller }) => {
+  requirePlayerOrAdmin(caller);
+  const list = await directory(env).listCampaigns(caller.kind === "player" ? caller.keyHash : null);
+  return json({ campaigns: list });
+};
+
+const getCampaign: Handler = async ({ env, caller, params }) => {
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  const matches = await directory(env).listMatches(campaign.id);
+  return json({ campaign, matches });
+};
+
+const getMatch: Handler = async ({ env, caller, params }) => {
+  requirePlayerOrAdmin(caller);
+  const matchId = params[0]!;
+  if (!ID.test(matchId)) throw notFound("Partita non trovata");
+  const row = await directory(env).getMatch(matchId);
+  if (!row) throw notFound("Partita non trovata");
+  await requireCampaignAccess(env, caller, row.campaign_id);
+  const stub = matchStub(env, matchId);
+  const [match, campaign] = await Promise.all([stub.info(), stub.campaignInfo()]);
+  return json({ match, campaign });
+};
+
+/** "Nuovo gioco": campaign + its first match (plan 12.2). Sequel option arrives with characters (7.7). */
+const adminCreateCampaign: Handler = async ({ request, env, caller }) => {
+  requireAdmin(caller);
+  const body = await parseBody(request, NewCampaignBody);
+  const dir = directory(env);
+  const campaign = await dir.createCampaign(body.title);
+  await campaignStub(env, campaign.id).init(campaign.id, campaign.title);
+  const match = await dir.createMatch(campaign.id, body.first_match_title ?? "Prima partita");
+  await matchStub(env, match.id).init(match.id, campaign.id, match.title, null);
+  return json({ campaign, match }, 201);
+};
+
+const adminCreateMatch: Handler = async ({ request, env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  const body = await parseBody(request, NewMatchBody);
+  const match = await directory(env).createMatch(campaign.id, body.title);
+  const info = await matchStub(env, match.id).init(match.id, campaign.id, match.title, body.scenario_id ?? null);
+  return json({ match: info }, 201);
+};
+
+const adminCreateInvite: Handler = async ({ env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  const token = randomToken(32);
+  const invite = await directory(env).createInvite(campaign.id, await sha256Hex(token));
+  // The token is shown only now; the server keeps only its hash.
+  return json({ invite, token, join_path: `#/join/${campaign.id}/${token}` }, 201);
+};
+
+const adminListInvites: Handler = async ({ env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  return json({ invites: await directory(env).listInvites(campaign.id) });
+};
+
+const adminRevokeInvite: Handler = async ({ env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  const inviteId = params[1]!;
+  if (!ID.test(inviteId) || !(await directory(env).revokeInvite(campaign.id, inviteId))) {
+    throw notFound("Invito non trovato");
+  }
+  return new Response(null, { status: 204 });
+};
+
+// ---------- routing ----------
+
+const SEG = "([^/]+)";
+const routes: [string, RegExp, Handler][] = [
+  ["GET", /^\/health$/, health],
+  ["GET", /^\/whoami$/, whoami],
+  ["POST", /^\/join$/, join],
+  ["GET", /^\/campaigns$/, listCampaigns],
+  ["GET", new RegExp(`^/campaigns/${SEG}$`), getCampaign],
+  ["GET", new RegExp(`^/matches/${SEG}$`), getMatch],
+  ["POST", /^\/admin\/campaigns$/, adminCreateCampaign],
+  ["POST", new RegExp(`^/admin/campaigns/${SEG}/matches$`), adminCreateMatch],
+  ["POST", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminCreateInvite],
+  ["GET", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminListInvites],
+  ["DELETE", new RegExp(`^/admin/campaigns/${SEG}/invites/${SEG}$`), adminRevokeInvite],
+];
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
+  let pathMatched = false;
+  for (const [method, pattern, handler] of routes) {
+    const m = pattern.exec(path);
+    if (!m) continue;
+    pathMatched = true;
+    if (method !== request.method) continue;
+    // Admin routes reject before anything else, so they always answer 401 without a valid key.
+    const caller = await identify(request, env);
+    if (path.startsWith("/admin/")) requireAdmin(caller);
+    return await handler({ request, env, caller, params: m.slice(1).map(decodeURIComponent) });
+  }
+  if (pathMatched) throw new ApiError(405, "method_not_allowed", "Metodo non ammesso");
+  throw notFound("Percorso sconosciuto");
+}
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    const origin = allowedOrigin(request, env.ALLOWED_ORIGIN);
+    if (request.method === "OPTIONS") return preflight(origin);
+    // A browser from a foreign origin is refused outright; non-browser clients (CLI, curl) send no Origin.
+    if (request.headers.get("origin") && !origin) {
+      return json({ error: "forbidden_origin", message: "Origine non ammessa" }, 403);
+    }
+    let response: Response;
+    try {
+      response = await route(request, env);
+    } catch (err) {
+      response = errorResponse(err);
+    }
+    return withCors(response, origin);
+  },
+} satisfies ExportedHandler<Env>;
+

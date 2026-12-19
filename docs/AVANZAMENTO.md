@@ -69,3 +69,52 @@
 3. ~~Account HF e Cloudflare~~: creati e verificati il 19/12/2026. Token HF fine-grained, token Cloudflare attivo con Workers AI Edit, sottodominio `sonofgillas-gdr.workers.dev`.
 4. `web/data/` è vuota: non ci sono campagne vecchie da importare (9.6). Va confermato che i dati non stiano altrove.
 5. Piano aggiornato con la sezione 16: selettore dello scenario, solo pregenerati, prima la `versione_dev` locale. È stato aggiunto anche l'ambiente `offline` di wrangler per lo spike, senza Workers AI.
+
+---
+
+## Fase 1: scheletro (`versione_dev`)
+
+**Stato:** completata in locale. In attesa dell'ok di Riccardo, dopo la sua prova nel browser.
+
+### Fatto
+
+- **Monorepo**:
+  - `web/frontend` → `apps/web`;
+  - `web/backend` → `legacy/backend`;
+  - i vecchi componenti React v1 → `legacy/frontend-v1`.
+
+  Tutto con `git mv`, quindi la storia resta. Nulla è stato cancellato. `package.json` di radice con `dev:api`, `dev:web`, `test`. `README.md` con le istruzioni di avvio.
+- **`apps/api`** (Worker TypeScript):
+  - `wrangler.jsonc` con `DirectoryDO`, `CampaignDO`, `MatchDO` (SQLite). Il binding AI arriva nella Fase 2;
+  - **runner delle migrazioni** per tipo di DO (`meta('schema_version')`, una transazione);
+  - **autenticazione**: `X-Admin-Key` confrontata in tempo costante, `X-Player-Key` da 128 bit conservata solo come SHA-256, inviti con token da 256 bit conservato come hash e revocabile;
+  - **CORS** con l'elenco di `ALLOWED_ORIGIN`;
+  - "Nuovo gioco" (campagna + prima partita), nuove partite, membri;
+  - **isolamento**: il MatchDO salva il suo `campaign_id` alla creazione, non accetta altri ID e rifiuta di essere ricollegato a un'altra campagna.
+- **`apps/web`**: client API (`VITE_API_URL`), router a hash, pagine Home / Join / Gioco / Partita, sblocco admin con chiave in sessionStorage, "Nuovo gioco", nuove partite, creazione e revoca degli inviti con link da copiare.
+- **Documentazione**: `docs/API.md`.
+
+### Differenze rispetto al piano (piccole, documentate)
+
+- `invites` ha una colonna `id`, che serve a revocare un invito senza conoscere il token.
+- C'è una nuova tabella `members (campaign_id, player_key_hash, joined_at)` nella DirectoryDO: il piano non diceva dove registrare chi è entrato con `POST /join`.
+- `GET /whoami` serve al frontend per verificare la chiave admin.
+- Non ci sono workflow GitHub Actions né deploy: per la sezione 16.3 vanno nella Fase 7.
+- Il test usa `@cloudflare/vitest-plugin`: `@cloudflare/vitest-pool-workers`, citato nel piano, è deprecato e rinominato.
+
+### Test di accettazione
+
+| Verifica | Risultato |
+| --- | --- |
+| `tsc --noEmit` | pulito |
+| `vitest run`, 15 test nel runtime Workers (Miniflare) | **15/15 verdi** |
+| Rotte admin senza chiave, con chiave sbagliata, con chiave giocatore | 401 su tutte e 5 |
+| Due giocatori entrano con lo stesso link; un estraneo riceve 403; un token di A non apre B; un invito revocato non funziona più | ok |
+| Un membro di A non legge la campagna né le partite di B; il MatchDO legge solo la propria campagna e rifiuta di essere ricollegato | ok (test "isolation between campaigns") |
+| Prova end-to-end su `wrangler dev` + Vite, via HTTP con `Origin` del frontend | ok |
+| Prova nel browser (due browser, o una finestra normale e una in incognito) | **da fare con Riccardo**: l'estensione Chrome non era collegata |
+
+### Ambiente
+
+- npm aggiornato a 11 (`npm install -g npm@11`): npm 10.9 andava in crash (`edgesOut`) installando vitest 4.
+- npm 11 blocca gli script di installazione per impostazione predefinita: `workerd` ed `esbuild` sono stati approvati con `npm install-scripts approve`.

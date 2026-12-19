@@ -1,0 +1,25 @@
+{
+  // AI Master GDR v2 — API Worker.
+  // Top-level config = versione_dev (local `wrangler dev`). The `prod` environment arrives in Phase 7.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-master-gdr-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-10-01",
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [
+      { "name": "DIRECTORY", "class_name": "DirectoryDO" },
+      { "name": "CAMPAIGN", "class_name": "CampaignDO" },
+      { "name": "MATCH", "class_name": "MatchDO" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DirectoryDO", "CampaignDO", "MatchDO"] }],
+  "vars": {
+    "ENVIRONMENT": "dev",
+    "ALLOWED_ORIGIN": "http://localhost:5173,http://127.0.0.1:5173",
+    "LLM_BASE_URL": "https://router.huggingface.co/v1",
+    "LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash"
+  }
+  // Secrets (never in the repo): ADMIN_KEY, HF_TOKEN -> apps/api/.dev.vars locally.
+  // Workers AI binding is added in Phase 2 (needs CLOUDFLARE_API_TOKEN even in dev).
+}
