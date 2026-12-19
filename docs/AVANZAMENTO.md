@@ -145,7 +145,7 @@
 | Ricerca: pagina giusta tra i primi 5 | **26/30** (obiettivo ≥ 24). 22/30 senza glossario, 23/30 col filtro tra lingue diverse |
 | Contesto del planner, scenario breve (Darkness) | ~15,5k token: scenario 13,9k + sistema 1,2k + regole 0,45k, senza digest |
 | Contesto del planner, Orient Express (Nocturne / Blood Red Fez) | ~18k token prima di indice e schede; previsti ~25–28k dopo |
-| Costi LLM finora | digest ~$0,056; estratti ~$0,012; estrazione dei capitoli in corso (~$0,1) |
+| Costi LLM | digest ~$0,056; 6 estratti ~$0,017; estrazione dei 38 capitoli di Orient Express ~$0,150 (39 chiamate, 483k token in ingresso, 145k in uscita, 747 schede). Totale ~$0,22 |
 | Test | 32 test Worker verdi, 5 test Python verdi, build web ok |
 
 Il criterio dei 12.000 token è superato dalla 16.7 (scenario ≤ 25k, regole ≤ 2k).
@@ -153,7 +153,7 @@ Il criterio dei 12.000 token è superato dalla 16.7 (scenario ≤ 25k, regole �
 ### Da fare alla ripresa
 
 1. **Job a fette**: su Cloudflare un alarm dura al massimo 15 minuti. I job lunghi, come l'estrazione dei 38 capitoli o il digest, devono lavorare pochi minuti, salvare e ripianificarsi senza contare un tentativo. In locale funziona già, online no.
-2. Controllare l'estrazione di Orient Express (job 9). Le righe dell'indice per capitolo sono troppo poche (una sola, invece di una per sezione). Va ritoccato il prompt `CHAPTER_EXTRACT_V1`, poi va misurato il contesto con indice e schede, per decidere se serve un tetto all'indice.
+2. L'estrazione di Orient Express (job 9) è finita: 38/38 capitoli, 747 schede. Le righe dell'indice per capitolo sono troppo poche (una sola, invece di una per sezione). Va ritoccato il prompt `CHAPTER_EXTRACT_V1`, poi va misurato il contesto con indice e schede, per decidere se serve un tetto all'indice.
 3. **Revisione di Riccardo** nella pagina «Manuali e scenari»:
    - digest (~920 token): da verificare «Ferita Grave … Pronto Soccorso entro un'ora»;
    - glossario: 327 termini proposti, con errori come «Rapidità di Mano = Locksmith» e «Colpo di grazia = knock-out»;
