@@ -121,7 +121,7 @@ function fromBase64(b64: string): Uint8Array {
   }
 }
 
-async function campaignFor(env: Env, campaignId: string) {
+export async function campaignFor(env: Env, campaignId: string) {
   if (!ID.test(campaignId) || !(await directory(env).getCampaign(campaignId))) throw notFound("Campagna non trovata");
   return campaignStub(env, campaignId);
 }
@@ -139,7 +139,33 @@ const id = (value: string | undefined, what: string) => {
 
 export type ContentHandler = (request: Request, env: Env, params: string[]) => Promise<Response>;
 
+const RollablesSource = z.object({ doc_id: z.string().regex(ID), page_from: z.number().int().min(1), page_to: z.number().int().min(1) });
+const RollablesStart = z.object({ sources: z.array(RollablesSource).min(1).max(6) });
+
 export const contentRoutes: [string, string, ContentHandler][] = [
+  ["GET", "rollables", async (_r, env, [c]) => json({ rollables: await (await campaignFor(env, c!)).rollablesView() })],
+  [
+    "POST",
+    "rollables",
+    async (r, env, [c]) => {
+      const { sources } = await parseBody(r, RollablesStart);
+      return json({ job_id: await (await campaignFor(env, c!)).startRollables(sources) }, 202);
+    },
+  ],
+  [
+    "PUT",
+    "rollables",
+    async (r, env, [c]) => {
+      let raw: unknown;
+      try {
+        raw = await r.json();
+      } catch {
+        throw badRequest("Corpo JSON non valido");
+      }
+      return json({ rollables: await (await campaignFor(env, c!)).updateRollables(raw) });
+    },
+  ],
+  ["POST", "rollables/approve", async (_r, env, [c]) => json({ rollables: await (await campaignFor(env, c!)).approveRollables() })],
   ["GET", "documents", async (_r, env, [c]) => json({ documents: await (await campaignFor(env, c!)).listDocuments() })],
   [
     "POST",

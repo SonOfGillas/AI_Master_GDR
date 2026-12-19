@@ -183,3 +183,68 @@ Le immagini (punto 4) si possono approvare quando vuoi: la scheda Immagini ora m
 ### Nota
 
 Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend FastAPI e componenti React v1, ~345 MB con il vecchio `.venv`). La cartella non c'è più; il codice resta nella storia di git, fino al commit 4ecb7d4.
+
+## Fase 3: registro dei personaggi, dadi e posti (`versione_dev`)
+
+**Stato:** completa in locale, in attesa della revisione di Riccardo. La prova nel browser non l'ho fatta io (estensione Chrome non collegata): è il primo punto della revisione.
+
+### Fatto
+
+- **Dadi** (`apps/api/src/dice/`): espressioni `NdM`, `dM`, `d%`, `kh`/`kl`, costanti con segno, riferimenti `@gruppo.campo` alla scheda; conteggio dei successi (`8d10>=7`) solo con `dice_system: "pool"`. Limiti: 200 caratteri, 20 termini, 100 dadi, 1.000 facce. RNG crittografico con rejection sampling; nei test RNG a seme e a facce scritte.
+- **d100 a livelli**: critico, estremo, difficile, normale, fallimento, disastro; difficoltà normale, difficile, estrema; dadi bonus e penalità sulle decine, che si annullano, al massimo 2. 00+0 vale 100. Perdita di SAN `1/1D6` e prove contrapposte.
+- **Modello di scheda** (7.1), uno per gioco e versionato: gruppi di campi o liste, tipi `int`, `number`, `text`, `longtext`, `bool`, `dice`; per ogni campo cosa vede il Master (`full`, `short`, `names_only`, `retrieval`, `hidden`), `dynamic` per i valori che cambiano in partita, `derived` con aritmetica sicura (metà, un quinto), limiti `min`/`max` anche presi da un altro campo. L'LLM propone una bozza da una scheda d'esempio (`SHEET_TEMPLATE_V2`), l'admin la corregge e la salva.
+- **Importazione** (7.2, 16.2): estrazione con l'LLM a temperatura 0 (`SHEET_EXTRACT_V1`), poi controlli deterministici: ogni numero deve comparire isolato nel testo (`not_found_in_source`), i campi del modulo PDF vincono sull'estrazione (`form_override`), i derivati stampati si confrontano con quelli calcolati, poi tipi, limiti e campi sconosciuti. Importare due volte lo stesso testo non crea doppioni (hash della fonte).
+- **Verifica a due colonne**: scheda Personaggi della pagina «Manuali e scenari». A sinistra il testo, a destra i campi; in rosso quelli segnalati. «Salva» crea una nuova versione della scheda e rifà i controlli; «Verifica» la marca come verificata. Sotto c'è il testo che riceverà il Master, completo e breve. Una scheda non verificata si gioca lo stesso, ma il Master la vede marcata «(scheda non verificata)».
+- **Render deterministico**: compatto, una riga per gruppo («Caratteristiche: Forza 45 · …», «PF 7/11» per i valori dinamici), le liste come «Abilità: Spot Hidden 70 (35/14); …».
+- **Prove possibili** (richieste di Riccardo del 19/12/2026): un catalogo per gioco con tutte le caratteristiche e tutte le abilità del manuale, ciascuna col valore base, estratto dalle pagine scelte (`ROLLABLES_V1`). Il riquadro sta nella scheda Regole. I valori base devono comparire nelle pagine; quelli calcolati sono formule sulle caratteristiche, per esempio `DEX/2`. Una modifica toglie l'approvazione. Una volta approvato:
+  - il Master riceve a ogni turno il blocco `<prove_possibili>`, dopo il digest e al massimo 1.000 token;
+  - ogni personaggio ha anche le **abilità al valore base**, cioè tutte quelle senza punti sulla scheda, con il valore calcolato su di lui (Dodge = metà della sua DEX, Language (Own) = la sua EDU). Nell'interfaccia sono un blocco separato da quelle della scheda. Il Master le legge solo per il PG che agisce;
+  - `/roll Ascoltare` accetta anche il nome italiano o la sola specializzazione (`/roll Rissa`), e usa il valore della scheda o, se manca, quello base.
+- **MatchDO v2**: posti, messaggi, tiri, stato dinamico con la sua cronologia. Ogni browser ha al più un posto per partita. Chi scrive è sempre il personaggio del posto: un `character_id` nel corpo viene ignorato. Senza posto il server risponde 403 `character_required`. Due browser non possono prendere lo stesso posto (409 `seat_taken`). Per cambiare personaggio serve una conferma esplicita (409 `already_seated`, poi `switch: true`).
+- **`/roll` e `/tira`** nella chat: un'espressione di dadi (`/roll 1d6+2`, `/roll 1d10+@abilita.dodge`) o, con d100, il nome di un'abilità con difficoltà e dadi bonus o penalità (`/roll Spot Hidden difficile bonus`). Il risultato è un messaggio di sistema che mostra tutto il calcolo, ed è salvato in `rolls`.
+- **Stato in partita** (7.3): parte dalla scheda; l'admin lo cambia a mano con un motivo. Il server controlla e limita il valore, lo registra nella cronologia e lo annuncia al tavolo («Ada Ferri: PF 11 → 0 (motivo)»). Ogni giocatore vede solo la propria scheda.
+- **Interfaccia**:
+  - nella pagina della partita, la scelta obbligatoria del personaggio (posti liberi e occupati, cambio con conferma, nome del giocatore ricordato dal browser);
+  - il trascritto, aggiornato ogni 5 secondi fino al WebSocket della Fase 6;
+  - il campo di scrittura con l'aiuto di `/roll`, disattivato senza posto;
+  - la propria scheda con la cronologia;
+  - per l'admin: liberare i posti e cambiare un valore. L'admin che non è entrato con un invito guarda la partita da spettatore.
+- **`tools/ingest`**: `pregens` (una scheda per pagina, `--pages`, `--scenario`, `--propose-template`) e `sheet` (tutte le pagine sono un personaggio). Legge sia il testo sia i campi del modulo PDF.
+
+### Caricato nel gioco di prova (solo in locale)
+
+- **Modello di scheda v1**, dalla bozza dell'LLM corretta a mano: identità, caratteristiche, derivati (PF, SAN, Fortuna e PM dinamici), combattimento, abilità, retroscena, equipaggiamento, note. **Da controllare.**
+- **I 10 pregenerati di Doors to Darkness** (pp. 2–11): 9 senza segnalazioni. Thornhill ne ha una, `Library Use (12/10)`: è un refuso della scheda stampata (la metà di 50 è 25), quindi la segnalazione è giusta. Nessuno è ancora verificato.
+- **Prove possibili**, estratte da pp. 30–32, 54–80 e 154 del manuale, per $0,01 circa:
+  - 10 caratteristiche (la Sanità l'ho aggiunta a mano: l'estrazione l'aveva saltata);
+  - 69 abilità, comprese tutte le specializzazioni di Fighting e Firearms;
+  - nessun valore base segnalato; il blocco per il Master è di ~772 token;
+  - **non approvato.** Prima dell'approvazione vanno controllati i nomi italiani: l'LLM ha scelto «Lotta» per Fighting e «Osservare» per Spot Hidden, che non sono nel glossario.
+  - Con il catalogo approvato, Stanley Ace ha 53 abilità al valore base e Jacob Gibson 54: circa 600 token in più nel contesto, solo per il PG che agisce.
+
+### Test di accettazione (piano, Fase 3)
+
+| Verifica | Test |
+| --- | --- |
+| Parser dei dadi con RNG a seme, compresi i riferimenti `@` inesistenti | `test/dice.test.ts` (13 test) e `characters.test.ts` («Riferimento inesistente: @abilita.volare», 400) |
+| Un numero cambiato a mano nel JSON estratto è `not_found_in_source` | `characters.test.ts`, `sheets.test.ts` |
+| Un messaggio senza posto riceve 403 | `characters.test.ts` (`character_required`) |
+| Un `character_id` falso nel corpo viene ignorato | `characters.test.ts` |
+| Due browser non possono occupare lo stesso posto | `characters.test.ts` (`seat_taken`, `already_seated`, cambio con `switch`) |
+
+In tutto: 66 test Worker verdi, 5 test Python verdi, `tsc` pulito, build web ok.
+
+### Differenze rispetto al piano
+
+- `character_chunks` (estratti `retrieval`) e `character_profiles` (profilo narrativo, 7.5) passano alla Fase 4. Il primo serve solo quando il Master cerca nella scheda, il secondo nasce dai fatti delle partite.
+- `rolls.turn_id` può essere vuoto (i turni arrivano nella Fase 4) e la tabella ha in più `outcome_level`.
+- Schemi: CampaignDO v5, MatchDO v2.
+- Le rotte dei personaggi per ora sono solo admin. I giocatori vedono i personaggi attraverso i posti della partita, e la propria scheda.
+- Il catalogo delle prove possibili non è nel piano: l'ha chiesto Riccardo il 19/12/2026.
+
+### Revisione di Riccardo
+
+1. **Prova nel browser**: entra in una partita con un link d'invito e scegli un personaggio. Scrivi un messaggio, prova `/roll Stealth difficile`, `/roll 1d6+2` e `/roll Ascoltare`; quest'ultimo funziona dopo il punto 3. Apri la stessa partita in un'altra finestra anonima e controlla che quel personaggio risulti occupato.
+2. **Personaggi › modello di scheda**: controlla gruppi, campi e cosa vede il Master (`prompt`), poi salva se cambi qualcosa.
+3. **Regole › Prove possibili**: correggi i nomi italiani, togli o aggiungi abilità, poi approva.
+4. **Personaggi**: verifica i 10 pregenerati. Il punto da guardare è Thornhill, `Library Use`.

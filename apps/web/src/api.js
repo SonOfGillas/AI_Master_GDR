@@ -78,6 +78,21 @@ export const api = {
   getCampaign: (id) => request("GET", `/campaigns/${id}`),
   getMatch: (id) => request("GET", `/matches/${id}`),
 
+  // Phase 3: seats, messages, /roll, the own sheet. Seats belong to the browser: always the player key.
+  seats: (matchId) => request("GET", `/matches/${matchId}/seats`, { asPlayer: true }),
+  seatsAsAdmin: (matchId) => request("GET", `/matches/${matchId}/seats`),
+  claimSeat: (matchId, characterId, displayName, switchSeat = false) =>
+    request("POST", `/matches/${matchId}/seats/${characterId}/claim`, { body: { display_name: displayName, switch: switchSeat }, asPlayer: true }),
+  releaseSeat: (matchId, characterId, asAdmin = false) =>
+    request("POST", `/matches/${matchId}/seats/${characterId}/release`, { asPlayer: !asAdmin }),
+  messages: (matchId, after = 0) => request("GET", `/matches/${matchId}/messages?after=${after}`, { asPlayer: true }),
+  messagesAsAdmin: (matchId, after = 0) => request("GET", `/matches/${matchId}/messages?after=${after}`),
+  postMessage: (matchId, content) => request("POST", `/matches/${matchId}/messages`, { body: { content }, asPlayer: true }),
+  characterView: (matchId, characterId, asAdmin = false) =>
+    request("GET", `/matches/${matchId}/characters/${characterId}`, { asPlayer: !asAdmin }),
+  setCharacterState: (matchId, characterId, key, value, reason) =>
+    request("PUT", `/admin/matches/${matchId}/characters/${characterId}/state`, { body: { key, value, reason } }),
+
   createCampaign: (title, firstMatchTitle) =>
     request("POST", "/admin/campaigns", { body: { title, first_match_title: firstMatchTitle || undefined } }),
   createMatch: (campaignId, title) => request("POST", `/admin/campaigns/${campaignId}/matches`, { body: { title } }),
@@ -119,6 +134,18 @@ export const api = {
       updateImage: (imgId, patch) => request("PATCH", `${base}/images/${imgId}`, { body: patch }),
       approveImages: (ids, approved = true) => request("POST", `${base}/images/approve`, { body: { ids, approved } }),
       deleteImage: (imgId) => request("DELETE", `${base}/images/${imgId}`),
+      rollables: () => request("GET", `${base}/rollables`),
+      extractRollables: (sources) => request("POST", `${base}/rollables`, { body: { sources } }),
+      saveRollables: (catalogue) => request("PUT", `${base}/rollables`, { body: catalogue }),
+      approveRollables: () => request("POST", `${base}/rollables/approve`),
+      sheetTemplate: () => request("GET", `${base}/sheet-template`),
+      saveSheetTemplate: (template) => request("PUT", `${base}/sheet-template`, { body: template }),
+      proposeSheetTemplate: (source_text) => request("POST", `${base}/sheet-template/propose`, { body: { source_text } }),
+      characters: (archived) => request("GET", `${base}/characters?${q({ archived: archived ? "1" : undefined })}`),
+      character: (id) => request("GET", `${base}/characters/${id}`),
+      importCharacter: (source_text, scenario_id) => request("POST", `${base}/characters`, { body: { source_text, scenario_id } }),
+      saveSheet: (id, data, verify) => request("PUT", `${base}/characters/${id}/sheet`, { body: { data, verify } }),
+      updateCharacter: (id, patch) => request("PATCH", `${base}/characters/${id}`, { body: patch }),
       jobs: () => request("GET", `${base}/jobs`),
       retryJob: (id) => request("POST", `${base}/jobs/${id}/retry`),
       usage: () => request("GET", `${base}/usage`),

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../api.js";
 import { go } from "../router.js";
+import { act, useLoad } from "../ui.js";
+import CharactersTab from "./CharactersTab.jsx";
+import RollablesSection from "./RollablesSection.jsx";
 
 // Admin page for the material of a game (Phase 2): rules and digest, glossary, scenarios, jobs.
 // Everything the model will read passes through here for approval.
@@ -11,6 +14,7 @@ const TABS = [
   ["glossary", "Glossario"],
   ["scenarios", "Scenari"],
   ["images", "Immagini"],
+  ["characters", "Personaggi"],
   ["jobs", "Job e costi"],
 ];
 
@@ -39,36 +43,12 @@ export default function ContentPage({ campaignId, isAdmin, fail }) {
         {tab === "glossary" && <GlossaryTab c={c} fail={fail} />}
         {tab === "scenarios" && <ScenariosTab c={c} fail={fail} />}
         {tab === "images" && <ImagesTab c={c} fail={fail} />}
+        {tab === "characters" && <CharactersTab c={c} fail={fail} />}
         {tab === "jobs" && <JobsTab c={c} fail={fail} />}
       </div>
     </div>
   );
 }
-
-/** Loads with `loader`, exposes [data, reload]. */
-function useLoad(loader, fail) {
-  const [data, setData] = useState(null);
-  const reload = useCallback(async () => {
-    try {
-      setData(await loader());
-    } catch (err) {
-      fail(err);
-    }
-  }, [loader, fail]);
-  useEffect(() => {
-    reload();
-  }, [reload]);
-  return [data, reload];
-}
-
-const act = (fail, fn, after) => async (...args) => {
-  try {
-    await fn(...args);
-    if (after) await after();
-  } catch (err) {
-    fail(err);
-  }
-};
 
 // ---------------------------------------------------------------- rules
 
@@ -99,6 +79,8 @@ function RulesTab({ c, fail }) {
           </div>
         ))}
       </section>
+
+      <RollablesSection c={c} fail={fail} docs={data.docs} />
 
       <section className="extension-form">
         <div className="card-title">

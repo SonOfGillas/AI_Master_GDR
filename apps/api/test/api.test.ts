@@ -206,11 +206,11 @@ describe("migrations", () => {
   it("record schema_version in every DO type", async () => {
     const g = await newGame("Schema");
     const res = await call("GET", `/matches/${g.match.id}`, { admin: ADMIN });
-    expect(res.data.campaign.schema_version).toBe(4);
+    expect(res.data.campaign.schema_version).toBe(5);
     const stub = env.MATCH.get(env.MATCH.idFromName(g.match.id));
     await runInDurableObject(stub, async (_i: MatchDO, state) => {
       const v = state.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='schema_version'").one();
-      expect(v.value).toBe("1");
+      expect(v.value).toBe("2");
       const hf = state.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='hf_session_id'").one();
       expect(hf.value).toMatch(/^[0-9a-f-]{36}$/);
     });

@@ -120,10 +120,50 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
   ALTER TABLE images ADD COLUMN chapters TEXT;
   UPDATE images SET chapters = ',' || chapter_ord || ',' WHERE chapter_ord IS NOT NULL;
   `,
+  // v5 — Phase 3: sheet templates and the character registry (7.1, 7.2, 16.2). character_chunks and
+  // character_profiles arrive with memory in Phase 4. source_sha256 makes a re-import idempotent.
+  `
+  CREATE TABLE sheet_templates (version INTEGER PRIMARY KEY, template_json TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE characters (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, concept TEXT, color TEXT,
+    scenario_id TEXT REFERENCES scenarios(id),
+    origin TEXT NOT NULL DEFAULT 'pregen' CHECK (origin IN ('pregen','custom','sequel')),
+    sheet_version INTEGER, copied_from TEXT, source_name TEXT, source_sha256 TEXT UNIQUE,
+    created_at TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE character_sheets (
+    character_id TEXT NOT NULL REFERENCES characters(id), version INTEGER NOT NULL,
+    template_version INTEGER NOT NULL, data_json TEXT NOT NULL, source_text TEXT,
+    extraction_report_json TEXT, verified_at TEXT, sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (character_id, version));
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [
   // v1 — Phase 1: only meta (campaign_id, title, hf_session_id, plan_mode, scenario_id).
-  // Seats, turns, messages, memory... arrive in Phases 3-4.
   `SELECT 1;`,
+  // v2 — Phase 3: seats (7.6), messages, rolls (10.4, turn_id NULL for a /roll outside a turn, plus the
+  // d100 level of 16.5), character_state and its history (7.3). Turns and memory arrive in Phase 4.
+  `
+  CREATE TABLE seats (
+    character_id TEXT PRIMARY KEY, player_key_hash TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL, claimed_at TEXT NOT NULL, last_seen_at TEXT NOT NULL);
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY, turn_id INTEGER,
+    role TEXT NOT NULL CHECK (role IN ('player','master','oog_question','oog_answer','system','tuning')),
+    character_id TEXT, display_name TEXT, content TEXT NOT NULL, created_at TEXT NOT NULL,
+    hidden INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE rolls (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, check_id TEXT NOT NULL, character_id TEXT,
+    label TEXT NOT NULL, expression TEXT NOT NULL, resolved_expression TEXT NOT NULL,
+    dice_json TEXT NOT NULL, total INTEGER NOT NULL, comparison TEXT, target INTEGER,
+    outcome TEXT CHECK (outcome IN ('success','failure','none')), outcome_level TEXT,
+    message_id INTEGER, created_at TEXT NOT NULL);
+  CREATE TABLE character_state (
+    character_id TEXT NOT NULL, key TEXT NOT NULL, value_json TEXT NOT NULL, updated_turn_id INTEGER,
+    PRIMARY KEY (character_id, key));
+  CREATE TABLE character_state_history (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, character_id TEXT NOT NULL, key TEXT NOT NULL,
+    old_json TEXT, new_json TEXT, source TEXT NOT NULL CHECK (source IN ('dice','archivist','admin','init')),
+    reason TEXT, created_at TEXT NOT NULL);
+  `,
 ];

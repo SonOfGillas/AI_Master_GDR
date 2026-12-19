@@ -5,6 +5,8 @@
   python ingest.py rules    <pdf> --campaign ID --title "Core Rulebook" --lang en [--pages A-B]
   python ingest.py scenario <pdf> --campaign ID --title "Genius Loci" --pages 36-57 --lang en [--prepare]
   python ingest.py images   <pdf> --campaign ID --kind player [--scenario ID] [--pages A-B]
+  python ingest.py pregens  <pdf> --campaign ID --pages 2-11 [--scenario ID] [--propose-template]
+  python ingest.py sheet    <pdf> --campaign ID [--scenario ID]
   python ingest.py digest   --campaign ID
   python ingest.py status   --campaign ID
 
@@ -284,6 +286,69 @@ def cmd_images(args):
           f"nella pagina «Manuali e scenari» › Immagini.")
 
 
+_VERTICAL = re.compile(r"(?:^.{1,2}\n){4,}", re.M)
+
+
+def sheet_page_text(page: pymupdf.Page) -> str:
+    """Text of a character sheet page. Vertical decorations (one letter per line) are dropped."""
+    text = page.get_text("text")
+    text = _VERTICAL.sub("", text)
+    return re.sub(r"[ \t]+\n", "\n", text).strip()
+
+
+def sheet_form_fields(page: pymupdf.Page) -> dict[str, str]:
+    """Filled PDF form fields: exact values, they win over the LLM on the server (7.2)."""
+    out = {}
+    for w in page.widgets() or []:
+        value = w.field_value
+        if w.field_name and value not in (None, "", "Off"):
+            out[w.field_name] = str(value)
+    return out
+
+
+def import_sheet(client: Client, args, pdf: Path, text: str, forms: dict[str, str], where: str, origin: str) -> None:
+    res = client.call("POST", f"/admin/campaigns/{args.campaign}/characters", {
+        "source_text": text, "form_fields": forms, "scenario_id": args.scenario,
+        "source_name": f"{pdf.name} {where}", "origin": origin,
+    })
+    ch = res["character"]
+    detail = client.call("GET", f"/admin/campaigns/{args.campaign}/characters/{ch['id']}")
+    issues = detail["sheet"]["report"]["issues"] if detail["sheet"]["report"] else []
+    state = "già presente" if res["existing"] else (f"{len(issues)} campi da controllare" if issues else "nessun problema")
+    print(f"{where}: {ch['name']} ({ch.get('concept') or '-'}) — {state}")
+
+
+def cmd_pregens(args):
+    """16.2: pre-generated characters, one per page. Every sheet goes to the admin's two-column check."""
+    pdf = Path(args.pdf)
+    client = Client(args.api, admin_key())
+    with pymupdf.open(pdf) as doc:
+        first, last = parse_pages(args.pages, len(doc))
+        pages = [(n, sheet_page_text(doc[n - 1]), sheet_form_fields(doc[n - 1])) for n in range(first, last + 1)]
+    pages = [p for p in pages if len(p[1]) >= 200 or p[2]]
+    if not pages:
+        raise SystemExit("Nessuna scheda nelle pagine indicate.")
+    if args.propose_template:
+        draft = client.call("POST", f"/admin/campaigns/{args.campaign}/sheet-template/propose", {"source_text": pages[0][1]})["draft"]
+        print("Bozza del modello di scheda salvata: correggila e salvala in «Manuali e scenari» › Personaggi."
+              + (f"\nProblemi da sistemare: {draft['error']}" if draft["error"] else ""))
+        return
+    print(f"{len(pages)} schede. Una chiamata LLM ciascuna (temperatura 0).")
+    for n, text, forms in pages:
+        import_sheet(client, args, pdf, text, forms, f"p. {n}", "pregen")
+    print("Verifica le schede in «Manuali e scenari» › Personaggi: testo a sinistra, campi a destra.")
+
+
+def cmd_sheet(args):
+    """7.2: one character sheet, all pages of the PDF together."""
+    pdf = Path(args.pdf)
+    client = Client(args.api, admin_key())
+    with pymupdf.open(pdf) as doc:
+        text = "\n\n".join(sheet_page_text(p) for p in doc)
+        forms = {k: v for p in doc for k, v in sheet_form_fields(p).items()}
+    import_sheet(client, args, pdf, text, forms, "scheda", "custom")
+
+
 def cmd_digest(args):
     client = Client(args.api, admin_key())
     job = client.call("POST", f"/admin/campaigns/{args.campaign}/digest")
@@ -358,6 +423,21 @@ def main(argv=None):
     im.add_argument("--dry-run", action="store_true", help="salva i ritagli in una cartella, senza caricare")
     im.add_argument("--save-dir", help="cartella per --dry-run (default ~/gdr-materiale/immagini/<pdf>)")
     im.set_defaults(fn=cmd_images)
+
+    pg = sub.add_parser("pregens", help="importa i personaggi pregenerati, uno per pagina (16.2)")
+    pg.add_argument("pdf")
+    pg.add_argument("--campaign", required=True)
+    pg.add_argument("--pages", help="pagine del PDF con le schede, per esempio 2-11")
+    pg.add_argument("--scenario", help="ID dello scenario, se i personaggi valgono solo per quello")
+    pg.add_argument("--propose-template", action="store_true",
+                    help="non importa: chiede all'LLM una bozza del modello di scheda dalla prima pagina")
+    pg.set_defaults(fn=cmd_pregens)
+
+    sh = sub.add_parser("sheet", help="importa una scheda personaggio (tutte le pagine del PDF)")
+    sh.add_argument("pdf")
+    sh.add_argument("--campaign", required=True)
+    sh.add_argument("--scenario")
+    sh.set_defaults(fn=cmd_sheet)
 
     for name, fn in [("digest", cmd_digest), ("status", cmd_status)]:
         s = sub.add_parser(name)

@@ -127,3 +127,67 @@ export const EXCERPT_V1: Prompt = {
   version: "EXCERPT_V1",
   text: `Dal materiale dello scenario in <scenario> estrai per il narratore, in italiano e in al massimo 600 token: tono e temi, atmosfera dei luoghi principali, voce e modo di parlare dei PNG principali (lessico, ritmo, modi di dire). NESSUN segreto, nessuna svolta futura, nessuna verità nascosta. Nomi propri come nell'originale. Restituisci solo il testo.`,
 };
+
+/** 11.6: maps a character sheet onto the template. Temperature 0, JSON output. */
+export const SHEET_EXTRACT_V1: Prompt = {
+  version: "SHEET_EXTRACT_V1",
+  text: `Hai il testo di una scheda personaggio in <sorgente> e un modello di campi in <modello>. Restituisci SOLO un JSON con i valori dei campi del modello.
+- La forma del JSON: {"<chiave gruppo>": {"<chiave campo>": valore}} per i gruppi, {"<chiave lista>": [{"<chiave campo>": valore}]} per le liste.
+- Copia i numeri esattamente come compaiono nella sorgente: non calcolarli, non stimarli, non correggerli.
+- Se un campo non compare nella sorgente, usa null. Non inventare.
+- Per le liste, crea un elemento per ogni voce presente nella sorgente.
+- I campi calcolati ("derived") lasciali null: li calcola il sistema.
+- I testi restano nella lingua della sorgente, parola per parola.`,
+};
+
+/** 11.7: proposes a sheet template from an example sheet. The admin corrects it before saving. */
+export const SHEET_TEMPLATE_V2: Prompt = {
+  version: "SHEET_TEMPLATE_V2",
+  text: `Hai il testo di una scheda personaggio di esempio in <sorgente>. Proponi un modello di campi in JSON secondo lo schema in <schema_modello>.
+- Un campo per ogni informazione presente nella scheda, raggruppato come nella scheda.
+- Tipi corretti: int per i numeri interi, dice per le espressioni di dadi, list per gli elenchi, longtext per descrizioni lunghe.
+- Segna "dynamic": true i valori che cambiano durante una sessione (punti ferita attuali, slot, munizioni, condizioni, Sanità, Fortuna, punti magia), con "init_from" quando il valore di partenza sta in un altro campo.
+- Imposta "prompt" a "retrieval" per i testi lunghi e a "short" per i 10-15 valori più importanti in gioco.
+- Ogni numero stampato sulla scheda (punti ferita, bonus al danno, movimento, Sanità) è un campo normale: il sistema lo copia dalla scheda e lo controlla. Non ricostruire le formule del manuale.
+- Usa "derived" solo per valori che la scheda stampa accanto a un altro e che ne sono una frazione fissa, come metà e un quinto di un'abilità: "floor(value/2)" con "verify": true.
+- Chiavi in minuscolo con _, nella lingua della scheda (str, spot_hidden); etichette in italiano.
+Restituisci SOLO il JSON del modello.`,
+};
+
+/** The template schema shown to SHEET_TEMPLATE_V2, as an annotated example. */
+export const TEMPLATE_SCHEMA_EXAMPLE = `{
+  "dice_system": "d20 | d100_levels | pool",
+  "name_field": "<gruppo>.<campo di testo con il nome>",
+  "concept_field": "<gruppo>.<campo di testo con mestiere, classe o concetto>",
+  "groups": [
+    {"key": "caratteristiche", "label": "Caratteristiche", "fields": [
+      {"key": "str", "label": "Forza", "type": "int", "min": 0, "max": 100, "prompt": "short"}
+    ]},
+    {"key": "derivati", "label": "Valori derivati", "fields": [
+      {"key": "hp_max", "label": "PF massimi", "type": "int", "min": 1},
+      {"key": "hp", "label": "PF", "type": "int", "min": 0, "max": "hp_max", "dynamic": true, "init_from": "hp_max", "prompt": "short"}
+    ]},
+    {"key": "abilita", "label": "Abilità", "type": "list", "item_fields": [
+      {"key": "name", "label": "Nome", "type": "text"},
+      {"key": "value", "label": "Valore", "type": "int"},
+      {"key": "half", "label": "Metà", "type": "int", "derived": "floor(value/2)", "verify": true}
+    ]}
+  ]
+}
+Tipi: int, number, text, longtext, bool, dice. "prompt": full | short | names_only | retrieval | hidden. "derived" usa + - * / ( ) floor ceil round min max e le chiavi di altri campi.`;
+
+/**
+ * Catalogue of everything a character can roll (requested by Riccardo on 19/12/2026): characteristics and
+ * every skill of the rulebook with its base value, so the Master knows all possible checks.
+ */
+export const ROLLABLES_V1: Prompt = {
+  version: "ROLLABLES_V1",
+  text: `In <manuale> ci sono i titoli e l'inizio delle sezioni di un manuale di gioco di ruolo, dalle pagine che descrivono caratteristiche e abilità. Restituisci SOLO un oggetto JSON:
+{"caratteristiche": [{"nome": "STR", "nome_it": "Forza", "uso": "..."}],
+ "abilita": [{"nome": "Spot Hidden", "base": "25", "nome_it": "Individuare", "uso": "..."}]}
+- "caratteristiche": ogni caratteristica su cui si può tirare, comprese Fortuna e Sanità se il manuale prevede quei tiri.
+- "abilita": una voce per ogni abilità, comprese le specializzazioni generiche (Art/Craft (any), Science (any)) e quelle di combattimento (Fighting (Brawl), Firearms (Handgun)).
+- "nome": esatto come nel manuale. "base": il valore base come lo scrive il manuale, un numero ("05") oppure una formula sulle caratteristiche ("half DEX" diventa "DEX/2", "equals EDU" diventa "EDU"); null se il manuale non lo dà.
+- "nome_it": il nome italiano; se c'è in <glossario> usa quello. "uso": a cosa serve, al massimo 10 parole in italiano.
+- Copia i valori esattamente. Non inventare abilità che non sono nel testo.`,
+};

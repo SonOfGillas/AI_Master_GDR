@@ -1,0 +1,84 @@
+// Call of Cthulhu style checks (16.5, dice_system "d100_levels"): 1d100 under the value, levels of
+// success, bonus and penalty dice on the tens. The planner picks the difficulty; the server compares.
+
+import { DiceError, parseDice } from "./expr";
+import type { Rng } from "./rng";
+
+export type Level = "critical" | "extreme" | "hard" | "regular" | "failure" | "fumble";
+export type Difficulty = "regular" | "hard" | "extreme";
+
+const RANK: Record<Level, number> = { fumble: 0, failure: 1, regular: 2, hard: 3, extreme: 4, critical: 5 };
+const NEEDED: Record<Difficulty, number> = { regular: 2, hard: 3, extreme: 4 };
+
+export const LEVEL_IT: Record<Level, string> = {
+  critical: "successo critico",
+  extreme: "successo estremo",
+  hard: "successo difficile",
+  regular: "successo normale",
+  failure: "fallimento",
+  fumble: "fallimento disastroso",
+};
+export const DIFFICULTY_IT: Record<Difficulty, string> = { regular: "normale", hard: "difficile", extreme: "estrema" };
+
+export interface D100Result {
+  target: number;
+  difficulty: Difficulty;
+  /** Net bonus (>0) or penalty (<0) dice, at most 2 either way. */
+  net: number;
+  tens: number[];
+  units: number;
+  roll: number;
+  level: Level;
+  success: boolean;
+  /** "1d100 (decine 2, 5; unità 3 → 23)". */
+  resolved: string;
+}
+
+/** Level reached by `roll` against `target`, regardless of difficulty. */
+export function levelOf(roll: number, target: number): Level {
+  if (roll === 1) return "critical";
+  if (roll <= Math.floor(target / 5)) return "extreme";
+  if (roll <= Math.floor(target / 2)) return "hard";
+  if (roll <= target) return "regular";
+  if (target < 50 ? roll >= 96 : roll === 100) return "fumble";
+  return "failure";
+}
+
+export function d100Check(
+  rng: Rng,
+  target: number,
+  opts: { difficulty?: Difficulty; bonus?: number; penalty?: number } = {},
+): D100Result {
+  if (!Number.isInteger(target) || target < 0 || target > 200) throw new DiceError(`Valore non valido: ${target}`, "limits");
+  const difficulty = opts.difficulty ?? "regular";
+  // Bonus and penalty dice cancel one for one (rulebook p. 91).
+  const net = Math.max(-2, Math.min(2, (opts.bonus ?? 0) - (opts.penalty ?? 0)));
+  const units = rng.die(10) - 1;
+  const tens = Array.from({ length: 1 + Math.abs(net) }, () => rng.die(10) - 1);
+  const values = tens.map((t) => t * 10 + units || 100);
+  const roll = net > 0 ? Math.min(...values) : net < 0 ? Math.max(...values) : values[0]!;
+  const level = levelOf(roll, target);
+  const success = level !== "fumble" && (level === "critical" || RANK[level] >= NEEDED[difficulty]);
+  const tensText = tens.map((t) => String(t * 10).padStart(2, "0")).join(", ");
+  const resolved = `1d100 (decine ${tensText}; unità ${units} → ${roll})`;
+  return { target, difficulty, net, tens, units, roll, level, success, resolved };
+}
+
+/** Opposed checks compare levels; on a tie the higher value wins (rulebook p. 92). 0 = still tied. */
+export function compareOpposed(a: D100Result, b: D100Result): -1 | 0 | 1 {
+  const d = RANK[a.level] - RANK[b.level];
+  if (d !== 0) return d > 0 ? 1 : -1;
+  if (a.target !== b.target) return a.target > b.target ? 1 : -1;
+  return 0;
+}
+
+/** SAN loss "1/1D6": what is lost on a success and on a failure. Both halves must be valid expressions. */
+export function parseSanLoss(text: string): { success: string; failure: string } {
+  const m = /^\s*([^/]+)\/([^/]+)\s*$/.exec(text);
+  if (!m) throw new DiceError(`Perdita di SAN non valida: «${text}» (forma a/b, per esempio 1/1D6)`, "syntax");
+  const success = m[1]!.trim();
+  const failure = m[2]!.trim();
+  parseDice(success);
+  parseDice(failure);
+  return { success, failure };
+}

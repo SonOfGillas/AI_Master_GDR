@@ -7,7 +7,14 @@ import { embedderFor, llmConfig, type Env } from "../env";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
 import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
-import { CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V1, type Prompt } from "../prompts";
+import {
+  CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V1,
+  ROLLABLES_V1, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V2, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
+} from "../prompts";
+import { checkSheet, type ExtractionReport } from "../sheets/checks";
+import { baseSkills, baseSkillsLine, normalizeRollables, type RollableCatalog } from "../sheets/rollables";
+import { renderSheet } from "../sheets/render";
+import { initialState, parseTemplate, sheetIdentity, type SheetData, type SheetTemplate } from "../sheets/template";
 import { bridgeQuery, ftsQuery, rrf, vectorRank, type GlossaryEntry } from "../retrieval/search";
 import { quantize, toBlob } from "../retrieval/vectors";
 import { estimateTokens, indexText, type Lang } from "../text/normalize";
@@ -18,6 +25,56 @@ export interface CampaignInfo {
   created_at: string;
   schema_version: number;
   play_lang: Lang;
+}
+
+export type CharacterRow = {
+  id: string;
+  name: string;
+  concept: string | null;
+  color: string | null;
+  scenario_id: string | null;
+  origin: "pregen" | "custom" | "sequel";
+  sheet_version: number | null;
+  copied_from: string | null;
+  source_name: string | null;
+  source_sha256: string | null;
+  created_at: string;
+  archived: number;
+};
+
+export interface PlayCharacter {
+  id: string;
+  name: string;
+  concept: string | null;
+  color: string | null;
+  scenario_id: string | null;
+  template: SheetTemplate;
+  data: SheetData;
+  verified: boolean;
+}
+
+/** Character colours for the chat, assigned in order of import. */
+const COLORS = ["#c0392b", "#2471a3", "#1e8449", "#b9770e", "#7d3c98", "#117a65", "#a04000", "#2e4053", "#b03a2e", "#1f618d"];
+
+/** Short content hash for a sheet version (identity, not security). */
+function fnv(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+export interface PageSource {
+  doc_id: string;
+  page_from: number;
+  page_to: number;
+}
+
+export interface ImportInput {
+  source_text: string;
+  form_fields?: Record<string, string>;
+  scenario_id?: string | null;
+  source_name?: string | null;
+  origin?: "pregen" | "custom";
 }
 
 export type DocKind = "rules" | "scenario" | "sheet" | "other";
@@ -161,6 +218,7 @@ export class CampaignDO extends DurableObject<Env> {
         digest_rules: (p, _job, slice) => this.runDigest(p as { doc_ids: string[] }, slice),
         scenario_prepare: (p, _job, slice) => this.runScenarioPrepare(p as { scenario_id: string; version: number }, slice),
         scenario_conversion: (p) => this.runConversion(p as { scenario_id: string }),
+        rollables: (p) => this.runRollables(p as { sources: PageSource[] }),
         embed_missing: () => this.embedMissing(),
       },
       sliceMs,
@@ -224,14 +282,14 @@ export class CampaignDO extends DurableObject<Env> {
     );
   }
 
-  private async llm(role: string, prompt: Prompt, user: string, maxTokens: number, json: boolean): Promise<string> {
+  private async llm(role: string, prompt: Prompt, user: string, maxTokens: number, json: boolean, temperature = 0.2): Promise<string> {
     const messages: ChatMessage[] = [
       { role: "system", content: prompt.text },
       { role: "user", content: user },
     ];
     const res = await chat(
       llmConfig(this.env),
-      { role, promptVersion: prompt.version, messages, maxTokens, temperature: 0.2, json },
+      { role, promptVersion: prompt.version, messages, maxTokens, temperature, json },
       (u) => this.logUsage(u),
     );
     return res.text;
@@ -1108,7 +1166,8 @@ export class CampaignDO extends DurableObject<Env> {
    * Admin-triggered: builds the conversion block from page ranges of loaded documents (the
    * rulebook's own conversion chapter, the scenario's notes, an old rulebook loaded as "other").
    */
-  async startConversion(scenarioId: string, sources: { doc_id: string; page_from: number; page_to: number }[]): Promise<number> {
+  // Not async: a check that fails must throw synchronously, or workerd reports an unhandled rejection.
+  startConversion(scenarioId: string, sources: { doc_id: string; page_from: number; page_to: number }[]) {
     this.requireScenario(scenarioId);
     if (!this.needsConversion(scenarioId)) throw new Error("bad_request: le edizioni dello scenario e del gioco coincidono o non sono indicate");
     for (const src of sources) this.requireDoc(src.doc_id);
@@ -1473,7 +1532,7 @@ export class CampaignDO extends DurableObject<Env> {
     const rules = await this.rulesContext(opts.query, sc.sourceText, scenario.lang);
     // 16.9: right after <digest_regole>, only for scenarios of another edition.
     const conversion = block("conversione", this.approvedConversion(scenarioId) ?? "", this.playLang());
-    rules.splice(rules.findIndex((b) => b.name === "digest_regole") + 1, 0, conversion);
+    rules.splice(rules.findIndex((b) => b.name === "digest_regole") + 1, 0, conversion, this.rollablesBlock());
     const action = block("azione", opts.query, this.playLang());
     const system = block("system", MASTER_V1.text, "it");
     const { version } = this.requireScenario(scenarioId);
@@ -1621,6 +1680,308 @@ export class CampaignDO extends DurableObject<Env> {
     return this.sql
       .exec<GlossaryEntry>("SELECT term_play, term_source FROM glossary WHERE status = 'approved' ORDER BY term_play")
       .toArray();
+  }
+
+  // ======================= rollables: every possible check (Riccardo, 19/12/2026) =======================
+
+  /** Headings and the start of each section in the chosen pages: a whole skills chapter fits in one call. */
+  private rollablesMaterial(sources: PageSource[]): string {
+    return sources
+      .flatMap((src) =>
+        this.sql
+          .exec<{ heading_path: string; text: string; page_from: number | null }>(
+            `SELECT heading_path, text, page_from FROM rules_chunks
+              WHERE doc_id = ? AND page_from <= ? AND coalesce(page_to, page_from) >= ? ORDER BY ord`,
+            src.doc_id, src.page_to, src.page_from,
+          )
+          .toArray(),
+      )
+      // A specialisation section lists its sub-skills (Sword 20%, Submachine Gun 15%) in the body: whole text.
+      .map((r) => `### ${r.heading_path} [p. ${r.page_from ?? ""}]\n${/speciali[sz]ation/i.test(r.heading_path) ? r.text : r.text.slice(0, 220)}`)
+      .join("\n");
+  }
+
+  /** Starts the extraction job. Checks first, synchronously. */
+  startRollables(sources: PageSource[]): Promise<number> {
+    for (const src of sources) this.requireDoc(src.doc_id);
+    const chars = this.rollablesMaterial(sources).length;
+    if (!chars) throw new Error("bad_request: nessun testo nelle pagine indicate");
+    if (chars > 3 * MAP_PART_CHARS) throw new Error("bad_request: troppe pagine: scegli solo caratteristiche e abilità");
+    return this.jobs.enqueue("rollables", { sources });
+  }
+
+  private async runRollables(p: { sources: PageSource[] }) {
+    const material = this.rollablesMaterial(p.sources);
+    const glossary = this.approvedGlossary().map((g) => `${g.term_play} = ${g.term_source}`).join("\n");
+    const user = `<glossario>\n${glossary}\n</glossario>\n\n<manuale>\n${material}\n</manuale>`;
+    const raw = extractJson(await this.llm("rollables", ROLLABLES_V1, user, 6000, true, 0));
+    this.saveRollables(normalizeRollables(raw, material), p.sources, null);
+  }
+
+  private saveRollables(cat: Omit<RollableCatalog, "sources" | "created_at" | "approved_at">, sources: PageSource[], approvedAt: string | null) {
+    this.setSetting("rollables", { ...cat, sources, created_at: now(), approved_at: approvedAt } satisfies RollableCatalog);
+  }
+
+  rollables(): RollableCatalog | null {
+    return this.setting<RollableCatalog | null>("rollables", null);
+  }
+
+  /** The admin edits the list: checked again (bases must be numbers or formulas), approval withdrawn. */
+  updateRollables(raw: unknown) {
+    const prev = this.rollables();
+    const material = prev ? this.rollablesMaterial(prev.sources) : "";
+    this.saveRollables(normalizeRollables(raw, material), prev?.sources ?? [], null);
+    return this.rollablesView();
+  }
+
+  approveRollables() {
+    const cat = this.rollables();
+    if (!cat) throw new Error("bad_request: catalogo delle prove non ancora generato");
+    this.setSetting("rollables", { ...cat, approved_at: now() });
+    return this.rollablesView();
+  }
+
+  approvedRollables(): RollableCatalog | null {
+    const cat = this.rollables();
+    return cat?.approved_at ? cat : null;
+  }
+
+  /** <prove_possibili>: with what each check is for if it fits the budget, else names and bases only. */
+  private rollablesBlock(): Block {
+    const cat = this.approvedRollables();
+    return cat ? this.renderRollables(cat) : block("prove_possibili", "");
+  }
+
+  /** The catalogue with the block the Master will read, for the admin page. */
+  rollablesView() {
+    const cat = this.rollables();
+    if (!cat) return null;
+    const b = this.renderRollables(cat);
+    return { ...cat, block: { text: b.text, tokens: b.tokens, budget: BUDGET.rollables } };
+  }
+
+  private renderRollables(cat: RollableCatalog): Block {
+    const name = (r: { nome: string; nome_it: string | null }) => (r.nome_it && r.nome_it !== r.nome ? `${r.nome_it} (${r.nome})` : r.nome);
+    const render = (withUse: boolean) =>
+      [
+        `Caratteristiche, prova 1d100 sotto il valore: ${cat.caratteristiche.map((c) => `${name(c)}${withUse && c.uso ? `: ${c.uso}` : ""}`).join("; ")}.`,
+        `Abilità, con il valore base che vale per chi non l'ha sulla scheda: ${cat.abilita
+          .map((a) => `${name(a)} ${a.base ?? "–"}${withUse && a.uso ? `: ${a.uso}` : ""}`)
+          .join("; ")}.`,
+      ].join("\n");
+    const full = block("prove_possibili", render(true));
+    return full.tokens <= BUDGET.rollables ? full : block("prove_possibili", render(false));
+  }
+
+  // ======================= characters (Phase 3: 7.1, 7.2, 16.2) =======================
+
+  /** Current template, its version and the draft proposed by the LLM (not active until saved). */
+  sheetTemplate(): { version: number | null; template: SheetTemplate | null; draft: { json: string; error: string | null } | null } {
+    const row = this.sql
+      .exec<{ version: number; template_json: string }>("SELECT version, template_json FROM sheet_templates ORDER BY version DESC LIMIT 1")
+      .toArray()[0];
+    return {
+      version: row?.version ?? null,
+      template: row ? (JSON.parse(row.template_json) as SheetTemplate) : null,
+      draft: this.setting<{ json: string; error: string | null } | null>("sheet_template_draft", null),
+    };
+  }
+
+  private templateVersion(version: number): SheetTemplate {
+    const row = this.sql.exec<{ template_json: string }>("SELECT template_json FROM sheet_templates WHERE version = ?", version).toArray()[0];
+    if (!row) throw new Error(`not_found: modello di scheda v${version}`);
+    return JSON.parse(row.template_json) as SheetTemplate;
+  }
+
+  /** Saves a new template version. Old sheets keep the version they were made with. */
+  saveSheetTemplate(raw: unknown): { version: number; template: SheetTemplate } {
+    const template = parseTemplate(raw);
+    const last = this.sheetTemplate();
+    if (last.template && JSON.stringify(last.template) === JSON.stringify(template)) return { version: last.version!, template };
+    const version = (last.version ?? 0) + 1;
+    this.sql.exec("INSERT INTO sheet_templates (version, template_json, created_at) VALUES (?, ?, ?)", version, JSON.stringify(template), now());
+    this.sql.exec("DELETE FROM settings WHERE key = 'sheet_template_draft'");
+    return { version, template };
+  }
+
+  /** 11.7: the LLM proposes a template from an example sheet. Saved as a draft for the admin to fix. */
+  async proposeSheetTemplate(sourceText: string): Promise<{ json: string; error: string | null }> {
+    const user = `<schema_modello>\n${TEMPLATE_SCHEMA_EXAMPLE}\n</schema_modello>\n\n<sorgente>\n${sourceText}\n</sorgente>`;
+    const text = await this.llm("sheet_template", SHEET_TEMPLATE_V2, user, 6000, true, 0);
+    let json = text.trim();
+    let error: string | null = null;
+    try {
+      const parsed = extractJson(text);
+      json = JSON.stringify(parsed, null, 2);
+      parseTemplate(parsed);
+    } catch (err) {
+      error = (err as Error).message.replace(/^bad_request: /, "");
+    }
+    const draft = { json, error };
+    this.setSetting("sheet_template_draft", draft);
+    return draft;
+  }
+
+  /**
+   * 7.2 + 16.2: imports one character from the text of its sheet (and PDF form fields, if any).
+   * The LLM maps the text on the template at temperature 0; deterministic checks write the report.
+   * Re-importing the same text returns the existing character.
+   */
+  importCharacter(input: ImportInput): Promise<{ character: CharacterRow; existing: boolean }> {
+    // Checks first, synchronously (see startConversion), then the async part.
+    const tpl = this.sheetTemplate();
+    if (!tpl.template || !tpl.version) throw new Error("bad_request: manca il modello di scheda: crealo prima nella scheda Personaggi");
+    if (input.scenario_id) this.requireScenario(input.scenario_id);
+    return this.importCharacterChecked(input, tpl.template, tpl.version);
+  }
+
+  private async importCharacterChecked(input: ImportInput, template: SheetTemplate, templateVersion: number) {
+    const tpl = { template, version: templateVersion };
+    const sourceSha = await sha256Hex(input.source_text.trim());
+    const found = this.sql.exec<CharacterRow>("SELECT * FROM characters WHERE source_sha256 = ?", sourceSha).toArray()[0];
+    if (found) return { character: found, existing: true };
+
+    const forms = input.form_fields ?? {};
+    const formText = Object.keys(forms).length
+      ? `\n\n<campi_modulo>\n${Object.entries(forms).map(([k, v]) => `${k}: ${v}`).join("\n")}\n</campi_modulo>`
+      : "";
+    const user = `<modello>\n${JSON.stringify(tpl.template)}\n</modello>\n\n<sorgente>\n${input.source_text}\n</sorgente>${formText}`;
+    const text = await this.llm("sheet_extract", SHEET_EXTRACT_V1, user, 4000, true, 0);
+    let raw: unknown;
+    try {
+      raw = extractJson(text);
+    } catch {
+      throw new Error("bad_request: l'estrazione non ha restituito un JSON valido: riprova");
+    }
+    const { data, report } = checkSheet(tpl.template, raw, input.source_text, forms);
+    const ident = sheetIdentity(tpl.template, data);
+    const id = newId();
+    const created = now();
+    const count = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM characters").one().n;
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        `INSERT INTO characters (id, name, concept, color, scenario_id, origin, sheet_version, source_name, source_sha256, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        id, ident.name ?? `Personaggio ${count + 1}`, ident.concept, COLORS[count % COLORS.length]!,
+        input.scenario_id ?? null, input.origin ?? "pregen", input.source_name ?? null, sourceSha, created,
+      );
+      this.insertSheet(id, 1, tpl.version!, data, input.source_text, report, null);
+    });
+    return { character: this.characterRow(id), existing: false };
+  }
+
+  private insertSheet(id: string, version: number, templateVersion: number, data: SheetData, source: string | null, report: ExtractionReport, verifiedAt: string | null) {
+    const dataJson = JSON.stringify(data);
+    this.sql.exec(
+      `INSERT INTO character_sheets (character_id, version, template_version, data_json, source_text, extraction_report_json, verified_at, sha256, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, version, templateVersion, dataJson, source, JSON.stringify(report), verifiedAt, fnv(dataJson), now(),
+    );
+  }
+
+  private characterRow(id: string): CharacterRow {
+    const row = this.sql.exec<CharacterRow>("SELECT * FROM characters WHERE id = ?", id).toArray()[0];
+    if (!row) throw new Error("not_found: personaggio");
+    return row;
+  }
+
+  private latestSheet(id: string) {
+    const row = this.sql
+      .exec<{ version: number; template_version: number; data_json: string; source_text: string | null; extraction_report_json: string | null; verified_at: string | null; created_at: string }>(
+        "SELECT version, template_version, data_json, source_text, extraction_report_json, verified_at, created_at FROM character_sheets WHERE character_id = ? ORDER BY version DESC LIMIT 1",
+        id,
+      )
+      .toArray()[0];
+    if (!row) throw new Error("not_found: scheda del personaggio");
+    return {
+      version: row.version,
+      template_version: row.template_version,
+      data: JSON.parse(row.data_json) as SheetData,
+      source_text: row.source_text,
+      report: row.extraction_report_json ? (JSON.parse(row.extraction_report_json) as ExtractionReport) : null,
+      verified_at: row.verified_at,
+      created_at: row.created_at,
+    };
+  }
+
+  /** Characters with their check status. `scenarioId` keeps those of that scenario plus the campaign-wide ones. */
+  listCharacters(filter: { scenario_id?: string | null; include_archived?: boolean } = {}) {
+    const rows = this.sql
+      .exec<CharacterRow & { verified_at: string | null; report: string | null }>(
+        `SELECT c.*, s.verified_at, s.extraction_report_json AS report FROM characters c
+           LEFT JOIN character_sheets s ON s.character_id = c.id AND s.version = c.sheet_version
+          WHERE (? = 1 OR c.archived = 0) AND (? IS NULL OR c.scenario_id IS NULL OR c.scenario_id = ?)
+          ORDER BY c.created_at, c.name`,
+        filter.include_archived ? 1 : 0, filter.scenario_id ?? null, filter.scenario_id ?? null,
+      )
+      .toArray();
+    return rows.map(({ report, source_sha256: _s, ...c }) => ({
+      ...c,
+      issues: report ? (JSON.parse(report) as ExtractionReport).issues.length : 0,
+    }));
+  }
+
+  /** Character, latest sheet, report, template and the two renders of 7.4. */
+  getCharacter(id: string) {
+    const character = this.characterRow(id);
+    const sheet = this.latestSheet(id);
+    const template = this.templateVersion(sheet.template_version);
+    const opts = { name: character.name, concept: character.concept, verified: !!sheet.verified_at };
+    // The same state a match starts from: the preview is exactly what the Master gets on turn one.
+    const state = initialState(template, sheet.data);
+    // With an approved catalogue, the Master also reads the skills at base value, for the acting PC only.
+    const cat = this.approvedRollables();
+    const base = cat ? baseSkills(cat, template, sheet.data, state) : [];
+    const full = renderSheet(template, sheet.data, state, { ...opts, mode: "full" });
+    return {
+      character,
+      sheet,
+      template,
+      base_skills: base,
+      render_full: base.length ? `${full}\n${baseSkillsLine(base)}` : full,
+      render_short: renderSheet(template, sheet.data, state, { ...opts, mode: "short" }),
+    };
+  }
+
+  /**
+   * The admin edits the sheet (7.2 point 4): a new version, checked again against the source.
+   * `verify` sets verified_at: the admin has compared the two columns.
+   */
+  updateCharacterSheet(id: string, raw: unknown, verify: boolean) {
+    const character = this.characterRow(id);
+    const prev = this.latestSheet(id);
+    const template = this.templateVersion(prev.template_version);
+    const { data, report } = checkSheet(template, raw, prev.source_text ?? "", {});
+    const ident = sheetIdentity(template, data);
+    const version = prev.version + 1;
+    this.ctx.storage.transactionSync(() => {
+      this.insertSheet(id, version, prev.template_version, data, prev.source_text, report, verify ? now() : null);
+      this.sql.exec(
+        "UPDATE characters SET sheet_version = ?, name = ?, concept = ? WHERE id = ?",
+        version, ident.name ?? character.name, ident.concept, id,
+      );
+    });
+    return this.getCharacter(id);
+  }
+
+  updateCharacterMeta(id: string, patch: { color?: string; scenario_id?: string | null; archived?: boolean }) {
+    this.characterRow(id);
+    if (patch.scenario_id) this.requireScenario(patch.scenario_id);
+    if (patch.color !== undefined) this.sql.exec("UPDATE characters SET color = ? WHERE id = ?", patch.color, id);
+    if (patch.scenario_id !== undefined) this.sql.exec("UPDATE characters SET scenario_id = ? WHERE id = ?", patch.scenario_id, id);
+    if (patch.archived !== undefined) this.sql.exec("UPDATE characters SET archived = ? WHERE id = ?", patch.archived ? 1 : 0, id);
+    return this.characterRow(id);
+  }
+
+  /** What a match needs to play a character: identity, template and sheet. Never archived ones. */
+  characterForPlay(id: string): PlayCharacter | null {
+    const c = this.sql.exec<CharacterRow>("SELECT * FROM characters WHERE id = ? AND archived = 0", id).toArray()[0];
+    if (!c || !c.sheet_version) return null;
+    const sheet = this.latestSheet(id);
+    return {
+      id: c.id, name: c.name, concept: c.concept, color: c.color, scenario_id: c.scenario_id,
+      template: this.templateVersion(sheet.template_version), data: sheet.data, verified: !!sheet.verified_at,
+    };
   }
 
   // ======================= jobs & usage =======================

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { identify, randomToken, sha256Hex, type Caller } from "./auth";
 import { campaignStub, directory, matchStub, type Env } from "./env";
+import { characterRoutes } from "./routes/characters";
 import { contentRoutes } from "./routes/content";
 import {
   allowedOrigin,
@@ -26,6 +27,10 @@ const Title = z.string().trim().min(1).max(120);
 const JoinBody = z.object({ campaign_id: z.string().regex(ID), invite_token: z.string().min(20).max(200) });
 const NewCampaignBody = z.object({ title: Title, first_match_title: Title.optional() });
 const NewMatchBody = z.object({ title: Title, scenario_id: z.string().regex(ID).optional() });
+const ClaimBody = z.object({ display_name: z.string().trim().min(1).max(40), switch: z.boolean().default(false) });
+// Unknown fields (a "character_id" in the body, say) are dropped: the author is the seat's character.
+const MessageBody = z.object({ content: z.string().trim().min(1).max(4_000) });
+const StateBody = z.object({ key: z.string().min(3).max(100), value: z.unknown(), reason: z.string().trim().min(1).max(200) });
 
 interface Ctx {
   request: Request;
@@ -98,6 +103,68 @@ const getMatch: Handler = async ({ env, caller, params }) => {
   return json({ match, campaign });
 };
 
+/** A match the caller may read: members of its campaign, or the admin. */
+async function requireMatchAccess(env: Env, caller: Caller, matchId: string) {
+  requirePlayerOrAdmin(caller);
+  if (!ID.test(matchId)) throw notFound("Partita non trovata");
+  const row = await directory(env).getMatch(matchId);
+  if (!row) throw notFound("Partita non trovata");
+  await requireCampaignAccess(env, caller, row.campaign_id);
+  return matchStub(env, matchId);
+}
+
+function requirePlayer(caller: Caller): string {
+  if (caller.kind !== "player") throw unauthorized("Serve la chiave giocatore (X-Player-Key): i posti sono dei browser");
+  return caller.keyHash;
+}
+
+const charParam = (id: string | undefined) => {
+  if (!id || !ID.test(id)) throw notFound("Personaggio non trovato");
+  return id;
+};
+
+const getSeats: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.seats(caller.kind === "player" ? caller.keyHash : null));
+};
+
+const claimSeat: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = requirePlayer(caller);
+  const body = await parseBody(request, ClaimBody);
+  return json(await stub.claim(charParam(params[1]), keyHash, body.display_name, body.switch));
+};
+
+const releaseSeat: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.release(charParam(params[1]), caller.kind === "player" ? caller.keyHash : null));
+};
+
+const postMessage: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = requirePlayer(caller);
+  const body = await parseBody(request, MessageBody);
+  return json(await stub.postMessage(keyHash, body.content), 201);
+};
+
+const listMessages: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const u = new URL(request.url).searchParams;
+  const after = Math.max(0, Number(u.get("after") ?? 0) || 0);
+  return json(await stub.messages(after, Number(u.get("limit") ?? 100) || 100));
+};
+
+const characterView: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.characterView(charParam(params[1]), caller.kind === "player" ? caller.keyHash : null));
+};
+
+const adminSetState: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, StateBody);
+  return json(await stub.adminSetState(charParam(params[1]), body.key, body.value, body.reason));
+};
+
 /** "Nuovo gioco": campaign + its first match (plan 12.2). Sequel option arrives with characters (7.7). */
 const adminCreateCampaign: Handler = async ({ request, env, caller }) => {
   requireAdmin(caller);
@@ -154,13 +221,20 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/campaigns$/, listCampaigns],
   ["GET", new RegExp(`^/campaigns/${SEG}$`), getCampaign],
   ["GET", new RegExp(`^/matches/${SEG}$`), getMatch],
+  ["GET", new RegExp(`^/matches/${SEG}/seats$`), getSeats],
+  ["POST", new RegExp(`^/matches/${SEG}/seats/${SEG}/claim$`), claimSeat],
+  ["POST", new RegExp(`^/matches/${SEG}/seats/${SEG}/release$`), releaseSeat],
+  ["POST", new RegExp(`^/matches/${SEG}/messages$`), postMessage],
+  ["GET", new RegExp(`^/matches/${SEG}/messages$`), listMessages],
+  ["GET", new RegExp(`^/matches/${SEG}/characters/${SEG}$`), characterView],
+  ["PUT", new RegExp(`^/admin/matches/${SEG}/characters/${SEG}/state$`), adminSetState],
   ["POST", /^\/admin\/campaigns$/, adminCreateCampaign],
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/matches$`), adminCreateMatch],
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminCreateInvite],
   ["GET", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminListInvites],
   ["DELETE", new RegExp(`^/admin/campaigns/${SEG}/invites/${SEG}$`), adminRevokeInvite],
   // Phase 2 content routes: /admin/campaigns/:id/<suffix>, ":id" segments become params.
-  ...contentRoutes.map(([method, suffix, handler]): [string, RegExp, Handler] => [
+  ...[...contentRoutes, ...characterRoutes].map(([method, suffix, handler]): [string, RegExp, Handler] => [
     method,
     new RegExp(`^/admin/campaigns/${SEG}/${suffix.replace(/:id/g, SEG)}$`),
     async ({ request, env, params }) => handler(request, env, params),

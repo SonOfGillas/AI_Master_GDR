@@ -38,6 +38,13 @@ La chiave admin si legge da `AIMASTER_ADMIN_KEY` oppure da `apps/api/.dev.vars`.
 # --printed-offset: pagina del PDF meno pagina stampata nei libri dello scenario, per i rimandi «BOOK II, PAGE 12».
 .venv/bin/python ingest.py images Handouts.pdf --campaign ID --scenario SID --kind player --exclude-pages 1-3 --printed-offset 2
 
+# Personaggi pregenerati, una scheda per pagina (16.2). --propose-template, al primo giro, fa proporre
+# all'LLM il modello di scheda dalla prima pagina: va controllato e salvato nella scheda Personaggi.
+.venv/bin/python ingest.py pregens schede.pdf --campaign ID --pages 2-11 --scenario SID
+
+# Una scheda personaggio di un giocatore: tutte le pagine del PDF sono un solo personaggio
+.venv/bin/python ingest.py sheet scheda.pdf --campaign ID
+
 # Riassunto delle regole (map-reduce, chiamate LLM), poi stato di documenti, scenari, job e costi
 .venv/bin/python ingest.py digest --campaign ID
 .venv/bin/python ingest.py status --campaign ID
@@ -53,3 +60,4 @@ La chiave admin si legge da `AIMASTER_ADMIN_KEY` oppure da `apps/api/.dev.vars`.
 - **Tabelle**: quelle che PyMuPDF riconosce diventano tabelle markdown. `--no-tables` le salta ed è più veloce: il manuale di CoC richiede ~2 minuti con le tabelle.
 - **Immagini (16.8)**: i riquadri delle immagini di una pagina vengono raggruppati (un handout è spesso fatto di più immagini sovrapposte: carta, foto, decorazioni) e allargati al testo che toccano, perché molti handout sono testo incorniciato da piccoli ornamenti. La pagina renderizzata viene ritagliata su ogni gruppo a 150 dpi, in JPEG: PyMuPDF non scrive WebP, e servirebbe una libreria in più. Si scartano le immagini sotto i 150 pixel di lato e quelle nella stessa posizione su almeno 3 pagine (intestazioni, cornici). Le etichette come «LONDON HANDOUT #1» sopra l'immagine e i rimandi come «BOOK II, PAGE 08» sotto viaggiano col ritaglio. Una pagina con due etichette sopra un solo gruppo viene divisa in due handout.
 - **Mappe come luoghi (16.8)**: una pagina con un titolo «… Map» o «… Players' Map» è una mappa, e il titolo diventa il luogo. Con `--printed-offset` i rimandi alle pagine dei libri diventano pagine dello scenario: il server ne ricava i capitoli e, se a quella pagina c'è un titolo «London 1923 Map», anche il luogo. Un'immagine senza etichetta che rimanda a una pagina di mappa è una mappa anche senza titolo stampato. `--category` forza `handout`, `map` o `prop` (materiale del viaggio: calendari, biglietti, cartoline).
+- **Schede (16.2)**: il testo di ogni pagina, senza le righe verticali delle decorazioni, più i campi del modulo PDF se ci sono. Il server estrae i valori con l'LLM e li controlla sul testo: i campi del modulo vincono sull'estrazione. Ricaricare la stessa scheda non crea un doppione.

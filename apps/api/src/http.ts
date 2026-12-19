@@ -23,13 +23,17 @@ export function json(data: unknown, status = 200, headers: HeadersInit = {}): Re
   });
 }
 
+const RPC_STATUS: Record<string, number> = {
+  not_found: 404, bad_request: 400, forbidden: 403, character_required: 403, seat_taken: 409, already_seated: 409,
+};
+
 export function errorResponse(err: unknown): Response {
   if (err instanceof ApiError) return json({ error: err.code, message: err.message }, err.status);
   // Durable Object RPC errors cross the boundary as plain Errors: "<code>: <message>".
   const msg = err instanceof Error ? err.message : "";
-  const m = /^(not_found|bad_request): (.*)$/s.exec(msg);
+  const m = /^(not_found|bad_request|forbidden|character_required|seat_taken|already_seated): (.*)$/s.exec(msg);
   if (m) {
-    const status = m[1] === "not_found" ? 404 : 400;
+    const status = RPC_STATUS[m[1]!]!;
     const text = m[1] === "not_found" ? `Non trovato: ${m[2]}` : m[2]!;
     return json({ error: m[1], message: text }, status);
   }

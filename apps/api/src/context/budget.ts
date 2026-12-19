@@ -29,6 +29,8 @@ export const BUDGET = {
   maps: 900,
   /** 16.9: conversion block, only for scenarios written for another edition. */
   conversion: 600,
+  /** Every possible check: characteristics and all skills with base values (Riccardo, 19/12/2026). */
+  rollables: 1000,
 } as const;
 
 /**
