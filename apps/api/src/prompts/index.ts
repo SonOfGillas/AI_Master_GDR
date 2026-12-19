@@ -72,7 +72,7 @@ export const DIGEST_MAP_V1: Prompt = {
   version: "DIGEST_MAP_V1",
   text: `Hai un capitolo di un manuale di gioco di ruolo in <capitolo>. Estrai SOLO le meccaniche che servono quasi a ogni turno di gioco: come si risolve un'azione incerta, soglie e livelli di successo, vantaggio e svantaggio (dadi bonus e penalità), combattimento in breve (iniziativa, attacco, danno, condizioni principali), sanità mentale o risorse analoghe, riposo e recupero.
 Restituisci SOLO un oggetto JSON:
-{"sintesi": "testo in italiano, al massimo 250 token, frasi brevi; ogni termine di gioco scritto come 'termine italiano (termine originale)'; stringa vuota se il capitolo non contiene meccaniche di uso frequente",
+{"sintesi": "testo in italiano, al massimo 150 parole, frasi brevi; ogni termine di gioco scritto come 'termine italiano (termine originale)'; stringa vuota se il capitolo non contiene meccaniche di uso frequente",
  "glossario": [{"it": "termine italiano", "orig": "termine originale esatto del manuale"}]}
 - Usa i termini esatti del manuale tra parentesi. Niente esempi, niente regole rare, niente tabelle lunghe.
 - Il glossario contiene solo termini di gioco (abilità, caratteristiche, tipi di prova, condizioni, risorse), al massimo 40, mai nomi propri.
@@ -82,10 +82,16 @@ Restituisci SOLO un oggetto JSON:
 /** 11.11 reduce step. */
 export const DIGEST_REDUCE_V1: Prompt = {
   version: "DIGEST_REDUCE_V1",
-  text: `In <sintesi_capitoli> ci sono le sintesi delle meccaniche di ogni capitolo di un manuale. Scrivi il digest finale delle regole, in italiano, di al massimo 800 token: le meccaniche che servono quasi a ogni turno, raggruppate per tema (prove e livelli di successo, dadi bonus e penalità, combattimento, sanità mentale o risorse analoghe, riposo e recupero).
+  text: `In <sintesi_capitoli> ci sono le sintesi delle meccaniche di ogni capitolo di un manuale. Scrivi il digest finale delle regole, in italiano, di al massimo 450 parole: le meccaniche che servono quasi a ogni turno, raggruppate per tema (prove e livelli di successo, dadi bonus e penalità, combattimento, sanità mentale o risorse analoghe, riposo e recupero).
 - Mantieni ogni termine di gioco nella forma 'termine italiano (termine originale)' la prima volta che compare.
 - Niente esempi, niente regole rare, niente ripetizioni. Non aggiungere nulla che non sia nelle sintesi.
 - Restituisci solo il testo del digest, senza titoli in markdown.`,
+};
+
+/** Second pass when the reduce overshoots the 800-token budget (16.7). */
+export const DIGEST_SHORTEN_V1: Prompt = {
+  version: "DIGEST_SHORTEN_V1",
+  text: `In <digest> c'è un riassunto delle regole di un gioco di ruolo troppo lungo. Riscrivilo lungo circa la metà, al massimo 450 parole, in italiano, senza perdere nessuna meccanica: togli ripetizioni, spiegazioni, esempi e casi rari, usa frasi telegrafiche. Mantieni la forma 'termine italiano (termine originale)' alla prima occorrenza di ogni termine. Non aggiungere nulla. Restituisci solo il testo.`,
 };
 
 /**

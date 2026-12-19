@@ -118,3 +118,48 @@
 
 - npm aggiornato a 11 (`npm install -g npm@11`): npm 10.9 andava in crash (`edgesOut`) installando vitest 4.
 - npm 11 blocca gli script di installazione per impostazione predefinita: `workerd` ed `esbuild` sono stati approvati con `npm install-scripts approve`.
+
+## Fase 2: manuale e scenario (`versione_dev`)
+
+**Stato:** in corso, interrotta il 19/12/2026 per il limite d'uso. Non ancora approvata.
+
+### Fatto
+
+- **CampaignDO v2**: documenti, frammenti di regole (FTS5 + vettori int8), digest map-reduce, scenari come sezioni ordinate senza sovrapposizione (16.7), capitoli e schede per le campagne lunghe, glossario, job, `usage_log`.
+- Client LLM, embedder bge-m3, coda di job su alarm, ricerca ibrida con glossario (tra lingue diverse si usano solo i termini del glossario e i nomi propri), contesto del planner con i budget della 16.7.
+- **`tools/ingest`** (Python + PyMuPDF): `toc`, `rules` (con `--exclude-pages` e `--kind other`), `scenario` (anche campagne su più PDF con `--part`), `digest`, `status`. Ogni PDF produce una copia `.txt` in `~/gdr-materiale/`. Gestisce l'ordine di lettura a colonne, i capilettera, i riquadri, le intestazioni ripetute e le tabelle.
+- **`tools/eval`**: 30 domande con le pagine attese, `run_eval.py`.
+- **Interfaccia**: pagina admin «Manuali e scenari» (`#/content/<id>`) con regole e digest, glossario, scenari (estratto, capitoli, schede, prova del contesto), job e costi.
+
+### Caricato nel gioco di prova «Call of Cthulhu» (`Ligd38qyIsBw`, solo in locale)
+
+- **Manuale base**: pp. 10–343 e 384–421 (esclusi copertina e indice, i due scenari del cap. 15 e l'indice analitico, che inizia a p. 422 e non a p. 426 come dice il TOC). 1.246 frammenti, ~344k token, caricati in 43 s.
+- **Doors to Darkness**: 5 scenari, ~13–14,6k token ciascuno, quindi interi nel prompt.
+- **Horror on the Orient Express**: Book I pp. 13–71, II 9–232, III 9–241, IV 9–170. 1.397 sezioni, ~472k token, 38 capitoli (episodi).
+- È l'edizione 7e: nessuna conversione necessaria.
+
+### Misure
+
+| Verifica | Risultato |
+| --- | --- |
+| Ricerca: pagina giusta tra i primi 5 | **26/30** (obiettivo ≥ 24). 22/30 senza glossario, 23/30 col filtro tra lingue diverse |
+| Contesto del planner, scenario breve (Darkness) | ~15,5k token: scenario 13,9k + sistema 1,2k + regole 0,45k, senza digest |
+| Contesto del planner, Orient Express (Nocturne / Blood Red Fez) | ~18k token prima di indice e schede; previsti ~25–28k dopo |
+| Costi LLM finora | digest ~$0,056; estratti ~$0,012; estrazione dei capitoli in corso (~$0,1) |
+| Test | 32 test Worker verdi, 5 test Python verdi, build web ok |
+
+Il criterio dei 12.000 token è superato dalla 16.7 (scenario ≤ 25k, regole ≤ 2k).
+
+### Da fare alla ripresa
+
+1. **Job a fette**: su Cloudflare un alarm dura al massimo 15 minuti. I job lunghi, come l'estrazione dei 38 capitoli o il digest, devono lavorare pochi minuti, salvare e ripianificarsi senza contare un tentativo. In locale funziona già, online no.
+2. Controllare l'estrazione di Orient Express (job 9). Le righe dell'indice per capitolo sono troppo poche (una sola, invece di una per sezione). Va ritoccato il prompt `CHAPTER_EXTRACT_V1`, poi va misurato il contesto con indice e schede, per decidere se serve un tetto all'indice.
+3. **Revisione di Riccardo** nella pagina «Manuali e scenari»:
+   - digest (~920 token): da verificare «Ferita Grave … Pronto Soccorso entro un'ora»;
+   - glossario: 327 termini proposti, con errori come «Rapidità di Mano = Locksmith» e «Colpo di grazia = knock-out»;
+   - 5 estratti per il narratore: contengono qualche fatto di trama;
+   - capitoli e schede di Orient Express;
+   - le 30 domande di prova.
+4. Proposte in attesa dell'ok: **16.8** (handout, mappe e immagini) e **16.9** (scenari di un'altra edizione).
+5. Non fatto: OCR facoltativo (non serve per CoC).
+6. Alla fine: test, aggiornamento di questa sezione, commit «fase 2: …», attesa dell'ok.

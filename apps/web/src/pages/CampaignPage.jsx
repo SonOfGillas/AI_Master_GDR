@@ -67,6 +67,11 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
           <h2>{data.campaign.title}</h2>
           <p>Partite di questo gioco. Ogni partita ha la sua storia e i suoi posti.</p>
         </div>
+        {isAdmin && (
+          <div className="head-actions">
+            <button className="primary" onClick={() => go(`/content/${campaignId}`)}>Manuali e scenari</button>
+          </div>
+        )}
       </div>
 
       <div className="cards">

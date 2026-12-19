@@ -73,4 +73,34 @@ export const api = {
   createInvite: (campaignId) => request("POST", `/admin/campaigns/${campaignId}/invites`),
   listInvites: (campaignId) => request("GET", `/admin/campaigns/${campaignId}/invites`),
   revokeInvite: (campaignId, inviteId) => request("DELETE", `/admin/campaigns/${campaignId}/invites/${inviteId}`),
+
+  // Phase 2 content (admin): documents, digest, glossary, scenarios, jobs.
+  content: (campaignId) => {
+    const base = `/admin/campaigns/${campaignId}`;
+    const q = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== "")).toString();
+    return {
+      documents: () => request("GET", `${base}/documents`),
+      setDocumentActive: (id, active) => request("PATCH", `${base}/documents/${id}`, { body: { active } }),
+      digest: () => request("GET", `${base}/digest`),
+      startDigest: () => request("POST", `${base}/digest`),
+      updateDigest: (text) => request("PUT", `${base}/digest`, { body: { text } }),
+      approveDigest: () => request("POST", `${base}/digest/approve`),
+      glossary: (status) => request("GET", `${base}/glossary?${q({ status })}`),
+      setGlossary: (term_play, term_source, status) =>
+        request("PUT", `${base}/glossary`, { body: { term_play, term_source, status } }),
+      search: (text, kind, scenarioId) => request("GET", `${base}/search?${q({ q: text, kind, scenario_id: scenarioId, k: 5 })}`),
+      scenarios: () => request("GET", `${base}/scenarios`),
+      scenario: (id) => request("GET", `${base}/scenarios/${id}`),
+      prepare: (id) => request("POST", `${base}/scenarios/${id}/prepare`),
+      updateExcerpt: (id, text) => request("PUT", `${base}/scenarios/${id}/excerpt`, { body: { text } }),
+      updateChapter: (id, ord, index_text) => request("PUT", `${base}/scenarios/${id}/chapters/${ord}`, { body: { index_text } }),
+      updateReference: (id, refId, patch) => request("PATCH", `${base}/scenarios/${id}/reference/${refId}`, { body: patch }),
+      approve: (id, what, chapter) => request("POST", `${base}/scenarios/${id}/approve`, { body: { what, chapter } }),
+      contextPreview: (id, text, chapter) =>
+        request("GET", `${base}/scenarios/${id}/context-preview?${q({ q: text, chapter })}`),
+      jobs: () => request("GET", `${base}/jobs`),
+      retryJob: (id) => request("POST", `${base}/jobs/${id}/retry`),
+      usage: () => request("GET", `${base}/usage`),
+    };
+  },
 };

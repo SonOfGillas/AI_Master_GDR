@@ -7,7 +7,7 @@ import { embedderFor, llmConfig, type Env } from "../env";
 import { JobQueue } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
 import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
-import { CHAPTER_EXTRACT_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V1, EXCERPT_V1, MASTER_V1, type Prompt } from "../prompts";
+import { CHAPTER_EXTRACT_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V1, DIGEST_SHORTEN_V1, EXCERPT_V1, MASTER_V1, type Prompt } from "../prompts";
 import { bridgeQuery, ftsQuery, rrf, vectorRank, type GlossaryEntry } from "../retrieval/search";
 import { quantize, toBlob } from "../retrieval/vectors";
 import { estimateTokens, indexText, type Lang } from "../text/normalize";
@@ -122,6 +122,8 @@ const sectionSha = (heading: string, text: string) => sha256Hex(`${heading}\n${t
 
 const now = () => new Date().toISOString();
 const CHAPTER_SEP = " › ";
+/** 16.7: the rules digest is compressed to 800 tokens; past 900 (estimate) it is shortened once. */
+const DIGEST_MAX_TOKENS = 900;
 /** A chapter larger than this is digested in parts (DeepSeek context is large, but cost and latency are not). */
 const MAP_PART_CHARS = 160_000;
 
@@ -1076,7 +1078,7 @@ export class CampaignDO extends DurableObject<Env> {
           .exec("SELECT 1 FROM digest_parts WHERE doc_id = ? AND chapter = ? AND source_hash = ?", docId, ch.key, hash)
           .toArray().length;
         if (done) continue;
-        const raw = await this.llm("digest_map", DIGEST_MAP_V1, `<capitolo titolo="${ch.key}">\n${ch.text}\n</capitolo>`, 1200, true);
+        const raw = await this.llm("digest_map", DIGEST_MAP_V1, `<capitolo titolo="${ch.key}">\n${ch.text}\n</capitolo>`, 2000, true);
         const parsed = extractJson(raw) as { sintesi?: unknown; glossario?: unknown };
         const summary = typeof parsed.sintesi === "string" ? parsed.sintesi.trim() : "";
         if (Array.isArray(parsed.glossario)) this.proposeGlossary(parsed.glossario as { it?: unknown; orig?: unknown }[]);
@@ -1097,9 +1099,22 @@ export class CampaignDO extends DurableObject<Env> {
       .toArray();
     const input = parts.map((x) => `## ${x.chapter}\n${x.text}`).join("\n\n");
     const sourceHash = await sha256Hex(input);
-    const existing = this.sql.exec<{ source_hash: string }>("SELECT source_hash FROM digests WHERE kind = 'rules'").toArray()[0];
-    if (existing?.source_hash === sourceHash) return;
-    const digest = (await this.llm("digest_reduce", DIGEST_REDUCE_V1, `<sintesi_capitoli>\n${input}\n</sintesi_capitoli>`, 1800, false)).trim();
+    const existing = this.sql
+      .exec<{ source_hash: string; text: string; tokens: number; approved_at: string | null }>(
+        "SELECT source_hash, text, tokens, approved_at FROM digests WHERE kind = 'rules'",
+      )
+      .toArray()[0];
+    let digest: string;
+    if (existing?.source_hash === sourceHash) {
+      // Same chapters: only shorten a digest still over budget and not approved yet.
+      if (existing.tokens <= DIGEST_MAX_TOKENS || existing.approved_at) return;
+      digest = existing.text;
+    } else {
+      digest = (await this.llm("digest_reduce", DIGEST_REDUCE_V1, `<sintesi_capitoli>\n${input}\n</sintesi_capitoli>`, 1800, false)).trim();
+    }
+    if (estimateTokens(digest, lang) > DIGEST_MAX_TOKENS) {
+      digest = (await this.llm("digest_shorten", DIGEST_SHORTEN_V1, `<digest>\n${digest}\n</digest>`, 1400, false)).trim();
+    }
     this.sql.exec(
       `INSERT INTO digests (kind, text, tokens, source_hash, created_at, approved_at) VALUES ('rules', ?, ?, ?, ?, NULL)
        ON CONFLICT(kind) DO UPDATE SET text = excluded.text, tokens = excluded.tokens, source_hash = excluded.source_hash,

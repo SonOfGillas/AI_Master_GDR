@@ -1101,3 +1101,28 @@ Una campagna da 400 pagine vale ~250–300k token: non entra intera, e un canone
 7. **Costo stimato** (prezzi della Fase 0, ~$0,15/M token in ingresso): planner ~22k token in ingresso ≈ $0,003 a turno, meno con la cache; narratore ~5k ≈ $0,001. Con 60 turni in un'ora di gioco: ≈ $0,25, prima della cache.
 
 **Impatto sul codice della Fase 2**: il prompt `CANON_V1` viene sostituito da `INDEX_V1` e `REFERENCE_V1` (estrazione per capitolo). `scenarioForPrompt` sceglie fra intero e indice + capitolo + passi. La soglia diventa 20.000. Il reduce del digest scende a 800 token. Le tabelle esistenti bastano, più una tabella `scenario_reference(scenario_id, version, chapter, kind, name, page, text, approved_at)`.
+
+### 16.8 Handout, mappe e immagini (PROPOSTA, in attesa dell'ok di Riccardo)
+
+Richiesta di Riccardo: oltre alla storia ci sono handout e mappe da mostrare ai giocatori al momento giusto. Il programma deve ritagliare le immagini dai PDF e mostrarle quando serve. Sostituisce il "fuori ambito" degli handout della 16.5.
+
+**Cosa c'è in Horror on the Orient Express**: Book VI Handouts (196 pagine), Player Maps (13), Keeper Maps (18, solo per il Master), piante delle carrozze, mappe delle rotte, calendario 1923, adesivi e cartoline. Ogni libro ha anche una sezione "Complete Maps". Le mappe sono immagini senza testo.
+
+1. **Estrazione** (`tools/ingest images`): per ogni pagina PyMuPDF trova i riquadri delle immagini e ritaglia la pagina renderizzata su quel riquadro (150 dpi, WebP), così testo e immagine sovrapposti restano insieme. Le immagini piccole o decorative (sotto 150×150 px, o ripetute su molte pagine) si scartano. Accanto a ogni immagine si salva il testo vicino: didascalia ed etichetta, per esempio "Handout: Fez 3".
+2. **Chi può vederla**, decisa dal file di origine e correggibile dall'admin: `player` (Book VI, Player Maps), `keeper` (Keeper Maps), `illustration` (immagini dentro i libri). **Il valore predefinito è "non mostrabile"**: un'immagine arriva ai giocatori solo se è `player` e approvata. Una mappa del Master o un'illustrazione con un mostro non deve mai fare da spoiler.
+3. **Collegamento alla storia**: lo scenario dice "dai ai giocatori l'Handout Fez 3". L'estrazione associa le etichette degli handout ai passi dello scenario che le citano. Nel prompt il planner vede solo l'elenco degli handout mostrabili del capitolo in corso (etichetta e descrizione di una riga, ≤ 300 token), mai le immagini: il modello è solo testo.
+4. **In gioco**: il planner aggiunge al JSON un campo `mostra: ["Fez 3"]`. Il server lo convalida (l'handout esiste, è `player` e approvato, appartiene allo scenario) e lo registra nel log del turno. Tutti i giocatori presenti lo vedono comparire nella chat, e resta nel pannello "Materiale" della partita. Anche l'admin può mostrarlo a mano. Un annullamento del turno lo ritira.
+5. **Descrizioni**: la riga di descrizione nasce dal testo vicino all'immagine e dal passo dello scenario che la cita. Facoltativo, da decidere: un modello visivo di Workers AI per descrivere le immagini senza testo.
+6. **Dove si conservano**: nel CampaignDO, come BLOB in una tabella `images(id, source_doc, page, kind, label, caption, description, scenario_id, approved_at, width, height, bytes)`, servite da `GET /campaigns/:id/images/:img` solo ai membri del gioco, e per le partite solo se già mostrate. Nessun nuovo servizio né account. L'alternativa è R2 di Cloudflare: più adatto a molti GB, ma va attivato nel pannello Cloudflare, al momento di andare in produzione. Stima per Orient Express: ~300–400 immagini × ~200 KB ≈ 60–80 MB.
+7. **Mai nel repository**: le immagini stanno solo nel database locale o di produzione.
+8. **Fasi**: estrazione, indice e pagina di approvazione nella Fase 2 (dopo i testi). Il campo `mostra` del planner nella Fase 5, la visualizzazione in tempo reale nella Fase 6.
+
+### 16.9 Scenari scritti per un'altra edizione (PROPOSTA, in attesa dell'ok di Riccardo)
+
+Richiesta di Riccardo: una campagna può essere scritta per un'edizione diversa da quella del manuale caricato, e allora va interpretata con una conversione.
+
+- Lo scenario ha un campo `rules_edition` (testo libero, per esempio "CoC 7e" o "CoC 5.5"), indicato al caricamento. Per ogni gioco c'è un'edizione di riferimento: quella del manuale.
+- Se le due edizioni sono diverse, l'admin carica le note di conversione: dal manuale (CoC 7e ha "Converting to 7th Edition Rules", p. 390), dallo scenario stesso o dal vecchio manuale. Si caricano come documento di regole, che resta ricercabile.
+- Un job genera un blocco `<conversione>` di ≤ 600 token (regole pratiche: per esempio "caratteristiche ×5, punti ferita = (COS+TAG)/10"), da approvare come il digest. Entra nel prompt del planner dopo `<digest_regole>`, solo per quello scenario.
+- Le statistiche dei PNG nello scenario restano originali nel testo. Il planner le converte quando servono, seguendo `<conversione>`. Per i numeri delle schede dei PG vale la regola di sempre: il sistema li convalida e li registra, il modello no.
+- **Horror on the Orient Express non ne ha bisogno**: è l'edizione Chaosium 2014 per la 7ª edizione ("prepared for use with Call of Cthulhu 7th edition", Book IV p. 169). Le sue note di conversione servono a chi gioca con edizioni precedenti.

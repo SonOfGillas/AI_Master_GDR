@@ -15,9 +15,11 @@ export interface Hit {
 const RRF_K = 60; // plan 8.4
 
 /**
- * Translates a play-language query into source-language search terms using the glossary (16.5):
- * every glossary entry whose stemmed play term is fully contained in the query adds its source term.
- * The original words are kept, because proper names and English terms typed by players match as they are.
+ * Source-language keyword query for a play-language question (16.5). Across languages the play words
+ * themselves only add noise (Italian words matched against English text), so the query keeps:
+ * - the source term of every glossary entry whose stemmed play term is contained in the question;
+ * - capitalized words not at the start of a sentence (names, game terms typed in the original).
+ * An empty result means: no keyword search, vectors only.
  */
 export function bridgeQuery(query: string, playLang: Lang, glossary: GlossaryEntry[]): string {
   const q = new Set(stems(query, playLang));
@@ -26,7 +28,12 @@ export function bridgeQuery(query: string, playLang: Lang, glossary: GlossaryEnt
     const t = stems(g.term_play, playLang);
     if (t.length && t.every((s) => q.has(s))) extra.push(g.term_source);
   }
-  return extra.length ? `${query} ${extra.join(" ")}` : query;
+  const tokens = query.match(/[\p{L}\p{N}'’-]+|[.!?]/gu) ?? [];
+  const words = tokens.filter((t) => !/^[.!?]$/.test(t));
+  const names = tokens.filter(
+    (t, i) => /^\p{Lu}/u.test(t) && (words.length === 1 || (i > 0 && !/^[.!?]$/.test(tokens[i - 1]!))),
+  );
+  return [...new Set([...extra, ...names])].join(" ");
 }
 
 /** Full int8 cosine scan (plan 8.4 version A, needed across languages: see docs/ESEMPIO_COC.md). */

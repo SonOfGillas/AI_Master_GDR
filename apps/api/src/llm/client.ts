@@ -170,12 +170,57 @@ export async function chat(cfg: LlmConfig, req: ChatRequest, onUsage?: (u: Usage
   }
 }
 
-/** Extracts the first JSON object from a model answer (tolerates ```json fences and stray text). */
+/**
+ * Extracts the first JSON object from a model answer (tolerates ```json fences and stray text).
+ * An answer cut off by max_tokens is repaired when possible: the text is cut after the last complete
+ * value and the open brackets are closed, so the finished part (e.g. "sintesi") is not lost.
+ */
 export function extractJson(text: string): unknown {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const fenced = /```(?:json)?\s*([\s\S]*?)(?:```|$)/i.exec(text);
   const body = fenced ? fenced[1]! : text;
   const start = body.indexOf("{");
+  if (start === -1) throw new Error("Nessun oggetto JSON nella risposta");
   const end = body.lastIndexOf("}");
-  if (start === -1 || end <= start) throw new Error("Nessun oggetto JSON nella risposta");
-  return JSON.parse(body.slice(start, end + 1));
+  if (end > start) {
+    try {
+      return JSON.parse(body.slice(start, end + 1));
+    } catch {
+      // fall through to the repair below
+    }
+  }
+  const repaired = repairTruncatedJson(body.slice(start));
+  if (repaired === null) throw new Error("Risposta JSON non valida o troncata");
+  return repaired;
+}
+
+/** Closes a JSON text truncated in the middle; returns null if nothing sensible survives. */
+export function repairTruncatedJson(text: string): unknown {
+  // Positions right after a complete value inside an object/array, with the stack of open brackets.
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  let best: { at: number; closers: string } | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{" || ch === "[") stack.push(ch === "{" ? "}" : "]");
+    else if (ch === "}" || ch === "]") {
+      stack.pop();
+      if (!stack.length) return JSON.parse(text.slice(0, i + 1));
+      best = { at: i + 1, closers: [...stack].reverse().join("") };
+    }
+    else if (ch === "," && stack.length) best = { at: i, closers: [...stack].reverse().join("") };
+  }
+  if (!best) return null;
+  try {
+    return JSON.parse(text.slice(0, best.at) + best.closers);
+  } catch {
+    return null;
+  }
 }

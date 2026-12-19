@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { bridgeQuery } from "../src/retrieval/search";
 import { estimateTokens, ftsQuery, stems } from "../src/text/normalize";
 
 describe("stemming in the Workers runtime", () => {
@@ -22,5 +23,32 @@ describe("stemming in the Workers runtime", () => {
   it("estimates tokens per language", () => {
     expect(estimateTokens("a".repeat(35), "it")).toBe(10);
     expect(estimateTokens("a".repeat(40), "en")).toBe(10);
+  });
+});
+
+describe("bridgeQuery (16.5)", () => {
+  const glossary = [
+    { term_play: "Pronto Soccorso", term_source: "First Aid" },
+    { term_play: "inseguimento", term_source: "Chase" },
+  ];
+  it("keeps glossary terms and names, drops the Italian words", () => {
+    expect(bridgeQuery("Quanti punti ferita fa recuperare il pronto soccorso?", "it", glossary)).toBe("First Aid");
+    expect(bridgeQuery("Comincia un inseguimento fino alla casa di Winscott", "it", glossary)).toBe("Chase Winscott");
+  });
+  it("returns nothing when there is nothing to bridge", () => {
+    expect(bridgeQuery("Quando vengo attaccato posso schivare?", "it", glossary)).toBe("");
+  });
+  it("keeps a single English term typed as it is", () => {
+    expect(bridgeQuery("Stealth", "it", [])).toBe("Stealth");
+  });
+});
+
+describe("extractJson", () => {
+  it("parses fenced JSON and repairs an answer cut off by max_tokens", async () => {
+    const { extractJson } = await import("../src/llm/client");
+    expect(extractJson('```json\n{"a": 1}\n```')).toEqual({ a: 1 });
+    const cut = '{"sintesi": "Prove percentuali.", "glossario": [{"it": "Furtività", "orig": "Stealth"}, {"it": "Schiv';
+    expect(extractJson(cut)).toEqual({ sintesi: "Prove percentuali.", glossario: [{ it: "Furtività", orig: "Stealth" }] });
+    expect(() => extractJson("niente json")).toThrow();
   });
 });
