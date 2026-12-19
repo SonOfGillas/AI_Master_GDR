@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { go } from "../router.js";
 import { suggest } from "../rollSuggest.js";
 import { BaseSkills } from "./CharactersTab.jsx";
+import RollCard from "./RollCard.jsx";
 
 // Phase 3: seats (7.6), messages and /roll, the own sheet. The Master's replies arrive in Phase 4;
 // until the WebSocket of Phase 6 the transcript is polled every 5 seconds.
@@ -20,10 +21,22 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [sheet, setSheet] = useState(null);
   const [pane, setPane] = useState("chat"); // phone only: chat, or sheet and seats
   const lastId = useRef(0);
+  const rollsRev = useRef(0);
+
+  /** New messages are appended; a roll whose choice changed replaces the one on its message. */
+  const merge = useCallback((msgs = [], rolls = []) => {
+    if (msgs.length) lastId.current = Math.max(lastId.current, ...msgs.map((m) => m.id));
+    setMessages((prev) => {
+      const byMsg = new Map(rolls.map((r) => [r.message_id, r]));
+      const next = prev.map((m) => (byMsg.has(m.id) ? { ...m, roll: byMsg.get(m.id) } : m));
+      return [...next, ...msgs.filter((m) => !next.some((p) => p.id === m.id))];
+    });
+  }, []);
 
   useEffect(() => {
     setInfo(null);
     lastId.current = 0;
+    rollsRev.current = 0;
     setMessages([]);
     api.getMatch(matchId).then(setInfo).catch((err) => setError(err.message));
   }, [matchId]);
@@ -43,15 +56,15 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
 
   const poll = useCallback(async () => {
     try {
-      const res = spectator ? await api.messagesAsAdmin(matchId, lastId.current) : await api.messages(matchId, lastId.current);
-      if (res.messages.length) {
-        lastId.current = res.messages.at(-1).id;
-        setMessages((prev) => [...prev, ...res.messages.filter((m) => !prev.some((p) => p.id === m.id))]);
-      }
+      const res = spectator
+        ? await api.messagesAsAdmin(matchId, lastId.current, rollsRev.current)
+        : await api.messages(matchId, lastId.current, rollsRev.current);
+      rollsRev.current = Math.max(rollsRev.current, res.rolls_rev ?? 0);
+      merge(res.messages, res.rolls);
     } catch {
       /* next poll retries */
     }
-  }, [matchId, spectator]);
+  }, [matchId, spectator, merge]);
 
   const mine = seats?.my_character_id ?? null;
   const loadSheet = useCallback(async () => {
@@ -103,14 +116,13 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
           </div>
           {!spectator && <button onClick={() => setPicking(true)}>{mine ? "Cambia personaggio" : "Scegli il personaggio"}</button>}
         </div>
-        <Transcript messages={messages} colors={colors} />
+        <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} matchId={matchId} fail={fail}
+          luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null}
+          onDecided={(res) => { merge(res.messages, [res.roll]); loadSheet(); }} />
         <Composer
           matchId={matchId}
           disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : null}
-          onSent={(msgs) => {
-            lastId.current = Math.max(lastId.current, ...msgs.map((m) => m.id));
-            setMessages((prev) => [...prev, ...msgs]);
-          }}
+          onSent={(msgs) => merge(msgs)}
           fail={fail}
           options={sheet?.roll_options}
           modifiers={sheet?.check_modifiers}
@@ -138,7 +150,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   );
 }
 
-function Transcript({ messages, colors }) {
+function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail }) {
   const end = useRef(null);
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
@@ -147,7 +159,10 @@ function Transcript({ messages, colors }) {
     <div className="messages">
       {messages.length === 0 && <div className="empty-state small"><p>Ancora nessun messaggio. Il Master risponderà dalla Fase 4.</p></div>}
       {messages.map((m) =>
-        m.role === "system" ? (
+        m.roll ? (
+          <RollCard key={m.id} message={m} color={colors[m.character_id] ?? "#6d5bd0"} mine={!!mine && m.roll.character_id === mine}
+            luck={luck} matchId={matchId} onDecided={onDecided} fail={fail} />
+        ) : m.role === "system" ? (
           <div key={m.id} className="system-line">{m.content}</div>
         ) : (
           <div key={m.id} className={`message ${m.role}`} style={{ borderLeftColor: colors[m.character_id] ?? "#6d5bd0" }}>

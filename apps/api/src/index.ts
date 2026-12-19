@@ -7,6 +7,7 @@ import { contentRoutes } from "./routes/content";
 import {
   allowedOrigin,
   ApiError,
+  badRequest,
   errorResponse,
   forbidden,
   json,
@@ -30,6 +31,12 @@ const NewMatchBody = z.object({ title: Title, scenario_id: z.string().regex(ID).
 const ClaimBody = z.object({ display_name: z.string().trim().min(1).max(40), switch: z.boolean().default(false) });
 // Unknown fields (a "character_id" in the body, say) are dropped: the author is the seat's character.
 const MessageBody = z.object({ content: z.string().trim().min(1).max(4_000) });
+// Luck and pushed rolls (rulebook pp. 84–86, 99): what the player does with a roll that waits.
+const RollDecisionBody = z.object({
+  choice: z.enum(["accept", "luck", "push", "push_confirm", "push_cancel"]),
+  level: z.enum(["regular", "hard", "extreme"]).optional(),
+  reason: z.string().trim().max(300).optional(),
+});
 const StateBody = z.object({ key: z.string().min(3).max(100), value: z.unknown(), reason: z.string().trim().min(1).max(200) });
 
 interface Ctx {
@@ -151,7 +158,17 @@ const listMessages: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
   const u = new URL(request.url).searchParams;
   const after = Math.max(0, Number(u.get("after") ?? 0) || 0);
-  return json(await stub.messages(after, Number(u.get("limit") ?? 100) || 100));
+  const rollsRev = Math.max(0, Number(u.get("rolls_rev") ?? 0) || 0);
+  return json(await stub.messages(after, Number(u.get("limit") ?? 100) || 100, rollsRev));
+};
+
+const decideRoll: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = requirePlayer(caller);
+  const rollId = Number(params[1]);
+  if (!Number.isInteger(rollId) || rollId < 1) throw badRequest("Tiro non valido");
+  const body = await parseBody(request, RollDecisionBody);
+  return json(await stub.decideRoll(rollId, keyHash, body));
 };
 
 const characterView: Handler = async ({ env, caller, params }) => {
@@ -226,6 +243,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/matches/${SEG}/seats/${SEG}/release$`), releaseSeat],
   ["POST", new RegExp(`^/matches/${SEG}/messages$`), postMessage],
   ["GET", new RegExp(`^/matches/${SEG}/messages$`), listMessages],
+  ["POST", new RegExp(`^/matches/${SEG}/rolls/(\\d+)$`), decideRoll],
   ["GET", new RegExp(`^/matches/${SEG}/characters/${SEG}$`), characterView],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/characters/${SEG}/state$`), adminSetState],
   ["POST", /^\/admin\/campaigns$/, adminCreateCampaign],

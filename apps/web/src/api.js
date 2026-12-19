@@ -85,8 +85,10 @@ export const api = {
     request("POST", `/matches/${matchId}/seats/${characterId}/claim`, { body: { display_name: displayName, switch: switchSeat }, asPlayer: true }),
   releaseSeat: (matchId, characterId, asAdmin = false) =>
     request("POST", `/matches/${matchId}/seats/${characterId}/release`, { asPlayer: !asAdmin }),
-  messages: (matchId, after = 0) => request("GET", `/matches/${matchId}/messages?after=${after}`, { asPlayer: true }),
-  messagesAsAdmin: (matchId, after = 0) => request("GET", `/matches/${matchId}/messages?after=${after}`),
+  messages: (matchId, after = 0, rollsRev = 0) => request("GET", `/matches/${matchId}/messages?after=${after}&rolls_rev=${rollsRev}`, { asPlayer: true }),
+  messagesAsAdmin: (matchId, after = 0, rollsRev = 0) => request("GET", `/matches/${matchId}/messages?after=${after}&rolls_rev=${rollsRev}`),
+  // Luck and pushed rolls: { choice: accept | luck | push | push_confirm | push_cancel, level?, reason? }.
+  decideRoll: (matchId, rollId, body) => request("POST", `/matches/${matchId}/rolls/${rollId}`, { body, asPlayer: true }),
   postMessage: (matchId, content) => request("POST", `/matches/${matchId}/messages`, { body: { content }, asPlayer: true }),
   characterView: (matchId, characterId, asAdmin = false) =>
     request("GET", `/matches/${matchId}/characters/${characterId}`, { asPlayer: !asAdmin }),

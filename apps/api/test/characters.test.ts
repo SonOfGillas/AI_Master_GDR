@@ -1,9 +1,11 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
 import { drainJobs } from "./helpers/jobs";
+import { scriptedRng } from "../src/dice/rng";
+import type { MatchDO } from "../src/do/match";
 
 const ADMIN = "test-admin-key";
 const KEY_A = "a".repeat(32);
@@ -205,7 +207,11 @@ describe("catalogue of possible checks (Riccardo, 19/12/2026)", () => {
       { nome: "Listen", base: "20" },
     ],
     tabelle: [
-      { nome: "Table VII: Bouts of Madness—Real Time", dadi: "1D10", nome_it: "Attacco di follia in tempo reale (Tabella VII)", uso: "cosa fa durante l'attacco" },
+      {
+        nome: "Table VII: Bouts of Madness—Real Time", dadi: "1D10", nome_it: "Attacco di follia in tempo reale (Tabella VII)", uso: "cosa fa durante l'attacco",
+        durata: { dadi: "1D10", unita: "round" },
+        righe: [{ da: 1, a: 5, testo: "Riga inventata bassa" }, { da: 6, a: 10, testo: "Riga inventata alta" }],
+      },
       { nome: "Bad Table", dadi: "lots" },
     ],
   };
@@ -234,7 +240,7 @@ describe("catalogue of possible checks (Riccardo, 19/12/2026)", () => {
       { nome: "Flying", message: "valore base 99 non trovato nelle pagine" },
       { nome: "Bad Table", message: "«lots» non è un tiro di dadi" },
     ]);
-    expect(cat.tabelle).toEqual([expect.objectContaining({ nome: "Table VII: Bouts of Madness—Real Time", dadi: "1d10" })]);
+    expect(cat.tabelle).toEqual([expect.objectContaining({ nome: "Table VII: Bouts of Madness—Real Time", dadi: "1d10", durata: { dadi: "1d10", unita: "round" } })]);
     expect(cat.approved_at).toBeNull();
 
     // The admin removes the invented skill, approves; the edit withdrew any earlier approval.
@@ -250,11 +256,19 @@ describe("catalogue of possible checks (Riccardo, 19/12/2026)", () => {
     expect(await roll("Destrezza")).toMatch(/^Tiro di Ada Ferri, DEX 70: /);
     expect((await call("POST", `/matches/${m}/messages`, { content: "/roll Volare" }, as(KEY_A))).status).toBe(400);
     expect(await roll("1d10 # Attacco di follia in tempo reale (Tabella VII)")).toMatch(/^Tiro di Ada Ferri, Attacco di follia in tempo reale \(Tabella VII\): 1d10 \(\d+\) = \d+$/);
+    // One roll for the table and its duration, with what the result means.
+    await runInDurableObject(env.MATCH.get(env.MATCH.idFromName(m)), async (i: MatchDO) => {
+      i.rng = scriptedRng([7, 4, 5, 5]);
+    });
+    const table = (await call("POST", `/matches/${m}/messages`, { content: "/roll tabella Attacco di follia in tempo reale (Tabella VII)" }, as(KEY_A))).data.messages[0];
+    expect(table.content).toBe("Tiro di Ada Ferri, Attacco di follia in tempo reale (Tabella VII): 1d10 (7) = 7 → Riga inventata alta. Durata: 1d10 (4) = 4 round.");
+    expect(table.roll).toMatchObject({ kind: "table", total: 7, meaning: "Riga inventata alta", duration: { total: 4, unit: "round" }, status: "final" });
+    expect((await call("POST", `/matches/${m}/messages`, { content: "/roll tabella Volo" }, as(KEY_A))).status).toBe(400);
     expect(await roll("Stealth difficile # per non farsi sentire")).toMatch(/^Tiro di Ada Ferri, per non farsi sentire: Stealth 40 \(prova difficile\): /);
 
     // Every skill is on the character: with points from the sheet, the others at base value computed on it.
     const view = (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data;
-    expect(view.roll_options).toContainEqual(expect.objectContaining({ kind: "tabella", insert: "1d10 # Attacco di follia in tempo reale (Tabella VII)" }));
+    expect(view.roll_options).toContainEqual(expect.objectContaining({ kind: "tabella", insert: "tabella Attacco di follia in tempo reale (Tabella VII)", label: "Attacco di follia in tempo reale (Tabella VII): 1d10 + durata 1d10 round" }));
     expect(view.base_skills).toEqual([
       { nome: "Listen", nome_it: "Ascoltare", value: 20 },
       { nome: "Dodge", nome_it: "Schivare", value: 35 },
@@ -301,5 +315,77 @@ describe("a new template version for sheets already imported (Riccardo, 19/12/20
     t3.groups.find((g: { key: string }) => g.key === "derivati").fields.find((f: { key: string }) => f.key === "hp_max").derived = "floor(con / 5)";
     await call("PUT", `/admin/campaigns/${c}/sheet-template`, t3);
     expect((await call("POST", `/admin/campaigns/${c}/sheet-template/upgrade-sheets`)).data.unverified).toEqual(["Ada Ferri"]);
+  });
+});
+
+describe("Luck and pushed rolls (rulebook pp. 84–86, 99; Riccardo, 19/12/2026)", () => {
+  /** The next d100: units die first, then the tens die (faces 1–10). */
+  async function dice(m: string, faces: number[]) {
+    await runInDurableObject(env.MATCH.get(env.MATCH.idFromName(m)), async (i: MatchDO) => {
+      i.rng = scriptedRng(faces);
+    });
+  }
+
+  it("lets the player accept, spend Luck or push a failed check, and only on their own rolls", async () => {
+    const { c, m } = await setup();
+    const { ada, bruno } = await importTwo(c);
+    await call("POST", `/matches/${m}/seats/${ada}/claim`, { display_name: "Riccardo" }, as(KEY_A));
+    await call("POST", `/matches/${m}/seats/${bruno}/claim`, { display_name: "Luca" }, as(KEY_B));
+    const roll = async (q: string) => (await call("POST", `/matches/${m}/messages`, { content: `/roll ${q}` }, as(KEY_A))).data.messages[0];
+    const decide = (id: number, body: unknown, key = KEY_A) => call("POST", `/matches/${m}/rolls/${id}`, body, as(key));
+
+    // Stealth 40, rolled 65: a failure that waits for the choice.
+    await dice(m, [6, 7]);
+    const first = await roll("Stealth");
+    expect(first.roll).toMatchObject({ total: 65, target: 40, level: "failure", status: "pending", kind: "skill", tens: [6], units: 5 });
+    expect(first.roll.choices).toEqual({
+      luck: [{ level: "regular", cost: 25 }, { level: "hard", cost: 45 }, { level: "extreme", cost: 57 }],
+      can_push: true,
+    });
+    expect((await decide(first.roll.id, { choice: "accept" }, KEY_B)).status).toBe(403);
+    const poor = await decide(first.roll.id, { choice: "luck", level: "extreme" });
+    expect(poor.status).toBe(400);
+    expect(poor.data.message).toBe("servono 57 punti Fortuna, ne hai 55");
+    const lucky = await decide(first.roll.id, { choice: "luck", level: "regular" });
+    expect(lucky.status).toBe(200);
+    expect(lucky.data.roll).toMatchObject({ status: "final", outcome: "success", level: "regular", luck_spent: 25, choices: null });
+    expect(lucky.data.messages[0].content).toBe("Ada Ferri spende 25 punti Fortuna: Stealth 65 → 40, successo normale → riuscita (Fortuna 55 → 30).");
+    const sheet = await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A));
+    expect(sheet.data.state["derivati.luck"]).toBe(30);
+    expect(sheet.data.history[0]).toMatchObject({ key: "derivati.luck", source: "luck", reason: "Fortuna spesa su Stealth" });
+    expect((await decide(first.roll.id, { choice: "accept" })).status).toBe(400);
+
+    // Rolled 89: pushed, with what the character does; the second roll stands, without Luck.
+    await dice(m, [10, 9]);
+    const second = await roll("Stealth");
+    expect(second.roll.total).toBe(89);
+    expect((await decide(second.roll.id, { choice: "push" })).data.message).toBe("scrivi come forzi la situazione");
+    const asked = await decide(second.roll.id, { choice: "push", reason: "Striscio sotto le finestre, senza badare al fango" });
+    expect(asked.data.roll).toMatchObject({ status: "push_requested", push_reason: "Striscio sotto le finestre, senza badare al fango" });
+    expect(asked.data.roll.push_warning).toMatch(/mano libera/);
+    expect(asked.data.roll.choices).toMatchObject({ can_push: false });
+    expect((await decide(second.roll.id, { choice: "push_cancel" })).data.roll.status).toBe("pending");
+    await decide(second.roll.id, { choice: "push", reason: "Striscio sotto le finestre" });
+    await dice(m, [1, 2]);
+    const pushed = await decide(second.roll.id, { choice: "push_confirm" });
+    expect(pushed.data.roll.status).toBe("pushed");
+    expect(pushed.data.messages[0].content).toBe("Tiro forzato di Ada Ferri, Stealth 40: 1d100 (decine 10; unità 0 → 10), successo difficile → riuscita.");
+    expect(pushed.data.messages[0].roll).toMatchObject({ status: "final", pushed_from: second.roll.id, total: 10, choices: null });
+
+    // Luck rolls take neither Luck nor a push; plain dice never wait; a new roll settles the one waiting.
+    await dice(m, [10, 10, 3]);
+    expect((await roll("Fortuna")).roll).toMatchObject({ kind: "luck", status: "final" });
+    expect((await roll("1d6")).roll).toMatchObject({ kind: "dice", status: "final" });
+    await dice(m, [10, 10]);
+    expect((await roll("Stealth")).roll).toMatchObject({ level: "fumble", status: "final", choices: null });
+    await dice(m, [10, 9, 2, 1]);
+    const waiting = await roll("Stealth");
+    expect(waiting.roll.status).toBe("pending");
+    const before = (await call("GET", `/matches/${m}/messages?after=0`, undefined, as(KEY_B))).data;
+    await roll("Stealth");
+    const after = (await call("GET", `/matches/${m}/messages?after=${before.messages.at(-1).id}&rolls_rev=${before.rolls_rev}`, undefined, as(KEY_B))).data;
+    expect(after.rolls.map((r: { id: number; status: string }) => [r.id, r.status])).toEqual([[waiting.roll.id, "final"], [waiting.roll.id + 1, "final"]]);
+    expect(after.messages[0].roll.level).toBe("critical");
+    expect(after.messages[0].roll.choices).toBeNull();
   });
 });

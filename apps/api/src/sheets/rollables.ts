@@ -19,6 +19,15 @@ export interface RollableSkill extends RollableStat {
 /** A table or a duration to roll on: "Table VII: Bouts of Madness—Real Time", 1D10. */
 export interface RollableTable extends RollableStat {
   dadi: string;
+  /** Rolled together with the table ("1D10 rounds"), so one roll says what happens and for how long. */
+  durata?: { dadi: string; unita: string } | null;
+  /** What each result means, in a few words ("1–1: Amnesia…"). Local data only, never in the repository. */
+  righe?: { da: number; a: number; testo: string }[] | null;
+}
+
+/** The row of `table` for a rolled `total`. */
+export function tableRow(table: RollableTable, total: number): string | null {
+  return table.righe?.find((r) => total >= r.da && total <= r.a)?.testo ?? null;
 }
 
 export interface RollableIssue {
@@ -87,7 +96,15 @@ export function normalizeRollables(raw: unknown, material: string): Pick<Rollabl
       issues.push({ nome: s.nome, message: `«${String(x.dadi ?? "")}» non è un tiro di dadi` });
       continue;
     }
-    tabelle.push({ ...s, dadi });
+    const d = x.durata && typeof x.durata === "object" ? (x.durata as Record<string, unknown>) : null;
+    const durDice = typeof d?.dadi === "string" ? d.dadi.replace(/\s+/g, "").toLowerCase() : "";
+    const durata = d && isDiceExpression(durDice) ? { dadi: durDice, unita: str(d.unita, 30) ?? "" } : null;
+    if (d && !durata) issues.push({ nome: s.nome, message: `durata «${String(d.dadi ?? "")}» non è un tiro di dadi` });
+    const righe = list(x.righe)
+      .map((r) => ({ da: Number(r.da), a: Number(r.a ?? r.da), testo: str(r.testo, 400) ?? "" }))
+      .filter((r) => Number.isInteger(r.da) && Number.isInteger(r.a) && r.a >= r.da && r.testo)
+      .slice(0, 100);
+    tabelle.push({ ...s, dadi, durata, righe: righe.length ? righe : null });
   }
   return { caratteristiche, abilita, tabelle, issues };
 }

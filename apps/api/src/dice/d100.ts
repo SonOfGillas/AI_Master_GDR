@@ -82,3 +82,31 @@ export function parseSanLoss(text: string): { success: string; failure: string }
   parseDice(failure);
   return { success, failure };
 }
+
+/** Whether `level` passes a check of `difficulty`. */
+export function passes(level: Level, difficulty: Difficulty): boolean {
+  return level !== "fumble" && (level === "critical" || RANK[level] >= NEEDED[difficulty]);
+}
+
+export const THRESHOLD: Record<Difficulty, (target: number) => number> = {
+  regular: (t) => t,
+  hard: (t) => Math.floor(t / 2),
+  extreme: (t) => Math.floor(t / 5),
+};
+
+/**
+ * Spending Luck (rulebook p. 99): 1 point lowers the roll by 1. Every level from the check's difficulty up
+ * to extreme that the roll has not reached, with its cost. Criticals and fumbles cannot be bought off, and
+ * a critical cannot be bought.
+ */
+export function luckOptions(roll: number, target: number, difficulty: Difficulty, level: Level): { level: Difficulty; cost: number }[] {
+  if (level === "fumble" || level === "critical") return [];
+  const out: { level: Difficulty; cost: number }[] = [];
+  for (const l of ["regular", "hard", "extreme"] as Difficulty[]) {
+    if (RANK[l] < NEEDED[difficulty] || RANK[l] <= RANK[level]) continue;
+    const threshold = THRESHOLD[l](target);
+    if (threshold < 1 || roll <= threshold) continue;
+    out.push({ level: l, cost: roll - threshold });
+  }
+  return out;
+}

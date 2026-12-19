@@ -9,7 +9,7 @@ import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/cl
 import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
 import {
   CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V1,
-  ROLLABLES_V2, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V2, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
+  ROLLABLES_V3, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V2, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
 } from "../prompts";
 import { checkSheet, type ExtractionReport } from "../sheets/checks";
 import { baseSkills, baseSkillsLine, normalizeRollables, type RollableCatalog } from "../sheets/rollables";
@@ -1714,7 +1714,7 @@ export class CampaignDO extends DurableObject<Env> {
     const material = this.rollablesMaterial(p.sources);
     const glossary = this.approvedGlossary().map((g) => `${g.term_play} = ${g.term_source}`).join("\n");
     const user = `<glossario>\n${glossary}\n</glossario>\n\n<manuale>\n${material}\n</manuale>`;
-    const raw = extractJson(await this.llm("rollables", ROLLABLES_V2, user, 6000, true, 0));
+    const raw = extractJson(await this.llm("rollables", ROLLABLES_V3, user, 6000, true, 0));
     this.saveRollables(normalizeRollables(raw, material), p.sources, null);
   }
 
@@ -1769,7 +1769,7 @@ export class CampaignDO extends DurableObject<Env> {
           .map((a) => `${name(a)} ${a.base ?? "–"}${withUse && a.uso ? `: ${a.uso}` : ""}`)
           .join("; ")}.`,
         (cat.tabelle ?? []).length
-          ? `Tabelle e durate da tirare: ${cat.tabelle.map((x) => `${name(x)} ${x.dadi}${withUse && x.uso ? `: ${x.uso}` : ""}`).join("; ")}.`
+          ? `Tabelle e durate da tirare: ${cat.tabelle.map((x) => `${name(x)} ${x.dadi}${x.durata ? ` (durata ${x.durata.dadi}${x.durata.unita ? ` ${x.durata.unita}` : ""})` : ""}${withUse && x.uso ? `: ${x.uso}` : ""}`).join("; ")}.`
           : "",
       ]
         .filter(Boolean)

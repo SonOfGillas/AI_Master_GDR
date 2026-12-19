@@ -166,4 +166,29 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
     old_json TEXT, new_json TEXT, source TEXT NOT NULL CHECK (source IN ('dice','archivist','admin','init')),
     reason TEXT, created_at TEXT NOT NULL);
   `,
+  // v3 — Phase 3, Luck and pushed rolls (rulebook pp. 84–86, 99; Riccardo, 19/12/2026): a d100 check
+  // waits for the player's choice (status pending → final), and the state history accepts the sources
+  // 'sheet' (a corrected sheet fills an empty value) and 'luck' (Luck points spent).
+  `
+  CREATE TABLE character_state_history_v3 (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, character_id TEXT NOT NULL, key TEXT NOT NULL,
+    old_json TEXT, new_json TEXT,
+    source TEXT NOT NULL CHECK (source IN ('dice','archivist','admin','init','sheet','luck')),
+    reason TEXT, created_at TEXT NOT NULL);
+  INSERT INTO character_state_history_v3 SELECT id, turn_id, character_id, key, old_json, new_json, source, reason, created_at
+    FROM character_state_history;
+  DROP TABLE character_state_history;
+  ALTER TABLE character_state_history_v3 RENAME TO character_state_history;
+  ALTER TABLE rolls ADD COLUMN status TEXT NOT NULL DEFAULT 'final'
+    CHECK (status IN ('pending','push_requested','pushed','final'));
+  ALTER TABLE rolls ADD COLUMN kind TEXT;
+  ALTER TABLE rolls ADD COLUMN options_json TEXT;
+  ALTER TABLE rolls ADD COLUMN luck_spent INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE rolls ADD COLUMN pushed_from INTEGER;
+  ALTER TABLE rolls ADD COLUMN push_reason TEXT;
+  ALTER TABLE rolls ADD COLUMN push_warning TEXT;
+  ALTER TABLE rolls ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX rolls_by_rev ON rolls (rev);
+  CREATE INDEX rolls_by_message ON rolls (message_id);
+  `,
 ];

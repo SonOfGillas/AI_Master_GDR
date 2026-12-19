@@ -3,7 +3,7 @@
 
 import { isDiceExpression } from "../dice/expr";
 import { baseSkills, findCatalogSkill, type RollableCatalog } from "./rollables";
-import { findRollable, slug, type SheetData, type SheetTemplate, type StateMap } from "./template";
+import { findRollable, slug, type Rollable, type SheetData, type SheetTemplate, type StateMap } from "./template";
 
 export type OptionKind = "caratteristica" | "abilita" | "attacco" | "danno" | "tabella" | "dadi";
 
@@ -101,10 +101,11 @@ export function rollOptions(t: SheetTemplate, data: SheetData, state: StateMap, 
     }
   }
 
-  // Tables and durations of the rulebook (bouts of madness): the dice with a label after "#".
+  // Tables of the rulebook (bouts of madness): "/roll tabella <name>" rolls the result and its duration together.
   for (const x of cat?.tabelle ?? []) {
     const label = x.nome_it || x.nome;
-    push({ kind: "tabella", label: `${label}: ${x.dadi}`, insert: `${x.dadi} # ${label}`, value: null, check: false, base: false, detail: x.uso ?? x.nome });
+    const dice = `${x.dadi}${x.durata ? ` + durata ${x.durata.dadi}${x.durata.unita ? ` ${x.durata.unita}` : ""}` : ""}`;
+    push({ kind: "tabella", label: `${label}: ${dice}`, insert: `tabella ${label}`, value: null, check: false, base: false, detail: x.uso ?? x.nome });
   }
 
   for (const d of PLAIN_DICE[t.dice_system] ?? PLAIN_DICE.d100_levels!) {
@@ -123,3 +124,34 @@ export const CHECK_MODIFIERS = [
   { insert: "penalità", detail: "un dado delle decine in più, tieni il peggiore" },
   { insert: "penalità 2", detail: "due dadi penalità" },
 ];
+
+export type RollKind = "skill" | "characteristic" | "combat" | "luck" | "san" | "dice";
+
+const LUCK_NAME = /^(luck|fortuna)$/i;
+const SAN_NAME = /^(san|sanity|sanit[àa])$/i;
+const COMBAT_NAME = /^(fighting|firearms|combattere|armi da fuoco|lotta|brawl|rissa|dodge|schivare)\b/i;
+
+/**
+ * What kind of check a d100 roll is, for Luck and pushing (rulebook pp. 84, 99): Luck and Sanity rolls
+ * take neither; combat rolls (anything in a list with a damage, Fighting, Firearms, Dodge) take Luck
+ * but cannot be pushed.
+ */
+export function rollKind(t: SheetTemplate, found: Rollable): RollKind {
+  const key = found.ref.split(".").at(-1) ?? "";
+  if (LUCK_NAME.test(found.label) || LUCK_NAME.test(key)) return "luck";
+  if (SAN_NAME.test(found.label) || SAN_NAME.test(key)) return "san";
+  if (COMBAT_NAME.test(found.label) || ATTACK_SKILL.test(found.label)) return "combat";
+  const group = t.groups.find((g) => g.key === found.ref.split(".")[0]);
+  if (group?.type === "list") return group.item_fields!.some((f) => DAMAGE.test(f.key) || DAMAGE.test(f.label)) ? "combat" : "skill";
+  return group ? "characteristic" : "skill";
+}
+
+/** The match-state key of the Luck points ("derivati.luck"): a dynamic field named Luck or Fortuna. */
+export function luckStateKey(t: SheetTemplate): string | null {
+  for (const g of t.groups) {
+    if (g.type === "list") continue;
+    const f = g.fields!.find((x) => x.dynamic && (LUCK_NAME.test(x.key) || LUCK_NAME.test(x.label)));
+    if (f) return `${g.key}.${f.key}`;
+  }
+  return null;
+}

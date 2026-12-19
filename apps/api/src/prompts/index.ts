@@ -193,3 +193,22 @@ export const ROLLABLES_V2: Prompt = {
 - "nome_it": il nome italiano; se c'è in <glossario> usa quello. "uso": a cosa serve, al massimo 10 parole in italiano.
 - Copia i valori esattamente. Non inventare voci che non sono nel testo.`,
 };
+
+/** V3 (Riccardo, 19/12/2026): a table carries its duration, rolled together, and what each result means. */
+export const ROLLABLES_V3: Prompt = {
+  version: "ROLLABLES_V3",
+  text: `In <manuale> ci sono i titoli e l'inizio delle sezioni di un manuale di gioco di ruolo, dalle pagine che descrivono caratteristiche, abilità e le tabelle su cui si tira. Restituisci SOLO un oggetto JSON:
+{"caratteristiche": [{"nome": "STR", "nome_it": "Forza", "uso": "..."}],
+ "abilita": [{"nome": "Spot Hidden", "base": "25", "nome_it": "Individuare", "uso": "..."}],
+ "tabelle": [{"nome": "Table VII: Bouts of Madness—Real Time", "dadi": "1D10", "nome_it": "Attacco di follia in tempo reale (Tabella VII)", "uso": "...",
+   "durata": {"dadi": "1D10", "unita": "round"}, "righe": [{"da": 1, "a": 1, "testo": "..."}]}]}
+- "caratteristiche": ogni caratteristica su cui si può tirare, comprese Fortuna e Sanità se il manuale prevede quei tiri.
+- "abilita": una voce per ogni abilità, comprese le specializzazioni generiche (Art/Craft (any), Science (any)) e quelle di combattimento (Fighting (Brawl), Firearms (Handgun)).
+- "tabelle": ogni tabella su cui un giocatore tira ("roll 1D10"). "dadi" esattamente come nel manuale.
+  - "durata": se il risultato della tabella dura un tiro di dadi ("lasts for 1D10 combat rounds"), quel tiro e l'unità in italiano; si tira insieme alla tabella. null se non c'è.
+  - "righe": cosa significa ogni risultato, riassunto in italiano in al massimo 20 parole, senza copiare il testo. null se la tabella non è nel testo.
+  - Una durata che non appartiene a una tabella (la follia temporanea, per esempio) è una voce a sé, con "durata" null.
+- "nome": esatto come nel manuale. "base": il valore base come lo scrive il manuale, un numero ("05") oppure una formula sulle caratteristiche ("half DEX" diventa "DEX/2", "equals EDU" diventa "EDU"); null se il manuale non lo dà.
+- "nome_it": il nome italiano; se c'è in <glossario> usa quello. "uso": a cosa serve, al massimo 10 parole in italiano.
+- Copia i valori esattamente. Non inventare voci che non sono nel testo.`,
+};

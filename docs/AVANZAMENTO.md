@@ -224,6 +224,17 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
   - il campo di scrittura con l'aiuto di `/roll`, disattivato senza posto;
   - la propria scheda con la cronologia;
   - per l'admin: liberare i posti e cambiare un valore. L'admin che non è entrato con un invito guarda la partita da spettatore.
+- **Fortuna e tiro forzato** (richiesta di Riccardo del 19/12/2026; manuale pp. 84–86, 90, 99). Un tiro d100 fallito resta in attesa della scelta del giocatore, in una scheda con il numero, le soglie e il livello:
+  - **Accetta**: il risultato resta.
+  - **Spendi Fortuna**: 1 punto abbassa il tiro di 1; il pulsante dice quanti punti servono per ogni livello. I punti si tolgono dallo stato della partita (storia con origine `luck`).
+  - **Forza il tiro**: il giocatore scrive cosa fa il personaggio, poi legge l'avviso e ritira il dado. Il secondo tiro è definitivo, senza Fortuna.
+  - Le regole del manuale: niente Fortuna né forzatura sui tiri di Fortuna e di Sanità; niente forzatura in combattimento e dopo un fallimento disastroso; i critici e i disastrosi non si comprano.
+  - Su un tiro riuscito la Fortuna alza solo il livello: la propongo solo in combattimento, dove conta contro l'avversario, per non fermare la partita a ogni successo.
+  - Un nuovo tiro, il cambio di personaggio o il posto lasciato chiudono il tiro in attesa: il risultato resta.
+  - **Fase 4**: il Master leggerà solo i tiri chiusi, e scriverà lui l'avviso del tiro forzato, adatto alla scena. Per ora l'avviso è generico.
+- **Tabelle con la durata** (richiesta di Riccardo del 19/12/2026). `/roll tabella <nome>` tira in una volta la tabella e la sua durata, e mostra cosa significa il risultato.
+  - Il catalogo ha, per ogni tabella, `durata` (dadi e unità) e `righe` (cosa significa ogni risultato), modificabili in Regole › Prove possibili. Il prompt è `ROLLABLES_V3`.
+  - Le righe delle tabelle VII e VIII sono riassunti in italiano, solo nei dati locali e mai nel repository.
 - **Grafica mobile first** (richiesta di Riccardo del 19/12/2026). Gli stili di base sono per il telefono; da 900 px in su un solo blocco `@media` aggiunge le colonne.
   - Sul telefono la barra laterale diventa un menu ☰ a scomparsa, che si chiude da solo quando si cambia pagina.
   - Nella partita, chat e «Scheda e tavolo» diventano due linguette, al posto della colonna fissa da 320 px.
@@ -271,7 +282,8 @@ In tutto: 73 test Worker verdi, 5 test Python verdi, il test dei suggerimenti ne
 ### Revisione di Riccardo
 
 1. **Prova sul telefono e sul computer**: apri la stessa pagina da tutti e due e controlla menu, partita, `/roll` e verifica delle schede. Io non ho potuto vederla: ho controllato solo che funzioni, in un browser simulato senza grafica.
-2. **Prova nel browser**: entra in una partita con un link d'invito e scegli un personaggio. Scrivi un messaggio, poi scrivi `/` e prova i tiri dal menu: un'abilità con difficoltà, una caratteristica, un attacco e il suo danno. Apri la stessa partita in un'altra finestra anonima e controlla che quel personaggio risulti occupato.
-3. **Personaggi › modello di scheda**: controlla gruppi, campi e cosa vede il Master (`prompt`), poi salva se cambi qualcosa.
-4. **Regole › Prove possibili**: correggi i nomi italiani, togli o aggiungi abilità, poi approva.
-5. **Personaggi**: verifica i 10 pregenerati. Il punto da guardare è Thornhill, `Library Use`.
+2. **Prova Fortuna e tiro forzato**: fai un tiro che fallisce, prova a spendere Fortuna su uno e a forzarne un altro. Poi tira «Attacco di follia in tempo reale» dalla categoria «Tabelle e follia».
+3. **Prova nel browser**: entra in una partita con un link d'invito e scegli un personaggio. Scrivi un messaggio, poi scrivi `/` e prova i tiri dal menu: un'abilità con difficoltà, una caratteristica, un attacco e il suo danno. Apri la stessa partita in un'altra finestra anonima e controlla che quel personaggio risulti occupato.
+4. **Personaggi › modello di scheda**: controlla gruppi, campi e cosa vede il Master (`prompt`), poi salva se cambi qualcosa.
+5. **Regole › Prove possibili**: correggi i nomi italiani, togli o aggiungi abilità, poi approva.
+6. **Personaggi**: verifica i 10 pregenerati. Il punto da guardare è Thornhill, `Library Use`.

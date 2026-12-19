@@ -215,6 +215,54 @@ table.usage th { color: var(--muted); font-weight: 500; }
 .message-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; }
 .message-head small { color: var(--muted); }
 .message-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 15px; }
+/* Rolls (Luck and pushed rolls, rulebook pp. 84–86, 99) */
+.roll-card { max-width: 820px; width: 100%; background: #15151e; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; }
+.roll-card.superseded { opacity: .6; }
+.roll-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.roll-label { color: var(--muted); font-size: 14px; }
+.roll-dice-line { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.roll-expr { color: #b9b7c9; font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.roll-total { font-size: 26px; font-weight: 700; min-width: 48px; text-align: right; }
+.roll-main { display: flex; gap: 14px; align-items: center; }
+.roll-number { min-width: 72px; height: 72px; border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #1f1f2b; font-size: 32px; font-weight: 800; line-height: 1; }
+.roll-number s { font-size: 15px; font-weight: 500; color: var(--muted); margin-bottom: 2px; }
+.roll-detail { flex: 1; display: grid; gap: 6px; min-width: 0; }
+.roll-level { font-weight: 700; font-size: 16px; }
+.roll-faces, .roll-luck-left { color: var(--muted); font-size: 12px; }
+.tone-crit .roll-number, .roll-level.tone-crit { color: #fde68a; }
+.tone-great .roll-number, .roll-level.tone-great { color: #6ee7b7; }
+.tone-good .roll-number, .roll-level.tone-good { color: #86efac; }
+.tone-ok .roll-number, .roll-level.tone-ok { color: #bef264; }
+.tone-bad .roll-number, .roll-level.tone-bad { color: #fca5a5; }
+.tone-awful .roll-number, .roll-level.tone-awful { color: #f87171; }
+.tone-crit .roll-number { box-shadow: 0 0 0 2px #fde68a55; }
+.tone-awful .roll-number { box-shadow: 0 0 0 2px #f8717155; }
+.thresholds { position: relative; height: 10px; border-radius: 5px; background: #3a1f25; margin-bottom: 14px; }
+.thresholds .band { position: absolute; top: 0; bottom: 0; }
+.thresholds .ext { left: 0; background: #059669; border-radius: 5px 0 0 5px; }
+.thresholds .hard { background: #16a34a; }
+.thresholds .reg { background: #4d7c0f; }
+.thresholds .marker { position: absolute; top: -4px; width: 4px; height: 18px; margin-left: -2px; background: #fff; border-radius: 2px; box-shadow: 0 0 4px #000; }
+.tick-labels span { position: absolute; top: 12px; transform: translateX(-50%); font-size: 10px; color: var(--muted); }
+.roll-card.table .roll-number { color: #c4b5fd; }
+.roll-meaning { font-size: 15px; line-height: 1.4; }
+.roll-duration { font-size: 14px; color: #d4d2e0; }
+.roll-duration small { color: var(--muted); }
+.roll-choices { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.roll-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.roll-buttons button { flex: 1 1 auto; min-height: 44px; border-radius: 10px; border: 1px solid var(--field-border); background: #22222e; color: inherit; padding: 8px 12px; }
+.roll-buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.roll-buttons button.luck { border-color: #a16207; color: #fde68a; }
+.roll-buttons button.push { border-color: #b91c1c; color: #fecaca; }
+.push-form { display: grid; gap: 6px; }
+.push-form label { font-size: 14px; }
+.push-form textarea { width: 100%; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 8px; padding: 8px; }
+.push-warning { background: #3b1219; border: 1px solid #7f1d1d; border-radius: 10px; padding: 8px 10px; }
+.push-warning strong { color: #fca5a5; }
+.push-warning p { margin: 4px 0 0; font-size: 14px; }
+.roll-reason { margin: 0; font-style: italic; color: #d4d2e0; font-size: 14px; }
+.roll-wait, .roll-note { margin: 0; color: var(--muted); font-size: 13px; font-style: italic; }
+
 .system-line { align-self: center; color: var(--muted); font-size: 13px; font-style: italic; max-width: 820px; text-align: center; overflow-wrap: anywhere; }
 .typing { color: var(--muted); font-style: italic; }
 
@@ -291,6 +339,8 @@ table.usage th { color: var(--muted); font-weight: 500; }
   .message { width: 90%; padding: 12px 16px; }
   .message-body { font-size: 14px; }
   .system-line { font-size: 12px; }
+  .roll-card { width: 90%; }
+  .roll-buttons button { flex: 0 0 auto; }
   .composer { padding: 14px var(--pad) 20px; }
   .mode-switch { margin-bottom: 10px; }
   .input-row { gap: 10px; }

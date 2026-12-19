@@ -68,7 +68,7 @@ export default function RollablesSection({ c, fail, docs }) {
               <summary>{label} ({rows(group).length})</summary>
               <table className="sheet-list">
                 <thead>
-                  <tr><th>Nome nel manuale</th><th>Nome italiano</th>{extra && <th>{extra[1]}</th>}<th>A cosa serve</th><th /></tr>
+                  <tr><th>Nome nel manuale</th><th>Nome italiano</th>{extra && <th>{extra[1]}</th>}{group === "tabelle" && <><th>Durata</th><th>Risultati</th></>}<th>A cosa serve</th><th /></tr>
                 </thead>
                 <tbody>
                   {rows(group).map((r, i) => (
@@ -76,6 +76,18 @@ export default function RollablesSection({ c, fail, docs }) {
                       <td><input value={r.nome ?? ""} onChange={(e) => setRow(group, i, "nome", e.target.value)} /></td>
                       <td><input value={r.nome_it ?? ""} onChange={(e) => setRow(group, i, "nome_it", e.target.value)} /></td>
                       {extra && <td style={{ width: 80 }}><input value={r[extra[0]] ?? ""} onChange={(e) => setRow(group, i, extra[0], e.target.value)} /></td>}
+                      {group === "tabelle" && (
+                        <>
+                          <td style={{ width: 120 }}>
+                            <input key={`d${i}-${durationText(r.durata)}`} defaultValue={durationText(r.durata)} placeholder="1d10 round"
+                              onBlur={(e) => setRow(group, i, "durata", parseDuration(e.target.value))} />
+                          </td>
+                          <td style={{ minWidth: 260 }}>
+                            <textarea key={`r${i}-${rowsText(r.righe)}`} rows={3} defaultValue={rowsText(r.righe)} placeholder={"1: cosa succede\n2-3: …"}
+                              onBlur={(e) => setRow(group, i, "righe", parseRows(e.target.value))} />
+                          </td>
+                        </>
+                      )}
                       <td><input value={r.uso ?? ""} onChange={(e) => setRow(group, i, "uso", e.target.value)} /></td>
                       <td><button className="danger-text" onClick={() => delRow(group, i)} title="Togli">×</button></td>
                     </tr>
@@ -101,4 +113,17 @@ export default function RollablesSection({ c, fail, docs }) {
       )}
     </section>
   );
+}
+
+// A table's duration, rolled with it ("1d10 round"), and what each result means ("2-3: testo").
+const durationText = (d) => (d ? `${d.dadi}${d.unita ? ` ${d.unita}` : ""}` : "");
+function parseDuration(text) {
+  const m = /^\s*(\S+)\s*(.*)$/.exec(text);
+  return m && m[1] ? { dadi: m[1], unita: m[2].trim() } : null;
+}
+const rowsText = (rows) => (rows ?? []).map((r) => `${r.da === r.a ? r.da : `${r.da}-${r.a}`}: ${r.testo}`).join("\n");
+function parseRows(text) {
+  const rows = text.split("\n").map((line) => /^\s*(\d+)\s*(?:[-–]\s*(\d+))?\s*[:.)]\s*(.*)$/.exec(line)).filter(Boolean)
+    .map((m) => ({ da: Number(m[1]), a: Number(m[2] ?? m[1]), testo: m[3] }));
+  return rows.length ? rows : null;
 }

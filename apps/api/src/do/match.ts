@@ -1,14 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { d100Check, DIFFICULTY_IT, LEVEL_IT, type Difficulty } from "../dice/d100";
+import { d100Check, DIFFICULTY_IT, LEVEL_IT, luckOptions, type Difficulty } from "../dice/d100";
 import { DiceError, isDiceExpression, rollDice } from "../dice/expr";
 import { cryptoRng, type Rng } from "../dice/rng";
 import { getMeta, migrate, setMeta } from "../db/migrate";
 import { MATCH_MIGRATIONS } from "../db/migrations";
 import { campaignStub, type Env } from "../env";
 import { renderSheet } from "../sheets/render";
-import { CHECK_MODIFIERS, rollOptions } from "../sheets/options";
-import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, type RollableCatalog } from "../sheets/rollables";
+import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
+import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
 import type { CampaignInfo, PlayCharacter } from "./campaign";
 
@@ -20,6 +20,36 @@ export type SeatRow = {
   display_name: string;
   claimed_at: string;
   last_seen_at: string;
+};
+
+type RollRow = {
+  id: number; turn_id: number | null; check_id: string; character_id: string | null; label: string; expression: string;
+  resolved_expression: string; dice_json: string; total: number; comparison: string | null; target: number | null;
+  outcome: string | null; outcome_level: string | null; message_id: number | null; created_at: string; status: string;
+  kind: string | null; options_json: string | null; luck_spent: number; pushed_from: number | null; push_reason: string | null;
+  push_warning: string | null; rev: number;
+};
+
+interface RollOptionsJson {
+  luck: { level: Difficulty; cost: number }[];
+  can_push: boolean;
+  difficulty: Difficulty;
+  bonus: number;
+  penalty: number;
+  ref: string;
+}
+
+export type RollDecision = { choice: "accept" | "luck" | "push" | "push_confirm" | "push_cancel"; level?: Difficulty; reason?: string };
+
+export type RollInfo = {
+  id: number; message_id: number | null; character_id: string | null; label: string; kind: string;
+  total: number; target: number | null; level: string | null; outcome: string | null; status: string;
+  tens: number[] | null; units: number | null; net: number; difficulty: Difficulty | null; resolved: string;
+  luck_spent: number; pushed_from: number | null; push_reason: string | null; push_warning: string | null;
+  choices: { luck: { level: Difficulty; cost: number }[]; can_push: boolean } | null;
+  /** A table roll: what the result means and the duration rolled with it. */
+  meaning: string | null;
+  duration: { resolved: string; total: number; unit: string } | null;
 };
 
 export type MessageRow = {
@@ -154,6 +184,7 @@ export class MatchDO extends DurableObject<Env> {
       if (mine && mine.character_id !== characterId) {
         if (!switchSeat) throw new Error("already_seated: hai già un personaggio in questa partita: conferma il cambio");
         this.sql.exec("DELETE FROM seats WHERE character_id = ?", mine.character_id);
+        this.settlePending(mine.character_id);
       }
       this.sql.exec(
         `INSERT INTO seats (character_id, player_key_hash, display_name, claimed_at, last_seen_at) VALUES (?, ?, ?, ?, ?)
@@ -172,6 +203,7 @@ export class MatchDO extends DurableObject<Env> {
     if (!seat) return { released: false };
     if (keyHash !== null && seat.player_key_hash !== keyHash) throw new Error("forbidden: puoi liberare solo il tuo posto");
     this.sql.exec("DELETE FROM seats WHERE character_id = ?", characterId);
+    this.settlePending(characterId); // a roll left waiting keeps its result
     this.systemMessage(`${seat.display_name} lascia il personaggio.`, characterId);
     return { released: true };
   }
@@ -251,7 +283,7 @@ export class MatchDO extends DurableObject<Env> {
    * /roll 1d6+2, /roll 1d20+@abilita.furtivita, or (d100 games) /roll Stealth difficile bonus 1.
    * The result becomes a system message; references are resolved from the sheet and the match state.
    */
-  private async roll(seat: SeatRow, args: string): Promise<MessageRow> {
+  private async roll(seat: SeatRow, args: string): Promise<MessageRow & { roll?: RollInfo }> {
     // "/roll 1d10 # Attacco di follia (Tabella VII)": what follows "#" says what the roll is for.
     const hash = args.indexOf("#");
     const note = hash >= 0 ? args.slice(hash + 1).trim().slice(0, 100) : "";
@@ -264,8 +296,28 @@ export class MatchDO extends DurableObject<Env> {
     const resolve = (ref: string) => resolveRef(t, c.data, state, ref);
     let text: string;
     let row: { label: string; expression: string; resolved: string; dice: unknown; total: number; comparison: string | null; target: number | null; outcome: string; level: string | null };
+    let check: { kind: RollKind; options: RollOptionsJson; pending: boolean } | null = null;
+    // A new roll settles the previous one still waiting for a choice: its result stands.
+    this.settlePending(seat.character_id);
+    const tableName = /^(?:tabella|table)\s+(.+)$/i.exec(args)?.[1]?.trim().toLowerCase();
     try {
-      if (isDiceExpression(args, { allowSuccessCount: t.dice_system === "pool" })) {
+      const table = tableName ? await this.catalogTable(tableName) : null;
+      if (tableName && !table) throw new DiceError(`Non trovo la tabella «${tableName}» tra le prove possibili`, "unknown_ref");
+      if (table) {
+        // One roll for the table and its duration (Riccardo, 19/12/2026): what happens, and for how long.
+        const r = rollDice(table.dadi, this.rng, resolve);
+        const dur = table.durata ? rollDice(table.durata.dadi, this.rng, resolve) : null;
+        const meaning = tableRow(table, r.total)?.replace(/[.\s]+$/, "") ?? null;
+        const name = table.nome_it || table.nome;
+        text =
+          `Tiro di ${c.name}, ${name}: ${r.resolved} = ${r.total}${meaning ? ` → ${meaning}` : ""}` +
+          (dur ? `. Durata: ${dur.resolved} = ${dur.total}${table.durata!.unita ? ` ${table.durata!.unita}` : ""}.` : "");
+        row = {
+          label: name, expression: table.dadi + (dur ? ` + ${table.durata!.dadi}` : ""), resolved: r.resolved,
+          dice: { dice: r.dice, meaning, duration: dur ? { resolved: dur.resolved, total: dur.total, unit: table.durata!.unita } : null },
+          total: r.total, comparison: null, target: null, outcome: "none", level: null,
+        };
+      } else if (isDiceExpression(args, { allowSuccessCount: t.dice_system === "pool" })) {
         const r = rollDice(args, this.rng, resolve, { allowSuccessCount: t.dice_system === "pool" });
         text = `Tiro di ${c.name}${note ? `, ${note}` : ""}: ${r.resolved} = ${r.total}`;
         row = { label: note || args, expression: r.expression, resolved: r.resolved, dice: r.dice, total: r.total, comparison: null, target: null, outcome: "none", level: null };
@@ -301,9 +353,16 @@ export class MatchDO extends DurableObject<Env> {
         text = `Tiro di ${c.name}, ${note ? `${note}: ` : ""}${found.label} ${found.value}${extras.length ? ` (${extras.join(", ")})` : ""}: ${r.resolved}, ${LEVEL_IT[r.level]}`;
         if (difficulty !== "regular" || r.level === "fumble" || r.level === "critical") text += ` → ${r.success ? "riuscita" : "fallita"}`;
         row = {
-          label: found.label, expression: `1d100 <= @${found.ref}`, resolved: r.resolved, dice: { tens: r.tens, units: r.units },
+          label: found.label, expression: `1d100 <= @${found.ref}`, resolved: r.resolved, dice: { tens: r.tens, units: r.units, net: r.net },
           total: r.roll, comparison: "<=", target: found.value, outcome: r.success ? "success" : "failure", level: r.level,
         };
+        // Luck and pushing (rulebook pp. 84–86, 99): the player chooses before the Master reads the result.
+        const kind = rollKind(t, found);
+        // On a success Luck only raises the level, which matters against an opponent: offered in combat only.
+        const luck = kind === "luck" || kind === "san" || (r.success && kind !== "combat") ? [] : luckOptions(r.roll, found.value, difficulty, r.level);
+        // A fumble takes effect at once and cannot be negated by pushing (p. 90).
+        const canPush = !r.success && r.level !== "fumble" && (kind === "skill" || kind === "characteristic");
+        check = { kind, options: { luck, can_push: canPush, difficulty, bonus, penalty, ref: found.ref }, pending: luck.length > 0 || canPush };
       } else {
         throw new DiceError(`Non capisco «${args}»: scrivi un'espressione come 1d20+@abilita.furtivita`, "syntax");
       }
@@ -312,12 +371,16 @@ export class MatchDO extends DurableObject<Env> {
       throw err;
     }
     const msg = this.systemMessage(text, c.id, seat.display_name);
-    this.sql.exec(
-      `INSERT INTO rolls (turn_id, check_id, character_id, label, expression, resolved_expression, dice_json, total, comparison, target, outcome, outcome_level, message_id, created_at)
-       VALUES (NULL, 'roll', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      c.id, row.label, row.expression, row.resolved, JSON.stringify(row.dice), row.total, row.comparison, row.target, row.outcome, row.level, msg.id, msg.created_at,
-    );
-    return msg;
+    const rollId = this.sql
+      .exec<{ id: number }>(
+        `INSERT INTO rolls (turn_id, check_id, character_id, label, expression, resolved_expression, dice_json, total, comparison, target, outcome, outcome_level,
+           message_id, created_at, status, kind, options_json, rev)
+         VALUES (NULL, 'roll', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        c.id, row.label, row.expression, row.resolved, JSON.stringify(row.dice), row.total, row.comparison, row.target, row.outcome, row.level,
+        msg.id, msg.created_at, check?.pending ? "pending" : "final", check?.kind ?? (tableName ? "table" : "dice"), check ? JSON.stringify(check.options) : null, this.nextRev(),
+      )
+      .one().id;
+    return { ...msg, roll: this.rollInfo(this.rollRow(rollId)!) };
   }
 
   /**
@@ -337,15 +400,145 @@ export class MatchDO extends DurableObject<Env> {
     return base === undefined ? undefined : { ref: `base.${slug(skill.nome)}`, label: `${skill.nome} (base)`, value: base };
   }
 
-  messages(after: number, limit = 100): { messages: MessageRow[] } {
+  /**
+   * Messages after `after`, each with its roll if it has one, and the rolls whose state changed after
+   * `rollsRev` (a choice made on an older message: polling only fetches new messages).
+   */
+  messages(after: number, limit = 100, rollsRev = 0): { messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number } {
+    const rows = this.sql
+      .exec<MessageRow>(
+        "SELECT id, turn_id, role, character_id, display_name, content, created_at FROM messages WHERE id > ? AND hidden = 0 ORDER BY id LIMIT ?",
+        after, Math.min(Math.max(limit, 1), 500),
+      )
+      .toArray();
+    const byMessage = new Map<number, RollInfo>();
+    if (rows.length) {
+      for (const r of this.sql.exec<RollRow>("SELECT * FROM rolls WHERE message_id BETWEEN ? AND ?", rows[0]!.id, rows.at(-1)!.id)) {
+        byMessage.set(r.message_id!, this.rollInfo(r));
+      }
+    }
+    const changed = this.sql.exec<RollRow>("SELECT * FROM rolls WHERE rev > ? ORDER BY rev", rollsRev).toArray();
     return {
-      messages: this.sql
-        .exec<MessageRow>(
-          "SELECT id, turn_id, role, character_id, display_name, content, created_at FROM messages WHERE id > ? AND hidden = 0 ORDER BY id LIMIT ?",
-          after, Math.min(Math.max(limit, 1), 500),
-        )
-        .toArray(),
+      messages: rows.map((m) => (byMessage.has(m.id) ? { ...m, roll: byMessage.get(m.id)! } : m)),
+      rolls: changed.map((r) => this.rollInfo(r)),
+      rolls_rev: this.sql.exec<{ v: number }>("SELECT coalesce(max(rev), 0) AS v FROM rolls").one().v,
     };
+  }
+
+  // ======================= Luck and pushed rolls (rulebook pp. 84–86, 99) =======================
+
+  private nextRev(): number {
+    return this.sql.exec<{ v: number }>("SELECT coalesce(max(rev), 0) + 1 AS v FROM rolls").one().v;
+  }
+
+  private rollRow(id: number): RollRow | undefined {
+    return this.sql.exec<RollRow>("SELECT * FROM rolls WHERE id = ?", id).toArray()[0];
+  }
+
+  /** A table of the approved catalogue, by Italian or rulebook name. */
+  private async catalogTable(name: string): Promise<RollableTable | null> {
+    const cat = (await this.campaign().approvedRollables()) as unknown as RollableCatalog | null;
+    return cat?.tabelle?.find((x) => [x.nome_it, x.nome].some((n) => n?.toLowerCase() === name)) ?? null;
+  }
+
+  /** What the transcript shows of a roll: the dice, the result and, while it waits, the choices. */
+  private rollInfo(r: RollRow): RollInfo {
+    const opts = r.options_json ? (JSON.parse(r.options_json) as RollOptionsJson) : null;
+    const dice = JSON.parse(r.dice_json) as { tens?: number[]; units?: number; net?: number; meaning?: string | null; duration?: RollInfo["duration"] };
+    return {
+      id: r.id, message_id: r.message_id, character_id: r.character_id, label: r.label, kind: r.kind ?? "dice",
+      total: r.total, target: r.target, level: r.outcome_level, outcome: r.outcome, status: r.status,
+      tens: dice.tens ?? null, units: dice.units ?? null, net: dice.net ?? 0,
+      difficulty: opts?.difficulty ?? null, resolved: r.resolved_expression,
+      luck_spent: r.luck_spent, pushed_from: r.pushed_from, push_reason: r.push_reason, push_warning: r.push_warning,
+      meaning: dice.meaning ?? null, duration: dice.duration ?? null,
+      choices: r.status === "pending" || r.status === "push_requested" ? { luck: opts?.luck ?? [], can_push: !!opts?.can_push && r.status === "pending" } : null,
+    };
+  }
+
+  /** The rolls of a character still waiting for a choice keep their result. */
+  private settlePending(characterId: string) {
+    for (const r of this.sql.exec<{ id: number }>("SELECT id FROM rolls WHERE character_id = ? AND status IN ('pending','push_requested')", characterId).toArray()) {
+      this.sql.exec("UPDATE rolls SET status = 'final', rev = ? WHERE id = ?", this.nextRev(), r.id);
+    }
+  }
+
+  /**
+   * The player's choice on a roll that waits: accept, spend Luck for a level, ask to push (with what the
+   * character does), then confirm the pushed roll or cancel. Only the seat that rolled decides.
+   */
+  decideRoll(rollId: number, keyHash: string, d: RollDecision): Promise<{ roll: RollInfo; messages: (MessageRow & { roll?: RollInfo })[] }> {
+    const seat = this.seatOf(keyHash);
+    if (!seat) throw new Error("character_required: scegli un personaggio");
+    const r = this.rollRow(rollId);
+    if (!r) throw new Error("not_found: tiro");
+    if (r.character_id !== seat.character_id) throw new Error("forbidden: puoi decidere solo sui tuoi tiri");
+    const opts = r.options_json ? (JSON.parse(r.options_json) as RollOptionsJson) : null;
+    const waiting = d.choice === "push_confirm" || d.choice === "push_cancel" ? "push_requested" : "pending";
+    if (r.status !== waiting || !opts) throw new Error("bad_request: su questo tiro non c'è più niente da scegliere");
+    if (d.choice === "luck" && !opts.luck.some((o) => o.level === d.level)) throw new Error("bad_request: con la Fortuna non si può arrivare a quel livello");
+    if (d.choice === "push" && !opts.can_push) throw new Error("bad_request: questo tiro non si può forzare");
+    if (d.choice === "push" && (d.reason ?? "").trim().length < 3) throw new Error("bad_request: scrivi come forzi la situazione");
+    return this.decideChecked(seat, r, opts, d);
+  }
+
+  private async decideChecked(seat: SeatRow, r: RollRow, opts: RollOptionsJson, d: RollDecision) {
+    const c = await this.playable(r.character_id!);
+    const out: (MessageRow & { roll?: RollInfo })[] = [];
+    if (d.choice === "accept") {
+      this.sql.exec("UPDATE rolls SET status = 'final', rev = ? WHERE id = ?", this.nextRev(), r.id);
+    } else if (d.choice === "luck") {
+      const option = opts.luck.find((o) => o.level === d.level)!;
+      const luckKey = luckStateKey(c.template);
+      if (!luckKey) throw new Error("bad_request: la scheda non ha la Fortuna");
+      this.ctx.storage.transactionSync(() => {
+        this.ensureState(c);
+        const have = Number(this.loadState(c.id)[luckKey] ?? NaN);
+        if (!Number.isFinite(have) || have < option.cost) throw new Error(`bad_request: servono ${option.cost} punti Fortuna, ne hai ${Number.isFinite(have) ? have : 0}`);
+        const left = have - option.cost;
+        this.sql.exec("UPDATE character_state SET value_json = ? WHERE character_id = ? AND key = ?", JSON.stringify(left), c.id, luckKey);
+        this.sql.exec(
+          "INSERT INTO character_state_history (character_id, key, old_json, new_json, source, reason, created_at) VALUES (?, ?, ?, ?, 'luck', ?, ?)",
+          c.id, luckKey, JSON.stringify(have), JSON.stringify(left), `Fortuna spesa su ${r.label}`, now(),
+        );
+        this.sql.exec(
+          "UPDATE rolls SET status = 'final', luck_spent = ?, outcome = 'success', outcome_level = ?, rev = ? WHERE id = ?",
+          option.cost, option.level, this.nextRev(), r.id,
+        );
+        out.push(this.systemMessage(
+          `${c.name} spende ${option.cost} punti Fortuna: ${r.label} ${r.total} → ${r.total - option.cost}, ${LEVEL_IT[option.level]} → riuscita (Fortuna ${have} → ${left}).`,
+          c.id, seat.display_name,
+        ));
+      });
+    } else if (d.choice === "push") {
+      // Phase 4: the Master writes the warning (what failing will cost). Until then a general one.
+      const warning = "Se il tiro forzato fallisce, il Master ha mano libera: ferite, perdita di Sanità, oggetti perduti, cattura, o l'obiettivo raggiunto a caro prezzo. Non potrai spendere Fortuna su questo tiro.";
+      this.sql.exec("UPDATE rolls SET status = 'push_requested', push_reason = ?, push_warning = ?, rev = ? WHERE id = ?", d.reason!.trim().slice(0, 300), warning, this.nextRev(), r.id);
+      out.push(this.systemMessage(`${c.name} vuole forzare il tiro di ${r.label}: «${d.reason!.trim().slice(0, 300)}»`, c.id, seat.display_name));
+    } else if (d.choice === "push_cancel") {
+      this.sql.exec("UPDATE rolls SET status = 'pending', push_reason = NULL, push_warning = NULL, rev = ? WHERE id = ?", this.nextRev(), r.id);
+    } else {
+      // push_confirm: a second and last roll, same skill, difficulty and dice; no Luck, no further push.
+      const p = d100Check(this.rng, r.target!, { difficulty: opts.difficulty, bonus: opts.bonus, penalty: opts.penalty });
+      const text =
+        `Tiro forzato di ${c.name}, ${r.label} ${r.target}${opts.difficulty !== "regular" ? ` (prova ${DIFFICULTY_IT[opts.difficulty]})` : ""}: ${p.resolved}, ${LEVEL_IT[p.level]} → ` +
+        (p.success ? "riuscita." : "fallita. Il Master decide la conseguenza.");
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("UPDATE rolls SET status = 'pushed', rev = ? WHERE id = ?", this.nextRev(), r.id);
+        const msg = this.systemMessage(text, c.id, seat.display_name);
+        const id = this.sql
+          .exec<{ id: number }>(
+            `INSERT INTO rolls (turn_id, check_id, character_id, label, expression, resolved_expression, dice_json, total, comparison, target, outcome, outcome_level,
+               message_id, created_at, status, kind, options_json, pushed_from, push_reason, push_warning, rev)
+             VALUES (NULL, 'push', ?, ?, ?, ?, ?, ?, '<=', ?, ?, ?, ?, ?, 'final', ?, ?, ?, ?, ?, ?) RETURNING id`,
+            c.id, r.label, r.expression, p.resolved, JSON.stringify({ tens: p.tens, units: p.units, net: p.net }), p.roll, r.target, p.success ? "success" : "failure", p.level,
+            msg.id, msg.created_at, r.kind, JSON.stringify({ ...opts, luck: [], can_push: false }), r.id, r.push_reason, r.push_warning, this.nextRev(),
+          )
+          .one().id;
+        out.push({ ...msg, roll: this.rollInfo(this.rollRow(id)!) });
+      });
+    }
+    return { roll: this.rollInfo(this.rollRow(r.id)!), messages: out };
   }
 
   // ======================= character state (7.3) =======================
@@ -374,6 +567,8 @@ export class MatchDO extends DurableObject<Env> {
       base_skills: base,
       roll_options: rollOptions(c.template, c.data, state, cat),
       check_modifiers: c.template.dice_system === "d100_levels" ? CHECK_MODIFIERS : [],
+      // Where the Luck points are, for the choice after a failed check (rulebook p. 99).
+      luck_key: c.template.dice_system === "d100_levels" ? luckStateKey(c.template) : null,
       state,
       history,
     };
