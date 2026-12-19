@@ -74,7 +74,7 @@
 
 ## Fase 1: scheletro (`versione_dev`)
 
-**Stato:** completata in locale. In attesa dell'ok di Riccardo, dopo la sua prova nel browser.
+**Stato:** completata e approvata da Riccardo il 19/12/2026, dopo la prova nel browser.
 
 ### Fatto
 
@@ -112,7 +112,7 @@
 | Due giocatori entrano con lo stesso link; un estraneo riceve 403; un token di A non apre B; un invito revocato non funziona più | ok |
 | Un membro di A non legge la campagna né le partite di B; il MatchDO legge solo la propria campagna e rifiuta di essere ricollegato | ok (test "isolation between campaigns") |
 | Prova end-to-end su `wrangler dev` + Vite, via HTTP con `Origin` del frontend | ok |
-| Prova nel browser (due browser, o una finestra normale e una in incognito) | **da fare con Riccardo**: l'estensione Chrome non era collegata |
+| Prova nel browser (una finestra normale e una in incognito) | ok, fatta da Riccardo il 19/12/2026 |
 
 ### Ambiente
 
