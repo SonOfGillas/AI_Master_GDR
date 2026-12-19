@@ -160,6 +160,6 @@ Il criterio dei 12.000 token è superato dalla 16.7 (scenario ≤ 25k, regole �
    - 5 estratti per il narratore: contengono qualche fatto di trama;
    - capitoli e schede di Orient Express;
    - le 30 domande di prova.
-4. Proposte in attesa dell'ok: **16.8** (handout, mappe e immagini) e **16.9** (scenari di un'altra edizione).
+4. **16.8** (handout, mappe e immagini) e **16.9** (scenari di un'altra edizione) approvate il 19/12/2026. Nella Fase 2 vanno fatti: estrazione delle immagini, indice e pagina di approvazione (16.8 punto 8); campo `rules_edition` e blocco `<conversione>` (16.9).
 5. Non fatto: OCR facoltativo (non serve per CoC).
 6. Alla fine: test, aggiornamento di questa sezione, commit «fase 2: …», attesa dell'ok.

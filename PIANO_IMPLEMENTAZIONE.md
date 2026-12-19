@@ -1102,7 +1102,7 @@ Una campagna da 400 pagine vale ~250–300k token: non entra intera, e un canone
 
 **Impatto sul codice della Fase 2**: il prompt `CANON_V1` viene sostituito da `INDEX_V1` e `REFERENCE_V1` (estrazione per capitolo). `scenarioForPrompt` sceglie fra intero e indice + capitolo + passi. La soglia diventa 20.000. Il reduce del digest scende a 800 token. Le tabelle esistenti bastano, più una tabella `scenario_reference(scenario_id, version, chapter, kind, name, page, text, approved_at)`.
 
-### 16.8 Handout, mappe e immagini (PROPOSTA, in attesa dell'ok di Riccardo)
+### 16.8 Handout, mappe e immagini (approvata da Riccardo il 19/12/2026)
 
 Richiesta di Riccardo: oltre alla storia ci sono handout e mappe da mostrare ai giocatori al momento giusto. Il programma deve ritagliare le immagini dai PDF e mostrarle quando serve. Sostituisce il "fuori ambito" degli handout della 16.5.
 
@@ -1117,7 +1117,7 @@ Richiesta di Riccardo: oltre alla storia ci sono handout e mappe da mostrare ai 
 7. **Mai nel repository**: le immagini stanno solo nel database locale o di produzione.
 8. **Fasi**: estrazione, indice e pagina di approvazione nella Fase 2 (dopo i testi). Il campo `mostra` del planner nella Fase 5, la visualizzazione in tempo reale nella Fase 6.
 
-### 16.9 Scenari scritti per un'altra edizione (PROPOSTA, in attesa dell'ok di Riccardo)
+### 16.9 Scenari scritti per un'altra edizione (approvata da Riccardo il 19/12/2026)
 
 Richiesta di Riccardo: una campagna può essere scritta per un'edizione diversa da quella del manuale caricato, e allora va interpretata con una conversione.
 
