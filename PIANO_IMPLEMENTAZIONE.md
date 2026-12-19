@@ -968,3 +968,17 @@ Tutto lo sviluppo e tutte le verifiche delle fasi 1–5 avvengono in locale. L'h
 
 6. Nei manuali di scenari, il TOC separa bene le singole avventure, o serve indicare a mano gli intervalli di pagine? (Fase 2)
 7. I pregenerati di un manuale sono legati a uno scenario specifico o valgono per tutto il gioco? (Fase 3)
+
+### 16.5 Primo gioco reale: Call of Cthulhu 7ª edizione (analisi in `docs/ESEMPIO_COC.md`)
+
+Risposte alle domande aperte, ricavate dal materiale:
+- **1.** Gli scenari sono lunghi (circa 55.000 caratteri ciascuno): il canone è il caso normale.
+- **2.** d100 sotto la soglia, con livelli di successo e dadi bonus/penalità.
+- **6.** Il TOC separa bene gli scenari.
+- **7.** I pregenerati valgono per tutto il libro.
+
+Modifiche, da confermare nelle fasi indicate:
+- **Lingua dei documenti** (Fase 2): `documents.lang` (`it`/`en`) e una lingua per la campagna. Stemmer Snowball per lingua. Per i documenti in una lingua diversa da quella di gioco, la ricerca principale è quella vettoriale con scansione completa (versione A), più FTS5 su una query tradotta con un **glossario della campagna** (termine italiano → termine del manuale), modificabile dall'admin. La versione B da sola non va bene tra lingue diverse.
+- **Dadi** (Fase 3): `dice_system: "d100_levels"`, con livelli `critical/extreme/hard/regular/failure/fumble`, dadi bonus e penalità, perdita di SAN `a/b` e prove contrapposte. Lo schema "prove" del piano riceve `difficolta` e `dadi_bonus`.
+- **Stima dei token** per lingua: 4 caratteri per token in inglese, 3,5 in italiano.
+- **Handout**: fuori dal perimetro per ora.
