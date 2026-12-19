@@ -1,6 +1,0 @@
-node_modules/
-frontend/dist/
-data/
-__pycache__/
-*.pyc
-.env

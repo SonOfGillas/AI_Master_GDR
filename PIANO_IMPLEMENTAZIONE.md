@@ -18,7 +18,7 @@ Se il codice esistente contraddice questo file, segui il file. Se il file non ba
     2. aggiorna `docs/AVANZAMENTO.md` con cosa hai fatto, cosa hai misurato e cosa resta aperto;
     3. fai un commit `fase N: …`;
     4. fermati e aspetta l'ok di Riccardo.
-3. Non cancellare né spostare codice esistente senza conferma. Il vecchio backend Python va in `legacy/` e resta lì finché Riccardo non ne approva la rimozione.
+3. Non cancellare né spostare codice esistente senza conferma. Il vecchio backend Python va in `legacy/` e resta lì finché Riccardo non ne approva la rimozione. (Rimozione approvata da Riccardo il 19/12/2026: `legacy/` non c'è più, resta nella storia di git.)
 4. Se una scelta di questo file si rivela impossibile o molto più costosa del previsto, non improvvisare. Succede per esempio con un limite Cloudflare o un pacchetto npm che non gira nel runtime Workers. In quel caso proponi un'alternativa e chiedi.
 5. Lingue: codice, identificatori e commenti in inglese; interfaccia e prompt in italiano.
 6. Segreti mai nel repository. In locale vanno in `.dev.vars`, che git ignora. In produzione si impostano con `wrangler secret put`. Il repository è pubblico, per GitHub Pages.

@@ -178,4 +178,4 @@ Dopo: commit «fase 2: …» e attesa dell'ok per la Fase 3.
 
 ### Nota
 
-Il 19/12/2026 verso le 15:24 i file tracciati di `legacy/` sono spariti dalla cartella di lavoro: resta solo `legacy/backend/.venv`. Non è stato un comando della sessione. Le cancellazioni non sono state incluse nei commit: i file sono nella storia di git e si recuperano con `git checkout -- legacy`.
+Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend FastAPI e componenti React v1, ~345 MB con il vecchio `.venv`). La cartella non c'è più; il codice resta nella storia di git, fino al commit 4ecb7d4.

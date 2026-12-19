@@ -9,7 +9,6 @@ Un'app web per giocare di ruolo online con gli amici, con un LLM nel ruolo del M
 | `tools/ingest` | Caricamento di manuali e scenari dai PDF (Python + PyMuPDF), vedi il suo README |
 | `tools/eval` | Domande di prova sulla ricerca nelle regole |
 | `spike/` | Esperimenti della Fase 0 |
-| `legacy/` | Vecchia app FastAPI (v1), solo come riferimento |
 | `docs/` | Stato attuale, avanzamento, API, guide |
 
 ## Avvio in locale (`versione_dev`)
