@@ -121,7 +121,7 @@
 
 ## Fase 2: manuale e scenario (`versione_dev`)
 
-**Stato:** il lavoro tecnico è finito. Manca la revisione di Riccardo (punto «Da fare»), poi il commit «fase 2: …» e l'attesa dell'ok.
+**Stato:** chiusa. Riccardo ha finito la revisione il 19/12/2026 e ha dato l'ok per la Fase 3. Restano da approvare le immagini, che non bloccano nulla: senza approvazione il Master non le vede.
 
 ### Fatto
 
@@ -168,7 +168,7 @@ Il criterio dei 12.000 token è superato dalla 16.7: scenario ≤ 25k, regole �
 - Le immagini sono servite solo all'admin (`/admin/campaigns/:id/images/:img/file`). La rotta per i giocatori, con il controllo «già mostrata in questa partita», arriva nella Fase 6 insieme alla partita in tempo reale.
 - L'OCR facoltativo non è fatto: non serve per CoC.
 
-### Da fare: revisione di Riccardo
+### Revisione di Riccardo (fatta il 19/12/2026, tranne le immagini)
 
 Tutto nella pagina «Manuali e scenari» del gioco «Call of Cthulhu»:
 
@@ -178,7 +178,7 @@ Tutto nella pagina «Manuali e scenari» del gioco «Call of Cthulhu»:
 4. **Immagini**: controllare nomi, luoghi e capitoli delle mappe, poi approvare handout, mappe e materiale per i giocatori. Eliminare i 3 scarti e, se vuoi, i 16 doppioni in bianco e nero. Le descrizioni delle mappe riportano le legende: controllale insieme all'immagine.
 5. Le 30 domande di prova in `tools/eval/rules_questions.jsonl`.
 
-Dopo: commit «fase 2: …» e attesa dell'ok per la Fase 3.
+Le immagini (punto 4) si possono approvare quando vuoi: la scheda Immagini ora mostra le legende trascritte.
 
 ### Nota
 
