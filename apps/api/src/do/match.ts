@@ -1589,6 +1589,17 @@ export class MatchDO extends DurableObject<Env> {
     }
   }
 
+  /**
+   * The PCs whose own words are in this turn: the author of a narrative turn, and in a round every PC
+   * who declared (spell test, 20/12/2026: Ada's spell was dropped because Bruno spoke last). After a
+   * roll, only those who also declared something.
+   */
+  private saidInTurn(turn: TurnRow): Set<string> {
+    const ids = new Set(this.sql.exec<{ c: string }>("SELECT DISTINCT character_id AS c FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id IS NOT NULL", turn.id).toArray().map((r) => r.c));
+    if (turn.mode === "narrative") ids.add(turn.actor_character_id);
+    return ids;
+  }
+
   private lastMasterAskedRoll(): boolean {
     const m = this.sql.exec<{ meta_json: string | null }>("SELECT meta_json FROM messages WHERE role = 'master' AND hidden = 0 ORDER BY id DESC LIMIT 1").toArray()[0];
     return !!m?.meta_json && m.meta_json.includes("roll_requests");
@@ -1995,7 +2006,7 @@ export class MatchDO extends DurableObject<Env> {
         diceLines.push(`(cura di ${cu.chi} su ${cu.paziente}: non è del party, il sistema non registra PF)`);
         continue;
       }
-      if (pc && turn.mode !== "roll" && pc.id === turn.actor_character_id) {
+      if (pc && this.saidInTurn(turn).has(pc.id)) {
         setWorld(this.sql, `cura.${pc.id}`, { paziente: cu.paziente, abilita: cu.abilita }, turnId, "archivist");
         plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, pc.name));
         plan.richieste_tiro.push({ chi: pc.name, prova: cu.abilita });
@@ -2057,7 +2068,7 @@ export class MatchDO extends DurableObject<Env> {
     for (const sp of plan.incantesimi) {
       const pc = findByName(ctx.seated, sp.chi);
       const npc = findByName(ctx.npcs, sp.chi);
-      if (pc && (turn.mode === "roll" || pc.id !== turn.actor_character_id)) continue;
+      if (pc && !this.saidInTurn(turn).has(pc.id)) continue;
       if (pc || npc) {
         const c = await this.playable((pc ?? npc)!.id);
         diceLines.push(...await this.payMagic(c, sp, 1, turnId, party));
@@ -2311,7 +2322,7 @@ export class MatchDO extends DurableObject<Env> {
     // declared Jacob's attack again after each roll, and he rolled to hit three times).
     plan.attacchi = plan.attacchi.filter((a) => {
       const pc = findByName(ctx.seated, a.attaccante);
-      return !pc || (turn.mode !== "roll" && pc.id === turn.actor_character_id);
+      return !pc || this.saidInTurn(turn).has(pc.id);
     });
     // In a fight only who acts in this turn attacks; an enemy who must act and got no action attacks
     // (Riccardo, 20/12/2026: "non vedo attacchi da parte sua").

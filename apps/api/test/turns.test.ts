@@ -1581,6 +1581,21 @@ describe("rounds of declarations and the Master resuming after a god correction 
     expect(d.messages.filter((x: { role: string }) => x.role === "player").length).toBe(0);
   });
 
+  it("in a round, what every PC declared counts, not only the last one's (Ada's spell, Bruno last)", async () => {
+    const { m, stub } = await setup("always");
+    mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    mockLlm({ archivist: quiet, planner: { ...PLAN, richieste_tiro: [],
+      incantesimi: [{ chi: "Ada Ferri", incantesimo: "Elder Sign", pm: 3, san: "1", primo_lancio: false, bersaglio: "", danno: "", effetto: "Il segno protegge la porta" }] } });
+    await say(m, "Lancio Elder Sign sulla porta");
+    await say(m, "Faccio la guardia", KEY_B);
+    await drainJobs(stub);
+    const lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines.some((l: string) => l.startsWith("Ada Ferri lancia Elder Sign"))).toBe(true);
+    expect(lines.some((l: string) => /^Ada Ferri: SAN \d+ → \d+ \(Elder Sign\)/.test(l))).toBe(true);
+  });
+
   it("a divided party: a player alone in a place gets the Master at once; someone can say to go on without the others", async () => {
     const { m, stub } = await setup("always");
     mockLlm({ master: "Il faro è buio. Cosa fate?", planner: { ...PLAN, richieste_tiro: [] }, archivist: quiet });
