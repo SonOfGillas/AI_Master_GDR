@@ -26,6 +26,8 @@ export interface CombatState {
   attesa?: string;
   /** PCs who already acted this round out of order (who starts a fight): their slot is skipped once. */
   agito?: string[];
+  /** Who dodged or fought back, and in which round (outnumbered: the next attacks get a bonus die). */
+  difese?: Record<string, number>;
 }
 
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -96,7 +98,10 @@ export function renderCombat(s: CombatState, actor: string | null, out: (c: Comb
       ? `In questo turno risolvi, in quest'ordine e una sola azione ciascuno: ${r.resolved.map((x) => `${x.c.nome}${x.round > s.round ? ` (round ${x.round})` : ""}`).join(", ")}.`
       : "In questo turno nessun combattente agisce prima del PG che aspetti.",
     r.waitingFor ? `Poi tocca a ${r.waitingFor.nome}: fermati lì, descrivi la situazione e chiedigli cosa fa. Non decidere la sua azione.` : "",
-    "I nemici e i PNG del party agiscono quando arriva il loro posto: attacchi, schivate e danni vanno in richieste_tiro, reazioni ed effetti.",
+    r.resolved.some((x) => x.c.tipo === "nemico")
+      ? `Ogni nemico in questo elenco (${r.resolved.filter((x) => x.c.tipo === "nemico").map((x) => x.c.nome).join(", ")}) DEVE agire ora: un attacco in "attacchi" oppure cosa fa in "azioni_nemici". Se non scrivi nulla, il sistema lo fa attaccare.`
+      : "",
+    "I nemici e i PNG del party agiscono quando arriva il loro posto: ogni attacco va in \"attacchi\"; il sistema tira per colpire, le difese e i danni.",
     "Il combattimento finisce con la fuga, la resa o la sconfitta di una parte: allora metti combattimento.azione = \"finisce\".",
   ].filter(Boolean).join("\n");
 }

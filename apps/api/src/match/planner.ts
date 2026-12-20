@@ -3,6 +3,7 @@
 // scene, and plays the party's NPCs. PCs' rolls stay buttons for their players (Luck and pushing).
 
 import { z } from "zod";
+import { CONDITIONS, type Condition } from "./attack";
 
 import type { Rng } from "../dice/rng";
 import { clip } from "./prep";
@@ -50,7 +51,24 @@ export const TurnPlanSchema = z.object({
     /** The attacker's skill value, for enemies (from their stats). */
     valore: z.coerce.number().int().min(1).max(100).optional().catch(undefined),
     danno: S(40).default("1d3+db"),
+    tipo: z.enum(["mischia", "fuoco", "manovra"]).optional().catch(undefined),
+    // Firearms (rulebook pp. 112–113): range and the conditions that give bonus or penalty dice.
+    distanza: z.enum(["bruciapelo", "base", "lunga", "molto_lunga"]).catch("base"),
+    condizioni: z.array(z.enum(CONDITIONS as [Condition, ...Condition[]])).catch([]),
+    automatica: z.boolean().catch(false),
+    malfunzionamento: z.coerce.number().int().min(1).max(100).catch(100),
+    // A fighting maneuver (p. 105): its goal, and the Builds compared.
+    manovra: S(80).default(""),
+    corporatura_bersaglio: z.coerce.number().int().min(-2).max(20).optional().catch(undefined),
+    /** How an enemy target defends against a blow or a maneuver. */
+    difesa: z.object({
+      scelta: z.enum(["schiva", "contrattacca", "nessuna"]).catch("schiva"),
+      valore: z.coerce.number().int().min(1).max(100).catch(30),
+      danno: S(40).default("1d3"),
+    }).optional().catch(undefined),
   }), 8),
+  /** What each enemy in its slot does when it does not attack: flees, surrenders, hides, reloads. */
+  azioni_nemici: List(z.object({ chi: S(60), cosa: S(200) }), 6),
   // Combat turns (combat.ts): the server orders by DEX and keeps the turns; the planner says when.
   combattimento: z.object({
     azione: z.enum(["nessuna", "inizia", "finisce"]).catch("nessuna"),

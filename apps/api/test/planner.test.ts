@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { cryptoRng } from "../src/dice/rng";
 import { resolveSlots, startCombat } from "../src/match/combat";
+import { attackKind, burstHits, extremeDamage, firearmDice, impales, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize } from "../src/match/attack";
 import { CLOSINGS, OPENINGS, narratorPlan, parseTurnPlan, pickConstraints, renderPresence, type Constraints } from "../src/match/planner";
 
 describe("Phase 5 planner helpers", () => {
@@ -102,5 +103,46 @@ describe("combat turns (Riccardo, 20/12/2026)", () => {
     expect(r.waitingFor?.nome).toBe("Ada Ferri");
     const r2 = resolveSlots(s, "Bruno Neri", (c) => c.nome === "Ada Ferri");
     expect(r2.resolved.map((x) => x.c.nome)).toEqual(["Il guardiano", "Carla Rossi", "Bruno Neri", "Il guardiano", "Carla Rossi"]);
+  });
+});
+
+describe("attacks by the rulebook (Riccardo, 20/12/2026; match/attack.ts)", () => {
+  it("firearms: range sets the difficulty, conditions give bonus or penalty dice", () => {
+    expect(firearmDice("lunga", ["bersaglio_veloce"])).toMatchObject({ difficulty: "hard", bonus: 0, penalty: 1 });
+    expect(firearmDice("molto_lunga", [])).toMatchObject({ difficulty: "extreme" });
+    expect(firearmDice("bruciapelo", [], { aimed: true })).toMatchObject({ difficulty: "regular", bonus: 2, penalty: 0 });
+    expect(firearmDice("base", ["bersaglio_grande", "in_mischia"], { shots: 3 })).toMatchObject({ bonus: 1, penalty: 2 });
+    expect(rollArgs("Firearms (Handgun)", { difficulty: "hard", bonus: 1, penalty: 3 })).toBe("Firearms (Handgun) difficile penalità 2");
+    expect(rollArgs("Fighting (Brawl)", { difficulty: "regular", bonus: 0, penalty: 0 })).toBe("Fighting (Brawl)");
+  });
+
+  it("bursts, impales and maneuvers", () => {
+    expect(volleySize(25)).toBe(3);
+    expect(volleySize(65)).toBe(6);
+    expect(burstHits("regular", true, 6, "regular")).toEqual({ hits: 3, impaling: 0 });
+    expect(burstHits("extreme", true, 6, "regular")).toEqual({ hits: 6, impaling: 3 });
+    expect(burstHits("extreme", true, 6, "extreme")).toEqual({ hits: 3, impaling: 0 });
+    expect(burstHits("failure", false, 6, "regular")).toEqual({ hits: 0, impaling: 0 });
+    expect(extremeDamage("extreme", "regular")).toBe(true);
+    expect(extremeDamage("extreme", "extreme")).toBe(false); // at very long range only a 01
+    expect(extremeDamage("critical", "extreme")).toBe(true);
+    expect(attackKind(undefined, "coltello", "")).toBe("mischia");
+    expect(attackKind(undefined, "Colt .45", "")).toBe("fuoco");
+    expect(impales("mischia", "coltello")).toBe(true);
+    expect(impales("mischia", "pugno")).toBe(false);
+    expect(maneuverDice(0, 2)).toMatchObject({ penalty: 2, impossible: false });
+    expect(maneuverDice(-1, 2)).toMatchObject({ impossible: true });
+    expect(maneuverEffect("disarmare", "Ada")).toMatchObject({ state: "disarmato", penalty: false });
+    expect(maneuverEffect("immobilizzare", "Ada")).toMatchObject({ state: "immobilizzato da Ada", penalty: true });
+  });
+
+  it("opposed rolls: a dodge wins ties, fighting back loses them", () => {
+    const r = (level: "regular" | "hard" | "failure") => ({ level, success: level !== "failure" });
+    expect(opposed(r("regular"), r("regular"), "schiva")).toEqual({ attackerWins: false, defenderHits: false });
+    expect(opposed(r("hard"), r("regular"), "schiva")).toEqual({ attackerWins: true, defenderHits: false });
+    expect(opposed(r("regular"), r("regular"), "contrattacca")).toEqual({ attackerWins: true, defenderHits: false });
+    expect(opposed(r("regular"), r("hard"), "contrattacca")).toEqual({ attackerWins: false, defenderHits: true });
+    expect(opposed(r("failure"), r("failure"), "contrattacca")).toEqual({ attackerWins: false, defenderHits: false });
+    expect(opposed(r("regular"), null, "nessuna")).toEqual({ attackerWins: true, defenderHits: false });
   });
 });

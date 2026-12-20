@@ -8,6 +8,8 @@ export type Level = "critical" | "extreme" | "hard" | "regular" | "failure" | "f
 export type Difficulty = "regular" | "hard" | "extreme";
 
 const RANK: Record<Level, number> = { fumble: 0, failure: 1, regular: 2, hard: 3, extreme: 4, critical: 5 };
+/** The order of the success levels, for opposed rolls. */
+export const RANK_OF = RANK;
 const NEEDED: Record<Difficulty, number> = { regular: 2, hard: 3, extreme: 4 };
 
 export const LEVEL_IT: Record<Level, string> = {
@@ -86,9 +88,12 @@ export interface ReactionResult {
   winner: "attacker" | "defender" | "none";
   defenderHits: boolean;
 }
-export function resolveReaction(rng: Rng, choice: Reaction, defenderValue: number | null, attackValue: number): ReactionResult {
+export function resolveReaction(
+  rng: Rng, choice: Reaction, defenderValue: number | null, attackValue: number,
+  o: { bonus?: number; penalty?: number; difficulty?: Difficulty } = {},
+): ReactionResult {
   const defender = choice === "none" ? null : d100Check(rng, defenderValue!);
-  const attacker = d100Check(rng, attackValue, { penalty: choice === "cover" && defender!.success ? 1 : 0 });
+  const attacker = d100Check(rng, attackValue, { difficulty: o.difficulty, bonus: o.bonus ?? 0, penalty: (o.penalty ?? 0) + (choice === "cover" && defender!.success ? 1 : 0) });
   const a = attacker.success ? RANK[attacker.level] : 0;
   const d = defender?.success ? RANK[defender.level] : 0;
   if (choice === "dodge") return { defender, attacker, winner: !a && !d ? "none" : a > d ? "attacker" : "defender", defenderHits: false };

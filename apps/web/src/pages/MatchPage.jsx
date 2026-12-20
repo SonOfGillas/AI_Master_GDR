@@ -91,6 +91,9 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
     if (info) loadSeats();
   }, [info, loadSeats]);
   const running = turn?.status === "running";
+  // Once the story has begun the Master asks for the rolls (the server refuses the others).
+  const lastAsked = [...messages].reverse().find((m) => m.role === "master");
+  const started = !!lastAsked;
   useEffect(() => {
     if (!seats) return;
     poll();
@@ -170,6 +173,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
           fail={fail}
           options={sheet?.roll_options}
           modifiers={sheet?.check_modifiers}
+          rollAllowed={!started || !!lastAsked?.meta?.roll_requests?.some((r) => r.character_id === mine && !r.done)}
         />
       </div>
       <aside className="side-panel">
@@ -230,6 +234,8 @@ function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail, tu
         ) : m.roll ? (
           <RollCard key={m.id} message={m} color={colors[m.character_id] ?? "#6d5bd0"} mine={!!mine && m.roll.character_id === mine}
             luck={luck} matchId={matchId} onDecided={onDecided} fail={fail} />
+        ) : m.role === "system" && m.meta?.event ? (
+          <CombatEvent key={m.id} event={m.meta.event} text={m.content} />
         ) : m.role === "system" ? (
           <div key={m.id} className="system-line">{m.content}</div>
         ) : m.role === "master" ? (
@@ -241,10 +247,12 @@ function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail, tu
               <small>{new Date(m.created_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</small>
             </div>
             <div className="message-body">{m.content}</div>
-            {m === lastMaster && m.meta?.roll_requests?.length > 0 && (
+            {m === lastMaster && m.meta?.roll_requests?.some((r) => !r.done) && (
               <div className="roll-requests">
-                {m.meta.roll_requests.map((r) =>
-                  r.character_id === mine ? (
+                {m.meta.roll_requests.filter((r) => !r.done).map((r) =>
+                  r.character_id === mine && r.modes?.length ? (
+                    <FireModes key={r.args} request={r} onPick={(mode) => onTurn(() => api.attackMode(matchId, mode))} />
+                  ) : r.character_id === mine ? (
                     <button key={r.args} className="primary" onClick={() => onTurn(() => api.postMessage(matchId, `/roll ${r.args}`))}>
                       🎲 Tira {r.args}
                     </button>
@@ -312,6 +320,112 @@ const REACTION_BUTTON = { dodge: "🛡 Schiva", fight_back: "⚔ Contrattacca", 
 const REACTION_IT = { dodge: "Ha schivato.", fight_back: "Ha contrattaccato.", cover: "Si è messo al riparo.", none: "È rimasto allo scoperto." };
 
 /** The outcome of a reaction: the defender's roll, the attacker's, who won (rulebook pp. 103–108). */
+const FIRE_MODE = {
+  singolo: ["🎯", "Un colpo", "il tiro normale"],
+  mira: ["🔭", "Prendi la mira", "spari nel prossimo round con un dado bonus"],
+  due_colpi: ["✌", "Due colpi", "un dado penalità su ciascuno"],
+  tre_colpi: ["☰", "Tre colpi", "un dado penalità su ciascuno"],
+  raffica: ["💥", "Raffica", "metà dei colpi a segno; tutti con un successo estremo"],
+};
+
+/** A firearm shot: how to shoot (rulebook p. 112). */
+function FireModes({ request, onPick }) {
+  return (
+    <div className="fire-modes">
+      <small className="muted">Come spari? Prova: {request.args}</small>
+      <div className="fire-mode-list">
+        {request.modes.map((mode) => (
+          <button key={mode} className={mode === "singolo" ? "primary" : ""} onClick={() => onPick(mode)}>
+            <span className="fm-icon">{FIRE_MODE[mode]?.[0]}</span>
+            <strong>{FIRE_MODE[mode]?.[1] ?? mode}</strong>
+            <small>{FIRE_MODE[mode]?.[2]}</small>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const EVENT_LEVEL = { critical: "critico", extreme: "estremo", hard: "difficile", regular: "normale", failure: "fallito", fumble: "disastroso" };
+
+/**
+ * A combat message as a card (Riccardo, 20/12/2026): damage, hit points, defenses, misses, maneuvers,
+ * the start, the rounds and the end of a fight. The raw text stays as the card's title, for reading back.
+ */
+function CombatEvent({ event: e, text }) {
+  if (e.kind === "combat") {
+    return (
+      <div className={`combat-event phase ${e.phase ?? ""}`} title={text}>
+        <span className="ce-icon">{e.phase === "end" ? "🏳" : e.phase === "round" ? "⟳" : "⚔"}</span>
+        <div>
+          <strong>{e.phase === "end" ? "Fine del combattimento" : e.phase === "round" ? `Round ${e.round}` : "Inizia il combattimento"}</strong>
+          {e.phase === "start" && e.order && (
+            <div className="ce-order">{e.order.map((c, i) => <span key={i} className={`chip ${c.tipo}`}>{c.nome} <small>DES {c.des}</small></span>)}</div>
+          )}
+          {e.phase === "end" && e.why && <small className="muted">{e.why}</small>}
+        </div>
+      </div>
+    );
+  }
+  if (e.kind === "damage") {
+    // "1d3 (2) + 1d4 (4)": each die with its result.
+    const parts = String(e.resolved).split(/\s*\+\s*(?![^(]*\))/);
+    return (
+      <div className={`combat-event damage ${e.mode}`} title={text}>
+        <span className="ce-icon">🩸</span>
+        <div className="ce-main">
+          <span><strong>{e.attacker}</strong> colpisce <strong>{e.target}</strong> <small className="muted">· {e.weapon}</small></span>
+          <div className="ce-dice">
+            {parts.map((p, i) => <span key={i} className="die-chip">{p}</span>)}
+            {e.mode === "impale" && <span className="tag warn">perforante</span>}
+            {e.mode === "max" && <span className="tag warn">danno massimo</span>}
+          </div>
+        </div>
+        <span className="ce-total">−{e.total}<small>PF</small></span>
+      </div>
+    );
+  }
+  if (e.kind === "hp") {
+    const max = Math.max(1, e.max ?? e.from ?? 1);
+    const pct = (v) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
+    return (
+      <div className={`combat-event hp ${e.down ? "down" : ""}`} title={text}>
+        <span className="ce-icon">{e.down ? "💀" : "❤"}</span>
+        <div className="ce-main">
+          <span><strong>{e.who}</strong> <small className="muted">{e.why}</small></span>
+          <div className="ce-hp">
+            <div className="hp-bar"><i className="lost" style={{ width: pct(e.from) }} /><i style={{ width: pct(e.to) }} /></div>
+            <span>{e.from} → <strong>{e.to}</strong>{e.max ? ` / ${e.max}` : ""} PF</span>
+          </div>
+          {e.down && <small className="ce-down">{e.who} è a terra</small>}
+        </div>
+      </div>
+    );
+  }
+  if (e.kind === "defense") {
+    return (
+      <div className={`combat-event defense ${e.winner}`} title={text}>
+        <span className="ce-icon">🛡</span>
+        <div className="ce-main">
+          <span><strong>{e.target}</strong> {e.defense} l'attacco di <strong>{e.attacker}</strong></span>
+          <div className="ce-dice">
+            <span className="die-chip">{e.target}: {e.defense_roll} · {EVENT_LEVEL[e.defense_level]}</span>
+            <span className="die-chip">{e.attacker}: {e.attack_roll} · {EVENT_LEVEL[e.attack_level]}</span>
+          </div>
+        </div>
+        <span className="ce-verdict">{e.winner === "attacker" ? "a segno" : "evitato"}</span>
+      </div>
+    );
+  }
+  const ICON = { miss: "💨", maneuver: "🤼", malfunction: "⚙", aim: "🔭", burst: "💥", attack_roll: "🎲" };
+  return (
+    <div className={`combat-event small ${e.kind}`} title={text}>
+      <span className="ce-icon">{ICON[e.kind] ?? "⚔"}</span>
+      <span>{text}</span>
+    </div>
+  );
+}
+
 function ReactionCard({ message, color }) {
   const r = message.roll;
   const x = r.reaction;
@@ -403,7 +517,7 @@ function TurnBar({ turn, mine, isAdmin, spectator, matchId, fail, onDone }) {
 
 const KIND_LABEL = { abilita: "abilità", caratteristica: "caratteristica", attacco: "attacco", danno: "danno", tabella: "tabella", dadi: "dadi" };
 
-function Composer({ matchId, disabledReason, busyReason, onSent, fail, options = [], modifiers = [] }) {
+function Composer({ matchId, disabledReason, busyReason, onSent, fail, options = [], modifiers = [], rollAllowed = true }) {
   const [text, setText] = useState("");
   const [mode, setMode] = useState("narrative"); // narrative, or oog: a question to the Master out of game
   const [busy, setBusy] = useState(false);
@@ -411,7 +525,8 @@ function Composer({ matchId, disabledReason, busyReason, onSent, fail, options =
   const [active, setActive] = useState(null); // null: the menu's default
   const [closed, setClosed] = useState(false);
   const input = useRef(null);
-  const menu = closed || disabledReason || mode === "oog" ? { items: [], title: null } : suggest(text, options, modifiers, category);
+  // The Master asks for the rolls (Riccardo, 20/12/2026): /roll is suggested only when one is asked of me.
+  const menu = closed || disabledReason || mode === "oog" || !rollAllowed ? { items: [], title: null } : suggest(text, options, modifiers, category);
   const isRoll = /^\/(roll|tira)\b/i.test(text.trim());
   // 10.1: while the Master answers, actions wait; rolls and out of game questions do not.
   const blocked = mode === "narrative" && !isRoll && !!busyReason;

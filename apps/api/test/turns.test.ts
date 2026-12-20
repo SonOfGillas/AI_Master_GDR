@@ -162,12 +162,13 @@ async function setup(planMode: "off" | "always" = "off") {
   expect((await call("PUT", `/admin/campaigns/${c}/sheet-template`, TEMPLATE)).status).toBe(200);
   // Ada also fights: Dodge and Fighting (Brawl), for the reactions to an attack.
   const adaSheet = structuredClone(EXTRACTED);
-  adaSheet.abilita.push({ name: "Dodge", value: 35, half: null, fifth: null }, { name: "Fighting (Brawl)", value: 25, half: null, fifth: null });
+  adaSheet.abilita.push({ name: "Dodge", value: 35, half: null, fifth: null }, { name: "Fighting (Brawl)", value: 25, half: null, fifth: null }, { name: "Firearms (Handgun)", value: 40, half: null, fifth: null });
   mockLlm({ extract: adaSheet });
   const ada = (await call("POST", `/admin/campaigns/${c}/characters`, { source_text: SOURCE })).data.character.id as string;
   vi.restoreAllMocks();
   const other = structuredClone(EXTRACTED);
   other.identita.nome = "Bruno Neri";
+  other.abilita.push({ name: "Fighting (Brawl)", value: 30, half: null, fifth: null });
   mockLlm({ extract: other });
   const bruno = (await call("POST", `/admin/campaigns/${c}/characters`, { source_text: SOURCE.replace("ADA FERRI", "BRUNO NERI") })).data.character.id as string;
   vi.restoreAllMocks();
@@ -861,7 +862,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(lines.some((l: string) => l.startsWith("Ada Ferri: ferita grave"))).toBe(true); // 6 of 11: at least half
     // The next turn the planner sees the enemy's points.
     plan = { ...PLAN, richieste_tiro: [], effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: -9, motivo: "spinta giù dalla scala" }] };
-    await say(m, "Lo spingo giù dalla scala", KEY_B); // the enemy started a fight: now it is Bruno's turn
+    await say(m, "Faccio rotolare il barile giù dalla scala", KEY_B); // the enemy started a fight: now it is Bruno's turn
     await drainJobs(stub);
     expect(calls.filter((x) => x.role === "planner").at(-1)!.user).toContain("<nemici>\nIl guardiano: 7/12 PF, ferito (coltello)");
     world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
@@ -927,6 +928,113 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect((await log(m)).messages.some((x: { role: string }) => x.role === "master")).toBe(true);
   });
 
+  it("firearms, a maneuver and the enemies' turn, by the rulebook; only the rolls the Master asks (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [] };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    expect((await call("POST", `/admin/matches/${m}/start`)).status).toBe(202);
+    await drainJobs(stub);
+    // The story has begun: Ada rolls what the Master asked (Stealth), not something else; Bruno, nothing.
+    const other = await say(m, "/roll Dodge");
+    expect(other.status).toBe(409);
+    expect(other.data.message).toContain("il Master ti ha chiesto Stealth difficile");
+    const free = await say(m, "/roll Fighting (Brawl)", KEY_B);
+    expect(free.status).toBe(409);
+    expect(free.data.message).toContain("è il Master a chiedere i tiri");
+
+    // Ada shoots a running guardian far away: hard (long range), a penalty die (fast target).
+    plan = {
+      ...PLAN, richieste_tiro: [],
+      nemici: [{ nome: "Il guardiano", pf_max: 20, des: 300 }],
+      attacchi: [{ attaccante: "Ada Ferri", bersaglio: "Il guardiano", arma: "pistola .38", tipo: "fuoco", danno: "1d10", distanza: "lunga", condizioni: ["bersaglio_veloce"] }],
+    };
+    await say(m, "Sparo al guardiano che scappa");
+    await drainJobs(stub);
+    let d = await log(m);
+    let master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.meta.roll_requests).toEqual([expect.objectContaining({
+      character_name: "Ada Ferri", args: "Firearms (Handgun) difficile penalità 1", modes: ["singolo", "mira", "due_colpi", "tre_colpi"],
+    })]);
+    // A burst needs an automatic weapon.
+    expect((await call("POST", `/matches/${m}/attack-mode`, { mode: "raffica" }, as(KEY_A))).status).toBe(400);
+    // Two shots: a penalty die more on each. 10 is a hard success on 40; the second shot, 90, misses.
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 2, 2, 2, 1, 10, 10, 10, 6]);
+    });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const shot = await call("POST", `/matches/${m}/attack-mode`, { mode: "due_colpi" }, as(KEY_A));
+    expect(shot.status).toBe(202);
+    expect(shot.data.messages[0].roll.label).toContain("Firearms (Handgun)");
+    if (shot.data.messages[0].roll.status === "pending") {
+      expect((await call("POST", `/matches/${m}/rolls/${shot.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_A))).status).toBeLessThan(300);
+    }
+    await drainJobs(stub);
+    d = await log(m);
+    let lines = d.messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Colpo 2 di Ada Ferri (Firearms (Handgun) 40): 90, fallimento");
+    expect(lines).toContain("Danno di Ada Ferri a Il guardiano (pistola .38, colpo 1): 1d10 (6) = 6"); // no damage bonus for firearms
+    expect(lines).toContain("Ada Ferri manca Il guardiano (colpo 2).");
+    const damage = d.messages.find((x: { content: string }) => x.content.startsWith("Danno di Ada Ferri"));
+    expect(damage.meta.event).toMatchObject({ kind: "damage", attacker: "Ada Ferri", target: "Il guardiano", total: 6 });
+    expect(d.messages.find((x: { content: string }) => x.content.startsWith("Il guardiano: PF 20 → 14")).meta.event).toMatchObject({ kind: "hp", from: 20, to: 14, max: 20 });
+    expect(d.combat.waiting).toBe("Bruno Neri");
+    // The roll was asked once: it cannot be rolled again.
+    expect((await say(m, "/roll Firearms (Handgun)")).status).toBe(409);
+
+    // Bruno throws the guardian down: a maneuver, Build 0 against 1 is a penalty die; the guardian dodges.
+    plan = {
+      ...PLAN, richieste_tiro: [],
+      attacchi: [{ attaccante: "Bruno Neri", bersaglio: "Il guardiano", tipo: "manovra", manovra: "atterrare", abilita: "Fighting (Brawl) estrema", /* the difficulty is the server's */ corporatura_bersaglio: 1, difesa: { scelta: "schiva", valore: 30 } }],
+    };
+    await say(m, "Mi butto sul guardiano per atterrarlo", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.meta.roll_requests).toEqual([expect.objectContaining({ character_name: "Bruno Neri", args: "Fighting (Brawl) penalità 1" })]);
+    // 25 on 30 succeeds, the guardian's dodge (90) fails: it is on the ground. Round 2 opens with the
+    // guardian, who must act: the planner gives it nothing, so it attacks Bruno, with a penalty die.
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([6, 3, 3, 1, 10]);
+    });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const tackle = await say(m, "/roll Fighting (Brawl) penalità 1", KEY_B);
+    expect(tackle.status).toBe(201);
+    if (tackle.data.messages[0].roll.status === "pending") {
+      expect((await call("POST", `/matches/${m}/rolls/${tackle.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_B))).status).toBeLessThan(300);
+    }
+    await drainJobs(stub);
+    d = await log(m);
+    lines = d.messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Il guardiano schiva: 90 (fallimento) contro 25 (successo normale) di Bruno Neri → Bruno Neri va a segno.");
+    expect(lines).toContain("Manovra riuscita: Bruno Neri atterrare Il guardiano. Il guardiano a terra: un dado penalità alle sue prossime azioni.");
+    expect(lines.some((l: string) => l.startsWith("Danno di Bruno Neri"))).toBe(false); // a maneuver does no damage
+    const world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["nemici.il_guardiano"]).toMatchObject({ pf: 14, condizione: "a terra", penalita: true });
+    master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.meta.reaction_requests[0]).toMatchObject({ character_name: "Bruno Neri", attacker: "Il guardiano", attack_penalty: 1 });
+    expect(d.combat.round).toBe(2);
+  });
+
+  it("ends the fight when nobody of the party can act (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    const blow = (chi: string) => [-6, -5].map((v) => ({ chi, campo: "derivati.hp", op: "delta", valore: v, condizione: "sempre", motivo: "esplosione" }));
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 12, des: 10 }], combattimento: { azione: "inizia", combattenti: [] }, effetti: blow("Ada Ferri") };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Resto ferma dietro la porta");
+    await drainJobs(stub);
+    let d = await log(m);
+    expect(d.combat).not.toBeNull(); // Ada is down, Bruno still stands
+    expect(d.combat.waiting).toBe("Bruno Neri");
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [{ chi: "Il guardiano", cosa: "ride" }], effetti: blow("Bruno Neri") };
+    await say(m, "Corro verso Ada", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.combat).toBeNull();
+    expect(d.messages.map((x: { content: string }) => x.content)).toContain("Fine del combattimento: tutto il party è fuori combattimento.");
+  });
+
   it("rolls to hit and the damage: the PC's attack, an enemy's attack and the HP taken off (Riccardo, 20/12/2026)", async () => {
     const { m, stub } = await setup("always");
     const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
@@ -943,13 +1051,14 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     const asked = d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests;
     expect(asked).toEqual([expect.objectContaining({ character_name: "Ada Ferri", args: "Fighting (Brawl)" })]);
     expect(d.combat.waiting).toBe("Ada Ferri"); // her action waits for the roll
-    // A hit (20 against 25): the damage is rolled by the server and taken off the enemy.
+    // A hit (20 against 25), the guardian's dodge fails (90 against 30): the damage is rolled by the
+    // server and taken off the enemy.
     await runInDurableObject(stub, async (i: MatchDO) => {
-      i.rng = scriptedRng([1, 3, 3]);
+      i.rng = scriptedRng([1, 3, 1, 10, 3]);
     });
     plan = {
       ...PLAN, richieste_tiro: [],
-      attacchi: [{ attaccante: "Il guardiano", bersaglio: "Ada Ferri", arma: "coltello", valore: 50, danno: "1d6" }],
+      attacchi: [{ attaccante: "Il guardiano", bersaglio: "Ada Ferri", arma: "coltello", valore: 50, danno: "1d6" }], // out of turn
       // The planner also writes the blow the server already rolled: it must not count twice.
       effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: "-1d3-1d4", condizione: "sempre", motivo: "pugnale di Ada" }],
     };
@@ -962,10 +1071,18 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     await drainJobs(stub);
     d = await log(m);
     let lines = d.messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Il guardiano schiva: 90 (fallimento) contro 20 (successo normale) di Ada Ferri → Ada Ferri va a segno.");
     expect(lines).toContain("Danno di Ada Ferri a Il guardiano (pugnale): 1d4 (3) = 3");
     expect(lines).toContain("Il guardiano: PF 12 → 9 (colpo di Ada Ferri)");
     expect(d.combat.order.find((x: { nome: string }) => x.nome === "Il guardiano")).toMatchObject({ pf: 9, pf_max: 12 });
-    // The guardian strikes back: Ada's dodge fails, the attack hits, the server rolls 1d6.
+    // The guardian is not next: after Ada comes Bruno, and its attack in this turn is dropped.
+    expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.reaction_requests).toBeUndefined();
+    expect(d.combat.waiting).toBe("Bruno Neri");
+    // Bruno acts; then round 2 opens with the guardian, who strikes Ada: Ada's dodge fails, the attack hits.
+    plan = { ...PLAN, richieste_tiro: [], attacchi: [{ attaccante: "Il guardiano", bersaglio: "Ada Ferri", arma: "coltello", valore: 50, danno: "1d6" }] };
+    await say(m, "Tengo d'occhio la porta", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
     const master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
     expect(master.meta.reaction_requests[0]).toMatchObject({ character_name: "Ada Ferri", attacker: "Il guardiano", damage: "1d6", weapon_name: "coltello" });
     await runInDurableObject(stub, async (i: MatchDO) => {

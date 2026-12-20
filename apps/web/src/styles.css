@@ -588,3 +588,41 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .hp-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: #2c2840; overflow: hidden; }
 .hp-bar > span { display: block; height: 100%; }
 .hp-text { grid-column: 1 / -1; font-size: 11px; color: #c8c3dc; }
+
+/* Combat messages as cards (Riccardo, 20/12/2026) */
+.combat-event { align-self: stretch; display: flex; align-items: center; gap: 10px; max-width: 640px; margin: 2px auto; width: 100%;
+  background: var(--panel, #1c1a24); border: 1px solid var(--line); border-left: 3px solid #8a7fd8; border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+.combat-event .ce-icon { font-size: 20px; width: 26px; text-align: center; flex: none; }
+.combat-event .ce-main { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.combat-event .ce-dice { display: flex; flex-wrap: wrap; gap: 4px; }
+.combat-event .die-chip { font-family: ui-monospace, monospace; font-size: 12px; background: rgba(255,255,255,.06); border-radius: 6px; padding: 1px 6px; }
+.combat-event .ce-total { font-size: 22px; font-weight: 700; color: #e0605a; display: flex; align-items: baseline; gap: 2px; flex: none; }
+.combat-event .ce-total small { font-size: 11px; font-weight: 500; }
+.combat-event.damage { border-left-color: #e0605a; }
+.combat-event.damage.impale, .combat-event.damage.max { box-shadow: 0 0 0 1px rgba(224,96,90,.4) inset; }
+.combat-event.hp { border-left-color: #5bbf7a; }
+.combat-event.hp.down { border-left-color: #777; background: rgba(120,120,120,.08); }
+.combat-event .ce-hp { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.combat-event .ce-hp .hp-bar { position: relative; flex: 1; max-width: 160px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+.combat-event .ce-hp .hp-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #5bbf7a; border-radius: 3px; transition: width .4s; }
+.combat-event .ce-hp .hp-bar i.lost { background: rgba(224,96,90,.55); }
+.combat-event .ce-down { color: #e0605a; font-weight: 600; }
+.combat-event.defense { border-left-color: #d8b25b; }
+.combat-event .ce-verdict { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; flex: none; }
+.combat-event.defense.attacker .ce-verdict { color: #e0605a; }
+.combat-event.defense.defender .ce-verdict { color: #5bbf7a; }
+.combat-event.phase { justify-content: center; text-align: center; border-left-width: 1px; background: linear-gradient(90deg, transparent, rgba(138,127,216,.14), transparent); }
+.combat-event.phase > div { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.combat-event.phase.round { padding: 4px 12px; font-size: 13px; }
+.combat-event .ce-order { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.combat-event .ce-order .chip { font-size: 12px; border-radius: 999px; padding: 1px 8px; background: rgba(255,255,255,.07); }
+.combat-event .ce-order .chip.nemico { background: rgba(224,96,90,.18); }
+.combat-event.small { font-size: 13px; color: var(--muted); padding: 5px 12px; }
+.combat-event.small.maneuver { border-left-color: #d8b25b; color: inherit; }
+.combat-event.small.malfunction { border-left-color: #999; }
+.fire-modes { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.fire-mode-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; }
+.fire-mode-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 10px; }
+.fire-mode-list button small { font-size: 11px; opacity: .75; font-weight: 400; }
+.fire-mode-list .fm-icon { font-size: 18px; }
+@media (max-width: 600px) { .combat-event { font-size: 13px; } .combat-event .ce-total { font-size: 18px; } }

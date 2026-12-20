@@ -1,0 +1,161 @@
+// Attacks as the rulebook resolves them (Riccardo, 20/12/2026: "se leggi bene il manuale…"): firearms
+// with range, bonus and penalty dice, aiming, several shots, bursts, malfunctions; impales; fighting
+// maneuvers with the Build comparison; the opposed rolls of a defender who dodges or fights back; the
+// outnumbered bonus. Pure functions: the Durable Object rolls the dice and records the results.
+
+import { RANK_OF, type D100Result, type Difficulty, type Level } from "../dice/d100";
+
+export type AttackKind = "mischia" | "fuoco" | "manovra";
+export type Range = "bruciapelo" | "base" | "lunga" | "molto_lunga";
+export type Condition =
+  | "riparo_parziale" | "bersaglio_al_riparo" | "bersaglio_veloce" | "bersaglio_piccolo" | "bersaglio_grande"
+  | "in_mischia" | "ricarica_e_spara" | "in_movimento" | "buio";
+export type Defense = "schiva" | "contrattacca" | "riparo" | "nessuna";
+export type FireMode = "singolo" | "mira" | "due_colpi" | "tre_colpi" | "raffica";
+
+export const CONDITIONS: Condition[] = [
+  "riparo_parziale", "bersaglio_al_riparo", "bersaglio_veloce", "bersaglio_piccolo", "bersaglio_grande",
+  "in_mischia", "ricarica_e_spara", "in_movimento", "buio",
+];
+
+const FIRE = /\b(spar|pistol|revolver|rivoltell|fucil|carabin|mitra|mitragliett|thompson|shotgun|rifle|handgun|gun|firearm|fuoco|colt\b|luger|derringer|winchester)/i;
+const HANDGUN = /\b(pistol|revolver|rivoltell|handgun|colt\b|luger|derringer|\.38|\.45|\.32|9 ?mm)/i;
+const IMPALING = /\b(coltell|pugnal|spad|sciabol|lancia|baionett|frecci|dard|ascia|accett|machete|stiletto|rasoio|forcon|piccon|tridente|knife|sword|spear|axe|bayonet|arrow)/i;
+
+/** The kind of an attack: the planner's word, else the weapon's. */
+export function attackKind(tipo: string | undefined, arma: string, manovra: string): AttackKind {
+  if (tipo === "manovra" || manovra.trim()) return "manovra";
+  if (tipo === "fuoco" || tipo === "mischia") return tipo;
+  return FIRE.test(arma) ? "fuoco" : "mischia";
+}
+
+export const isHandgun = (arma: string, skill: string) => HANDGUN.test(arma) || /handgun|pistola/i.test(skill);
+
+/** Bullets and blades impale on an extreme success (p. 103); blunt weapons and fists do not. */
+export const impales = (kind: AttackKind, arma: string) => kind === "fuoco" || IMPALING.test(arma);
+
+const COND_IT: Record<Condition, string> = {
+  riparo_parziale: "bersaglio parzialmente coperto", bersaglio_al_riparo: "bersaglio che si è gettato al riparo",
+  bersaglio_veloce: "bersaglio veloce (MOV 8+)", bersaglio_piccolo: "bersaglio piccolo (Corporatura −2)",
+  bersaglio_grande: "bersaglio grande (Corporatura 4+)", in_mischia: "sparo dentro una mischia",
+  ricarica_e_spara: "ricarica e spara nello stesso round", in_movimento: "spara mentre si muove", buio: "buio",
+};
+
+/**
+ * A firearm shot (pp. 112–113, summary p. 409): the range sets the difficulty (base: normal, long: hard,
+ * very long: extreme); the rest are bonus or penalty dice, which cancel one for one, at most two.
+ */
+export function firearmDice(range: Range, conditions: Condition[], o: { aimed?: boolean; shots?: number } = {}): {
+  difficulty: Difficulty; bonus: number; penalty: number; notes: string[];
+} {
+  const difficulty: Difficulty = range === "lunga" ? "hard" : range === "molto_lunga" ? "extreme" : "regular";
+  const notes: string[] = [range === "lunga" ? "gittata lunga: difficile" : range === "molto_lunga" ? "gittata molto lunga: estrema" : range === "bruciapelo" ? "a bruciapelo: un dado bonus" : "gittata base"];
+  let bonus = range === "bruciapelo" ? 1 : 0;
+  let penalty = 0;
+  if (o.aimed) (bonus++, notes.push("ha preso la mira: un dado bonus"));
+  if ((o.shots ?? 1) >= 2) (penalty++, notes.push(`${o.shots} colpi in un round: un dado penalità su ogni colpo`));
+  for (const c of new Set(conditions)) {
+    if (c === "bersaglio_grande") bonus++;
+    else penalty++;
+    notes.push(`${COND_IT[c]}: un dado ${c === "bersaglio_grande" ? "bonus" : "penalità"}`);
+  }
+  return { difficulty, bonus, penalty, notes };
+}
+
+/** A fighting maneuver against a bigger opponent (p. 105): a penalty die per point of Build, impossible from 3. */
+export function maneuverDice(attackerBuild: number, targetBuild: number): { penalty: number; impossible: boolean; note: string } {
+  const diff = targetBuild - attackerBuild;
+  if (diff >= 3) return { penalty: 0, impossible: true, note: `Corporatura ${attackerBuild} contro ${targetBuild}: la manovra è impossibile` };
+  if (diff > 0) return { penalty: diff, impossible: false, note: `Corporatura ${attackerBuild} contro ${targetBuild}: ${diff} dad${diff > 1 ? "i" : "o"} penalità` };
+  return { penalty: 0, impossible: false, note: `Corporatura ${attackerBuild} contro ${targetBuild}` };
+}
+
+/** Bullets in a volley: a tenth of the skill, never fewer than 3 (p. 410). */
+export const volleySize = (skill: number) => Math.max(3, Math.floor(skill / 10));
+
+/**
+ * How many bullets of a burst hit, and how many of them impale: half on a success (at least one); all on
+ * an extreme success, the first half impaling, unless the shot was already at extreme difficulty.
+ */
+export function burstHits(level: Level, success: boolean, bullets: number, difficulty: Difficulty): { hits: number; impaling: number } {
+  if (!success) return { hits: 0, impaling: 0 };
+  const half = Math.max(1, Math.floor(bullets / 2));
+  if ((level === "extreme" || level === "critical") && difficulty !== "extreme") return { hits: bullets, impaling: half };
+  return { hits: half, impaling: 0 };
+}
+
+/** An impale or a maximum damage: on an extreme success (at extreme difficulty only on a critical, an 01). */
+export function extremeDamage(level: Level, difficulty: Difficulty): boolean {
+  return difficulty === "extreme" ? level === "critical" : level === "extreme" || level === "critical";
+}
+
+/**
+ * The attacker's roll against the defender's (p. 103 and p. 106). Dodging: the attacker needs a higher
+ * level (a tie is a dodge). Fighting back: the defender needs a higher level (a tie goes to the attacker),
+ * and then lands their own blow. A maneuver against a dodge is the same; against a fight back, the defender
+ * who wins inflicts damage, a tie goes to the maneuver.
+ */
+export function opposed(attacker: Pick<D100Result, "success" | "level">, defender: Pick<D100Result, "success" | "level"> | null, defense: Defense): {
+  attackerWins: boolean; defenderHits: boolean;
+} {
+  const a = attacker.success ? RANK_OF[attacker.level] : 0;
+  if (!defender || defense === "nessuna" || defense === "riparo") return { attackerWins: a > 0, defenderHits: false };
+  const d = defender.success ? RANK_OF[defender.level] : 0;
+  if (defense === "schiva") return { attackerWins: a > 0 && a > d, defenderHits: false };
+  // contrattacca
+  if (d > a) return { attackerWins: false, defenderHits: true };
+  return { attackerWins: a > 0, defenderHits: false };
+}
+
+const MANEUVER_IT: Record<string, string> = {
+  disarmare: "disarmato", atterrare: "a terra", immobilizzare: "immobilizzato", spingere: "spinto via", liberarsi: "libero dalla presa",
+};
+
+/** What a successful maneuver leaves on the target (p. 106): a goal, and for most a penalty die on their actions. */
+export function maneuverEffect(goal: string, attacker: string): { state: string; penalty: boolean; text: string } {
+  const g = goal.toLowerCase();
+  const key = Object.keys(MANEUVER_IT).find((k) => g.includes(k.slice(0, 5))) ?? "";
+  const state = key ? MANEUVER_IT[key]! : goal.trim() || "in svantaggio";
+  const penalty = key !== "disarmare" && key !== "liberarsi";
+  return {
+    state: key === "immobilizzare" ? `immobilizzato da ${attacker}` : state,
+    penalty,
+    text: key === "disarmare"
+      ? "perde l'arma"
+      : key === "liberarsi"
+        ? "si libera"
+        : key === "immobilizzare"
+          ? `resta bloccato finché non si libera con una manovra sua; un dado penalità alle sue azioni`
+          : `${state}: un dado penalità alle sue prossime azioni`,
+  };
+}
+
+/** A PC's attack between its declaration and its roll, and the shape the server resolves any attack with. */
+export interface PendingAttack {
+  bersaglio: string;
+  arma: string;
+  danno: string;
+  abilita: string;
+  tipo: AttackKind;
+  distanza: Range;
+  condizioni: Condition[];
+  /** The malfunction number of the firearm (100: none). */
+  malf: number;
+  manovra: string;
+  automatica: boolean;
+  /** How the target defends (an enemy, from the planner): dodge, fight back with its damage. */
+  difesa: { scelta: Defense; valore: number; danno: string };
+  difficulty: Difficulty;
+  bonus: number;
+  penalty: number;
+  notes: string[];
+  modo: FireMode;
+  /** The round the PC spent aiming: the shot of the next round gets a bonus die. */
+  mira?: number;
+}
+
+/** The /roll words of an attack: "Firearms (Handgun) difficile bonus 1". */
+export function rollArgs(skill: string, p: Pick<PendingAttack, "difficulty" | "bonus" | "penalty">): string {
+  const net = Math.max(-2, Math.min(2, p.bonus - p.penalty));
+  return [skill, p.difficulty === "hard" ? "difficile" : p.difficulty === "extreme" ? "estrema" : "", net > 0 ? `bonus ${net}` : net < 0 ? `penalità ${-net}` : ""].filter(Boolean).join(" ");
+}

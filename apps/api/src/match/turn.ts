@@ -71,6 +71,10 @@ export interface RollRequest {
   character_id: string;
   character_name: string;
   args: string;
+  /** A firearm shot: how the player may shoot (single, aim, two or three shots, burst). */
+  modes?: string[];
+  /** Rolled: a request is answered once (Riccardo, 20/12/2026: the Master asks for the rolls). */
+  done?: boolean;
 }
 
 export interface ReactionRequest {
@@ -83,6 +87,13 @@ export interface ReactionRequest {
   /** The damage if the attack hits ("1d6", "1d10+db"), rolled by the server (Riccardo, 20/12/2026). */
   damage?: string;
   weapon_name?: string;
+  /** The rulebook's dice on the attacker's roll: range, conditions, outnumbered (match/attack.ts). */
+  attack_bonus?: number;
+  attack_penalty?: number;
+  attack_difficulty?: "regular" | "hard" | "extreme";
+  /** A fighting maneuver instead of a blow: the goal ("atterrare", "disarmare"). */
+  maneuver?: string;
+  notes?: string[];
   done?: { choice: string; message_id: number };
 }
 

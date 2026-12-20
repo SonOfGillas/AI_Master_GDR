@@ -596,3 +596,42 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - nelle prove si tolgono solo le parentesi con numeri («Fighting (Brawl)» resta intero).
 - **Esito della prova**: scontro avviato da solo, ordine per DES, 409 a chi agisce fuori turno. Ogni attacco ha avuto un tiro per colpire e, se riuscito, il danno col bonus al danno («1d3 (3) + 1d4 (3) = 6»). I PF sono scesi fino a 0: Clyde è «a terra» e lo scontro è finito. Il colpo di un nemico a un PG ha tolto i PF al PG.
 - **Barra dei turni**: in cima alla chat, un carosello orizzontale con i combattenti in ordine di DES. Per ognuno ci sono i PF con una barra colorata e lo stato; chi agisce è evidenziato e resta al centro.
+
+### Armi da fuoco, manovre, turno dei nemici e tiri chiesti dal Master (20/12/2026, richiesta di Riccardo)
+
+- **I nemici agiscono nel loro turno** (Riccardo: «non vedo attacchi da parte sua»): nella prova 8 Clyde non ha mai attaccato, nella 6 sì. Ora:
+  - `<fase>` elenca i nemici che agiscono nel turno e dice che ognuno deve attaccare (`attacchi`) o dire cosa fa (`azioni_nemici`: fugge, si arrende, ricarica);
+  - se il pianificatore non gli dà nulla, il server lo fa attaccare il PG di turno;
+  - un attacco di un nemico fuori dal suo posto nell'ordine viene scartato.
+- **Armi da fuoco** (`match/attack.ts`, manuale pp. 112–113 e riassunto p. 409):
+  - la gittata dà la difficoltà: base normale, lunga difficile, molto lunga estrema. A bruciapelo c'è un dado bonus;
+  - le condizioni danno dadi bonus o penalità: riparo parziale, bersaglio al riparo, veloce, piccolo, grande, sparare in una mischia, ricaricare e sparare, muoversi, buio. Bonus e penalità si annullano, al massimo due;
+  - il giocatore sceglie come sparare con dei pulsanti: un colpo, prendere la mira (spara nel round dopo con un dado bonus, e la perde se viene ferito), due o tre colpi con una pistola (un dado penalità su ognuno), raffica con un'arma automatica (colpi = abilità/10, minimo 3; ne va a segno metà, tutti con un successo estremo, e la prima metà perfora);
+  - inceppamento quando il tiro raggiunge il numero di malfunzionamento dell'arma;
+  - niente bonus al danno per le armi da fuoco;
+  - un successo estremo perfora: danno massimo più un tiro dell'arma. Con le armi contundenti dà il danno massimo. A gittata molto lunga perfora solo con 01;
+  - contro un colpo d'arma da fuoco il PG può solo gettarsi al riparo.
+- **Manovre** (p. 105–106):
+  - atterrare, disarmare, immobilizzare, spingere, liberarsi;
+  - il server confronta le Corporature: un dado penalità per ogni punto in meno, impossibile da 3 in giù;
+  - il tiro è contrapposto alla schivata o al contrattacco del bersaglio;
+  - l'effetto resta nella memoria (per esempio «a terra»: un dado penalità alle sue azioni). Una manovra non fa danno.
+- **Difese dei nemici**: quando un PG attacca un nemico in mischia, il nemico schiva o contrattacca, come dice il pianificatore (schiva di base). Il tiro è contrapposto: una schivata vince i pareggi, un contrattacco li perde; chi contrattacca e vince colpisce. Chi si è già difeso nel round è in inferiorità numerica, e chi lo attacca dopo ha un dado bonus.
+- **Il Master chiede i tiri** (Riccardo, 20/12/2026): dopo l'inizio della partita, un giocatore tira solo quello che il Master gli ha chiesto nell'ultimo messaggio, e una volta sola. Gli altri `/roll` ricevono 409 `roll_not_requested`, con la prova richiesta. Prima dell'inizio i tiri restano liberi, per provare le schede. Nella pagina, i suggerimenti di `/roll` compaiono solo quando c'è un tiro richiesto.
+- **Messaggi di combattimento come schede** (Riccardo: «sistema la grafica di questi messaggi»):
+  - i messaggi di danno, PF, difesa, colpo mancato, manovra, inceppamento, mira, raffica, inizio, round e fine dello scontro hanno i dati in `meta.event`;
+  - la chat li mostra come schede con un'icona: il danno con i dadi e il totale, i PF con una barra prima e dopo, la difesa con i due tiri e l'esito;
+  - i messaggi delle partite di prima restano righe di testo.
+- **Prova dal vivo** (partita libera «Prova combattimento 11», Jacob e Melissa contro Silas Crane, con una rivoltella, e Moe Brody, con un coltello; la scena è stata messa nella memoria prima dell'avvio). Cosa ha funzionato:
+  - il tiro di Melissa non chiesto dal Master è stato rifiutato con 409;
+  - Jacob ha scelto con i pulsanti due colpi e poi la mira;
+  - il disarmo di Melissa è stato contrapposto al contrattacco di Moe, che ha vinto e l'ha ferita (1d4+1d4);
+  - Silas ha sparato a Jacob, che si è gettato al riparo;
+  - nella chat i danni e i PF compaiono come schede.
+- Correzioni dalla prova:
+  - un PG o un PNG del party a 0 PF esce dai turni;
+  - lo scontro finisce da solo quando nessuno del party può più agire;
+  - l'attacco forzato di un nemico usa l'arma del suo ultimo attacco (Silas «attaccava» per 1d4);
+  - la difficoltà che il pianificatore scrive nel nome dell'abilità viene tolta: difficoltà e dadi li decide il server.
+- Prove 9 e 10: il Master ha rifiutato giustamente un'arma che Jacob non aveva e un bersaglio che non era sulla scena.
+- In tutto 116 test Worker verdi.

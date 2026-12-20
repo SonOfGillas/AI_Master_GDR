@@ -92,6 +92,7 @@ export const api = {
   // Phase 4: mode "oog" asks the Master out of game (no lock, no memory).
   postMessage: (matchId, content, mode = "narrative") => request("POST", `/matches/${matchId}/messages`, { body: { content, mode }, asPlayer: true }),
   // An enemy attacks: choice is dodge | fight_back (melee) or cover | none (firearms).
+  attackMode: (matchId, mode) => request("POST", `/matches/${matchId}/attack-mode`, { body: { mode }, asPlayer: true }),
   react: (matchId, messageId, index, choice) => request("POST", `/matches/${matchId}/messages/${messageId}/reaction`, { body: { index, choice }, asPlayer: true }),
   // Undo, regenerate and retry: the turn's author with the player key, or the admin.
   undoTurn: (matchId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/last/undo`, { asPlayer: !asAdmin }),

@@ -233,6 +233,14 @@ const react: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.react(keyHash, Number(params[1]), body.index, body.choice), 202);
 };
 
+/** How a PC shoots (rulebook p. 112): one shot, aiming, two or three shots, a burst. */
+const attackMode: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = requirePlayer(caller);
+  const body = await parseBody(request, z.object({ mode: z.enum(["singolo", "mira", "due_colpi", "tre_colpi", "raffica"]) }));
+  return json(await stub.attackMode(keyHash, body.mode), 202);
+};
+
 /** A dead PC (Riccardo, 20/12/2026): watch, take a party NPC, or once per match enter with a new character. */
 const fallenChoice: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
@@ -423,6 +431,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/matches/${SEG}/rolls/(\\d+)$`), decideRoll],
   ["POST", new RegExp(`^/matches/${SEG}/messages/(\\d+)/reaction$`), react],
   ["POST", new RegExp(`^/matches/${SEG}/fallen/choice$`), fallenChoice],
+  ["POST", new RegExp(`^/matches/${SEG}/attack-mode$`), attackMode],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],
   ["POST", new RegExp(`^/matches/${SEG}/turns/last/(undo|regenerate)$`), turnAction],

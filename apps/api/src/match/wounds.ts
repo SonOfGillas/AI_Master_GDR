@@ -66,6 +66,11 @@ export interface Enemy {
   pf_max: number;
   stato: string;
   note?: string;
+  /** After a maneuver (rulebook p. 106): "a terra", "disarmato", and whether it costs a penalty die. */
+  condizione?: string;
+  penalita?: boolean;
+  /** The weapon of its last attack: an enemy who must act and got no attack uses it. */
+  arma?: { arma: string; danno: string; tipo: "mischia" | "fuoco" | "manovra"; valore: number };
 }
 
 export const enemyKey = (name: string) =>
@@ -84,7 +89,7 @@ export function renderEnemies(world: Record<string, unknown>): string {
     .filter(([k, v]) => k.startsWith("nemici.") && v && typeof v === "object")
     .map(([, v]) => {
       const e = v as Enemy;
-      return `${e.nome}: ${e.pf}/${e.pf_max} PF, ${e.stato}${e.note ? ` (${e.note})` : ""}`;
+      return `${e.nome}: ${e.pf}/${e.pf_max} PF, ${e.stato}${e.condizione ? `, ${e.condizione}${e.penalita ? " (un dado penalità alle sue azioni)" : ""}` : ""}${e.note ? ` (${e.note})` : ""}`;
     })
     .join("\n");
 }

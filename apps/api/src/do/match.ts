@@ -9,7 +9,7 @@ import {
 } from "../match/memory";
 import {
   applyLocks, BUDGET_P4, COMBAT_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
-  type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type TurnInfo, type TurnRow,
+  type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
   ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, PLANNER_TAIL_V2, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
@@ -35,6 +35,11 @@ import {
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { damageBonusOf, damageExpression } from "../sheets/options";
+import {
+  attackKind, burstHits, extremeDamage, firearmDice, impales, isHandgun, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize,
+  type AttackKind, type Defense, type FireMode, type PendingAttack,
+} from "../match/attack";
+import type { Level } from "../dice/d100";
 import { enemyKey, enemyState, hpField, hpMax, renderEnemies, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
@@ -545,6 +550,21 @@ export class MatchDO extends DurableObject<Env> {
 
   // ======================= messages and /roll =======================
 
+  /**
+   * A system message with data for the match page (Riccardo, 20/12/2026: combat messages as cards):
+   * damage, HP, defense, miss, maneuver, combat start, round and end.
+   */
+  private systemEvent(content: string, characterId: string | null, event: Record<string, unknown>, turnId: number | null): MessageRow {
+    const created = now();
+    const id = this.sql
+      .exec<{ id: number }>(
+        "INSERT INTO messages (turn_id, role, character_id, display_name, content, created_at, meta_json) VALUES (?, 'system', ?, 'Master', ?, ?, ?) RETURNING id",
+        turnId, characterId, content, created, JSON.stringify({ event }),
+      )
+      .one().id;
+    return { id, turn_id: turnId, role: "system", character_id: characterId, display_name: "Master", content, created_at: created };
+  }
+
   private systemMessage(content: string, characterId: string | null, displayName: string | null = null): MessageRow {
     const created = now();
     const id = this.sql
@@ -569,6 +589,10 @@ export class MatchDO extends DurableObject<Env> {
     if (!/^\/(?:roll|tira)\b/i.test(content.trim()) && mode === "narrative" && this.runningTurn()) {
       throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
     }
+    // The Master asks for the rolls (Riccardo, 20/12/2026): checked here, before any await.
+    if (/^\/(?:roll|tira)\b/i.test(content.trim()) && this.storyBegun() && !this.openRollRequest(seat.character_id)) {
+      throw new Error("roll_not_requested: il Master non ti ha chiesto un tiro. Scrivi cosa fa il tuo personaggio: è il Master a chiedere i tiri.");
+    }
     return this.postSeated(seat, content, mode);
   }
 
@@ -577,7 +601,20 @@ export class MatchDO extends DurableObject<Env> {
     const text = content.trim();
     const roll = /^\/(?:roll|tira)\b\s*(.*)$/is.exec(text);
     if (roll && this.fallenIds().includes(seat.character_id)) throw new Error("character_dead: il tuo personaggio è morto");
-    if (roll) return { messages: [await this.roll(seat, roll[1]!.trim())], turn: this.turnStatus() };
+    if (roll) {
+      // The Master asks for the rolls (Riccardo, 20/12/2026): once the story has begun, a player rolls only
+      // what the Master's last message asked of their PC, once.
+      const open = this.openRollRequest(seat.character_id);
+      if (open && this.storyBegun()) {
+        const c = await this.playable(seat.character_id);
+        if (!this.sameRoll(c, open.args, roll[1]!)) {
+          throw new Error(`roll_not_requested: il Master ti ha chiesto ${open.args}, non ${roll[1]!.replace(/#.*$/, "").trim()}. Tira quello che ti ha chiesto.`);
+        }
+      }
+      const msg = await this.roll(seat, roll[1]!.trim());
+      if (open) this.closeRollRequest(open);
+      return { messages: [msg], turn: this.turnStatus() };
+    }
     const c = await this.playable(seat.character_id);
     // A dead PC no longer acts in the story (out of game is still open); a new one waits for its entry.
     if (mode === "narrative" && this.fallenIds().includes(c.id)) throw new Error(`character_dead: ${c.name} è morto: scegli se guardare, prendere un PNG del party o entrare con un nuovo personaggio`);
@@ -921,11 +958,11 @@ export class MatchDO extends DurableObject<Env> {
     // From here on synchronous: nobody else reacts to the same attack, no turn starts in between.
     if (this.reactionRequest(messageId, index).done) throw new Error("bad_request: hai già reagito a questo attacco");
     if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
-    const res = resolveReaction(this.rng, choice, skill?.value ?? null, req.attack_value);
+    const res = resolveReaction(this.rng, choice, skill?.value ?? null, req.attack_value, { bonus: req.attack_bonus, penalty: req.attack_penalty, difficulty: req.attack_difficulty });
     const CHOICE_IT: Record<Reaction, string> = { dodge: "schiva", fight_back: "contrattacca", cover: "si mette al riparo", none: "resta allo scoperto" };
     const lvl = (r: D100Result) => `${r.roll}, ${LEVEL_IT[r.level]}`;
     const outcome =
-      res.winner === "attacker" ? `${req.attacker} colpisce ${c.name}: il sistema tira il danno.`
+      res.winner === "attacker" ? (req.maneuver ? `la manovra di ${req.attacker} riesce: ${req.maneuver}.` : `${req.attacker} colpisce ${c.name}: il sistema tira il danno.`)
       : res.defenderHits ? `${c.name} ha la meglio e colpisce ${req.attacker}: il sistema tira il danno.`
       : res.winner === "defender" ? `${c.name} evita il colpo.`
       : "Nessuno dei due va a segno.";
@@ -940,8 +977,13 @@ export class MatchDO extends DurableObject<Env> {
       meta.reaction_requests[index]!.done = { choice, message_id: msg.id };
       this.sql.exec("UPDATE messages SET meta_json = ? WHERE id = ?", JSON.stringify(meta), messageId);
       // The damage is rolled at the start of the Master's turn that follows (resolvePendingAttacks).
+      if (choice === "dodge" || choice === "fight_back") this.markDefended(c.name, null);
       if (res.winner === "attacker") {
-        setWorld(this.sql, `colpi_subiti.${c.id}`, { attaccante: req.attacker, danno: req.damage ?? (req.weapon === "firearm" ? "1d10" : "1d6"), arma: req.weapon_name ?? (req.weapon === "firearm" ? "arma da fuoco" : "attacco") }, null, "archivist");
+        setWorld(this.sql, `colpi_subiti.${c.id}`, {
+          attaccante: req.attacker, danno: req.damage ?? (req.weapon === "firearm" ? "1d10" : "1d6"),
+          arma: req.weapon_name ?? (req.weapon === "firearm" ? "arma da fuoco" : "attacco"),
+          tipo: req.maneuver ? "manovra" : req.weapon === "firearm" ? "fuoco" : "mischia", manovra: req.maneuver, livello: res.attacker.level,
+        }, null, "archivist");
       } else if (res.defenderHits) {
         setWorld(this.sql, `contrattacco.${c.id}`, { bersaglio: req.attacker }, null, "archivist");
       }
@@ -1372,7 +1414,7 @@ export class MatchDO extends DurableObject<Env> {
       setWorld(this.sql, k, { nome: en.nome, pf: en.pf_max, pf_max: en.pf_max, stato: "illeso", ...(en.note ? { note: en.note } : {}) } satisfies Enemy, turnId, "archivist");
       diceLines.push(`${en.nome} entra nello scontro: ${en.pf_max} PF`);
     }
-    const reactionDamage = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
+    const attacks = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
     const applied: string[] = [];
     // In a fight the server rolls the damage of the attacks: a damage the planner also wrote on HP would
     // count twice (live test, 20/12/2026: "PF 4 → 6" after the server's blow).
@@ -1448,8 +1490,12 @@ export class MatchDO extends DurableObject<Env> {
     ];
     const fromPlan = parseRollRequests(lines.join("\n"), ctx.seated);
     for (const r of fromPlan.reactions) {
-      const d = reactionDamage.find((x) => x.pcId === r.character_id && sameName(x.attacker, r.attacker));
-      if (d) Object.assign(r, { damage: d.danno, weapon_name: d.arma });
+      const d = attacks.reactions.find((x) => x.pcId === r.character_id && sameName(x.attacker, r.attacker));
+      if (d) Object.assign(r, d.extra);
+    }
+    for (const r of fromPlan.requests) {
+      const m = attacks.modes.find((x) => x.pcId === r.character_id);
+      if (m) r.modes = m.modes;
     }
     const fromText = parseRollRequests(raw, ctx.seated);
     this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(retried.length ? { retried } : {}) }), turnId);
@@ -1553,8 +1599,13 @@ export class MatchDO extends DurableObject<Env> {
         "INSERT INTO character_state_history (turn_id, character_id, key, old_json, new_json, source, reason, created_at) VALUES (?, ?, ?, ?, ?, 'dice', ?, ?)",
         turnId, c.id, e.campo, JSON.stringify(prev ?? null), JSON.stringify(next), e.motivo, now(),
       );
-      const msg = this.systemMessage(text, c.id);
-      this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+      const hpf = hpField(c.template);
+      if (hpf?.path === e.campo && typeof prev === "number" && typeof next === "number") {
+        this.systemEvent(text, c.id, { kind: "hp", who: c.name, from: prev, to: next, max: hpMax(c.template, c.data, state, hpf.path, hpf.max), why: e.motivo, down: next <= 0 }, turnId);
+      } else {
+        const msg = this.systemMessage(text, c.id);
+        this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+      }
       this.afterHp(c, e.campo, prev, next, turnId, e.op === "delta" && typeof amount === "number" ? amount : undefined);
     });
     return text;
@@ -1584,80 +1635,243 @@ export class MatchDO extends DurableObject<Env> {
     const text = `${en.nome}: PF ${en.pf} → ${pf}${rolled} (${e.motivo || "effetto"})${pf <= 0 && en.pf > 0 ? `. ${en.nome} è a terra.` : ""}`;
     this.ctx.storage.transactionSync(() => {
       setWorld(this.sql, k, next, turnId, "archivist");
-      const msg = this.systemMessage(text, null, "Master");
-      this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+      this.systemEvent(text, null, { kind: "hp", who: en.nome, from: en.pf, to: pf, max: en.pf_max, why: e.motivo, down: pf <= 0, enemy: true }, turnId);
     });
     return text;
   }
 
-  // ======================= attacks and damage (Riccardo, 20/12/2026) =======================
+  // ======================= attacks and damage (Riccardo, 20/12/2026; match/attack.ts) =======================
+
+  /** The combat state now, if a fight is on. */
+  private fight(): CombatState | undefined {
+    return loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined;
+  }
+
+  /** Who dodged or fought back this round: the next attacks on them get a bonus die (outnumbered, p. 108). */
+  private defendedThisRound(name: string): boolean {
+    const cs = this.fight();
+    return !!cs && cs.difese?.[name.toLowerCase()] === cs.round;
+  }
+
+  private markDefended(name: string, turnId: number | null) {
+    const cs = this.fight();
+    if (!cs) return;
+    setWorld(this.sql, COMBAT_KEY, { ...cs, difese: { ...(cs.difese ?? {}), [name.toLowerCase()]: cs.round } } satisfies CombatState, turnId, "archivist");
+  }
+
+  /** A character's Build from the sheet (fighting maneuvers), 0 when missing. */
+  private buildOf(c: PlayCharacter): number {
+    for (const g of c.template.groups) {
+      if (g.type === "list") continue;
+      for (const f of g.fields ?? []) {
+        if (!/^(build|corporatura|bld)$/i.test(f.key) && !/^(build|corporatura)$/i.test(f.label)) continue;
+        const v = Number((c.data[g.key] as Record<string, unknown> | undefined)?.[f.key]);
+        if (Number.isFinite(v)) return v;
+      }
+    }
+    return 0;
+  }
+
+  /** The combatants this turn resolves, without moving the fight on (the enemies who must act now). */
+  private previewSlots(actor: string, mode: string, actorRollPending: boolean): Combatant[] | null {
+    const world = loadWorld(this.sql);
+    const cs = world[COMBAT_KEY] as CombatState | undefined;
+    if (!cs) return null;
+    const out = this.combatOut(world);
+    if (mode === "roll") {
+      if (!(cs.attesa && sameName(cs.attesa, actor))) return [];
+      return resolveSlots({ ...cs, attesa: undefined }, actor, out).resolved.map((x) => x.c);
+    }
+    return resolveSlots({ ...cs, attesa: undefined }, actorRollPending ? null : actor, out).resolved.map((x) => x.c);
+  }
 
   /**
-   * The planner's attacks. A PC's attack becomes their to-hit roll, with the damage kept until the
-   * roll; a party NPC's is rolled now; an enemy's on a PC becomes the player's reaction; an enemy's on
-   * a party NPC is rolled now. In a fight, an attack in the player's words that the planner left out
-   * is added. Returns the damage for the reactions.
+   * The planner's attacks. A PC's attack becomes their to-hit roll (with the range, the conditions, the
+   * outnumbered bonus, the Build for a maneuver, and for firearms the choice of aiming, several shots or a
+   * burst); a party NPC's is rolled now; an enemy's on a PC becomes the player's reaction; an enemy's on a
+   * party NPC is rolled now. Only who acts in this turn attacks; an enemy who must act and got nothing
+   * attacks anyway. Returns what the reactions and the roll requests need.
    */
   private async planAttacks(
     turnId: number, turn: TurnRow, action: string, plan: TurnPlan,
     ctx: { seated: { id: string; name: string }[]; npcs: { id: string; name: string }[] }, diceLines: string[],
-  ): Promise<{ pcId: string; attacker: string; danno: string; arma: string }[]> {
+  ): Promise<{ reactions: { pcId: string; attacker: string; extra: Partial<ReactionRequest> }[]; modes: { pcId: string; modes: FireMode[] }[] }> {
     const party = [...ctx.seated, ...ctx.npcs];
     const world = loadWorld(this.sql);
+    const cs = world[COMBAT_KEY] as CombatState | undefined;
     const actorPc = ctx.seated.find((x) => x.id === turn.actor_character_id);
     const aliveEnemies = Object.entries(world).filter(([k, v]) => k.startsWith("nemici.") && (v as Enemy)?.pf > 0).map(([, v]) => (v as Enemy).nome);
-    if (turn.mode !== "roll" && actorPc && world[COMBAT_KEY] && !plan.attacchi.some((a) => sameName(a.attaccante, actorPc.name))
-      && /\b(colpisc|attacc|spar|pugn|calci|accoltell|fend|mazzat|randell|aggred|mi (butto|lancio) su)/i.test(action) && aliveEnemies.length) {
+    // An attack in the player's words that the planner left out (in a fight).
+    if (turn.mode !== "roll" && actorPc && cs && !plan.attacchi.some((a) => sameName(a.attaccante, actorPc.name))
+      && /\b(colpisc|attacc|spar|pugn|calci|accoltell|fend|mazzat|randell|aggred|mi (butto|lancio) su|atterr|disarm|immobilizz|blocc|spingo)/i.test(action) && aliveEnemies.length) {
       const fire = /\b(spar|pistol|revolver|fucil|carabin)/i.test(action);
-      plan.attacchi.push({ attaccante: actorPc.name, bersaglio: aliveEnemies[0]!, arma: fire ? "arma da fuoco" : "colpo", abilita: fire ? "Firearms (Handgun)" : "Fighting (Brawl)", valore: undefined, danno: fire ? "1d10" : "1d3+db" });
+      const man = /\b(atterr|disarm|immobilizz|blocc|spingo)/i.exec(action)?.[0] ?? "";
+      plan.attacchi.push({
+        attaccante: actorPc.name, bersaglio: aliveEnemies[0]!, arma: fire ? "arma da fuoco" : "colpo", abilita: fire ? "Firearms (Handgun)" : "Fighting (Brawl)",
+        valore: undefined, danno: fire ? "1d10" : "1d3+db", tipo: undefined, distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100,
+        manovra: man, corporatura_bersaglio: undefined, difesa: undefined,
+      });
     }
-    // Every attacker or target outside the party is an enemy with hit points (estimated when unknown).
-    for (const n of plan.attacchi.flatMap((a) => [a.attaccante, a.bersaglio])) {
-      if (findByName(party, n) || world[enemyKey(n)]) continue;
-      const decl = plan.nemici.find((e) => sameName(e.nome, n));
-      if (decl) continue; // registered by the nemici block
-      setWorld(this.sql, enemyKey(n), { nome: n, pf: 10, pf_max: 10, stato: "illeso", note: "PF stimati" } satisfies Enemy, turnId, "archivist");
-      world[enemyKey(n)] = true;
-    }
-    // A PC attacks only with their own message, never in the turn after a roll (live test, 20/12/2026:
-    // the planner declared Jacob's attack again after each roll, and he rolled to hit three times).
+    // A PC attacks only with their own message, never in the turn after a roll (live test: the planner
+    // declared Jacob's attack again after each roll, and he rolled to hit three times).
     plan.attacchi = plan.attacchi.filter((a) => {
       const pc = findByName(ctx.seated, a.attaccante);
       return !pc || (turn.mode !== "roll" && pc.id === turn.actor_character_id);
     });
-    const reactionDamage: { pcId: string; attacker: string; danno: string; arma: string }[] = [];
-    for (const a of plan.attacchi) {
-      const pc = findByName(ctx.seated, a.attaccante);
-      const npc = findByName(ctx.npcs, a.attaccante);
-      if (pc) {
-        const skill = a.abilita || (/\b(spar|pistol|revolver|fucil|gun|rifle|fuoco)/i.test(a.arma) ? "Firearms (Handgun)" : "Fighting (Brawl)");
-        if (!plan.richieste_tiro.some((r) => sameName(r.chi, pc.name))) plan.richieste_tiro.push({ chi: pc.name, prova: skill });
-        setWorld(this.sql, `attacchi.${pc.id}`, { bersaglio: a.bersaglio, arma: a.arma, danno: a.danno, abilita: skill }, turnId, "archivist");
-        diceLines.push(`${pc.name} attacca ${a.bersaglio} (${a.arma}): tiro per colpire richiesto al giocatore (${skill}). Non raccontare l'esito: arriva con il tiro.`);
-      } else if (npc) {
-        const r = await this.npcCheck(npc.id, a.abilita || "Fighting (Brawl)", turnId);
-        diceLines.push(r.text);
-        diceLines.push(r.success ? await this.dealDamage(npc.id, npc.name, a.bersaglio, a.danno, a.arma, false, turnId, party) : `${npc.name} manca ${a.bersaglio}.`);
-      } else {
-        const targetPc = findByName(ctx.seated, a.bersaglio);
-        const targetNpc = findByName(ctx.npcs, a.bersaglio);
-        if (targetPc) {
-          if (!plan.reazioni.some((r) => sameName(r.chi, targetPc.name) && sameName(r.attaccante, a.attaccante))) {
-            plan.reazioni.push({ chi: targetPc.name, attaccante: a.attaccante, arma: /\b(spar|pistol|revolver|fucil|gun|rifle|fuoco)/i.test(a.arma) ? "fuoco" : "mischia", valore: a.valore ?? 40 });
-          }
-          reactionDamage.push({ pcId: targetPc.id, attacker: a.attaccante, danno: a.danno, arma: a.arma });
-          diceLines.push(`${a.attaccante} attacca ${targetPc.name} (${a.arma}): il giocatore sceglie come reagire, poi il sistema tira il danno. Non raccontare l'esito.`);
-        } else if (targetNpc) {
-          const r = d100Check(this.rng, a.valore ?? 40);
-          const line = `Attacco di ${a.attaccante} a ${targetNpc.name} (${a.valore ?? 40}): ${r.roll}, ${LEVEL_IT[r.level]}`;
-          diceLines.push(r.success ? `${line}. ${await this.dealDamage(null, a.attaccante, targetNpc.name, a.danno, a.arma, r.level === "extreme" || r.level === "critical", turnId, party)}` : `${line}: manca.`);
-        }
+    // In a fight only who acts in this turn attacks; an enemy who must act and got no action attacks
+    // (Riccardo, 20/12/2026: "non vedo attacchi da parte sua").
+    const actorRollPending = !!actorPc && plan.attacchi.some((a) => sameName(a.attaccante, actorPc.name));
+    const acting = actorPc ? this.previewSlots(actorPc.name, turn.mode, actorRollPending) : null;
+    if (acting) {
+      plan.attacchi = plan.attacchi.filter((a) => findByName(ctx.seated, a.attaccante) || acting.some((c) => sameName(c.nome, a.attaccante)));
+      const out = this.combatOut(world);
+      for (const c of acting.filter((x) => x.tipo === "nemico" && !out(x))) {
+        if (plan.attacchi.some((a) => sameName(a.attaccante, c.nome)) || plan.azioni_nemici.some((x) => sameName(x.chi, c.nome))) continue;
+        // The PC whose turn it is, if still standing; else the first one who is.
+        const standing = ctx.seated.filter((p) => !out({ nome: p.name, des: 0, tipo: "pg", id: p.id, hp_key: cs?.ordine.find((o) => o.id === p.id)?.hp_key }));
+        const target = (standing.find((p) => p.id === actorPc?.id) ?? standing[0])?.name;
+        if (!target) continue;
+        // With the weapon it last used (live test 11: Silas, with a revolver, "attacked" for 1d4).
+        const last = (world[enemyKey(c.nome)] as Enemy | undefined)?.arma;
+        plan.attacchi.push({
+          attaccante: c.nome, bersaglio: target, arma: last?.arma ?? "attacco", abilita: "", valore: last?.valore ?? 40, danno: last?.danno ?? "1d4",
+          tipo: last?.tipo ?? "mischia", distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100, manovra: "", corporatura_bersaglio: undefined, difesa: undefined,
+        });
+        diceLines.push(`(${c.nome} doveva agire e il piano non gli dava un'azione: attacca ${target})`);
       }
     }
-    return reactionDamage;
+    // Every attacker or target outside the party is an enemy with hit points (estimated when unknown).
+    for (const n of plan.attacchi.flatMap((a) => [a.attaccante, a.bersaglio])) {
+      if (findByName(party, n) || world[enemyKey(n)] || plan.nemici.some((e) => sameName(e.nome, n))) continue;
+      setWorld(this.sql, enemyKey(n), { nome: n, pf: 10, pf_max: 10, stato: "illeso", note: "PF stimati" } satisfies Enemy, turnId, "archivist");
+      world[enemyKey(n)] = true;
+    }
+    const reactions: { pcId: string; attacker: string; extra: Partial<ReactionRequest> }[] = [];
+    const modes: { pcId: string; modes: FireMode[] }[] = [];
+    for (const a of plan.attacchi) {
+      const kind = attackKind(a.tipo, a.arma, a.manovra);
+      const pc = findByName(ctx.seated, a.attaccante);
+      const npc = findByName(ctx.npcs, a.attaccante);
+      // Only the skill: the planner sometimes writes a difficulty in it ("Fighting (Brawl) estrema"); the
+      // difficulty and the dice are the server's (live test 11).
+      const skill = parseCheckWords(a.abilita).query.trim() || (kind === "fuoco" ? (isHandgun(a.arma, "") || !/fucil|rifle|shotgun|carabin/i.test(a.arma) ? "Firearms (Handgun)" : "Firearms (Rifle/Shotgun)") : "Fighting (Brawl)");
+      const base: PendingAttack = {
+        bersaglio: a.bersaglio, arma: a.arma, danno: a.danno, abilita: skill, tipo: kind, distanza: a.distanza, condizioni: a.condizioni,
+        malf: a.malfunzionamento, manovra: a.manovra, automatica: a.automatica,
+        difesa: { scelta: a.difesa?.scelta ?? (kind === "fuoco" ? "nessuna" : "schiva"), valore: a.difesa?.valore ?? 30, danno: a.difesa?.danno ?? "1d3" },
+        difficulty: "regular", bonus: 0, penalty: 0, notes: [], modo: "singolo",
+      };
+      if (pc || npc) {
+        const who = await this.playable((pc ?? npc)!.id);
+        const prev = world[`attacchi.${who.id}`] as PendingAttack | undefined;
+        const aimed = kind === "fuoco" && !!cs && prev?.mira !== undefined && prev.mira === cs.round - 1 && sameName(prev.bersaglio, a.bersaglio);
+        if (!this.dice(base, kind, aimed, this.buildOf(who), a.corporatura_bersaglio ?? 0)) {
+          diceLines.push(`${who.name} non può tentare la manovra su ${a.bersaglio}: ${base.notes.join("; ")}`);
+          this.systemEvent(`${who.name} non può tentare la manovra su ${a.bersaglio}: ${base.notes.join("; ")}.`, who.id, { kind: "miss", attacker: who.name, target: a.bersaglio, why: "manovra impossibile" }, turnId);
+          continue;
+        }
+        if (pc) {
+          const args = rollArgs(skill, base);
+          plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, pc.name));
+          plan.richieste_tiro.push({ chi: pc.name, prova: args });
+          setWorld(this.sql, `attacchi.${pc.id}`, base, turnId, "archivist");
+          if (kind === "fuoco") modes.push({ pcId: pc.id, modes: ["singolo", "mira", ...(isHandgun(a.arma, skill) ? (["due_colpi", "tre_colpi"] as FireMode[]) : []), ...(a.automatica ? (["raffica"] as FireMode[]) : [])] });
+          diceLines.push(`${pc.name} attacca ${a.bersaglio} (${a.arma}${kind === "manovra" ? `, manovra: ${a.manovra}` : ""}): tiro per colpire richiesto al giocatore (${args}${base.notes.length ? `; ${base.notes.join("; ")}` : ""}). Non raccontare l'esito: arriva con il tiro.`);
+        } else {
+          const st = this.loadState(who.id);
+          const value = findRollable(who.template, who.data, st, skill)?.value ?? 30;
+          const res = d100Check(this.rng, value, { difficulty: base.difficulty, bonus: base.bonus, penalty: base.penalty });
+          this.systemEvent(`Tiro di ${who.name} (PNG del party), ${skill} ${value}: ${res.roll}, ${LEVEL_IT[res.level]}`, who.id, { kind: "attack_roll", attacker: who.name, target: a.bersaglio, skill, value, roll: res.roll, level: res.level }, turnId);
+          diceLines.push(...await this.strike({ id: who.id, name: who.name }, base, res, value, turnId, party));
+        }
+        continue;
+      }
+      // An enemy attacks; its weapon is remembered for the turns the planner forgets it.
+      const targetPc = findByName(ctx.seated, a.bersaglio);
+      const targetNpc = findByName(ctx.npcs, a.bersaglio);
+      const enemy = loadWorld(this.sql)[enemyKey(a.attaccante)] as Enemy | undefined;
+      if (enemy && typeof enemy === "object" && a.arma !== "attacco") {
+        setWorld(this.sql, enemyKey(a.attaccante), { ...enemy, arma: { arma: a.arma, danno: a.danno, tipo: kind, valore: a.valore ?? enemy.arma?.valore ?? 40 } } satisfies Enemy, turnId, "archivist");
+      }
+      this.dice(base, kind, false, 0, 0);
+      if (enemy && typeof enemy === "object" && enemy.penalita) (base.penalty++, base.notes.push(`${a.attaccante} è ${enemy.condizione ?? "in svantaggio"}: un dado penalità`));
+      if (targetPc) {
+        if (kind !== "fuoco" && this.defendedThisRound(targetPc.name)) (base.bonus++, base.notes.push(`${targetPc.name} si è già difeso in questo round: un dado bonus`));
+        if (!plan.reazioni.some((r) => sameName(r.chi, targetPc.name) && sameName(r.attaccante, a.attaccante))) {
+          plan.reazioni.push({ chi: targetPc.name, attaccante: a.attaccante, arma: kind === "fuoco" ? "fuoco" : "mischia", valore: a.valore ?? 40 });
+        }
+        reactions.push({
+          pcId: targetPc.id, attacker: a.attaccante,
+          extra: { damage: a.danno, weapon_name: a.arma, attack_bonus: base.bonus, attack_penalty: base.penalty, attack_difficulty: base.difficulty, maneuver: kind === "manovra" ? a.manovra : undefined, notes: base.notes },
+        });
+        diceLines.push(`${a.attaccante} attacca ${targetPc.name} (${a.arma}${kind === "manovra" ? `, manovra: ${a.manovra}` : ""}): il giocatore sceglie come reagire, poi il sistema tira. Non raccontare l'esito.`);
+      } else if (targetNpc) {
+        const value = a.valore ?? 40;
+        const res = d100Check(this.rng, value, { difficulty: base.difficulty, bonus: base.bonus, penalty: base.penalty });
+        this.systemEvent(`Attacco di ${a.attaccante} a ${targetNpc.name} (${value}): ${res.roll}, ${LEVEL_IT[res.level]}`, null, { kind: "attack_roll", attacker: a.attaccante, target: targetNpc.name, skill: a.arma, value, roll: res.roll, level: res.level }, turnId);
+        diceLines.push(...await this.strike({ id: null, name: a.attaccante }, base, res, value, turnId, party));
+      }
+    }
+    return { reactions, modes };
   }
 
-  /** The PC's to-hit roll, a blow taken, a counter-attack: their damage, at the start of the Master's turn. */
+  /** Difficulty and dice of an attack, into `p`. False when a maneuver is impossible (Build). */
+  private dice(p: PendingAttack, kind: AttackKind, aimed: boolean, attackerBuild: number, targetBuild: number): boolean {
+    if (kind === "fuoco") {
+      const shots = p.modo === "due_colpi" ? 2 : p.modo === "tre_colpi" ? 3 : 1;
+      const f = firearmDice(p.distanza, p.condizioni, { aimed, shots });
+      Object.assign(p, { difficulty: f.difficulty, bonus: f.bonus, penalty: f.penalty, notes: f.notes });
+      return true;
+    }
+    p.notes = [];
+    p.bonus = 0;
+    p.penalty = 0;
+    if (kind === "manovra") {
+      const m = maneuverDice(attackerBuild, targetBuild);
+      p.notes.push(m.note);
+      if (m.impossible) return false;
+      p.penalty = m.penalty;
+    }
+    if (this.defendedThisRound(p.bersaglio)) (p.bonus++, p.notes.push(`${p.bersaglio} si è già difeso in questo round: un dado bonus`));
+    return true;
+  }
+
+  /**
+   * The player picks how to shoot (rulebook p. 112): one shot, aiming (the shot comes next round with a
+   * bonus die), two or three shots from a handgun (a penalty die on each), a burst from an automatic weapon.
+   */
+  attackMode(keyHash: string, mode: FireMode): Promise<{ messages: (MessageRow & { roll?: RollInfo })[]; turn: TurnInfo | null }> {
+    // Synchronous checks (an async throw before the first await is an unhandled rejection in workerd).
+    const seat = this.seatOf(keyHash);
+    if (!seat) throw new Error("character_required: scegli un personaggio prima di agire");
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
+    const p = loadWorld(this.sql)[`attacchi.${seat.character_id}`] as PendingAttack | undefined;
+    const req = this.openRollRequest(seat.character_id);
+    if (!p || p.tipo !== "fuoco" || !req) throw new Error("bad_request: non hai un colpo d'arma da fuoco da tirare adesso");
+    if ((mode === "due_colpi" || mode === "tre_colpi") && !isHandgun(p.arma, p.abilita)) throw new Error("bad_request: più colpi in un round solo con una pistola");
+    if (mode === "raffica" && !p.automatica) throw new Error("bad_request: la raffica solo con un'arma automatica");
+    return this.attackModeChecked(seat, mode, p, req);
+  }
+
+  private async attackModeChecked(seat: SeatRow, mode: FireMode, p: PendingAttack, req: { messageId: number; index: number; args: string }) {
+    const c = await this.playable(seat.character_id);
+    const cs = this.fight();
+    if (mode === "mira") {
+      setWorld(this.sql, `attacchi.${c.id}`, { ...p, modo: "mira", mira: cs?.round ?? 0 } satisfies PendingAttack, null, "archivist");
+      this.closeRollRequest(req);
+      const msg = this.systemEvent(`${c.name} prende la mira su ${p.bersaglio}: sparerà nel prossimo round con un dado bonus. Se viene ferito o si muove, perde la mira.`, c.id, { kind: "aim", attacker: c.name, target: p.bersaglio }, null);
+      this.startTurn("roll", c.id, msg.id);
+      return { messages: [msg], turn: this.turnStatus() };
+    }
+    const next: PendingAttack = { ...p, modo: mode };
+    this.dice(next, "fuoco", p.notes.some((n) => n.startsWith("ha preso la mira")), 0, 0);
+    setWorld(this.sql, `attacchi.${c.id}`, next, null, "archivist");
+    this.closeRollRequest(req);
+    const msg = await this.roll(seat, rollArgs(p.abilita, next));
+    return { messages: [msg], turn: this.turnStatus() };
+  }
+
+  /** The PC's to-hit roll, a blow taken, a counter-attack: resolved at the start of the Master's turn. */
   private async resolvePendingAttacks(turnId: number, actor: PlayCharacter, triggerId: number | null): Promise<string[]> {
     const lines: string[] = [];
     const world = loadWorld(this.sql);
@@ -1666,54 +1880,151 @@ export class MatchDO extends DurableObject<Env> {
       ...(await this.partyNpcs()).map((n) => ({ id: n.id, name: n.name })),
     ];
     if (!party.some((p) => p.id === actor.id)) party.push({ id: actor.id, name: actor.name });
-    const pend = world[`attacchi.${actor.id}`] as { bersaglio: string; arma: string; danno: string; abilita: string } | undefined;
+    const pend = world[`attacchi.${actor.id}`] as PendingAttack | undefined;
     const roll = triggerId
-      ? this.sql.exec<{ label: string; outcome: string | null; outcome_level: string | null; check_id: string | null }>(
-          "SELECT label, outcome, outcome_level, check_id FROM rolls WHERE message_id = ? ORDER BY id DESC LIMIT 1", triggerId).toArray()[0]
+      ? this.sql.exec<{ label: string; total: number; target: number | null; outcome: string | null; outcome_level: string | null; check_id: string | null }>(
+          "SELECT label, total, target, outcome, outcome_level, check_id FROM rolls WHERE message_id = ? ORDER BY id DESC LIMIT 1", triggerId).toArray()[0]
       : undefined;
-    if (pend && roll && roll.check_id !== "reaction") {
+    if (pend && roll && roll.check_id !== "reaction" && pend.modo !== "mira") {
       const want = findRollable(actor.template, actor.data, this.loadState(actor.id), pend.abilita);
       const label = roll.label.toLowerCase();
       if (!want || label.includes(want.label.toLowerCase()) || label.includes(pend.abilita.toLowerCase())) {
         setWorld(this.sql, `attacchi.${actor.id}`, null, turnId, "archivist");
-        if (roll.outcome === "success") {
-          lines.push(await this.dealDamage(actor.id, actor.name, pend.bersaglio, pend.danno, pend.arma, roll.outcome_level === "extreme" || roll.outcome_level === "critical", turnId, party));
-        } else {
-          lines.push(`${actor.name} manca ${pend.bersaglio}.`);
-          const msg = this.systemMessage(`${actor.name} manca ${pend.bersaglio}.`, actor.id, "Master");
-          this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
-        }
+        const level = (roll.outcome_level ?? "failure") as Level;
+        lines.push(...await this.strike({ id: actor.id, name: actor.name }, pend, { roll: roll.total, level, success: roll.outcome === "success" }, want?.value ?? roll.target ?? 50, turnId, party));
       }
     }
-    const hit = world[`colpi_subiti.${actor.id}`] as { attaccante: string; danno: string; arma: string } | undefined;
+    const hit = world[`colpi_subiti.${actor.id}`] as { attaccante: string; danno: string; arma: string; tipo?: AttackKind; manovra?: string; livello?: Level } | undefined;
     if (hit) {
       setWorld(this.sql, `colpi_subiti.${actor.id}`, null, turnId, "archivist");
-      lines.push(await this.dealDamage(null, hit.attaccante, actor.name, hit.danno, hit.arma, false, turnId, party));
+      if (hit.manovra) lines.push(this.applyManeuver(hit.attaccante, actor.name, hit.manovra, party, turnId));
+      else lines.push(await this.dealDamage(null, hit.attaccante, actor.name, hit.danno, hit.arma, hit.tipo ?? "mischia", hit.livello && extremeDamage(hit.livello, "regular") ? (impales(hit.tipo ?? "mischia", hit.arma) ? "impale" : "max") : "normal", turnId, party));
     }
     const back = world[`contrattacco.${actor.id}`] as { bersaglio: string } | undefined;
     if (back) {
       setWorld(this.sql, `contrattacco.${actor.id}`, null, turnId, "archivist");
-      lines.push(await this.dealDamage(actor.id, actor.name, back.bersaglio, "1d3+db", "contrattacco", false, turnId, party));
+      lines.push(await this.dealDamage(actor.id, actor.name, back.bersaglio, "1d3+db", "contrattacco", "mischia", "normal", turnId, party));
     }
     return lines;
   }
 
-  /** Rolls a damage (with the attacker's damage bonus; the maximum on an extreme success) and takes the HP off. */
+  /**
+   * One attack roll against its target: malfunction, the target's dodge or fight back (opposed roll),
+   * then the hits: one, two or three shots, a burst, or the maneuver's effect.
+   */
+  private async strike(
+    attacker: { id: string | null; name: string }, p: PendingAttack, res: { roll: number; level: Level; success: boolean }, skillValue: number,
+    turnId: number, party: { id: string; name: string }[],
+  ): Promise<string[]> {
+    const lines: string[] = [];
+    const say = (text: string, meta: Record<string, unknown>) => {
+      this.systemEvent(text, attacker.id, meta, turnId);
+      lines.push(text);
+    };
+    const shots = p.modo === "due_colpi" ? 2 : p.modo === "tre_colpi" ? 3 : 1;
+    const results = [res];
+    for (let i = 1; i < shots; i++) {
+      const r = d100Check(this.rng, skillValue, { difficulty: p.difficulty, bonus: p.bonus, penalty: p.penalty });
+      say(`Colpo ${i + 1} di ${attacker.name} (${p.abilita} ${skillValue}): ${r.roll}, ${LEVEL_IT[r.level]}`, { kind: "attack_roll", attacker: attacker.name, target: p.bersaglio, skill: p.abilita, value: skillValue, roll: r.roll, level: r.level, shot: i + 1 });
+      results.push(r);
+    }
+    const npcTarget = party.find((x) => sameName(x.name, p.bersaglio));
+    for (const [i, r] of results.entries()) {
+      const tag = shots > 1 ? ` (colpo ${i + 1})` : "";
+      if (p.tipo === "fuoco" && r.roll >= p.malf) {
+        say(`L'arma di ${attacker.name} (${p.arma}) si inceppa${tag}: il colpo non parte.`, { kind: "malfunction", attacker: attacker.name, weapon: p.arma });
+        break;
+      }
+      // The defender: an enemy as the planner said, a party NPC with their Dodge. Bullets cannot be dodged.
+      let defense: Defense = "nessuna";
+      let defRes: ReturnType<typeof d100Check> | null = null;
+      if (p.tipo !== "fuoco") {
+        let value = p.difesa.valore;
+        defense = p.difesa.scelta;
+        if (npcTarget) {
+          const tc = await this.playable(npcTarget.id);
+          value = findRollable(tc.template, tc.data, this.loadState(tc.id), "Dodge")?.value ?? 30;
+          defense = "schiva";
+        }
+        const en = loadWorld(this.sql)[enemyKey(p.bersaglio)] as Enemy | undefined;
+        if (defense === "schiva" || defense === "contrattacca") {
+          defRes = d100Check(this.rng, value, { penalty: en?.penalita ? 1 : 0 });
+          this.markDefended(p.bersaglio, turnId);
+        }
+      }
+      const o = opposed(r, defRes, defense);
+      if (defRes) {
+        const verb = defense === "schiva" ? "schiva" : "contrattacca";
+        const outcome = o.defenderHits ? `${p.bersaglio} ha la meglio e colpisce ${attacker.name}` : o.attackerWins ? `${attacker.name} va a segno` : `${p.bersaglio} evita il colpo`;
+        say(`${p.bersaglio} ${verb}: ${defRes.roll} (${LEVEL_IT[defRes.level]}) contro ${r.roll} (${LEVEL_IT[r.level]}) di ${attacker.name}${tag} → ${outcome}.`,
+          { kind: "defense", attacker: attacker.name, target: p.bersaglio, defense: verb, defense_roll: defRes.roll, defense_level: defRes.level, attack_roll: r.roll, attack_level: r.level, winner: o.defenderHits || !o.attackerWins ? "defender" : "attacker" });
+      }
+      if (o.defenderHits) {
+        lines.push(await this.dealDamage(null, p.bersaglio, attacker.name, p.difesa.danno || "1d3", "contrattacco", "mischia", "normal", turnId, party));
+        continue;
+      }
+      if (!o.attackerWins) {
+        if (!defRes) say(`${attacker.name} manca ${p.bersaglio}${tag}.`, { kind: "miss", attacker: attacker.name, target: p.bersaglio });
+        continue;
+      }
+      if (p.tipo === "manovra") {
+        lines.push(this.applyManeuver(attacker.name, p.bersaglio, p.manovra, party, turnId));
+        continue;
+      }
+      if (p.modo === "raffica") {
+        const bullets = volleySize(skillValue);
+        const b = burstHits(r.level, r.success, bullets, p.difficulty);
+        say(`Raffica di ${attacker.name}: ${bullets} proiettili, ${b.hits} a segno${b.impaling ? `, ${b.impaling} perforanti` : ""}.`, { kind: "burst", attacker: attacker.name, target: p.bersaglio, bullets, hits: b.hits, impaling: b.impaling });
+        for (let k = 0; k < b.hits; k++) lines.push(await this.dealDamage(attacker.id, attacker.name, p.bersaglio, p.danno, p.arma, "fuoco", k < b.impaling ? "impale" : "normal", turnId, party));
+        continue;
+      }
+      const mode = extremeDamage(r.level, p.difficulty) ? (impales(p.tipo, p.arma) ? "impale" : "max") : "normal";
+      lines.push(await this.dealDamage(attacker.id, attacker.name, p.bersaglio, p.danno, shots > 1 ? `${p.arma}, colpo ${i + 1}` : p.arma, p.tipo, mode, turnId, party));
+    }
+    return lines;
+  }
+
+  /** A successful maneuver: the target is disarmed, thrown down, held, pushed (rulebook p. 106). */
+  private applyManeuver(attacker: string, target: string, goal: string, party: { id: string; name: string }[], turnId: number): string {
+    const eff = maneuverEffect(goal, attacker);
+    const text = `Manovra riuscita: ${attacker} ${goal || "mette in svantaggio"} ${target}. ${target} ${eff.text}.`;
+    const who = party.find((x) => sameName(x.name, target));
+    if (who) setWorld(this.sql, `condizioni.${who.id}`, { chi: who.name, stato: eff.state, penalita: eff.penalty }, turnId, "archivist");
+    else {
+      const k = enemyKey(target);
+      const en = loadWorld(this.sql)[k] as Enemy | undefined;
+      if (en) setWorld(this.sql, k, { ...en, condizione: eff.state, penalita: eff.penalty } satisfies Enemy, turnId, "archivist");
+    }
+    this.systemEvent(text, who?.id ?? null, { kind: "maneuver", attacker, target, goal, state: eff.state }, turnId);
+    return text;
+  }
+
+  /**
+   * Rolls a damage and takes the HP off. The damage bonus counts in melee, never for firearms (p. 33);
+   * "max" is the maximum (an extreme success), "impale" the maximum plus a roll of the weapon (p. 103).
+   */
   private async dealDamage(
-    attackerId: string | null, attacker: string, target: string, expr: string, weapon: string, extreme: boolean,
+    attackerId: string | null, attacker: string, target: string, expr: string, weapon: string, kind: AttackKind, mode: "normal" | "max" | "impale",
     turnId: number, party: { id: string; name: string }[],
   ): Promise<string> {
     let db: string | null = null;
-    if (attackerId) {
+    if (attackerId && kind !== "fuoco") {
       const ac = await this.playable(attackerId);
       db = damageBonusOf(ac.template, ac.data);
     }
     const exp = damageExpression(expr, db) ?? damageExpression("1d3+db", db) ?? "1d3";
-    const r = rollDice(exp, extreme ? { die: (s: number) => s } : this.rng);
-    const total = Math.max(0, r.total);
-    const head = `Danno di ${attacker} a ${target} (${weapon}): ${r.resolved} = ${total}${extreme ? " (massimo, per il successo estremo)" : ""}`;
-    const msg = this.systemMessage(head, attackerId, "Master");
-    this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+    const r = rollDice(exp, mode === "normal" ? this.rng : { die: (s: number) => s });
+    let total = Math.max(0, r.total);
+    let resolved = r.resolved;
+    if (mode === "impale") {
+      const weaponOnly = damageExpression(expr, null) ?? exp;
+      const extra = rollDice(weaponOnly, this.rng);
+      total += Math.max(0, extra.total);
+      resolved = `${r.resolved} (massimo) + ${extra.resolved}`;
+    }
+    const note = mode === "impale" ? " — colpo perforante" : mode === "max" ? " — danno massimo" : "";
+    const head = `Danno di ${attacker} a ${target} (${weapon}): ${resolved} = ${total}${note}`;
+    this.systemEvent(head, attackerId, { kind: "damage", attacker, target, weapon, resolved, total, mode }, turnId);
     const who = findByName(party, target);
     let applied = "";
     if (who) {
@@ -1722,6 +2033,9 @@ export class MatchDO extends DurableObject<Env> {
       applied = hp
         ? await this.applyEffect({ chi: who.id, campo: hp.path, op: "delta", valore: -total, condizione: "sempre", motivo: `colpo di ${attacker}` } as TurnPlan["effetti"][number], party, turnId)
         : `${tc.name} non ha un campo PF`;
+      // A wound spoils the aim (p. 112).
+      const aim = loadWorld(this.sql)[`attacchi.${who.id}`] as PendingAttack | undefined;
+      if (aim?.mira !== undefined && total > 0) setWorld(this.sql, `attacchi.${who.id}`, { ...aim, mira: undefined }, turnId, "archivist");
     } else {
       if (!loadWorld(this.sql)[enemyKey(target)]) {
         setWorld(this.sql, enemyKey(target), { nome: target, pf: 10, pf_max: 10, stato: "illeso", note: "PF stimati" } satisfies Enemy, turnId, "archivist");
@@ -1731,15 +2045,56 @@ export class MatchDO extends DurableObject<Env> {
     return `${head}. ${applied}`;
   }
 
+  /** The roll the player wrote is the one the Master asked: the same check (whatever the language) or the same dice. */
+  private sameRoll(c: PlayCharacter, asked: string, given: string): boolean {
+    const name = (x: string) => parseCheckWords(x.replace(/#.*$/, "")).query.trim().toLowerCase();
+    const a = name(asked);
+    const g = name(given);
+    if (a === g) return true;
+    const st = this.loadState(c.id);
+    const ra = findRollable(c.template, c.data, st, a);
+    const rg = findRollable(c.template, c.data, st, g);
+    return !!ra && !!rg && ra.label === rg.label;
+  }
+
+  /** The match was started (its opening turn exists). Before, rolls are free: the players try their sheets. */
+  private storyBegun(): boolean {
+    return !!this.sql.exec("SELECT 1 FROM turns WHERE mode = 'opening' LIMIT 1").toArray()[0];
+  }
+
+  /** The open roll request of a character in the Master's last message, if any. */
+  private openRollRequest(characterId: string): { messageId: number; index: number; args: string } | null {
+    const m = this.sql.exec<{ id: number; meta_json: string | null }>("SELECT id, meta_json FROM messages WHERE role = 'master' AND hidden = 0 ORDER BY id DESC LIMIT 1").toArray()[0];
+    if (!m?.meta_json) return null;
+    const reqs = (JSON.parse(m.meta_json) as { roll_requests?: (RollRequest & { done?: boolean })[] }).roll_requests ?? [];
+    const index = reqs.findIndex((r) => r.character_id === characterId && !r.done);
+    return index >= 0 ? { messageId: m.id, index, args: reqs[index]!.args } : null;
+  }
+
+  private closeRollRequest(r: { messageId: number; index: number }) {
+    const m = this.sql.exec<{ meta_json: string }>("SELECT meta_json FROM messages WHERE id = ?", r.messageId).one();
+    const meta = JSON.parse(m.meta_json) as { roll_requests: (RollRequest & { done?: boolean })[] };
+    meta.roll_requests[r.index]!.done = true;
+    this.sql.exec("UPDATE messages SET meta_json = ? WHERE id = ?", JSON.stringify(meta), r.messageId);
+  }
+
+
   // ======================= combat turns (combat.ts) =======================
 
   /** Out of the fight: dead PCs and NPCs, PCs without a player, enemies at 0 HP. */
   private combatOut(world: Record<string, unknown>): (c: Combatant) => boolean {
     const fallen = new Set(this.fallenIds());
     const seated = new Set(this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => s.character_id));
+    // A PC or party NPC at 0 HP is unconscious or dying: out of the turns (live test 11: Jacob at 0 HP was
+    // still the one to act).
+    const down = (c: Combatant) => {
+      if (!c.id || !c.hp_key) return false;
+      const v = Number(this.loadState(c.id)[c.hp_key]);
+      return Number.isFinite(v) && v <= 0;
+    };
     return (c) =>
       c.tipo === "nemico" ? (((world[enemyKey(c.nome)] as Enemy | undefined)?.pf ?? 1) <= 0)
-      : !!c.id && (fallen.has(c.id) || (c.tipo === "pg" && !seated.has(c.id)));
+      : !!c.id && (fallen.has(c.id) || (c.tipo === "pg" && !seated.has(c.id)) || down(c));
   }
 
   /** For the match page: the round, the order and whose turn it is. */
@@ -1826,14 +2181,11 @@ export class MatchDO extends DurableObject<Env> {
   ): { text: string; line: string; meta?: Record<string, unknown> } {
     let world = loadWorld(this.sql);
     let cs = world[COMBAT_KEY] as CombatState | undefined;
-    const say = (t: string) => {
-      const msg = this.systemMessage(t, null, "Master");
-      this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
-    };
+    const say = (t: string, event: Record<string, unknown> = { kind: "combat" }) => this.systemEvent(t, null, event, turnId);
     const finish = (why: string) => {
       setWorld(this.sql, COMBAT_KEY, null, turnId, "archivist");
       setWorld(this.sql, "scena.combattimento", false, turnId, "archivist");
-      say(`Fine del combattimento: ${why}.`);
+      say(`Fine del combattimento: ${why}.`, { kind: "combat", phase: "end", why });
       return { text: `Il combattimento è finito (${why}): si torna alla narrazione.`, line: `Fine del combattimento: ${why}` , meta: { ended: true } };
     };
     if (cs && o.end) return finish("lo ha deciso il Master");
@@ -1841,13 +2193,17 @@ export class MatchDO extends DurableObject<Env> {
       cs = startCombat(o.start);
       setWorld(this.sql, COMBAT_KEY, cs, turnId, "archivist");
       setWorld(this.sql, "scena.combattimento", true, turnId, "archivist");
-      say(`Inizia il combattimento. Ordine per DES: ${cs.ordine.map((c) => `${c.nome} (${c.des})`).join(" → ")}.`);
+      say(`Inizia il combattimento. Ordine per DES: ${cs.ordine.map((c) => `${c.nome} (${c.des})`).join(" → ")}.`, { kind: "combat", phase: "start", order: cs.ordine.map((c) => ({ nome: c.nome, des: c.des, tipo: c.tipo })) });
       world = loadWorld(this.sql);
     }
     if (!cs) return { text: "", line: "" };
     const out = this.combatOut(world);
     const enemies = cs.ordine.filter((c) => c.tipo === "nemico");
     if (enemies.length && enemies.every(out)) return finish("tutti i nemici sono fuori combattimento");
+    // Nobody of the party can act any more (Riccardo, 20/12/2026: "lo scontro non si è fermato neanche con
+    // entrambi i membri del party fuori combattimento").
+    const party = cs.ordine.filter((c) => c.tipo !== "nemico");
+    if (party.length && party.every(out)) return finish("tutto il party è fuori combattimento");
     if (mode === "roll" && !(cs.attesa && sameName(cs.attesa, actor))) {
       return { text: renderCombat(cs, null, out, true), line: "", meta: { round: cs.round } };
     }
@@ -1859,7 +2215,7 @@ export class MatchDO extends DurableObject<Env> {
     const firstStrike = !!o.start && !attesa && !r.actorActed && cs.ordine.some((c) => c.tipo === "pg" && sameName(c.nome, actor));
     const next: CombatState = { ...r.next, ...(attesa ? { attesa } : {}), ...(firstStrike ? { agito: [...(r.next.agito ?? []), actor] } : {}) };
     setWorld(this.sql, COMBAT_KEY, next, turnId, "archivist");
-    if (next.round > cs.round) say(`Round ${next.round} del combattimento.`);
+    if (next.round > cs.round) say(`Round ${next.round} del combattimento.`, { kind: "combat", phase: "round", round: next.round });
     const waiting = attesa ?? r.waitingFor?.nome ?? null;
     return {
       text: renderCombat(base, who, out),
