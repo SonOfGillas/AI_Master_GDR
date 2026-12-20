@@ -842,6 +842,13 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Come ti vedono gli altri" maxLength={40} />
         </label>
         {seats.characters.length === 0 && <p className="muted">Nessun personaggio disponibile: l'admin deve importarli.</p>}
+        {/* Play by post: the browser's key is the player. Incognito or another device is a new player. */}
+        {seats.started && !mine && (
+          <p className="picker-hint">
+            La partita è cominciata: riprendi il tuo personaggio. Se lo giocavi da un altro browser o in una finestra in incognito,
+            questo browser non ti riconosce: apri il tuo <strong>«Link per rientrare»</strong>, oppure chiedi all'admin di liberare il posto.
+          </p>
+        )}
         <div className="cards">
           {seats.characters.map((ch) => {
             // Once the story has begun the party is fixed: only a PC of the party can be taken back.
@@ -853,6 +860,7 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
                   {ch.party_npc ? <span className="tag">PNG del party</span> : ch.seat ? <span className="tag">{ch.seat.mine ? "tuo" : ch.seat.display_name}</span> : seats.started && !ch.party_pc ? <span className="tag">non nel party</span> : <span className="tag ok">{ch.party_pc ? "da riprendere" : "libero"}</span>}
                 </div>
                 <div className="card-meta">{ch.concept || "—"}{ch.verified ? "" : " · scheda non verificata"}</div>
+                {ch.seat && !ch.seat.mine && seats.started && <div className="card-meta">È tuo? Usa il tuo link per rientrare, o chiedi all'admin di liberarlo.</div>}
               </button>
             );
           })}
@@ -1093,7 +1101,7 @@ function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
           ].filter(Boolean)}>
           {deathButtons(ch)}
           {ch.seat?.mine && (
-            <button className="small" onClick={copyReturnLink} title="Aprilo su un altro dispositivo per riprendere questo personaggio. Non darlo a nessuno: vale come una password.">
+            <button className="small" onClick={copyReturnLink} title="Aprilo su un altro dispositivo, o dopo una finestra in incognito, per riprendere questo personaggio. Non darlo a nessuno: vale come una password.">
               {copied ? "Link copiato" : "Link per rientrare"}
             </button>
           )}
