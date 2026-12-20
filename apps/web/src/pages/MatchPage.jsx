@@ -26,6 +26,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [side, setSide] = useState("sheet"); // sheet, diary, memory (admin)
   const [turn, setTurn] = useState(null);
   const [combat, setCombat] = useState(null);
+  const [chase, setChase] = useState(null);
   const [round, setRound] = useState(null);
   const lastId = useRef(0);
   const rollsRev = useRef(0);
@@ -48,6 +49,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
     setMessages([]);
     setTurn(null);
     setCombat(null);
+    setChase(null);
     setRound(null);
     api.getMatch(matchId).then(setInfo).catch((err) => setError(err.message));
   }, [matchId]);
@@ -74,6 +76,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
       merge(res.messages, res.rolls, res.hidden);
       setTurn(res.turn ?? null);
       setCombat(res.combat ?? null);
+      setChase(res.chase ?? null);
       setRound(res.round ?? null);
     } catch {
       /* next poll retries */
@@ -150,6 +153,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
           </div>
         </div>
         {combat && <CombatBar combat={combat} me={myChar} colors={colors} />}
+        {!combat && chase && <ChaseBar chase={chase} me={myChar} colors={colors} />}
         <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} matchId={matchId} fail={fail}
           luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null}
           onDecided={(res) => { merge(res.messages, [res.roll]); loadSheet(); poll(); }}
@@ -169,7 +173,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         <Composer
           matchId={matchId}
           isAdmin={isAdmin}
-          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? "Il Master prepara il tuo ingresso." : null}
+          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : !combat && chase?.waiting && myChar && chase.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && chase.waiting !== myChar.name ? `Inseguimento: tocca a ${chase.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? "Il Master prepara il tuo ingresso." : null}
           busyReason={running ? (turn.mode === "god" ? "Il God mode applica la correzione…" : turn.mode === "resume" ? "Il Master riprende la narrazione dopo la correzione…" : turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
@@ -399,6 +403,19 @@ function CombatEvent({ event: e, text }) {
       <div className="god-event">
         <div className="god-head"><span className="ce-icon">⚡</span> <strong>God mode</strong> <small className="muted">{e.instruction}</small></div>
         <div className="god-body">{text}</div>
+      </div>
+    );
+  }
+  if (e.kind === "chase") {
+    const title = { start: "Inizia l'inseguimento", end: "Fine dell'inseguimento", round: `Round ${e.round} dell'inseguimento`, established: "L'inseguimento si gioca" }[e.phase];
+    if (!title) return <div className="combat-event small chase" title={text}><span className="ce-icon">🏃</span> {text}</div>;
+    return (
+      <div className={`combat-event phase chase ${e.phase ?? ""}`} title={text}>
+        <span className="ce-icon">{e.phase === "end" ? "🏁" : "🏃"}</span>
+        <div>
+          <strong>{title}</strong>
+          <small className="muted">{e.phase === "end" ? e.why : text.replace(/^[^.]*\.\s*/, "")}</small>
+        </div>
       </div>
     );
   }
@@ -844,6 +861,44 @@ function CombatBar({ combat, me, colors }) {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Chases (Riccardo, 20/12/2026: the third phase of the game): the line of locations, who is where,
+ * the obstacles between them, and whose turn it is.
+ */
+function ChaseBar({ chase, me, colors }) {
+  const mine = me && chase.waiting === me.name;
+  return (
+    <div className={`combat-bar chase-bar ${mine ? "mine" : ""}`}>
+      <div className="combat-head">
+        <strong>🏃 Inseguimento · {chase.phase === "velocita" ? "tiri di velocità" : `round ${chase.round}`}</strong>
+        {chase.waiting && <span className="combat-turn">{mine ? "Tocca a te" : `Tocca a ${chase.waiting}`}</span>}
+      </div>
+      <div className="chase-track">
+        {chase.locations.map((l, i) => (
+          <div key={i} className="chase-step">
+            <div className="chase-loc">
+              <span className="chase-loc-name">{l.nome}</span>
+              <div className="chase-here">
+                {chase.order.filter((p) => !p.fuori && p.posizione === i).map((p) => (
+                  <span key={p.nome} className={`chip ${p.tipo} ${p.ruolo} ${p.nome === chase.waiting ? "now" : ""}`}
+                    style={p.tipo !== "nemico" && colors?.[p.nome] ? { "--who": colors[p.nome] } : undefined}
+                    title={`${p.ruolo === "fugge" ? "Fugge" : "Insegue"} · MOV ${p.mov} · ${p.azioni} azioni di movimento`}>
+                    {p.ruolo === "fugge" ? "🏃" : "👣"} {p.nome}
+                  </span>
+                ))}
+              </div>
+            </div>
+            {i < chase.locations.length - 1 && <span className={`chase-gap ${l.ostacolo ? "hazard" : ""}`} title={l.ostacolo ?? ""}>{l.ostacolo ? "⚠" : "→"}</span>}
+          </div>
+        ))}
+      </div>
+      {chase.order.some((p) => p.fuori) && (
+        <small className="muted">{chase.order.filter((p) => p.fuori).map((p) => `${p.nome}: ${p.fuori}`).join(" · ")}</small>
+      )}
     </div>
   );
 }

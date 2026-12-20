@@ -573,6 +573,17 @@ button.small { padding: 4px 10px; font-size: 13px; }
 
 .combat-bar { position: sticky; top: 0; z-index: 5; margin: 0 0 6px; padding: 8px 10px; background: #1f1013; border-bottom: 1px solid #7f1d1d; }
 .combat-bar.mine { background: #2a1d0b; border-bottom-color: #f59e0b; }
+.chase-bar { background: #0f1a1f; border-bottom-color: #0e7490; }
+.chase-track { display: flex; align-items: stretch; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+.chase-step { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.chase-loc { min-width: 110px; padding: 6px 8px; border-radius: 10px; background: #17171f; border: 1px solid #2c2840; display: flex; flex-direction: column; gap: 4px; }
+.chase-loc-name { font-size: 12px; color: #a1a1aa; }
+.chase-here { display: flex; flex-wrap: wrap; gap: 4px; }
+.chase-here .chip { border-left: 3px solid var(--who, #6d5bd0); }
+.chase-here .chip.nemico { border-left-color: #ef4444; }
+.chase-here .chip.now { box-shadow: 0 0 0 2px #f59e0b88; }
+.chase-gap { color: #71717a; font-size: 14px; }
+.chase-gap.hazard { color: #f59e0b; cursor: help; }
 .combat-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 6px; }
 .combat-turn { font-weight: 700; color: #fcd34d; }
 .combat-carousel { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; }
