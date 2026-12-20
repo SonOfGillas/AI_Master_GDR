@@ -1303,6 +1303,20 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.world[`condizioni.${ada}`]).toMatchObject({ stato: "stabilizzato" });
   });
 
+  it("a spell with a percentage chance (Call Deity: the magic points spent) is rolled by the server", async () => {
+    const { m, stub } = await setup("always");
+    const call8 = { chi: "Ada Ferri", incantesimo: "Call Hastur", pm: 8, san: "1d10", primo_lancio: false, probabilita: 8, bersaglio: "", danno: "", effetto: "Hastur risponde" };
+    mockLlm({ planner: { ...PLAN, richieste_tiro: [], incantesimi: [call8] }, archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] } });
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([3, 60]); // Sanity 1d10 = 3; then 1d100 = 60
+    });
+    await say(m, "Lancio Call Hastur con otto punti magia");
+    await drainJobs(stub);
+    const lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Probabilità di Call Hastur 8%: 1d100 → 60, non funziona.");
+    expect(lines.some((l: string) => l.startsWith("Ada Ferri lancia Call Hastur"))).toBe(false);
+  });
+
   it("a spell: the costs are paid, a first casting asks Hard POW, then it hits (rulebook pp. 176-178)", async () => {
     const { m, ada, stub } = await setup("always");
     const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [{ chi: "Ada Ferri", campo: "derivati.san", op: "delta", valore: -3, motivo: "incantesimo" }], proposte_scheda: [] };

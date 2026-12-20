@@ -88,6 +88,8 @@ export const TurnPlanSchema = z.object({
     pm: z.coerce.number().int().min(0).max(100).catch(0),
     /** Permanent POW the spell costs (Bless Blade 5, Elder Sign 10): a sheet change the admin approves. */
     pot: z.coerce.number().int().min(0).max(100).catch(0),
+    /** A spell that works on a percentage (Call Deity: the magic points spent): the server rolls 1D100. */
+    probabilita: z.coerce.number().int().min(0).max(100).catch(0),
     san: S(20).default(""),
     primo_lancio: z.boolean().catch(false),
     bersaglio: S(60).default(""),

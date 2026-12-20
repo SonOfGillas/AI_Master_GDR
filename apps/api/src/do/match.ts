@@ -2179,6 +2179,13 @@ export class MatchDO extends DurableObject<Env> {
       const known = (loadWorld(this.sql)[key] as string[] | undefined) ?? [];
       setWorld(this.sql, key, [...new Set([...known, normName(sp.incantesimo)])], turnId, "archivist");
     }
+    // A percentage chance (Call Deity: the magic points spent, p. 248), rolled by the server; 100 always fails.
+    if (sp.probabilita > 0) {
+      const r = rollDice("1d100", this.rng).total;
+      const ok = r <= sp.probabilita && r < 100;
+      event(`Probabilità di ${sp.incantesimo} ${sp.probabilita}%: 1d100 → ${r}, ${ok ? "riuscito" : "non funziona"}.`, { success: ok, chance: sp.probabilita, roll: r });
+      if (!ok) return lines;
+    }
     // Against an unwilling target: an opposed POW roll, the target rolled by the server.
     if (sp.pow_bersaglio && sp.bersaglio) {
       const casterLevel: Level = sp.lancio && !success ? "regular" : level;

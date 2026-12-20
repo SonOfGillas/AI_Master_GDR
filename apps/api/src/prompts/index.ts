@@ -93,7 +93,7 @@ export const PLANNER_TAIL_V2: Prompt = {
  "ricariche": ["chi ricarica la sua arma da fuoco in questo turno"],
  "spegne": ["chi non brucia più"],
  "cure": [{"chi": "chi cura", "paziente": "chi viene curato", "abilita": "First Aid"}],
- "incantesimi": [{"chi": "chi lancia", "incantesimo": "nome", "pm": 0, "pot": 0, "san": "1d6", "primo_lancio": false, "bersaglio": "", "danno": "", "effetto": "string"}],
+ "incantesimi": [{"chi": "chi lancia", "incantesimo": "nome", "pm": 0, "pot": 0, "probabilita": 0, "san": "1d6", "primo_lancio": false, "bersaglio": "", "danno": "", "effetto": "string"}],
  "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"}],
  "png": [{"nome": "string", "obiettivo": "string", "tono": "string"}],
  "battute": [{"testo": "string", "condizione": "sempre|successo:n1|fallimento:n1"}],
@@ -134,6 +134,7 @@ export const PLANNER_TAIL_V2: Prompt = {
        - il costo in punti magia ("pm"), in POT permanente ("pot", per esempio 5 per Bless Blade) e in Sanità ("san", per esempio "1d6"), come nella descrizione: copia ogni costo, anche la Sanità;
        - il tempo di lancio: se è più lungo di un round (minuti, un'ora, un giorno), durante uno scontro l'incantesimo non si lancia: metti "esito": "rifiuta" e nel "messaggio" spiega quanto tempo serve. Fuori dallo scontro il tempo passa: aggiorna il momento in <presenze> e raccontalo;
        - "primo_lancio": true se il PG non l'ha mai lanciato con successo;
+       - "probabilita": se il manuale dà all'incantesimo una probabilità di riuscita in percentuale (per esempio Call Deity: pari ai punti magia spesi da tutti), quella percentuale; il sistema tira 1D100. Altrimenti 0;
        - "bersaglio" e "danno" se ferisce, "pow_bersaglio" se il manuale chiede un POW contrapposto, "effetto" in breve. Il "danno" è un'espressione di dadi o un numero già calcolato, mai una frase (per esempio "6" se il danno è 1 PF per punto magia e ne investe 6);
        - leggi costi ed effetti nel testo dell'incantesimo in <regole>; se non c'è, usa quello che sai del manuale e scrivi nell'effetto che è a memoria;
        - se il costo è variabile (il giocatore sceglie quanti punti magia investire) e il giocatore non l'ha detto, investe la metà dei suoi punti magia attuali (per difetto, almeno 1): scrivilo nell'effetto, così il giocatore lo sa;
