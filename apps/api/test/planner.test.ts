@@ -233,3 +233,43 @@ describe("god mode replies (Riccardo, 20/12/2026)", () => {
     expect(r.invalid).toHaveLength(1);
   });
 });
+
+describe("automatic fire (rulebook p. 113, Riccardo 20/12/2026)", () => {
+  it("adds a penalty die per volley, then raises the difficulty past two", async () => {
+    const { volleyDice } = await import("../src/match/attack");
+    const base = { difficulty: "regular" as const, bonus: 0, penalty: 0 };
+    expect(volleyDice(0, base)).toEqual({ difficulty: "regular", bonus: 0, penalty: 0 });
+    expect(volleyDice(1, base)).toEqual({ difficulty: "regular", bonus: 0, penalty: 1 });
+    expect(volleyDice(2, base)).toEqual({ difficulty: "regular", bonus: 0, penalty: 2 });
+    expect(volleyDice(3, base)).toEqual({ difficulty: "hard", bonus: 0, penalty: 2 });
+    expect(volleyDice(5, base)).toEqual({ difficulty: "critical", bonus: 0, penalty: 2 });
+    expect(volleyDice(6, base).difficulty).toBe("impossible");
+    // A bonus die (point-blank) is removed first.
+    expect(volleyDice(1, { ...base, bonus: 1 })).toEqual({ difficulty: "regular", bonus: 0, penalty: 0 });
+  });
+  it("cuts the declared bullets into volleys per target (the manual's 12 shots on three targets)", async () => {
+    const { splitVolleys, volleySize } = await import("../src/match/attack");
+    expect(volleySize(63)).toBe(6);
+    expect(volleySize(25)).toBe(3);
+    expect(splitVolleys([{ bersaglio: "A", colpi: 13 }], 6).map((v) => v.colpi)).toEqual([6, 6, 1]);
+    expect(splitVolleys([{ bersaglio: "A", colpi: 4 }, { bersaglio: "B", colpi: 4 }, { bersaglio: "C", colpi: 4 }], 6).map((v) => v.bersaglio)).toEqual(["A", "B", "C"]);
+  });
+  it("picks Submachine Gun or Machine Gun for bursts, Rifle for single shots from a machine gun", async () => {
+    const { fireSkill, canFireSeveral } = await import("../src/match/attack");
+    expect(fireSkill("Thompson", "Firearms (Handgun)", "raffica", true)).toBe("Firearms (Submachine Gun)");
+    expect(fireSkill("mitragliatrice Lewis", "Firearms (Rifle/Shotgun)", "raffica", true)).toBe("Firearms (Machine Gun)");
+    expect(fireSkill("mitragliatrice Lewis", "Firearms (Machine Gun)", "singolo", true)).toBe("Firearms (Rifle/Shotgun)");
+    expect(fireSkill("fucile da caccia", "Firearms (Rifle/Shotgun)", "singolo", false)).toBe("Firearms (Rifle/Shotgun)");
+    expect(canFireSeveral("fucile M1 Garand", "Firearms (Rifle/Shotgun)", false)).toBe(true);
+    expect(canFireSeveral("fucile da caccia", "Firearms (Rifle/Shotgun)", false)).toBe(false);
+  });
+  it("changes a machine gun belt in two rounds", async () => {
+    const { defaultAmmo, reloaded } = await import("../src/match/ammo");
+    const d = defaultAmmo("mitragliatrice Browning M1917", true);
+    expect(d).toMatchObject({ capienza: 250, nastro: true });
+    const a = { arma: "Browning", colpi: 10, ...d };
+    const half = reloaded(a);
+    expect(half).toMatchObject({ colpi: 0, ricarica: 1 });
+    expect(reloaded(half)).toMatchObject({ colpi: 250, ricarica: 0 });
+  });
+});

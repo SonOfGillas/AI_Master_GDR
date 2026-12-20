@@ -33,16 +33,16 @@ import {
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
-import { ammoKey, ammoText, defaultAmmo, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
+import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { damageBonusOf, damageExpression } from "../sheets/options";
 import {
-  attackKind, burstHits, extremeDamage, firearmDice, impales, isHandgun, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize, weaponFromNote,
+  attackKind, burstHits, canFireSeveral, extremeDamage, fireSkill, firearmDice, splitVolleys, volleyDice, impales, isHandgun, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize, weaponFromNote,
   type AttackKind, type Defense, type FireMode, type PendingAttack,
 } from "../match/attack";
 import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
-import { applyDefenses, damageTags, enemyKey, enemyState, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
+import { applyDefenses, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
 import type { CampaignInfo, PlayCharacter } from "./campaign";
@@ -178,6 +178,7 @@ export interface MatchInfo {
  */
 /** The condition of a PC or party NPC who left a fight (fled, out of reach): cleared when the fight ends. */
 type Spell = TurnPlan["incantesimi"][number];
+type RollRequestFire = NonNullable<RollRequest["fire"]>;
 const LEFT_FIGHT = "fuori dallo scontro";
 /** 0 HP with a major wound (rulebook p. 120), and after a successful First Aid. */
 const DYING = "morente";
@@ -987,10 +988,43 @@ export class MatchDO extends DurableObject<Env> {
       : res.defenderHits ? `${c.name} ha la meglio e colpisce ${req.attacker}: il sistema tira il danno.`
       : res.winner === "defender" ? `${c.name} evita il colpo.`
       : "Nessuno dei due va a segno.";
+    // An enemy's full auto (p. 113): the first volley is the roll above, the others follow with their penalty
+    // dice; a successful dive for cover gives a penalty die to every one of them.
+    let bullets = 0;
+    let impaling = 0;
+    const volleyLines: string[] = [];
+    if (req.volleys?.length) {
+      const cover = choice === "cover" && !!res.defender?.success;
+      const base = req.volley_base ?? { difficulty: req.attack_difficulty ?? "regular", bonus: req.attack_bonus ?? 0, penalty: req.attack_penalty ?? 0 };
+      for (const [i, n] of req.volleys.entries()) {
+        let level: Level = res.attacker.level;
+        let ok = res.attacker.success;
+        let diff: Difficulty = req.attack_difficulty ?? "regular";
+        if (i > 0) {
+          const vd = volleyDice((req.volley_offset ?? 0) + i, { ...base, penalty: base.penalty + (cover ? 1 : 0) });
+          if (vd.difficulty === "impossible") {
+            volleyLines.push(`Raffica ${i + 1}: impossibile andare a segno.`);
+            continue;
+          }
+          diff = vd.difficulty === "critical" ? "extreme" : vd.difficulty;
+          const d = d100Check(this.rng, req.attack_value, { difficulty: diff, bonus: vd.bonus, penalty: vd.penalty });
+          level = d.level;
+          ok = vd.difficulty === "critical" ? d.level === "critical" : d.success;
+          volleyLines.push(`Raffica ${i + 1} (${n} colpi): ${d.roll}, ${ok ? LEVEL_IT[d.level] : "fallimento"}`);
+        }
+        const b = burstHits(level, ok, n, diff);
+        bullets += b.hits;
+        impaling += b.impaling;
+        const imp = (x: number) => (x ? `, ${x} perforant${x > 1 ? "i" : "e"}` : "");
+        if (i === 0) volleyLines.unshift(`Raffica 1 (${n} colpi): ${b.hits ? `${b.hits} a segno${imp(b.impaling)}` : "a vuoto"}`);
+        else if (b.hits) volleyLines[volleyLines.length - 1] += ` → ${b.hits} a segno${imp(b.impaling)}`;
+      }
+    }
+    const volleyText = req.volleys?.length ? ` Raffiche: ${volleyLines.join("; ")}. In tutto ${bullets} proiettil${bullets === 1 ? "e" : "i"} a segno${impaling ? `, ${impaling} perforant${impaling > 1 ? "i" : "e"}` : ""}.` : "";
     const text =
       `${req.attacker} attacca ${c.name}${req.weapon === "firearm" ? " con un'arma da fuoco" : ""}; ${c.name} ${CHOICE_IT[choice]}. ` +
       (res.defender ? `${skill!.label} ${skill!.value}: ${lvl(res.defender)}. ` : "") +
-      `Attacco di ${req.attacker} ${req.attack_value}${res.attacker.net < 0 ? " (con un dado penalità)" : ""}: ${lvl(res.attacker)}. → ${outcome}`;
+      `Attacco di ${req.attacker} ${req.attack_value}${res.attacker.net < 0 ? " (con un dado penalità)" : ""}: ${lvl(res.attacker)}. → ${req.volleys?.length ? (bullets ? `${req.attacker} colpisce ${c.name}: il sistema tira il danno.` : `${c.name} non viene colpito.`) : outcome}${volleyText}`;
     const out: (MessageRow & { roll?: RollInfo })[] = [];
     this.ctx.storage.transactionSync(() => {
       const msg = this.systemMessage(text, c.id, seat.display_name);
@@ -1001,7 +1035,11 @@ export class MatchDO extends DurableObject<Env> {
       if (choice === "dodge" || choice === "fight_back") this.markDefended(c.name, null);
       // Diving for cover (p. 113): a success costs the PC their next attack.
       if (choice === "cover" && res.defender?.success) setWorld(this.sql, `rinuncia_attacco.${c.id}`, true, null, "archivist");
-      if (res.winner === "attacker") {
+      if (req.volleys?.length) {
+        if (bullets) setWorld(this.sql, `colpi_subiti.${c.id}`, {
+          attaccante: req.attacker, danno: req.damage ?? "1d10", arma: req.weapon_name ?? "arma automatica", tipo: "fuoco", proiettili: bullets, perforanti: impaling,
+        }, null, "archivist");
+      } else if (res.winner === "attacker") {
         setWorld(this.sql, `colpi_subiti.${c.id}`, {
           attaccante: req.attacker, danno: req.damage ?? (req.weapon === "firearm" ? "1d10" : "1d6"),
           arma: req.weapon_name ?? (req.weapon === "firearm" ? "arma da fuoco" : "attacco"),
@@ -1548,7 +1586,10 @@ export class MatchDO extends DurableObject<Env> {
     }
     for (const r of fromPlan.requests) {
       const m = attacks.modes.find((x) => x.pcId === r.character_id);
-      if (m) r.modes = m.modes;
+      if (m) {
+        r.modes = m.modes;
+        if (m.fire) r.fire = m.fire;
+      }
     }
     const fromText = parseRollRequests(raw, ctx.seated);
     this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(retried.length ? { retried } : {}) }), turnId);
@@ -1687,9 +1728,11 @@ export class MatchDO extends DurableObject<Env> {
     const pf = Math.max(0, Math.min(en.pf_max, e.op === "set" ? amount : en.pf + amount));
     const next: Enemy = { ...en, pf, stato: enemyState(pf, en.pf_max) };
     const text = `${en.nome}: PF ${en.pf} → ${pf}${rolled} (${e.motivo || "effetto"})${pf <= 0 && en.pf > 0 ? `. ${en.nome} è a terra.` : ""}`;
+    // The chat never shows an enemy's points: its state and a bar in tenths. The Master keeps the numbers.
+    const shown = pf <= 0 ? `${en.nome}: a terra (${e.motivo || "effetto"})` : `${en.nome}: ${next.stato} (${e.motivo || "effetto"})`;
     this.ctx.storage.transactionSync(() => {
       setWorld(this.sql, k, next, turnId, "archivist");
-      this.systemEvent(text, null, { kind: "hp", who: en.nome, from: en.pf, to: pf, max: en.pf_max, why: e.motivo, down: pf <= 0, enemy: true }, turnId);
+      this.systemEvent(shown, null, { kind: "hp", who: en.nome, from_pct: vitalPct(en.pf, en.pf_max), to_pct: vitalPct(pf, en.pf_max), stato: next.stato, why: e.motivo, down: pf <= 0, enemy: true }, turnId);
     });
     return text;
   }
@@ -1895,7 +1938,7 @@ export class MatchDO extends DurableObject<Env> {
     const stored = loadWorld(this.sql)[ammoKey(who)] as Ammo | undefined;
     if (stored && typeof stored === "object") return stored;
     const d = defaultAmmo(arma, automatic);
-    const a: Ammo = { arma, colpi: capacity ?? d.capienza, capienza: capacity ?? d.capienza, caricatore: d.caricatore };
+    const a: Ammo = { arma, colpi: capacity ?? d.capienza, capienza: capacity ?? d.capienza, caricatore: d.caricatore, ...(d.nastro && !capacity ? { nastro: true } : {}) };
     setWorld(this.sql, ammoKey(who), a, turnId, "archivist");
     return a;
   }
@@ -1955,7 +1998,7 @@ export class MatchDO extends DurableObject<Env> {
       if (!a || typeof a !== "object") continue;
       const next = reloaded(a);
       setWorld(this.sql, ammoKey(n), next, turnId, "archivist");
-      const line = `${n} ricarica ${a.arma}: ${ammoText(next)}${a.caricatore ? " (caricatore nuovo)" : " (due colpi in un round)"}.`;
+      const line = `${n} ricarica ${a.arma}: ${ammoText(next)} (${reloadText(a, next)}).`;
       this.systemEvent(line, null, { kind: "ammo", who: n, weapon: a.arma, rounds: next.colpi, capacity: next.capienza, reload: true }, turnId);
       diceLines.push(line);
     }
@@ -2013,7 +2056,7 @@ export class MatchDO extends DurableObject<Env> {
   private async planAttacks(
     turnId: number, turn: TurnRow, action: string, plan: TurnPlan,
     ctx: { seated: { id: string; name: string }[]; npcs: { id: string; name: string }[] }, diceLines: string[],
-  ): Promise<{ reactions: { pcId: string; attacker: string; extra: Partial<ReactionRequest> }[]; modes: { pcId: string; modes: FireMode[] }[] }> {
+  ): Promise<{ reactions: { pcId: string; attacker: string; extra: Partial<ReactionRequest> }[]; modes: { pcId: string; modes: FireMode[]; fire?: RollRequestFire }[] }> {
     const party = [...ctx.seated, ...ctx.npcs];
     const world = loadWorld(this.sql);
     const cs = world[COMBAT_KEY] as CombatState | undefined;
@@ -2029,7 +2072,7 @@ export class MatchDO extends DurableObject<Env> {
       plan.attacchi.push({
         attaccante: actorPc.name, bersaglio: aliveEnemies[0]!, arma: fire ? "arma da fuoco" : "colpo", abilita: fire ? "Firearms (Handgun)" : "Fighting (Brawl)",
         valore: undefined, danno: fire ? "1d10" : "1d3+db", tipo: undefined, distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100,
-        manovra: man, corporatura_bersaglio: undefined, difesa: undefined, incendia: "",
+        manovra: man, corporatura_bersaglio: undefined, difesa: undefined, incendia: "", colpi: 0, raffica_fissa: 0,
       });
     }
     // A PC attacks only with their own message, never in the turn after a roll (live test: the planner
@@ -2056,7 +2099,7 @@ export class MatchDO extends DurableObject<Env> {
         const last = en?.arma ?? weaponFromNote(`${en?.note ?? ""} ${findEntity(this.sql, c.nome)?.card ?? ""}`);
         plan.attacchi.push({
           attaccante: c.nome, bersaglio: target, arma: last?.arma ?? "attacco", abilita: "", valore: last?.valore ?? 40, danno: last?.danno ?? "1d4",
-          tipo: last?.tipo ?? "mischia", distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100, manovra: "", corporatura_bersaglio: undefined, difesa: undefined, incendia: "",
+          tipo: last?.tipo ?? "mischia", distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100, manovra: "", corporatura_bersaglio: undefined, difesa: undefined, incendia: "", colpi: 0, raffica_fissa: 0,
         });
         diceLines.push(`(${c.nome} doveva agire e il piano non gli dava un'azione: attacca ${target})`);
       }
@@ -2091,7 +2134,9 @@ export class MatchDO extends DurableObject<Env> {
       plan.reazioni = plan.reazioni.filter((r) => !isOut(r.chi) && !isOut(r.attaccante));
     }
     const reactions: { pcId: string; attacker: string; extra: Partial<ReactionRequest> }[] = [];
-    const modes: { pcId: string; modes: FireMode[] }[] = [];
+    const modes: { pcId: string; modes: FireMode[]; fire?: RollRequestFire }[] = [];
+    // Full auto: the volleys each enemy already fired this turn, for the penalty of the next ones (p. 113).
+    const volleysFired = new Map<string, number>();
     for (const a of plan.attacchi) {
       const kind = attackKind(a.tipo, a.arma, a.manovra);
       const pc = findByName(ctx.seated, a.attaccante);
@@ -2101,7 +2146,8 @@ export class MatchDO extends DurableObject<Env> {
       const skill = parseCheckWords(a.abilita).query.trim() || (kind === "ambiente" ? "Throw" : kind === "fuoco" ? (isHandgun(a.arma, "") || !/fucil|rifle|shotgun|carabin/i.test(a.arma) ? "Firearms (Handgun)" : "Firearms (Rifle/Shotgun)") : "Fighting (Brawl)");
       const base: PendingAttack = {
         bersaglio: a.bersaglio, arma: a.arma, danno: a.danno, abilita: skill, tipo: kind, distanza: a.distanza, condizioni: a.condizioni,
-        malf: a.malfunzionamento, manovra: a.manovra, automatica: a.automatica, ...(a.incendia ? { incendia: a.incendia } : {}),
+        malf: a.malfunzionamento, manovra: a.manovra, automatica: a.automatica || a.raffica_fissa > 0, ...(a.incendia ? { incendia: a.incendia } : {}),
+        ...(a.raffica_fissa ? { raffica_fissa: a.raffica_fissa } : {}), ...(a.metri_tra_bersagli !== undefined ? { metri_tra_bersagli: a.metri_tra_bersagli } : {}),
         // The scene as a weapon: no defense unless the Master grants a dodge, never a counter-attack
         // (Riccardo, 20/12/2026: "se uno fa una bella azione è giusto che il nemico … subisca l'effetto e basta").
         difesa: {
@@ -2120,7 +2166,7 @@ export class MatchDO extends DurableObject<Env> {
         if (!pcEmpty && !npc) {
           const full = reloaded(ammo);
           setWorld(this.sql, ammoKey(a.attaccante), full, turnId, "archivist");
-          this.systemEvent(`${a.attaccante} ha l'arma scarica e ricarica (${ammo.arma}: ${ammoText(full)}).`, null, { kind: "ammo", who: a.attaccante, weapon: ammo.arma, rounds: full.colpi, capacity: full.capienza, reload: true }, turnId);
+          this.systemEvent(`${a.attaccante} ha l'arma scarica e ricarica (${ammo.arma}: ${ammoText(full)}, ${reloadText(ammo, full)}).`, null, { kind: "ammo", who: a.attaccante, weapon: ammo.arma, rounds: full.colpi, capacity: full.capienza, reload: true }, turnId);
           diceLines.push(`${a.attaccante} non spara: l'arma è scarica e usa il turno per ricaricare (${ammoText(full)}). Raccontalo così.`);
         } else {
           this.systemEvent(`L'arma di ${a.attaccante} è scarica (${ammo.arma}: ${ammoText(ammo)}): deve ricaricare.`, pcEmpty?.id ?? npc?.id ?? null, { kind: "ammo", who: a.attaccante, weapon: ammo.arma, rounds: 0, capacity: ammo.capienza }, turnId);
@@ -2137,6 +2183,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       if (pc || npc) {
         const who = await this.playable((pc ?? npc)!.id);
+        const pcSheet = who;
         const prev = world[`attacchi.${who.id}`] as PendingAttack | undefined;
         const aimed = kind === "fuoco" && !!cs && prev?.mira !== undefined && prev.mira === cs.round - 1 && sameName(prev.bersaglio, a.bersaglio);
         if (!this.dice(base, kind, aimed, this.buildOf(who), a.corporatura_bersaglio ?? 0)) {
@@ -2149,11 +2196,30 @@ export class MatchDO extends DurableObject<Env> {
           plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, pc.name));
           plan.richieste_tiro.push({ chi: pc.name, prova: args });
           setWorld(this.sql, `attacchi.${pc.id}`, base, turnId, "archivist");
-          if (kind === "fuoco") modes.push({ pcId: pc.id, modes: modesWithAmmo(["singolo", "mira", ...(isHandgun(a.arma, skill) ? (["due_colpi", "tre_colpi"] as FireMode[]) : []), ...(a.automatica ? (["raffica"] as FireMode[]) : [])], ammo?.colpi ?? 1) });
+          if (kind === "fuoco") {
+            const auto = base.automatica;
+            const list: FireMode[] = ["singolo", "mira", ...(canFireSeveral(a.arma, skill, auto) ? (["due_colpi", "tre_colpi"] as FireMode[]) : []), ...(auto ? (["raffica_breve", ...(a.raffica_fissa ? [] : ["raffica"])] as FireMode[]) : [])];
+            const pst = this.loadState(pc.id);
+            const bs = fireSkill(a.arma, skill, "raffica", auto);
+            const burstSkill = auto ? (findRollable(pcSheet.template, pcSheet.data, pst, bs) ?? (await this.fromCatalog(pcSheet, pst, bs)) ?? findRollable(pcSheet.template, pcSheet.data, pst, skill))?.value ?? 15 : 0;
+            // The enemies still standing (registered before the attacks, also on a fight's first turn).
+            const w = loadWorld(this.sql);
+            const foes = Object.entries(w).filter(([k, v]) => k.startsWith("nemici.") && v && typeof v === "object").map(([, v]) => (v as Enemy).nome)
+              .filter((n) => !this.combatOut(w)({ nome: n, des: 0, tipo: "nemico" }));
+            modes.push({
+              pcId: pc.id, modes: modesWithAmmo(list, ammo?.colpi ?? 1),
+              ...(auto ? { fire: { volley: a.raffica_fissa || volleySize(burstSkill), colpi: ammo?.colpi ?? 0, bersaglio: a.bersaglio, bersagli: [...new Set([a.bersaglio, ...foes])], metri: a.metri_tra_bersagli ?? 3, raffica_fissa: a.raffica_fissa } } : {}),
+            });
+          }
           diceLines.push(`${pc.name} attacca ${a.bersaglio} (${a.arma}${kind === "manovra" ? `, manovra: ${a.manovra}` : ""}): tiro per colpire richiesto al giocatore (${args}${base.notes.length ? `; ${base.notes.join("; ")}` : ""}). Non raccontare l'esito: arriva con il tiro.`);
         } else {
           const st = this.loadState(who.id);
-          const value = findRollable(who.template, who.data, st, skill)?.value ?? 30;
+          if (kind === "fuoco" && base.automatica && (a.colpi > 1 || a.raffica_fissa)) {
+            base.modo = a.raffica_fissa ? "raffica_breve" : "raffica";
+            base.abilita = fireSkill(a.arma, skill, base.modo, true);
+            base.raffiche = [{ bersaglio: a.bersaglio, colpi: a.raffica_fissa || a.colpi }];
+          }
+          const value = findRollable(who.template, who.data, st, base.abilita)?.value ?? 30;
           const res = d100Check(this.rng, value, { difficulty: base.difficulty, bonus: base.bonus, penalty: base.penalty });
           this.systemEvent(`Tiro di ${who.name} (PNG del party), ${skill} ${value}: ${res.roll}, ${LEVEL_IT[res.level]}`, who.id, { kind: "attack_roll", attacker: who.name, target: a.bersaglio, skill, value, roll: res.roll, level: res.level }, turnId);
           diceLines.push(...await this.strike({ id: who.id, name: who.name }, base, res, value, turnId, party));
@@ -2168,8 +2234,28 @@ export class MatchDO extends DurableObject<Env> {
         setWorld(this.sql, enemyKey(a.attaccante), { ...enemy, arma: { arma: a.arma, danno: a.danno, tipo: kind as "mischia" | "fuoco" | "manovra", valore: a.valore ?? enemy.arma?.valore ?? 40 } } satisfies Enemy, turnId, "archivist");
       }
       this.dice(base, kind, false, 0, 0);
-      if (ammo) this.spendAmmo(a.attaccante, ammo, 1, turnId);
       if (enemy && typeof enemy === "object" && enemy.penalita) (base.penalty++, base.notes.push(`${a.attaccante} è ${enemy.condizione ?? "in svantaggio"}: un dado penalità`));
+      // Full auto or a short burst (p. 113): the declared bullets in volleys; one bullet wasted per meter
+      // when the fire moves to another target; each further volley of the round takes a penalty die.
+      let first = { difficulty: base.difficulty as Difficulty, bonus: base.bonus, penalty: base.penalty };
+      let volleys: number[] = [];
+      if (kind === "fuoco" && base.automatica && (a.colpi > 1 || a.raffica_fissa)) {
+        const k0 = volleysFired.get(a.attaccante) ?? 0;
+        const size = a.raffica_fissa || volleySize(a.valore ?? 40);
+        const waste = k0 > 0 ? a.metri_tra_bersagli ?? 3 : 0;
+        const have = ammo?.colpi ?? Infinity;
+        const bullets = Math.max(1, Math.min(a.raffica_fissa || a.colpi, have - Math.min(waste, Math.max(0, have - 1))));
+        base.modo = a.raffica_fissa ? "raffica_breve" : "raffica";
+        base.raffiche = [{ bersaglio: a.bersaglio, colpi: bullets }];
+        base.raffiche_prima = k0;
+        volleys = splitVolleys(base.raffiche, size).map((v) => v.colpi);
+        volleysFired.set(a.attaccante, k0 + volleys.length);
+        const vd = volleyDice(k0, base);
+        first = { difficulty: vd.difficulty === "critical" || vd.difficulty === "impossible" ? "extreme" : vd.difficulty, bonus: vd.bonus, penalty: vd.penalty };
+        if (k0) base.notes.push(`raffica dopo ${k0} già sparate nel round: dadi penalità`);
+        if (ammo) this.spendAmmo(a.attaccante, ammo, Math.min(have, bullets + waste), turnId);
+        this.systemEvent(`${a.attaccante} spara ${bullets} colpi a ${a.bersaglio} in ${volleys.length} raffic${volleys.length > 1 ? "he" : "a"}${waste ? ` (${Math.min(waste, Math.max(0, have - bullets))} sprecati spostando il fuoco)` : ""}.`, null, { kind: "burst", attacker: a.attaccante, target: a.bersaglio, bullets, volleys: volleys.length }, turnId);
+      } else if (ammo) this.spendAmmo(a.attaccante, ammo, 1, turnId);
       if (targetPc) {
         if (kind !== "fuoco" && this.defendedThisRound(targetPc.name)) (base.bonus++, base.notes.push(`${targetPc.name} si è già difeso in questo round: un dado bonus`));
         const already = plan.reazioni.find((r) => sameName(r.chi, targetPc.name) && sameName(r.attaccante, a.attaccante));
@@ -2179,12 +2265,15 @@ export class MatchDO extends DurableObject<Env> {
         }
         reactions.push({
           pcId: targetPc.id, attacker: a.attaccante,
-          extra: { damage: a.danno, weapon_name: a.arma, attack_bonus: base.bonus, attack_penalty: base.penalty, attack_difficulty: base.difficulty, maneuver: kind === "manovra" ? a.manovra : undefined, notes: base.notes, ...(a.incendia ? { burn: a.incendia } : {}) },
+          extra: {
+            damage: a.danno, weapon_name: a.arma, attack_bonus: first.bonus, attack_penalty: first.penalty, attack_difficulty: first.difficulty,
+            ...(volleys.length ? { volleys, volley_offset: base.raffiche_prima ?? 0, volley_base: { difficulty: base.difficulty as Difficulty, bonus: base.bonus, penalty: base.penalty } } : {}),
+            maneuver: kind === "manovra" ? a.manovra : undefined, notes: base.notes, ...(a.incendia ? { burn: a.incendia } : {}) },
         });
         diceLines.push(`${a.attaccante} attacca ${targetPc.name} (${a.arma}${kind === "manovra" ? `, manovra: ${a.manovra}` : ""}): il giocatore sceglie come reagire, poi il sistema tira. Non raccontare l'esito.`);
       } else if (targetNpc) {
         const value = a.valore ?? 40;
-        const res = d100Check(this.rng, value, { difficulty: base.difficulty, bonus: base.bonus, penalty: base.penalty });
+        const res = d100Check(this.rng, value, first);
         this.systemEvent(`Attacco di ${a.attaccante} a ${targetNpc.name} (${value}): ${res.roll}, ${LEVEL_IT[res.level]}`, null, { kind: "attack_roll", attacker: a.attaccante, target: targetNpc.name, skill: a.arma, value, roll: res.roll, level: res.level }, turnId);
         diceLines.push(...await this.strike({ id: null, name: a.attaccante }, base, res, value, turnId, party));
       }
@@ -2217,7 +2306,7 @@ export class MatchDO extends DurableObject<Env> {
    * The player picks how to shoot (rulebook p. 112): one shot, aiming (the shot comes next round with a
    * bonus die), two or three shots from a handgun (a penalty die on each), a burst from an automatic weapon.
    */
-  attackMode(keyHash: string, mode: FireMode): Promise<{ messages: (MessageRow & { roll?: RollInfo })[]; turn: TurnInfo | null }> {
+  attackMode(keyHash: string, mode: FireMode, spread?: { bersaglio: string; colpi: number }[]): Promise<{ messages: (MessageRow & { roll?: RollInfo })[]; turn: TurnInfo | null }> {
     // Synchronous checks (an async throw before the first await is an unhandled rejection in workerd).
     const seat = this.seatOf(keyHash);
     if (!seat) throw new Error("character_required: scegli un personaggio prima di agire");
@@ -2225,14 +2314,26 @@ export class MatchDO extends DurableObject<Env> {
     const p = loadWorld(this.sql)[`attacchi.${seat.character_id}`] as PendingAttack | undefined;
     const req = this.openRollRequest(seat.character_id);
     if (!p || p.tipo !== "fuoco" || !req) throw new Error("bad_request: non hai un colpo d'arma da fuoco da tirare adesso");
-    if ((mode === "due_colpi" || mode === "tre_colpi") && !isHandgun(p.arma, p.abilita)) throw new Error("bad_request: più colpi in un round solo con una pistola");
-    if (mode === "raffica" && !p.automatica) throw new Error("bad_request: la raffica solo con un'arma automatica");
+    if ((mode === "due_colpi" || mode === "tre_colpi") && !canFireSeveral(p.arma, p.abilita, p.automatica)) throw new Error("bad_request: più colpi in un round solo con una pistola o un'arma semiautomatica");
+    if ((mode === "raffica" || mode === "raffica_breve") && !p.automatica) throw new Error("bad_request: la raffica solo con un'arma automatica");
+    if (mode === "raffica" && p.raffica_fissa) throw new Error(`bad_request: quest'arma spara solo raffiche di ${p.raffica_fissa} colpi`);
     const ammo = loadWorld(this.sql)[ammoKey(getMeta(this.sql, `name:${seat.character_id}`) ?? "")] as Ammo | undefined;
-    if (ammo && mode !== "mira" && ammo.colpi < (mode === "raffica" ? 2 : shotsFor(mode, 0))) throw new Error(`bad_request: nell'arma restano ${ammo.colpi} colpi`);
-    return this.attackModeChecked(seat, mode, p, req);
+    if (ammo && mode !== "mira" && ammo.colpi < (mode === "raffica" ? 3 : shotsFor(mode, 0))) throw new Error(`bad_request: nell'arma restano ${ammo.colpi} colpi`);
+    if (mode === "raffica") {
+      const list = spread?.length ? spread : [{ bersaglio: p.bersaglio, colpi: 0 }];
+      const total = list.reduce((n, t) => n + t.colpi, 0);
+      const waste = (new Set(list.map((t) => t.bersaglio.toLowerCase())).size - 1) * (p.metri_tra_bersagli ?? 3);
+      if (spread?.length && total < 1) throw new Error("bad_request: dichiara quanti colpi spari");
+      if (ammo && total + waste > ammo.colpi) throw new Error(`bad_request: nell'arma restano ${ammo.colpi} colpi: ${total} più ${waste} sprecati spostando il fuoco sono troppi`);
+      const cs = this.fight();
+      const known = (n: string) => sameName(n, p.bersaglio) || !!cs?.ordine.some((c) => sameName(c.nome, n));
+      const bad = list.find((t) => !known(t.bersaglio));
+      if (bad) throw new Error(`bad_request: ${bad.bersaglio} non è nello scontro`);
+    }
+    return this.attackModeChecked(seat, mode, p, req, spread);
   }
 
-  private async attackModeChecked(seat: SeatRow, mode: FireMode, p: PendingAttack, req: { messageId: number; index: number; args: string }) {
+  private async attackModeChecked(seat: SeatRow, mode: FireMode, p: PendingAttack, req: { messageId: number; index: number; args: string }, spread?: { bersaglio: string; colpi: number }[]) {
     const c = await this.playable(seat.character_id);
     const cs = this.fight();
     if (mode === "mira") {
@@ -2242,11 +2343,20 @@ export class MatchDO extends DurableObject<Env> {
       this.startTurn("roll", c.id, msg.id);
       return { messages: [msg], turn: this.turnStatus() };
     }
-    const next: PendingAttack = { ...p, modo: mode };
+    // Bursts use Submachine Gun or Machine Gun, single shots from a machine gun Rifle (p. 54).
+    // When the sheet and the catalog lack that skill, the planner's stays (never a roll that cannot be made).
+    const wanted = fireSkill(p.arma, p.abilita, mode, p.automatica);
+    const st = this.loadState(c.id);
+    const found = findRollable(c.template, c.data, st, wanted) ?? (await this.fromCatalog(c, st, wanted));
+    const next: PendingAttack = { ...p, modo: mode, abilita: found ? wanted : p.abilita };
+    if (mode === "raffica") {
+      const size = volleySize(found?.value ?? findRollable(c.template, c.data, st, p.abilita)?.value ?? 15);
+      next.raffiche = spread?.length ? spread.filter((t) => t.colpi > 0) : [{ bersaglio: p.bersaglio, colpi: size }];
+    } else if (mode === "raffica_breve") next.raffiche = [{ bersaglio: p.bersaglio, colpi: p.raffica_fissa || 3 }];
     this.dice(next, "fuoco", p.notes.some((n) => n.startsWith("ha preso la mira")), 0, 0);
     setWorld(this.sql, `attacchi.${c.id}`, next, null, "archivist");
     this.closeRollRequest(req);
-    const msg = await this.roll(seat, rollArgs(p.abilita, next));
+    const msg = await this.roll(seat, rollArgs(next.abilita, next));
     return { messages: [msg], turn: this.turnStatus() };
   }
 
@@ -2293,10 +2403,12 @@ export class MatchDO extends DurableObject<Env> {
       setWorld(this.sql, `prova_cos.${actor.id}`, null, turnId, "archivist");
       lines.push(this.conOutcome(actor, roll.outcome === "success", turnId));
     }
-    const hit = world[`colpi_subiti.${actor.id}`] as { attaccante: string; danno: string; arma: string; tipo?: AttackKind; manovra?: string; livello?: Level; incendia?: string } | undefined;
+    const hit = world[`colpi_subiti.${actor.id}`] as { attaccante: string; danno: string; arma: string; tipo?: AttackKind; manovra?: string; livello?: Level; incendia?: string; proiettili?: number; perforanti?: number } | undefined;
     if (hit) {
       setWorld(this.sql, `colpi_subiti.${actor.id}`, null, turnId, "archivist");
-      if (hit.manovra) lines.push(this.applyManeuver(hit.attaccante, actor.name, hit.manovra, party, turnId));
+      if (hit.proiettili) {
+        for (let k = 0; k < hit.proiettili; k++) lines.push(await this.dealDamage(null, hit.attaccante, actor.name, hit.danno, `${hit.arma}, proiettile ${k + 1}`, "fuoco", k < (hit.perforanti ?? 0) ? "impale" : "normal", turnId, party));
+      } else if (hit.manovra) lines.push(this.applyManeuver(hit.attaccante, actor.name, hit.manovra, party, turnId));
       else lines.push(await this.dealDamage(null, hit.attaccante, actor.name, hit.danno, hit.arma, hit.tipo ?? "mischia", hit.livello && extremeDamage(hit.livello, "regular") ? (impales(hit.tipo ?? "mischia", hit.arma) ? "impale" : "max") : "normal", turnId, party));
       if (!hit.manovra && hit.incendia) lines.push(this.ignite(actor.name, hit.incendia, hit.arma, turnId));
     }
@@ -2321,11 +2433,12 @@ export class MatchDO extends DurableObject<Env> {
       this.systemEvent(text, attacker.id, meta, turnId);
       lines.push(text);
     };
+    if (p.modo === "raffica" || p.modo === "raffica_breve") return this.fullAuto(attacker, p, res, skillValue, turnId, party);
     const shots = p.modo === "due_colpi" ? 2 : p.modo === "tre_colpi" ? 3 : 1;
     // A party shooter's rounds (an enemy's are spent when its attack is planned).
     const ammo = p.tipo === "fuoco" && attacker.id ? this.ammoOf(attacker.name, p.arma, p.automatica, undefined, turnId) : null;
     const bulletsLeft = ammo?.colpi ?? Infinity;
-    if (ammo) this.spendAmmo(attacker.name, ammo, p.modo === "raffica" ? Math.min(volleySize(skillValue), ammo.colpi) : Math.min(shots, ammo.colpi), turnId);
+    if (ammo) this.spendAmmo(attacker.name, ammo, Math.min(shots, ammo.colpi), turnId);
     const results = [res];
     for (let i = 1; i < shots; i++) {
       const r = d100Check(this.rng, skillValue, { difficulty: p.difficulty, bonus: p.bonus, penalty: p.penalty });
@@ -2375,16 +2488,80 @@ export class MatchDO extends DurableObject<Env> {
         lines.push(this.applyManeuver(attacker.name, p.bersaglio, p.manovra, party, turnId));
         continue;
       }
-      if (p.modo === "raffica") {
-        const bullets = Math.min(volleySize(skillValue), bulletsLeft);
-        const b = burstHits(r.level, r.success, bullets, p.difficulty);
-        say(`Raffica di ${attacker.name}: ${bullets} proiettili, ${b.hits} a segno${b.impaling ? `, ${b.impaling} perforanti` : ""}.`, { kind: "burst", attacker: attacker.name, target: p.bersaglio, bullets, hits: b.hits, impaling: b.impaling });
-        for (let k = 0; k < b.hits; k++) lines.push(await this.dealDamage(attacker.id, attacker.name, p.bersaglio, p.danno, p.arma, "fuoco", k < b.impaling ? "impale" : "normal", turnId, party));
-        continue;
-      }
       const mode = extremeDamage(r.level, p.difficulty) ? (impales(p.tipo, p.arma) ? "impale" : "max") : "normal";
       lines.push(await this.dealDamage(attacker.id, attacker.name, p.bersaglio, p.danno, shots > 1 ? `${p.arma}, colpo ${i + 1}` : p.arma, p.tipo, mode, turnId, party));
       if (p.incendia) lines.push(this.ignite(p.bersaglio, p.incendia, p.arma, turnId));
+    }
+    return lines;
+  }
+
+  /**
+   * Full auto and short bursts (p. 113). The first attack roll is the one already made (the player's, or the
+   * server's for an NPC); then one roll per volley, each with one penalty die more, past two the difficulty
+   * rises. A volley that hits lands half its bullets, all on an extreme success, the first half impaling.
+   */
+  private async fullAuto(
+    attacker: { id: string | null; name: string }, p: PendingAttack, res: { roll: number; level: Level; success: boolean }, skillValue: number,
+    turnId: number, party: { id: string; name: string }[],
+  ): Promise<string[]> {
+    const lines: string[] = [];
+    const say = (text: string, meta: Record<string, unknown>) => {
+      this.systemEvent(text, attacker.id, meta, turnId);
+      lines.push(text);
+    };
+    const size = p.modo === "raffica_breve" ? p.raffica_fissa || 3 : volleySize(skillValue);
+    let targets = p.raffiche?.length ? p.raffiche : [{ bersaglio: p.bersaglio, colpi: size }];
+    if (p.modo === "raffica_breve") targets = [{ bersaglio: targets[0]!.bersaglio, colpi: size }];
+    // A party shooter's rounds (an enemy's were spent when its attack was planned): never more than left.
+    const ammo = attacker.id ? this.ammoOf(attacker.name, p.arma, true, undefined, turnId) : null;
+    let left = ammo?.colpi ?? Infinity;
+    const shot: { bersaglio: string; colpi: number }[] = [];
+    let waste = 0;
+    for (const [i, t] of targets.entries()) {
+      if (i > 0 && t.bersaglio.trim().toLowerCase() !== targets[i - 1]!.bersaglio.trim().toLowerCase()) {
+        const w = Math.min(p.metri_tra_bersagli ?? 3, left);
+        waste += w;
+        left -= w;
+      }
+      const n = Math.min(t.colpi, left);
+      if (n > 0) shot.push({ bersaglio: t.bersaglio, colpi: n });
+      left -= n;
+    }
+    const total = shot.reduce((n, t) => n + t.colpi, 0);
+    if (ammo) this.spendAmmo(attacker.name, ammo, total + waste, turnId);
+    const volleys = splitVolleys(shot, size);
+    if (attacker.id) {
+      say(`${attacker.name} spara ${total} colpi in ${volleys.length} raffic${volleys.length > 1 ? "he" : "a"} (${shot.map((t) => `${t.colpi} a ${t.bersaglio}`).join(", ")})${waste ? `; ${waste} sprecati spostando il fuoco` : ""}.`,
+        { kind: "burst", attacker: attacker.name, bullets: total, volleys: volleys.length, wasted: waste });
+    }
+    const k0 = p.raffiche_prima ?? 0;
+    for (const [i, v] of volleys.entries()) {
+      const vd = volleyDice(k0 + i, p);
+      let r = res;
+      if (i > 0) {
+        if (vd.difficulty === "impossible") {
+          say(`Raffica ${i + 1} di ${attacker.name} su ${v.bersaglio}: troppe raffiche, non può andare a segno.`, { kind: "miss", attacker: attacker.name, target: v.bersaglio });
+          continue;
+        }
+        const d = d100Check(this.rng, skillValue, { difficulty: vd.difficulty === "critical" ? "extreme" : vd.difficulty, bonus: vd.bonus, penalty: vd.penalty });
+        r = { roll: d.roll, level: d.level, success: vd.difficulty === "critical" ? d.level === "critical" : d.success };
+        const dice = [vd.penalty ? `${vd.penalty} dad${vd.penalty > 1 ? "i" : "o"} penalità` : "", vd.bonus ? `${vd.bonus} dad${vd.bonus > 1 ? "i" : "o"} bonus` : "", vd.difficulty !== "regular" ? DIFFICULTY_IT[vd.difficulty === "critical" ? "extreme" : vd.difficulty] + (vd.difficulty === "critical" ? " (serve un critico)" : "") : ""].filter(Boolean).join(", ");
+        say(`Raffica ${i + 1} di ${attacker.name} su ${v.bersaglio} (${p.abilita} ${skillValue}${dice ? `, ${dice}` : ""}): ${d.roll}, ${r.success ? LEVEL_IT[d.level] : "fallimento"}`,
+          { kind: "attack_roll", attacker: attacker.name, target: v.bersaglio, skill: p.abilita, value: skillValue, roll: d.roll, level: r.success ? d.level : "failure", shot: i + 1 });
+      }
+      if (r.roll >= p.malf) {
+        say(`L'arma di ${attacker.name} (${p.arma}) si inceppa alla raffica ${i + 1}: il resto dei colpi non parte.`, { kind: "malfunction", attacker: attacker.name, weapon: p.arma });
+        break;
+      }
+      const diff: Difficulty = vd.difficulty === "regular" || vd.difficulty === "hard" ? vd.difficulty : "extreme";
+      const b = burstHits(r.level, r.success, v.colpi, i === 0 ? p.difficulty : diff);
+      if (!b.hits) {
+        say(`${attacker.name} manca ${v.bersaglio} (raffica ${i + 1}, ${v.colpi} colpi).`, { kind: "miss", attacker: attacker.name, target: v.bersaglio });
+        continue;
+      }
+      say(`Raffica ${i + 1} di ${attacker.name} su ${v.bersaglio}: ${v.colpi} proiettili, ${b.hits} a segno${b.impaling ? `, ${b.impaling} perforant${b.impaling > 1 ? "i" : "e"}` : ""}.`,
+        { kind: "burst", attacker: attacker.name, target: v.bersaglio, bullets: v.colpi, hits: b.hits, impaling: b.impaling });
+      for (let k = 0; k < b.hits; k++) lines.push(await this.dealDamage(attacker.id, attacker.name, v.bersaglio, p.danno, `${p.arma}, raffica ${i + 1}`, "fuoco", k < b.impaling ? "impale" : "normal", turnId, party));
     }
     return lines;
   }
@@ -2569,7 +2746,9 @@ export class MatchDO extends DurableObject<Env> {
         const max = en ? en.pf_max : c.hp_max;
         const am = world[ammoKey(c.nome)] as Ammo | undefined;
         const cond = c.id ? (world[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato : undefined;
-        return { nome: c.nome, tipo: c.tipo, out: out(c), pf: Number.isFinite(pf) ? pf : null, pf_max: max ?? null, stato: en?.stato ?? cond ?? null, colpi: am && typeof am === "object" ? ammoText(am) : null };
+        // Enemies: only a bar in tenths, never the points (Riccardo, 20/12/2026).
+        const known = Number.isFinite(pf) && !en;
+        return { nome: c.nome, tipo: c.tipo, out: out(c), pf: known ? pf : null, pf_max: known ? max ?? null : null, ...(en ? { vita: vitalPct(en.pf, en.pf_max) } : {}), stato: en?.stato ?? cond ?? null, colpi: am && typeof am === "object" ? ammoText(am) : null };
       }),
       next: cs.ordine[cs.indice]?.nome ?? null,
       waiting: cs.attesa ?? waitingPc(cs, out)?.nome ?? null,

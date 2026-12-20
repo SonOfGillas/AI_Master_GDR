@@ -768,3 +768,25 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - lo scontro è stato fermato;
   - il fucile è stato aggiunto alle armi di Jacob, e i PF di Melissa portati a 4.
 - In tutto 135 test Worker verdi.
+
+## Armi automatiche e PF dei nemici nascosti (Riccardo, 20/12/2026)
+
+- Fuoco automatico, come a p. 113 del manuale:
+  - il giocatore dichiara quanti colpi spara e a chi, in un riquadro dove sceglie i colpi per ogni nemico;
+  - i colpi si dividono in raffiche: una raffica ha tanti colpi quante sono le decine dell'abilità, mai meno di 3;
+  - il primo tiro è quello del giocatore, le raffiche dopo le tira il server;
+  - ogni raffica dopo la prima ha un dado penalità in più; oltre due dadi penalità sale invece la difficoltà (fino a «serve un critico», poi impossibile);
+  - una raffica a segno porta metà dei colpi (almeno uno); con un successo estremo tutti, e metà perforano, salvo a gittata molto lunga;
+  - passando da un bersaglio all'altro si spreca un colpo per metro (3 se il Master non dice la distanza);
+  - un inceppamento ferma i colpi che restano.
+- Raffica breve: una raffica di 2 o 3 colpi, con un solo tiro e qualunque sia l'abilità. Le armi che sparano solo così («raffica_fissa») non hanno il fuoco automatico.
+- Semiautomatico: due o tre colpi singoli con un dado penalità ciascuno, anche per fucili semiautomatici e armi automatiche, non solo per le pistole.
+- Abilità:
+  - le raffiche di mitra e fucili d'assalto usano Firearms (Submachine Gun), quelle di mitragliatrici Firearms (Machine Gun);
+  - un colpo singolo da una mitragliatrice usa Rifle;
+  - se la scheda non ha quell'abilità e non c'è un catalogo, resta quella del pianificatore.
+- Nemici e PNG del party con armi automatiche: il pianificatore scrive quanti colpi sparano a ogni bersaglio. Contro un PG il primo tiro si risolve con la sua reazione; chi si getta al riparo con successo dà un dado penalità a tutte le raffiche; il danno arriva proiettile per proiettile.
+- Le mitragliatrici a nastro hanno 250 colpi e cambiare il nastro richiede due round.
+- PF dei nemici: i giocatori non li vedono più. Vedono una barra in decimi e lo stato («ferito», «gravemente ferito», «a terra») sia nelle carte del danno sia nella barra dei turni. Il Master e il pannello Memoria dell'admin hanno ancora i numeri.
+- Corretto: un nemico atterrato perdeva il suo dado penalità quando attaccava un PG.
+- In tutto 140 test Worker verdi.

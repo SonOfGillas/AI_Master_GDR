@@ -237,8 +237,12 @@ const react: Handler = async ({ request, env, caller, params }) => {
 const attackMode: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
   const keyHash = requirePlayer(caller);
-  const body = await parseBody(request, z.object({ mode: z.enum(["singolo", "mira", "due_colpi", "tre_colpi", "raffica"]) }));
-  return json(await stub.attackMode(keyHash, body.mode), 202);
+  const body = await parseBody(request, z.object({
+    mode: z.enum(["singolo", "mira", "due_colpi", "tre_colpi", "raffica", "raffica_breve"]),
+    // Full auto (p. 113): the bullets declared on each target.
+    bersagli: z.array(z.object({ bersaglio: z.string().trim().min(1).max(80), colpi: z.number().int().min(0).max(300) })).max(8).optional(),
+  }));
+  return json(await stub.attackMode(keyHash, body.mode, body.bersagli), 202);
 };
 
 /** A dead PC (Riccardo, 20/12/2026): watch, take a party NPC, or once per match enter with a new character. */

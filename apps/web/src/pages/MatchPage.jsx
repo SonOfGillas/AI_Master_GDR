@@ -252,7 +252,7 @@ function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail, tu
               <div className="roll-requests">
                 {m.meta.roll_requests.filter((r) => !r.done).map((r) =>
                   r.character_id === mine && r.modes?.length ? (
-                    <FireModes key={r.args} request={r} onPick={(mode) => onTurn(() => api.attackMode(matchId, mode))} />
+                    <FireModes key={r.args} request={r} onPick={(mode, targets) => onTurn(() => api.attackMode(matchId, mode, targets))} />
                   ) : r.character_id === mine ? (
                     <button key={r.args} className="primary" onClick={() => onTurn(() => api.postMessage(matchId, `/roll ${r.args}`))}>
                       🎲 Tira {r.args}
@@ -326,19 +326,55 @@ const FIRE_MODE = {
   mira: ["🔭", "Prendi la mira", "spari nel prossimo round con un dado bonus"],
   due_colpi: ["✌", "Due colpi", "un dado penalità su ciascuno"],
   tre_colpi: ["☰", "Tre colpi", "un dado penalità su ciascuno"],
-  raffica: ["💥", "Raffica", "metà dei colpi a segno; tutti con un successo estremo"],
+  raffica: ["💥", "Fuoco automatico", "scegli quanti colpi e su chi: un tiro per raffica, ognuna con un dado penalità in più"],
+  raffica_breve: ["💢", "Raffica breve", "un tiro per pochi colpi: metà a segno, tutti con un successo estremo"],
 };
+
+/** Full auto (rulebook p. 113): the bullets on each target, the volleys they make, the rounds wasted between targets. */
+function FullAuto({ fire, onFire, onBack }) {
+  const [shots, setShots] = useState(() => Object.fromEntries(fire.bersagli.map((n) => [n, n === fire.bersaglio ? Math.min(fire.volley, fire.colpi) : 0])));
+  const chosen = fire.bersagli.filter((n) => shots[n] > 0);
+  const total = chosen.reduce((t, n) => t + shots[n], 0);
+  const waste = Math.max(0, chosen.length - 1) * fire.metri;
+  const volleys = chosen.reduce((t, n) => t + Math.ceil(shots[n] / fire.volley), 0);
+  const tooMany = total + waste > fire.colpi;
+  return (
+    <div className="full-auto">
+      <small className="muted">
+        Raffiche da {fire.volley} colpi · nell'arma {fire.colpi} colpi · {fire.metri} colpi sprecati per ogni cambio di bersaglio
+      </small>
+      {fire.bersagli.map((n) => (
+        <label key={n} className="fa-row">
+          <span>{n}</span>
+          <input type="number" min={0} max={fire.colpi} value={shots[n]} onChange={(e) => setShots({ ...shots, [n]: Math.max(0, Number(e.target.value) || 0) })} />
+          <small className="muted">colpi</small>
+        </label>
+      ))}
+      <div className="fa-sum">
+        {total} colpi in {volleys} raffic{volleys === 1 ? "a" : "he"}{waste ? `, più ${waste} sprecati` : ""}
+        {volleys > 1 && <small className="muted"> · dalla seconda raffica un dado penalità in più ciascuna</small>}
+        {tooMany && <strong className="ammo-text empty"> · non hai abbastanza colpi</strong>}
+      </div>
+      <div className="fa-actions">
+        <button onClick={onBack}>Indietro</button>
+        <button className="primary" disabled={!total || tooMany} onClick={() => onFire(chosen.map((n) => ({ bersaglio: n, colpi: shots[n] })))}>Spara</button>
+      </div>
+    </div>
+  );
+}
 
 /** A firearm shot: how to shoot (rulebook p. 112). */
 function FireModes({ request, onPick }) {
+  const [auto, setAuto] = useState(false);
+  if (auto && request.fire) return <FullAuto fire={request.fire} onBack={() => setAuto(false)} onFire={(targets) => onPick("raffica", targets)} />;
   return (
     <div className="fire-modes">
       <small className="muted">Come spari? Prova: {request.args}</small>
       <div className="fire-mode-list">
         {request.modes.map((mode) => (
-          <button key={mode} className={mode === "singolo" ? "primary" : ""} onClick={() => onPick(mode)}>
+          <button key={mode} className={mode === "singolo" ? "primary" : ""} onClick={() => (mode === "raffica" && request.fire ? setAuto(true) : onPick(mode))}>
             <span className="fm-icon">{FIRE_MODE[mode]?.[0]}</span>
-            <strong>{FIRE_MODE[mode]?.[1] ?? mode}</strong>
+            <strong>{mode === "raffica_breve" && request.fire?.raffica_fissa ? `Raffica di ${request.fire.raffica_fissa}` : FIRE_MODE[mode]?.[1] ?? mode}</strong>
             <small>{FIRE_MODE[mode]?.[2]}</small>
           </button>
         ))}
@@ -391,6 +427,22 @@ function CombatEvent({ event: e, text }) {
           </div>
         </div>
         <span className="ce-total">−{e.total}<small>PF</small></span>
+      </div>
+    );
+  }
+  if (e.kind === "hp" && e.enemy && e.to_pct !== undefined) {
+    // An enemy: a bar and its state, never its points (Riccardo, 20/12/2026).
+    return (
+      <div className={`combat-event hp ${e.down ? "down" : ""}`}>
+        <span className="ce-icon">{e.down ? "💀" : "❤"}</span>
+        <div className="ce-main">
+          <span><strong>{e.who}</strong> <small className="muted">{e.why}</small></span>
+          <div className="ce-hp">
+            <div className="hp-bar"><i className="lost" style={{ width: `${e.from_pct}%` }} /><i style={{ width: `${e.to_pct}%` }} /></div>
+            <span>{e.down ? "a terra" : e.stato}</span>
+          </div>
+          {e.down && <small className="ce-down">{e.who} è a terra</small>}
+        </div>
       </div>
     );
   }
@@ -729,7 +781,7 @@ function CombatBar({ combat, me, colors }) {
       </div>
       <div className="combat-carousel" ref={ref}>
         {combat.order.map((c, i) => {
-          const pct = c.pf !== null && c.pf_max ? Math.max(0, Math.min(100, (100 * c.pf) / c.pf_max)) : null;
+          const pct = c.vita !== undefined ? c.vita : c.pf !== null && c.pf_max ? Math.max(0, Math.min(100, (100 * c.pf) / c.pf_max)) : null;
           return (
             <div key={c.nome} className={`combatant ${c.tipo} ${c.out ? "out" : ""} ${c.nome === combat.waiting ? "now" : ""}`}
               style={c.tipo !== "nemico" && colors?.[c.nome] ? { "--who": colors[c.nome] } : undefined}>
@@ -739,7 +791,7 @@ function CombatBar({ combat, me, colors }) {
               {pct !== null && (
                 <>
                   <span className="hp-bar"><span style={{ width: `${pct}%`, background: pct > 50 ? "#22c55e" : pct > 25 ? "#f59e0b" : "#ef4444" }} /></span>
-                  <span className="hp-text">{c.pf}/{c.pf_max} PF</span>
+                  {c.pf !== null && <span className="hp-text">{c.pf}/{c.pf_max} PF</span>}
                 </>
               )}
               {c.colpi && <span className={`ammo-text ${c.colpi.startsWith("0/") ? "empty" : ""}`}>🔫 {c.colpi} colpi</span>}

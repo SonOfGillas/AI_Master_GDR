@@ -73,6 +73,8 @@ export interface RollRequest {
   args: string;
   /** A firearm shot: how the player may shoot (single, aim, two or three shots, burst). */
   modes?: string[];
+  /** Full auto (p. 113): the bullets of a volley, the rounds left, the targets in reach of the fire. */
+  fire?: { volley: number; colpi: number; bersaglio: string; bersagli: string[]; metri: number; raffica_fissa: number };
   /** Rolled: a request is answered once (Riccardo, 20/12/2026: the Master asks for the rolls). */
   done?: boolean;
 }
@@ -95,6 +97,11 @@ export interface ReactionRequest {
   maneuver?: string;
   /** The blow sets the PC on fire: the damage every round. */
   burn?: string;
+  /** An enemy's full auto on this PC: the bullets of each volley, the volleys it already fired this round. */
+  volleys?: number[];
+  volley_offset?: number;
+  /** The dice of the attack before the volley penalties. */
+  volley_base?: { difficulty: "regular" | "hard" | "extreme"; bonus: number; penalty: number };
   notes?: string[];
   done?: { choice: string; message_id: number };
 }

@@ -11,7 +11,8 @@ export type Condition =
   | "riparo_parziale" | "bersaglio_al_riparo" | "bersaglio_veloce" | "bersaglio_piccolo" | "bersaglio_grande"
   | "in_mischia" | "ricarica_e_spara" | "in_movimento" | "buio";
 export type Defense = "schiva" | "contrattacca" | "riparo" | "nessuna";
-export type FireMode = "singolo" | "mira" | "due_colpi" | "tre_colpi" | "raffica";
+/** raffica: full auto, the player declares the bullets (volleys); raffica_breve: one burst of 2 or 3 bullets. */
+export type FireMode = "singolo" | "mira" | "due_colpi" | "tre_colpi" | "raffica" | "raffica_breve";
 
 export const CONDITIONS: Condition[] = [
   "riparo_parziale", "bersaglio_al_riparo", "bersaglio_veloce", "bersaglio_piccolo", "bersaglio_grande",
@@ -33,6 +34,49 @@ export function attackKind(tipo: string | undefined, arma: string, manovra: stri
 }
 
 export const isHandgun = (arma: string, skill: string) => HANDGUN.test(arma) || /handgun|pistola/i.test(skill);
+
+/** Machine guns fire from a bipod or tripod, with their own skill and belts (pp. 54, 113). */
+export const MACHINE_GUN = /\b(mitragliatric|machine ?gun|lewis|vickers|gatling|maxim|bren\b|m1917|m1919|browning (m1917|m1919|\.30|\.50)|\.30 browning|mg ?\d|hotchkiss)/i;
+const SEMI_AUTO = /\b(semiautomatic|semi-automatic|semiautomatico|garand|m1 carbine|carabina m1|sks|svt|fn fal|m14|ar-?15)/i;
+
+/** Several single shots in a round: a handgun, and any semi-automatic or automatic weapon (p. 113). */
+export const canFireSeveral = (arma: string, skill: string, automatic: boolean) => isHandgun(arma, skill) || automatic || SEMI_AUTO.test(arma);
+
+/**
+ * The skill of a shot (p. 54): bursts from a submachine gun or an assault rifle use Submachine Gun, from a
+ * machine gun Machine Gun; single shots from a machine gun use Rifle. Otherwise the planner's skill.
+ */
+export function fireSkill(arma: string, skill: string, mode: FireMode, automatic: boolean): string {
+  const burst = mode === "raffica" || mode === "raffica_breve";
+  if (burst && MACHINE_GUN.test(arma)) return "Firearms (Machine Gun)";
+  if (burst && (automatic || /\b(mitra|thompson|tommy|smg|submachine|assalto|assault)/i.test(arma))) return "Firearms (Submachine Gun)";
+  if (!burst && MACHINE_GUN.test(arma)) return "Firearms (Rifle/Shotgun)";
+  return skill;
+}
+
+export type VolleyDifficulty = Difficulty | "critical" | "impossible";
+const HARDER: Record<VolleyDifficulty, VolleyDifficulty> = { regular: "hard", hard: "extreme", extreme: "critical", critical: "impossible", impossible: "impossible" };
+
+/**
+ * The dice of the k-th attack roll of full auto (k from 0, p. 113): each roll after the first takes one
+ * penalty die more (or one bonus die less); past two penalty dice the difficulty rises one step instead.
+ */
+export function volleyDice(k: number, base: { difficulty: Difficulty; bonus: number; penalty: number }): { difficulty: VolleyDifficulty; bonus: number; penalty: number } {
+  let net = Math.max(-2, Math.min(2, base.bonus - base.penalty)) - k;
+  let difficulty: VolleyDifficulty = base.difficulty;
+  while (net < -2) {
+    net++;
+    difficulty = HARDER[difficulty];
+  }
+  return { difficulty, bonus: Math.max(0, net), penalty: Math.max(0, -net) };
+}
+
+/** The bullets declared on each target, cut into volleys of at most `size` (a smaller last one is allowed). */
+export function splitVolleys(targets: { bersaglio: string; colpi: number }[], size: number): { bersaglio: string; colpi: number }[] {
+  const out: { bersaglio: string; colpi: number }[] = [];
+  for (const t of targets) for (let left = t.colpi; left > 0; left -= size) out.push({ bersaglio: t.bersaglio, colpi: Math.min(size, left) });
+  return out;
+}
 
 /** Bullets and blades impale on an extreme success (p. 103); blunt weapons and fists do not. */
 export const impales = (kind: AttackKind, arma: string) => kind === "fuoco" || IMPALING.test(arma);
@@ -155,6 +199,14 @@ export interface PendingAttack {
   penalty: number;
   notes: string[];
   modo: FireMode;
+  /** Full auto: the bullets declared on each target (p. 113); a short burst: one entry of 2 or 3. */
+  raffiche?: { bersaglio: string; colpi: number }[];
+  /** The bullets of a short burst, when the weapon fires only bursts of that size (0: 3). */
+  raffica_fissa?: number;
+  /** Meters between the targets of full auto: one bullet wasted per meter when the fire moves (default 3). */
+  metri_tra_bersagli?: number;
+  /** The volleys this shooter already fired this round at others (an enemy splitting over several PCs). */
+  raffiche_prima?: number;
   /** The round the PC spent aiming: the shot of the next round gets a bonus die. */
   mira?: number;
 }

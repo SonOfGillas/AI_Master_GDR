@@ -635,3 +635,10 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .god-event { border: 1px solid #c9851c; border-left-width: 4px; border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0.4rem 0; background: rgba(201, 133, 28, 0.08); }
 .god-event .god-head { display: flex; gap: 0.4rem; align-items: baseline; flex-wrap: wrap; }
 .god-event .god-body { white-space: pre-wrap; margin-top: 0.3rem; font-size: 0.92rem; }
+
+/* Full auto (rulebook p. 113): bullets per target. */
+.full-auto { display: flex; flex-direction: column; gap: 0.35rem; }
+.full-auto .fa-row { display: flex; align-items: center; gap: 0.5rem; }
+.full-auto .fa-row span { min-width: 10rem; }
+.full-auto .fa-row input { width: 4.5rem; }
+.full-auto .fa-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }

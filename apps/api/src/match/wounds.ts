@@ -153,6 +153,15 @@ export function applyDefenses(total: number, min: number, tags: string[], e: Pic
 export const enemyKey = (name: string) =>
   `nemici.${name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "nemico"}`;
 
+/**
+ * An enemy's health for the players (Riccardo, 20/12/2026: "nascondi quanta vita hanno esattamente gli
+ * avversari, puoi però mostrare la barra"): a bar in tenths, never the points. 0 only when down.
+ */
+export function vitalPct(pf: number, max: number): number {
+  if (pf <= 0 || max <= 0) return 0;
+  return Math.max(10, Math.min(100, Math.round((pf / max) * 10) * 10));
+}
+
 export function enemyState(pf: number, max: number): string {
   if (pf <= 0) return "a terra";
   if (pf <= max / 4) return "gravemente ferito";

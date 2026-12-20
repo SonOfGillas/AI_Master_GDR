@@ -57,6 +57,12 @@ export const TurnPlanSchema = z.object({
     distanza: z.enum(["bruciapelo", "base", "lunga", "molto_lunga"]).catch("base"),
     condizioni: z.array(z.enum(CONDITIONS as [Condition, ...Condition[]])).catch([]),
     automatica: z.boolean().catch(false),
+    /** Full auto (p. 113): the bullets the shooter fires at this target this round (0: one shot). For enemies. */
+    colpi: z.coerce.number().int().min(0).max(300).catch(0),
+    /** A weapon that fires only short bursts of 2 or 3 bullets (0: not that kind). */
+    raffica_fissa: z.coerce.number().int().min(0).max(3).catch(0),
+    /** Meters between this target and the previous one of the same shooter's full auto. */
+    metri_tra_bersagli: z.coerce.number().int().min(0).max(100).optional().catch(undefined),
     malfunzionamento: z.coerce.number().int().min(1).max(100).catch(100),
     // A fighting maneuver (p. 105): its goal, and the Builds compared.
     manovra: S(80).default(""),
