@@ -22,6 +22,28 @@ export const BUDGET_P4 = {
  */
 export const COMBAT_QUERY = "combattimento round ordine di iniziativa attacco schivare reagire danno Combat Round DEX Order Initiative Fighting Dodge Fight Back";
 
+/** In a chase, the same for the rules of chapter 7. */
+export const CHASE_QUERY = "inseguimento fuga tiro di velocità azioni di movimento pericolo barriera Chase Speed Roll Movement Actions Hazards Barriers MOV";
+
+/** The rules of a phase, kept out of the others (Riccardo, 20/12/2026): the digest's paragraphs and the chapters. */
+export type RulesPhase = { combat: boolean; chase: boolean };
+const COMBAT_TOPIC = /^(combattiment|combat|scontr|lotta)/i;
+const CHASE_TOPIC = /^(fug|insegu|chase)/i;
+const topicOf = (label: string) => (COMBAT_TOPIC.test(label.trim()) ? "combat" : CHASE_TOPIC.test(label.trim()) ? "chase" : null);
+/** The digest without the paragraphs of the phases not in play (a paragraph starts with its theme: "Combattimento. …"). */
+export function digestFor(digest: string, p: RulesPhase): string {
+  return digest.split(/\n(?=\S)/).filter((para) => {
+    const t = topicOf(para.replace(/^[#*\s]+/, "").split(/[.:\n]/)[0] ?? "");
+    return !t || (t === "combat" ? p.combat : p.chase);
+  }).join("\n");
+}
+/** A rules chunk of a phase not in play, by its chapter ("6. Combat › …", "7. Chases › …"). */
+export function offPhase(headingPath: string, p: RulesPhase): boolean {
+  const chapter = (headingPath.split("›")[0] ?? "").replace(/^[\d.\s]+/, "");
+  const t = topicOf(chapter);
+  return t === "combat" ? !p.combat : t === "chase" ? !p.chase : false;
+}
+
 /** The <fase> block: which phase the scene is in, and in combat the round and the order. */
 export function phaseText(world: Record<string, unknown>): string {
   if (world["scena.combattimento"] !== true) return "Narrazione: esplorazione, dialoghi e indagine. Nessun combattimento in corso.";

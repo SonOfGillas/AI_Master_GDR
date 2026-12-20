@@ -8,7 +8,7 @@ import {
   setFactEmbedding, setWorld, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
 } from "../match/memory";
 import {
-  applyLocks, BUDGET_P4, COMBAT_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
+  applyLocks, BUDGET_P4, COMBAT_QUERY, CHASE_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
@@ -3315,9 +3315,13 @@ export class MatchDO extends DurableObject<Env> {
     const world = loadWorld(this.sql);
     const present = Array.isArray(world["scena.presenti"]) ? (world["scena.presenti"] as string[]).map(String) : [];
     // Narration or combat (Riccardo, 20/12/2026): in combat the rules searched are the combat ones.
-    const combat = world["scena.combattimento"] === true;
+    const combat = world["scena.combattimento"] === true || !!world[COMBAT_KEY];
+    const chase = !!world[CHASE_KEY];
     const query = [action, world["scena.luogo"], ...present].filter(Boolean).join(" ").slice(0, 1500);
-    const rulesQuery = combat ? `${query} ${COMBAT_QUERY}` : query;
+    const rulesQuery = combat ? `${query} ${COMBAT_QUERY}` : chase ? `${query} ${CHASE_QUERY}` : query;
+    // Each phase its own rules (Riccardo, 20/12/2026): the fight's when it is on or looks near, the chase's in a chase.
+    const phase = this.plannerPhase(action, "");
+    const rulesPhase = { combat: combat || phase.combat === "full", chase: chase || /\b(scapp|fugg|fuga|insegu|rincorr|corro via|seminar)/i.test(action) };
     // Session preparation: the current scene decides which chapter and which sections the Master rereads.
     const prepNow = this.prepNow();
     // The spells the party casts in this action: their rules by heading (spell test, 20/12/2026).
@@ -3332,7 +3336,7 @@ export class MatchDO extends DurableObject<Env> {
       }
     }
     const game = (await this.campaign().gameContext(scenarioId, {
-      purpose: o.purpose, query: rulesQuery, focus: action.slice(0, 1000), named: named.slice(0, 2), chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0],
+      purpose: o.purpose, query: rulesQuery, focus: action.slice(0, 1000), named: named.slice(0, 2), phase: rulesPhase, chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0],
     })) as unknown as { stable: Block[]; variable: Block[]; warnings: string[] };
     const warnings = [...game.warnings];
     const truncated: string[] = [];

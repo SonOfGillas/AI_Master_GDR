@@ -18,6 +18,7 @@ import { initialState, parseTemplate, sheetIdentity, type SheetData, type SheetT
 import { bridgeQuery, ftsQuery, rrf, vectorRank, type GlossaryEntry } from "../retrieval/search";
 import { quantize, toBlob } from "../retrieval/vectors";
 import { estimateTokens, indexText, type Lang } from "../text/normalize";
+import { digestFor, offPhase, type RulesPhase } from "../match/turn";
 
 export interface CampaignInfo {
   campaign_id: string;
@@ -1622,10 +1623,12 @@ export class CampaignDO extends DurableObject<Env> {
     return { id: family.id, score: 1, vector_rank: null, vector_score: null, lexical_rank: null, heading_path: family.heading_path, page_from: family.page_from, page_to: family.page_to, doc_title: family.doc_title, tokens: family.tokens, text: family.text } as SearchResult;
   }
 
-  async rulesContext(query: string, sourceText: string, sourceLang: Lang, focus?: string, named: string[] = []): Promise<Block[]> {
+  async rulesContext(query: string, sourceText: string, sourceLang: Lang, focus?: string, named: string[] = [], phase?: RulesPhase): Promise<Block[]> {
     const playLang = this.playLang();
-    const digest = this.approvedDigest() ?? "";
-    const found = await this.search(query, { kind: "rules", k: 6 });
+    const digest = phase ? digestFor(this.approvedDigest() ?? "", phase) : this.approvedDigest() ?? "";
+    const found = await this.search(query, { kind: "rules", k: 8 });
+    // The chapters of a phase not in play stay out (in a fight, not the chase's).
+    if (phase) found.results = found.results.filter((r) => !offPhase(r.heading_path, phase));
     // Relevant: semantically close, or the best keyword match (glossary-bridged across languages).
     const isRelevant = (r: (typeof found.results)[number]) => (r.vector_score ?? 0) >= RULES_MIN_COSINE || r.lexical_rank === 1;
     let relevant = found.results.filter(isRelevant);
@@ -1664,7 +1667,7 @@ export class CampaignDO extends DurableObject<Env> {
    * - oog: no scenario text, only the approved narrator excerpt (no secrets), plus the rules.
    * - plan: the scenario only (the Master plan's canon), no rules.
    */
-  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; focus?: string; named?: string[]; chapterOrd?: number; focusSectionOrd?: number }): Promise<{
+  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; focus?: string; named?: string[]; phase?: RulesPhase; chapterOrd?: number; focusSectionOrd?: number }): Promise<{
     stable: Block[];
     variable: Block[];
     warnings: string[];
@@ -1694,7 +1697,7 @@ export class CampaignDO extends DurableObject<Env> {
       }
     }
     if (opts.purpose !== "plan") {
-      const rules = await this.rulesContext(opts.query, sourceText, sourceLang, opts.focus, opts.named);
+      const rules = await this.rulesContext(opts.query, sourceText, sourceLang, opts.focus, opts.named, opts.phase);
       const digest = rules.find((b) => b.name === "digest_regole")!;
       if (!digest.text) warnings.push("Digest delle regole non approvato");
       stable.push(digest);
