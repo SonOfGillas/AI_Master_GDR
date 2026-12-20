@@ -19,6 +19,16 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [error, setError] = useState(null);
   const [seats, setSeats] = useState(null);
   const [spectator, setSpectator] = useState(false);
+  // The admin can always watch any match as a spectator, even when this browser also plays in it
+  // (Riccardo, 20/12/2026). Remembered per match for this browser session.
+  const watchKey = `aimaster.watch.${matchId}`;
+  const [watching, setWatching] = useState(() => sessionStorage.getItem(watchKey) === "1");
+  const setWatch = (on) => {
+    if (on) sessionStorage.setItem(watchKey, "1");
+    else sessionStorage.removeItem(watchKey);
+    lastId.current = 0;
+    setWatching(on);
+  };
   const [picking, setPicking] = useState(false);
   const [messages, setMessages] = useState([]);
   const [sheet, setSheet] = useState(null);
@@ -56,6 +66,11 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
 
   const loadSeats = useCallback(async () => {
     try {
+      if (isAdmin && watching) {
+        setSeats(await api.seatsAsAdmin(matchId));
+        setSpectator(true);
+        return;
+      }
       setSeats(await api.seats(matchId));
       setSpectator(false);
     } catch (err) {
@@ -65,7 +80,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         setSpectator(true);
       } else fail(err);
     }
-  }, [matchId, isAdmin, fail]);
+  }, [matchId, isAdmin, watching, fail]);
 
   const poll = useCallback(async () => {
     try {
@@ -145,7 +160,14 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
                 <span className="warn">Partita «{info.match.title}» senza scenario: il Master improvvisa.</span>
               )}
             </div>
-            <p>{spectator ? "Guardi come admin: per giocare entra con un link d'invito." : myChar ? `Giochi ${myChar.name}.` : "Scegli un personaggio per giocare."}</p>
+            <p>
+              {spectator ? (watching ? "Guardi come admin, da spettatore." : "Guardi come admin: per giocare entra con un link d'invito.") : myChar ? `Giochi ${myChar.name}.` : "Scegli un personaggio per giocare."}
+              {isAdmin && (spectator && !watching ? null : (
+                <button className="link-btn watch-toggle" onClick={() => setWatch(!watching)}>
+                  {watching ? "Torna a giocare" : "Guarda da spettatore"}
+                </button>
+              ))}
+            </p>
             {isAdmin && !turn && (
               <MatchStart info={info} matchId={matchId} seats={seats} fail={fail}
                 onChanged={async () => { setInfo(await api.getMatch(matchId)); await poll(); }} />
@@ -217,6 +239,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
           matchId={matchId}
           seats={seats}
           onClose={mine ? () => setPicking(false) : null}
+          onWatch={isAdmin ? () => { setPicking(false); setWatch(true); } : null}
           onDone={async (res) => {
             setSeats(res);
             setPicking(false);
@@ -817,7 +840,7 @@ function MatchItems({ items }) {
   );
 }
 
-function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
+function SeatPicker({ matchId, seats, onClose, onWatch, onDone, fail }) {
   const [name, setName] = useState(localStorage.getItem(NAME_KEY) ?? "");
   const mine = seats.my_character_id;
   const claim = async (ch) => {
@@ -835,6 +858,7 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
       <div className="modal">
         <div className="card-title">
           <h2>Scegli il tuo personaggio</h2>
+          {onWatch && <button onClick={onWatch}>Guarda da spettatore</button>}
           {onClose && <button onClick={onClose}>Chiudi</button>}
         </div>
         <label className="field-row">

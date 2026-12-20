@@ -416,6 +416,7 @@ table.usage th { color: var(--muted); font-weight: 500; }
 .tag.scene-for { background: rgba(90, 155, 224, .16); color: #9cc3f0; border: 1px solid rgba(90, 155, 224, .35); }
 .tag.scene-for.mine { background: rgba(109, 91, 208, .25); color: #fff; border-color: var(--accent); }
 .picker-hint { margin: 8px 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(109, 91, 208, .12); border: 1px solid rgba(109, 91, 208, .35); font-size: 14px; line-height: 1.45; }
+.watch-toggle { margin-left: 10px; font-size: 13px; }
 .pass-btn {
   min-height: 44px; padding: 0 14px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
   background: transparent; color: var(--accent-text); border: 1px dashed rgba(196, 181, 253, .45); border-radius: 10px;
