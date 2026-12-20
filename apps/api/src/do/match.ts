@@ -9,14 +9,14 @@ import {
 } from "../match/memory";
 import {
   applyLocks, BUDGET_P4, COMBAT_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
-  type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type TurnInfo, type TurnRow,
+  type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
   ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 
-import { d100Check, DIFFICULTY_IT, LEVEL_IT, luckOptions, type Difficulty } from "../dice/d100";
+import { d100Check, DIFFICULTY_IT, LEVEL_IT, luckOptions, resolveReaction, type D100Result, type Difficulty, type Reaction } from "../dice/d100";
 import { DiceError, isDiceExpression, rollDice } from "../dice/expr";
 import { cryptoRng, type Rng } from "../dice/rng";
 import { getMeta, migrate, setMeta } from "../db/migrate";
@@ -66,6 +66,8 @@ export type RollInfo = {
   /** A table roll: what the result means and the duration rolled with it. */
   meaning: string | null;
   duration: { resolved: string; total: number; unit: string } | null;
+  /** A reaction to an attack: both sides and who won. */
+  reaction?: unknown;
 };
 
 export type MessageRow = {
@@ -500,7 +502,7 @@ export class MatchDO extends DurableObject<Env> {
   /** What the transcript shows of a roll: the dice, the result and, while it waits, the choices. */
   private rollInfo(r: RollRow): RollInfo {
     const opts = r.options_json ? (JSON.parse(r.options_json) as RollOptionsJson) : null;
-    const dice = JSON.parse(r.dice_json) as { tens?: number[]; units?: number; net?: number; meaning?: string | null; duration?: RollInfo["duration"] };
+    const dice = JSON.parse(r.dice_json) as { tens?: number[]; units?: number; net?: number; meaning?: string | null; duration?: RollInfo["duration"]; reaction?: unknown };
     return {
       id: r.id, message_id: r.message_id, character_id: r.character_id, label: r.label, kind: r.kind ?? "dice",
       total: r.total, target: r.target, level: r.outcome_level, outcome: r.outcome, status: r.status,
@@ -508,6 +510,7 @@ export class MatchDO extends DurableObject<Env> {
       difficulty: opts?.difficulty ?? null, resolved: r.resolved_expression,
       luck_spent: r.luck_spent, pushed_from: r.pushed_from, push_reason: r.push_reason, push_warning: r.push_warning,
       meaning: dice.meaning ?? null, duration: dice.duration ?? null,
+      ...(dice.reaction ? { reaction: dice.reaction } : {}),
       choices: r.status === "pending" || r.status === "push_requested" ? { luck: opts?.luck ?? [], can_push: !!opts?.can_push && r.status === "pending" } : null,
     };
   }
@@ -536,6 +539,86 @@ export class MatchDO extends DurableObject<Env> {
     if (d.choice === "push" && !opts.can_push) throw new Error("bad_request: questo tiro non si può forzare");
     if (d.choice === "push" && (d.reason ?? "").trim().length < 3) throw new Error("bad_request: scrivi come forzi la situazione");
     return this.decideChecked(seat, r, opts, d);
+  }
+
+  // ======================= reactions to an attack (Riccardo, 20/12/2026) =======================
+
+  /** The player under attack chooses: in melee dodge or fight back, against firearms dive for cover or not. */
+  react(keyHash: string, messageId: number, index: number, choice: Reaction): Promise<{ messages: (MessageRow & { roll?: RollInfo })[]; turn: TurnInfo | null }> {
+    const seat = this.seatOf(keyHash);
+    if (!seat) throw new Error("character_required: scegli un personaggio");
+    const req = this.reactionRequest(messageId, index);
+    if (req.character_id !== seat.character_id) throw new Error("forbidden: questo attacco è contro un altro personaggio");
+    if (req.done) throw new Error("bad_request: hai già reagito a questo attacco");
+    const allowed: Reaction[] = req.weapon === "firearm" ? ["cover", "none"] : ["dodge", "fight_back"];
+    if (!allowed.includes(choice)) throw new Error(`bad_request: contro ${req.weapon === "firearm" ? "un'arma da fuoco" : "un attacco in mischia"} puoi solo ${req.weapon === "firearm" ? "metterti al riparo o restare allo scoperto" : "schivare o contrattaccare"}`);
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
+    return this.reactChecked(seat, messageId, index, req, choice);
+  }
+
+  private reactionRequest(messageId: number, index: number): ReactionRequest {
+    const m = this.sql.exec<{ meta_json: string | null }>("SELECT meta_json FROM messages WHERE id = ? AND role = 'master' AND hidden = 0", messageId).toArray()[0];
+    const req = m?.meta_json ? (JSON.parse(m.meta_json) as { reaction_requests?: ReactionRequest[] }).reaction_requests?.[index] : undefined;
+    if (!req) throw new Error("not_found: attacco");
+    return req;
+  }
+
+  private async reactChecked(seat: SeatRow, messageId: number, index: number, req: ReactionRequest, choice: Reaction) {
+    const c = await this.playable(seat.character_id);
+    this.ensureState(c);
+    const state = this.loadState(c.id);
+    // The defender's skill: Dodge, or the best close combat skill for fighting back.
+    const pick = async (queries: string[]) => {
+      let best: Rollable | undefined;
+      for (const q of queries) {
+        const f = findRollable(c.template, c.data, state, q) ?? (await this.fromCatalog(c, state, q));
+        if (f && (!best || f.value > best.value)) best = f;
+      }
+      return best;
+    };
+    const skill =
+      choice === "none" ? undefined
+      : choice === "fight_back" ? await pick(["Fighting (Brawl)", "Fighting", "Brawl", "Combattere (Rissa)", "Combattere", "Rissa"])
+      : await pick(["Dodge", "Schivare"]);
+    if (choice !== "none" && !skill) throw new Error(`bad_request: non trovo ${choice === "fight_back" ? "un'abilità di combattimento" : "Schivare"} nella scheda di ${c.name}`);
+    // From here on synchronous: nobody else reacts to the same attack, no turn starts in between.
+    if (this.reactionRequest(messageId, index).done) throw new Error("bad_request: hai già reagito a questo attacco");
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
+    const res = resolveReaction(this.rng, choice, skill?.value ?? null, req.attack_value);
+    const CHOICE_IT: Record<Reaction, string> = { dodge: "schiva", fight_back: "contrattacca", cover: "si mette al riparo", none: "resta allo scoperto" };
+    const lvl = (r: D100Result) => `${r.roll}, ${LEVEL_IT[r.level]}`;
+    const outcome =
+      res.winner === "attacker" ? `${req.attacker} colpisce ${c.name}: il Master tira il danno.`
+      : res.defenderHits ? `${c.name} ha la meglio e colpisce ${req.attacker}: tira il danno.`
+      : res.winner === "defender" ? `${c.name} evita il colpo.`
+      : "Nessuno dei due va a segno.";
+    const text =
+      `${req.attacker} attacca ${c.name}${req.weapon === "firearm" ? " con un'arma da fuoco" : ""}; ${c.name} ${CHOICE_IT[choice]}. ` +
+      (res.defender ? `${skill!.label} ${skill!.value}: ${lvl(res.defender)}. ` : "") +
+      `Attacco di ${req.attacker} ${req.attack_value}${res.attacker.net < 0 ? " (con un dado penalità)" : ""}: ${lvl(res.attacker)}. → ${outcome}`;
+    const out: (MessageRow & { roll?: RollInfo })[] = [];
+    this.ctx.storage.transactionSync(() => {
+      const msg = this.systemMessage(text, c.id, seat.display_name);
+      const meta = JSON.parse(this.sql.exec<{ meta_json: string }>("SELECT meta_json FROM messages WHERE id = ?", messageId).one().meta_json) as { reaction_requests: ReactionRequest[] };
+      meta.reaction_requests[index]!.done = { choice, message_id: msg.id };
+      this.sql.exec("UPDATE messages SET meta_json = ? WHERE id = ?", JSON.stringify(meta), messageId);
+      const shown = res.defender ?? res.attacker;
+      const id = this.sql
+        .exec<{ id: number }>(
+          `INSERT INTO rolls (turn_id, check_id, character_id, label, expression, resolved_expression, dice_json, total, comparison, target, outcome, outcome_level,
+             message_id, created_at, status, kind, options_json, rev)
+           VALUES (NULL, 'reaction', ?, ?, ?, ?, ?, ?, '<=', ?, ?, ?, ?, ?, 'final', 'combat', ?, ?) RETURNING id`,
+          c.id, res.defender ? `${skill!.label} contro ${req.attacker}` : `Attacco di ${req.attacker}`,
+          res.defender ? `1d100 <= @${skill!.ref}` : `1d100 <= ${req.attack_value}`, shown.resolved,
+          JSON.stringify({ tens: shown.tens, units: shown.units, net: shown.net, reaction: { choice, attacker: req.attacker, attack: { roll: res.attacker.roll, level: res.attacker.level, target: req.attack_value }, winner: res.winner, defender_hits: res.defenderHits } }),
+          shown.roll, shown.target, res.winner === "attacker" ? "failure" : "success", shown.level, msg.id, msg.created_at,
+          JSON.stringify({ luck: [], can_push: false, difficulty: "regular", bonus: 0, penalty: 0, ref: skill?.ref ?? null }), this.nextRev(),
+        )
+        .one().id;
+      out.push({ ...msg, roll: this.rollInfo(this.rollRow(id)!) });
+      this.afterFinalRoll(c.id, msg.id, c.name);
+    });
+    return { messages: out, turn: this.turnStatus() };
   }
 
   private async decideChecked(seat: SeatRow, r: RollRow, opts: RollOptionsJson, d: RollDecision) {
@@ -791,17 +874,24 @@ export class MatchDO extends DurableObject<Env> {
       const action = turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}` : `${actor.name}: ${trigger?.content ?? ""}`;
       const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId });
       this.sql.exec("UPDATE turns SET step = 'narrate', context_json = ? WHERE id = ?", JSON.stringify(ctx.meta), turnId);
-      const raw = await this.llm("master", `${MASTER_V1.version}+${SINGLE_TAIL_V1.version}`, MASTER_V1.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}`, {
+      // Close to the end, where it weighs most: the other players' PCs are theirs (seen on 20/12/2026: the
+      // Master voiced another player's PC).
+      const others = ctx.seated.filter((x) => x.id !== actor.id).map((x) => x.name);
+      const guard = others.length
+        ? `\n- ${others.join(", ")} ${others.length > 1 ? "sono PG di altri giocatori: non parlano, non agiscono e non decidono" : "è il PG di un altro giocatore: non parla, non agisce e non decide"} in questo turno. Puoi solo dire ${others.length > 1 ? "dove sono" : "dov'è"} e cosa si vede.`
+        : "";
+      const raw = await this.llm("master", `${MASTER_V1.version}+${SINGLE_TAIL_V1.version}`, MASTER_V1.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
         maxTokens: 700, temperature: 0.95, topP: 0.95, turnId,
       });
       if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return; // undone or failed meanwhile
-      const { text, requests } = parseRollRequests(raw, ctx.seated);
+      const { text, requests, reactions } = parseRollRequests(raw, ctx.seated);
       if (!text.trim()) throw new Error("Il Master ha risposto senza testo");
       const created = now();
       this.ctx.storage.transactionSync(() => {
         this.sql.exec(
           "INSERT INTO messages (turn_id, role, character_id, display_name, content, created_at, meta_json) VALUES (?, 'master', NULL, 'Master', ?, ?, ?)",
-          turnId, text, created, requests.length ? JSON.stringify({ roll_requests: requests }) : null,
+          turnId, text, created,
+          requests.length || reactions.length ? JSON.stringify({ roll_requests: requests, ...(reactions.length ? { reaction_requests: reactions } : {}) }) : null,
         );
         const sentences = text.replace(/\s+/g, " ").match(/[^.!?…»]+[.!?…»]+/g) ?? [text];
         this.sql.exec(

@@ -38,11 +38,27 @@ Errori con un codice: `character_required` (403), `seat_taken` e `already_seated
 | `GET /matches/:id/seats` | membro, admin | `{ characters, my_character_id }`: i personaggi giocabili con il posto (`{ display_name, mine }` o `null`) |
 | `POST /matches/:id/seats/:cid/claim` | giocatore | Corpo `{ display_name, switch? }`. 409 `seat_taken` se è di un altro browser, 409 `already_seated` se hai già un posto e manca `switch: true` |
 | `POST /matches/:id/seats/:cid/release` | giocatore (il suo), admin (qualsiasi) | `{ characters, my_character_id }` |
-| `POST /matches/:id/messages` | giocatore con posto | Corpo `{ content }` (gli altri campi si ignorano) → 201 `{ messages }`. `/roll …` o `/tira …` è un tiro. 403 `character_required` senza posto |
-| `GET /matches/:id/messages?after=&limit=&rolls_rev=` | membro, admin | `{ messages, rolls, rolls_rev }`. I messaggi dopo l'id `after`, ognuno con il suo `roll` se è un tiro; `rolls` sono i tiri cambiati dopo `rolls_rev` (una scelta fatta su un messaggio già letto) |
+| `POST /matches/:id/messages` | giocatore con posto | Corpo `{ content, mode? }`, con `mode` tra `narrative` (predefinito) e `oog` (fuori gioco). Un'azione in gioco avvia il turno del Master → 202 `{ messages, turn }`; 409 `turn_in_progress` se un turno è già in corso, e allora non parte niente. `/roll …` o `/tira …` è un tiro (201): se è già definitivo avvia il turno. Fuori gioco → 201, la risposta arriva come messaggio `oog_answer`, senza lock né memoria. 403 `character_required` senza posto |
+| `GET /matches/:id/messages?after=&limit=&rolls_rev=` | membro, admin | `{ messages, rolls, rolls_rev, turn, hidden }`. I messaggi dopo l'id `after`, ognuno con il suo `roll` se è un tiro e con `meta` se il Master ha chiesto tiri (`roll_requests`) o reazioni (`reaction_requests`); `rolls` sono i tiri cambiati dopo `rolls_rev`; `turn` è il turno in corso o l'ultimo (`running`, `done`, `failed`), `hidden` gli id dei messaggi tolti da un annullamento |
+| `POST /matches/:id/messages/:mid/reaction` | il giocatore attaccato | Reazione a un attacco (manuale pp. 103–108). Corpo `{ index, choice }`, con `choice` tra `dodge` e `fight_back` in mischia, `cover` e `none` contro armi da fuoco → 202 `{ messages, turn }`. Il server tira per entrambi e avvia il Master |
+| `POST /matches/:id/turns/last/undo` | chi ha giocato il turno, admin | Annulla l'ultimo turno: messaggi, fatti, stato, schede, riassunti e piani nati da quel turno |
+| `POST /matches/:id/turns/last/regenerate` | chi ha giocato il turno, admin | Annulla e rifà il turno con lo stesso messaggio → 202 |
+| `POST /matches/:id/turns/:tid/retry` | chi ha giocato il turno, admin | Riprova un turno `failed` → 202 |
+| `GET /matches/:id/diary` | membro, admin | `{ synopsis, chapters, facts, entities }`: solo ciò che i PG sanno |
+| `GET /matches/:id/story-log.md` | membro, admin | Il diario in Markdown |
 | `POST /matches/:id/rolls/:rid` | il giocatore che ha tirato | Fortuna e tiro forzato (manuale pp. 84–86, 99). Corpo `{ choice, level?, reason? }`, con `choice` tra `accept`, `luck` (con `level`: `regular`, `hard`, `extreme`), `push` (con `reason`, cosa fa il personaggio), `push_confirm`, `push_cancel` → `{ roll, messages }`. 400 se sul tiro non c'è più niente da scegliere o la Fortuna non basta |
 | `GET /matches/:id/characters/:cid` | il giocatore del posto, admin | `{ character, render, base_skills, sheet, name_field, concept_field, roll_options, check_modifiers, luck_key, state, history }`. `sheet` è la stessa scheda come dati per la pagina: `{ dice_system, groups }`, con per ogni campo `value` (dallo stato della partita se dinamico), `max` risolto, `dynamic`, `computed`, `is_limit`; le liste hanno `columns` e `rows`. `roll_options` sono i tiri da suggerire dopo `/roll`: `{ kind, label, insert, value, check, base, detail }`, con `kind` tra `caratteristica`, `abilita`, `attacco`, `danno`, `dadi` |
 | `PUT /admin/matches/:id/characters/:cid/state` | admin | Corpo `{ key, value, reason }`: solo campi `dynamic`, limitati ai loro `min`/`max` |
+| `GET /admin/matches/:id/memory` | admin | `{ facts, entities, world, proposals, profiles, turns, jobs, summaries, settings }` |
+| `POST /admin/matches/:id/memory` | admin | Una modifica, `{ kind, … }`: `fact_add`, `fact_edit`, `entity`, `entity_delete`, `world`, `profile`, `settings` (`chapter_every_turns`, `master_plan_every_turns`) |
+| `POST /admin/matches/:id/proposals/:pid` | admin | Corpo `{ approve }`: una modifica alla scheda proposta dall'archivista |
+| `GET /admin/matches/:id/turns/:tid/backstage` | admin | Blocchi del contesto con i token, chiamate LLM con i consumi, fatti e messaggi del turno |
+| `POST /admin/matches/:id/turns/:tid/archive` | admin | Riprova l'archivista su un turno → 202 |
+| `GET /admin/matches/:id/master-plan`, `…/master-plan.md` | admin | Il piano del Master con valutazione, voci bloccate e versioni; in Markdown |
+| `PUT /admin/matches/:id/master-plan` | admin | Corpo `{ plan, locked: { fields, items } }`: nuova versione; le voci bloccate restano uguali agli aggiornamenti |
+| `POST /admin/matches/:id/master-plan/update` | admin | Aggiorna il piano ora → 202 |
+| `POST /admin/matches/:id/chapter` | admin | Chiude il capitolo ora → 202 |
+| `GET`, `POST /admin/matches/:id/rebuild` | admin | Stima del costo; poi ricostruisce la memoria turno per turno → 202 |
 | `GET`, `PUT /admin/campaigns/:id/sheet-template` | admin | Il modello di scheda (`{ version, template, draft }`); `PUT` salva una nuova versione |
 | `POST /admin/campaigns/:id/sheet-template/upgrade-sheets` | admin | Porta tutte le schede all'ultima versione del modello → `{ upgraded, unverified }` (quelle che hanno perso la verifica) |
 | `POST /admin/campaigns/:id/sheet-template/propose` | admin | Corpo `{ source_text }`: bozza proposta dall'LLM |

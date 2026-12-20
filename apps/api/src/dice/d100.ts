@@ -72,6 +72,34 @@ export function compareOpposed(a: D100Result, b: D100Result): -1 | 0 | 1 {
   return 0;
 }
 
+/**
+ * Reactions to an attack (rulebook pp. 103–106, 108). Melee: Dodge (a tie goes to the defender) or
+ * Fight Back (a tie goes to the attacker; a better level means the defender lands the blow). Firearms:
+ * no opposed roll; Dive for Cover is a Dodge roll that, if it succeeds, gives the shooter a penalty die.
+ * The defender rolls first, then the attacker. Both failing means nobody is hurt.
+ */
+export type Reaction = "dodge" | "fight_back" | "cover" | "none";
+export interface ReactionResult {
+  defender: D100Result | null;
+  attacker: D100Result;
+  /** attacker: the attack lands; defender: the defender avoids it (or, fighting back, lands their own); none: nobody. */
+  winner: "attacker" | "defender" | "none";
+  defenderHits: boolean;
+}
+export function resolveReaction(rng: Rng, choice: Reaction, defenderValue: number | null, attackValue: number): ReactionResult {
+  const defender = choice === "none" ? null : d100Check(rng, defenderValue!);
+  const attacker = d100Check(rng, attackValue, { penalty: choice === "cover" && defender!.success ? 1 : 0 });
+  const a = attacker.success ? RANK[attacker.level] : 0;
+  const d = defender?.success ? RANK[defender.level] : 0;
+  if (choice === "dodge") return { defender, attacker, winner: !a && !d ? "none" : a > d ? "attacker" : "defender", defenderHits: false };
+  if (choice === "fight_back") {
+    if (d > a) return { defender, attacker, winner: "defender", defenderHits: true };
+    return { defender, attacker, winner: a ? "attacker" : "none", defenderHits: false };
+  }
+  // cover and none: the shot lands if the (possibly penalised) attack succeeds.
+  return { defender, attacker, winner: attacker.success ? "attacker" : choice === "cover" ? "defender" : "none", defenderHits: false };
+}
+
 /** SAN loss "1/1D6": what is lost on a success and on a failure. Both halves must be valid expressions. */
 export function parseSanLoss(text: string): { success: string; failure: string } {
   const m = /^\s*([^/]+)\/([^/]+)\s*$/.exec(text);

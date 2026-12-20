@@ -296,7 +296,7 @@ export function undoTurnRows(sql: SqlStorage, turnId: number) {
   sql.exec("DELETE FROM summaries WHERE to_turn >= ?", turnId);
   sql.exec("DELETE FROM style_memory WHERE turn_id >= ?", turnId);
   sql.exec("DELETE FROM character_profiles WHERE based_on_turn >= ? AND source = 'llm'", turnId);
-  sql.exec("DELETE FROM master_plans WHERE based_on_turn >= ? AND trigger <> 'start'", turnId);
+  sql.exec("DELETE FROM master_plans WHERE based_on_turn >= ?", turnId);
 }
 
 // ======================= prompt helpers =======================

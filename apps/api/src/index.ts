@@ -158,6 +158,16 @@ const postMessage: Handler = async ({ request, env, caller, params }) => {
   return json(res, started ? 202 : 201);
 };
 
+const ReactionBody = z.object({ index: z.number().int().min(0).max(1).default(0), choice: z.enum(["dodge", "fight_back", "cover", "none"]) });
+
+/** The attacked PC reacts (rulebook pp. 103–108): the server rolls both sides and starts the Master. */
+const react: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = requirePlayer(caller);
+  const body = await parseBody(request, ReactionBody);
+  return json(await stub.react(keyHash, Number(params[1]), body.index, body.choice), 202);
+};
+
 /** Undo and regenerate (9.3): the author of the turn or the admin (the admin key wins). */
 const turnAction: Handler = async ({ env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
@@ -324,6 +334,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/matches/${SEG}/messages$`), postMessage],
   ["GET", new RegExp(`^/matches/${SEG}/messages$`), listMessages],
   ["POST", new RegExp(`^/matches/${SEG}/rolls/(\\d+)$`), decideRoll],
+  ["POST", new RegExp(`^/matches/${SEG}/messages/(\\d+)/reaction$`), react],
   ["POST", new RegExp(`^/matches/${SEG}/turns/last/(undo|regenerate)$`), turnAction],
   ["POST", new RegExp(`^/matches/${SEG}/turns/(\\d+)/retry$`), retryTurn],
   ["GET", new RegExp(`^/matches/${SEG}/diary$`), diary],

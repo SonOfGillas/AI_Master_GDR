@@ -89,7 +89,32 @@ export const api = {
   messagesAsAdmin: (matchId, after = 0, rollsRev = 0) => request("GET", `/matches/${matchId}/messages?after=${after}&rolls_rev=${rollsRev}`),
   // Luck and pushed rolls: { choice: accept | luck | push | push_confirm | push_cancel, level?, reason? }.
   decideRoll: (matchId, rollId, body) => request("POST", `/matches/${matchId}/rolls/${rollId}`, { body, asPlayer: true }),
-  postMessage: (matchId, content) => request("POST", `/matches/${matchId}/messages`, { body: { content }, asPlayer: true }),
+  // Phase 4: mode "oog" asks the Master out of game (no lock, no memory).
+  postMessage: (matchId, content, mode = "narrative") => request("POST", `/matches/${matchId}/messages`, { body: { content, mode }, asPlayer: true }),
+  // An enemy attacks: choice is dodge | fight_back (melee) or cover | none (firearms).
+  react: (matchId, messageId, index, choice) => request("POST", `/matches/${matchId}/messages/${messageId}/reaction`, { body: { index, choice }, asPlayer: true }),
+  // Undo, regenerate and retry: the turn's author with the player key, or the admin.
+  undoTurn: (matchId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/last/undo`, { asPlayer: !asAdmin }),
+  regenerateTurn: (matchId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/last/regenerate`, { asPlayer: !asAdmin }),
+  retryTurn: (matchId, turnId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/${turnId}/retry`, { asPlayer: !asAdmin }),
+  diary: (matchId) => request("GET", `/matches/${matchId}/diary`),
+  storyLogUrl: (matchId) => requestBlobUrl(`/matches/${matchId}/story-log.md`),
+  memory: (matchId) => {
+    const base = `/admin/matches/${matchId}`;
+    return {
+      view: () => request("GET", `${base}/memory`),
+      edit: (op) => request("POST", `${base}/memory`, { body: op }),
+      decideProposal: (id, approve) => request("POST", `${base}/proposals/${id}`, { body: { approve } }),
+      backstage: (turnId) => request("GET", `${base}/turns/${turnId}/backstage`),
+      retryArchive: (turnId) => request("POST", `${base}/turns/${turnId}/archive`),
+      plan: () => request("GET", `${base}/master-plan`),
+      savePlan: (plan, locked) => request("PUT", `${base}/master-plan`, { body: { plan, locked } }),
+      updatePlan: () => request("POST", `${base}/master-plan/update`),
+      closeChapter: () => request("POST", `${base}/chapter`),
+      rebuildEstimate: () => request("GET", `${base}/rebuild`),
+      rebuild: () => request("POST", `${base}/rebuild`),
+    };
+  },
   characterView: (matchId, characterId, asAdmin = false) =>
     request("GET", `/matches/${matchId}/characters/${characterId}`, { asPlayer: !asAdmin }),
   setCharacterState: (matchId, characterId, key, value, reason) =>

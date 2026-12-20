@@ -186,7 +186,7 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
 
 ## Fase 3: registro dei personaggi, dadi e posti (`versione_dev`)
 
-**Stato:** completa in locale, in attesa della revisione di Riccardo. La prova nel browser non l'ho fatta io (estensione Chrome non collegata): è il primo punto della revisione.
+**Stato:** chiusa. Riccardo ha approvato il 20/12/2026 e ha dato l'ok per la Fase 4.
 
 ### Fatto
 
@@ -294,3 +294,94 @@ In tutto: 73 test Worker verdi, 5 test Python verdi, il test dei suggerimenti ne
 4. **Personaggi › modello di scheda**: controlla gruppi, campi e cosa vede il Master (`prompt`), poi salva se cambi qualcosa.
 5. **Regole › Prove possibili**: correggi i nomi italiani, togli o aggiungi abilità, poi approva.
 6. **Personaggi**: verifica i 10 pregenerati. Il punto da guardare è Thornhill, `Library Use`.
+
+## Fase 4: Master a chiamata unica e memoria viva (`versione_dev`)
+
+**Stato:** completa in locale, in attesa della revisione di Riccardo. Due test di accettazione del piano chiedono il modello vero su molti turni (replay di 100 turni, 10 aggiornamenti del piano di fila): non li ho ancora eseguiti, vedi sotto.
+
+### Fatto
+
+- **Schema MatchDO v4**: turni, fatti con ricerca ibrida (FTS5 + vettori + RRF, pesati per importanza e recenza), entità, stato del mondo, tutte con la loro storia; riassunti di capitolo e sinossi, profili dei personaggi, proposte di modifica alla scheda, memoria di stile, Master plan, coda dei lavori, registro dei consumi.
+- **Turno a chiamata unica** (10.1, 10.2): un'azione in gioco prende il lock e risponde 202; un secondo messaggio durante il turno riceve 409 e non parte niente. I passi sono lavori riprendibili. Un turno bloccato da più di 5 minuti fallisce e libera la partita; chi l'ha giocato, o l'admin, può riprovarlo.
+- **Contesto del Master**, in quest'ordine:
+  1. le parti stabili del gioco;
+  2. il Master plan;
+  3. la scheda completa del PG che agisce, con il suo ID, e il suo profilo;
+  4. gli altri PG in breve;
+  5. la fase, lo stato della scena e la sinossi;
+  6. i fatti trovati per questa azione e le parti di scenario e regole cercate;
+  7. i messaggi recenti, e per ultima l'azione.
+
+  Ogni blocco ha il suo budget di token. Cosa è entrato in ogni turno si vede nel pannello admin «Dietro le quinte».
+- **Tiri chiesti dal Master**:
+  - con le righe `TIRO: <PG> | <prova>` il Master chiede una prova, che diventa un pulsante per quel giocatore;
+  - un tiro definitivo, accettato o dopo Fortuna o tiro forzato, fa ripartire il Master con il risultato;
+  - l'avviso del tiro forzato lo scrive il Master per la scena, e se la chiamata fallisce resta quello generico.
+- **Fasi di narrazione e combattimento** (richiesta di Riccardo, 20/12/2026):
+  - l'archivista tiene `scena.combattimento`, `scena.ordine_iniziativa` e `scena.round`;
+  - il Master riceve il blocco `<fase>`, e in combattimento la ricerca delle regole aggiunge le parole del combattimento (round, iniziativa, DEX, schivare, contrattaccare).
+- **Reazioni a un attacco** (richiesta di Riccardo, 20/12/2026):
+  - quando un nemico attacca, il Master scrive `REAZIONE: <PG> | <chi attacca> | <mischia o fuoco> | <valore d'attacco>`;
+  - il giocatore sceglie tra «Schiva» e «Contrattacca» in mischia, tra «Mettiti al riparo» e «Resta allo scoperto» contro armi da fuoco;
+  - il server tira per entrambi:
+    - schivando, il pari va a chi si difende;
+    - contrattaccando, va a chi attacca, e con un livello migliore è il difensore a colpire;
+    - al riparo, se ci si riesce, chi spara ha un dado penalità.
+  - L'esito appare in una scheda a due colonne, e poi risponde il Master.
+- **Archivista** (11.4): JSON validato con zod, al massimo 500 token in uscita, un secondo tentativo con l'errore. Se fallisce anche quello, il turno resta valido e l'admin può riprovare. Applica i fatti, lo stato della scena, le schede delle entità e i cambi ai valori dei PG (con la storia, origine `archivist`). Le modifiche alla scheda vera diventano proposte da approvare.
+- **Capitoli, sinossi, profili** (9.2, 7.5): ogni 15 turni (o a mano) un riassunto del capitolo fatto dai fatti, la sinossi riscritta (dimensione fissa) e i profili dei PG.
+- **Master plan** (16.6):
+  - si aggiorna ogni 5 turni, a fine capitolo, dopo un colpo di scena e a mano, sempre in JSON validato;
+  - l'admin lo modifica e blocca campi interi o singole voci, che restano uguali agli aggiornamenti;
+  - non va mai nel Fuori gioco né nel Diario.
+- **Annulla, rigenera, ricostruisci** (9.3, 9.4): l'annullamento è a pila e rimette messaggi, fatti, stato, schede, riassunti e piani com'erano. Rigenera rifà il turno con lo stesso messaggio. La ricostruzione cancella la memoria derivata e ripassa l'archivista su ogni turno, dopo una stima del costo.
+- **Fuori gioco** (10.3): domande al Master senza lock né memoria. Vede solo l'estratto pubblico dello scenario, le regole e ciò che i PG sanno.
+- **Pagina della partita**:
+  - «Il Master sta scrivendo…» mentre lavora, e le azioni aspettano (tiri e Fuori gioco no);
+  - i pulsanti dei tiri e delle reazioni;
+  - «Annulla turno» e «Rigenera risposta» sull'ultima risposta, «Riprova» su un turno fallito;
+  - l'interruttore In gioco / Fuori gioco;
+  - la scheda «Diario» (sinossi, capitoli, personaggi, luoghi e oggetti, fatti, con ricerca e download);
+  - per l'admin la scheda «Memoria»: fatti, schede, stato, proposte, turni con «Dietro le quinte», Master plan con i lucchetti, impostazioni, profili, ricostruzione, lavori.
+- **Import legacy (9.6)**: niente da importare, perché la cartella legacy è stata tolta e i dati vecchi non ci sono più.
+
+### Provato in locale con il modello vero (20/12/2026)
+
+In «Partita di Test», con Jacob Gibson e una chiave di prova:
+- Azione: il Master ha risposto in circa 10 secondi e ha chiesto Spot Hidden. Un secondo messaggio durante il turno ha ricevuto 409.
+- Tiro fallito, accettato: il Master è ripartito da solo e ha raccontato il fallimento. L'archivista ha salvato 5 fatti e lo stato della scena. Il Master plan iniziale è nato dopo il primo turno.
+- **Difetto trovato e corretto**: il Master aveva fatto parlare STANLEY ACE, il PG di Riccardo. La regola c'era nel prompt principale ma è stata ignorata. Ora viene ripetuta in fondo al prompt con i nomi dei PG degli altri giocatori. Rigenerando, Stanley non ha più parlato né agito.
+- Fuori gioco: una risposta corretta sul tiro forzato, senza toccare la storia.
+- Poi ho annullato i turni e liberato il posto. Restano visibili la domanda e la risposta fuori gioco, le righe «Ultimo turno annullato.» e il tiro.
+- **Difetto trovato e corretto**: il Master plan iniziale sopravviveva all'annullamento del primo turno. Ora si cancella anche quello, e il turno successivo lo rifà. Ho tolto a mano dal database locale quello rimasto.
+- «Doors to Darkness» era passata alla v4 con una mia bozza della migrazione, senza `meta_json`, e i messaggi davano 500. Ho fermato il server, salvato una copia del database e tolto le tabelle della bozza, che erano tutte vuote. Messaggi, tiri e posti non li ho toccati. Al riavvio la v4 si è applicata.
+- La pagina è stata controllata nel browser simulato, da giocatore e da admin, senza errori.
+
+### Test di accettazione (piano, Fase 4)
+
+| Verifica | Stato |
+| --- | --- |
+| Un messaggio durante un turno riceve 409 e non parte niente | `turns.test.ts` |
+| L'archivista ha al massimo 500 token in uscita | `turns.test.ts` |
+| Un annullamento rimette esattamente lo stato di prima | `turns.test.ts` (confronto di stato, mondo, entità, fatti, riassunti, piani) |
+| Il Master plan non compare mai nei prompt di Fuori gioco e Diario | `turns.test.ts`, compresi fatti e schede segreti |
+| Un annullamento cancella i piani nati da quel turno | `turns.test.ts` |
+| Una voce bloccata resta uguale | `turns.test.ts` (voce e campo bloccati) |
+| Replay di 100 turni con richiamo ≥ 8/10 | **da fare**: chiede circa 200 chiamate al modello vero su una storia inventata |
+| 10 aggiornamenti del piano di fila danno JSON valido | **da fare** con il modello vero; con il modello finto il JSON non valido è respinto e il piano precedente resta |
+
+In tutto: 85 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, build web ok.
+
+### Differenze rispetto al piano
+
+- Le reazioni in combattimento e le fasi di narrazione e combattimento non sono nel piano: le ha chieste Riccardo il 20/12/2026.
+- Il turno parte anche da un tiro definitivo, non solo da un messaggio: così il Master racconta l'esito senza che il giocatore debba riscrivere.
+- `character_chunks` (estratti della scheda da cercare) non serve: la scheda intera del PG che agisce sta nel budget di 1.500 token.
+
+### Revisione di Riccardo
+
+1. **Gioca qualche turno** in una partita: un'azione, un tiro chiesto dal Master, una domanda Fuori gioco. Guarda se il Master rispetta il tuo PG e quello degli altri.
+2. **Prova un combattimento**: provoca uno scontro e controlla che il Master annunci l'iniziativa e ti chieda la reazione, e che nel pannello Memoria › Stato compaiano `scena.combattimento` e `scena.round`.
+3. **Annulla e rigenera** l'ultima risposta.
+4. **Memoria** (admin): guarda fatti, schede, «Dietro le quinte» di un turno e il Master plan. Prova a bloccare una voce del piano e ad aggiornarlo.
+5. Dimmi se vuoi che esegua i due test con il modello vero. Costano crediti HF: stimo circa 200 chiamate per il replay.

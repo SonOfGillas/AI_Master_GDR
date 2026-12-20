@@ -226,10 +226,13 @@ export const SINGLE_TAIL_V1: Prompt = {
 - Per chiedere un tiro aggiungi in fondo una riga per tiro, esattamente così: TIRO: <nome del PG> | <prova>
   - <prova> è una voce di <prove_possibili> o della scheda (per esempio «Spot Hidden», «Destrezza», «Fortuna»), con «difficile» o «estrema» se serve, e «bonus» o «penalità» per i dadi bonus o penalità; oppure dei dadi, per esempio «1d6» per un danno.
   - Al massimo 2 righe TIRO, e solo per PG presenti nella scena.
+- Quando un nemico attacca un PG, non decidere se lo colpisce: racconta fino all'attacco e aggiungi in fondo una riga, esattamente così: REAZIONE: <nome del PG> | <chi attacca> | <mischia o fuoco> | <valore dell'abilità d'attacco di chi attacca>
+  - Il valore viene dalle statistiche del nemico negli <scenario> o nelle <regole>; se non c'è, stimalo (50 per un nemico comune).
+  - Il giocatore sceglie: in mischia schivare o contrattaccare; contro armi da fuoco mettersi al riparo o restare allo scoperto. Il sistema tira per entrambi e in <recenti> trovi chi ha vinto: racconta l'esito e, se il colpo va a segno, chiedi il tiro del danno.
 - Se in <recenti> c'è il risultato di un tiro, raccontane l'esito e le conseguenze, rispettandolo esattamente. Un tiro forzato fallito porta conseguenze serie, come era stato annunciato.
 - Non chiedere un tiro se l'azione riesce o fallisce senza dubbio, né per azioni banali.
 - <fase> dice se si è in narrazione o in combattimento. Se nasce uno scontro, il combattimento comincia: stabilisci l'ordine di iniziativa come dicono <regole> e <digest_regole> e annuncialo. In combattimento procedi per round, nell'ordine di iniziativa in <stato>: chi agisce dichiara, i tiri decidono (attacco, schivata, reazione), poi tocca al prossimo. Il combattimento finisce quando una delle due parti fugge, si arrende o è sconfitta: dillo chiaramente.
-- Restituisci solo la narrazione e, se servono, le righe TIRO.`,
+- Restituisci solo la narrazione e, se servono, le righe TIRO e REAZIONE.`,
 };
 
 /** 11.4, with the ids of the PCs in <pg_coinvolti>. */

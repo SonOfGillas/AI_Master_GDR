@@ -4,10 +4,13 @@ import { api } from "../api.js";
 import { go } from "../router.js";
 import { suggest } from "../rollSuggest.js";
 import CharacterSheet from "./CharacterSheet.jsx";
+import Diary from "./Diary.jsx";
+import MemoryPanel from "./MemoryPanel.jsx";
 import RollCard from "./RollCard.jsx";
 
-// Phase 3: seats (7.6), messages and /roll, the own sheet. The Master's replies arrive in Phase 4;
-// until the WebSocket of Phase 6 the transcript is polled every 5 seconds.
+// Seats (7.6), messages and /roll, the own sheet; Phase 4: the Master's turn with its lock, the rolls
+// it asks for, undo and regenerate, out of game, the diary. Until the WebSocket of Phase 6 the
+// transcript is polled: every 5 seconds, every 1.5 while the Master is answering.
 
 const NAME_KEY = "aimaster.display_name";
 
@@ -20,15 +23,18 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [messages, setMessages] = useState([]);
   const [sheet, setSheet] = useState(null);
   const [pane, setPane] = useState("chat"); // phone only: chat, or sheet and seats
+  const [side, setSide] = useState("sheet"); // sheet, diary, memory (admin)
+  const [turn, setTurn] = useState(null);
   const lastId = useRef(0);
   const rollsRev = useRef(0);
 
   /** New messages are appended; a roll whose choice changed replaces the one on its message. */
-  const merge = useCallback((msgs = [], rolls = []) => {
+  const merge = useCallback((msgs = [], rolls = [], hidden = []) => {
     if (msgs.length) lastId.current = Math.max(lastId.current, ...msgs.map((m) => m.id));
     setMessages((prev) => {
       const byMsg = new Map(rolls.map((r) => [r.message_id, r]));
-      const next = prev.map((m) => (byMsg.has(m.id) ? { ...m, roll: byMsg.get(m.id) } : m));
+      const gone = new Set(hidden);
+      const next = prev.filter((m) => !gone.has(m.id)).map((m) => (byMsg.has(m.id) ? { ...m, roll: byMsg.get(m.id) } : m));
       return [...next, ...msgs.filter((m) => !next.some((p) => p.id === m.id))];
     });
   }, []);
@@ -38,6 +44,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
     lastId.current = 0;
     rollsRev.current = 0;
     setMessages([]);
+    setTurn(null);
     api.getMatch(matchId).then(setInfo).catch((err) => setError(err.message));
   }, [matchId]);
 
@@ -60,7 +67,8 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         ? await api.messagesAsAdmin(matchId, lastId.current, rollsRev.current)
         : await api.messages(matchId, lastId.current, rollsRev.current);
       rollsRev.current = Math.max(rollsRev.current, res.rolls_rev ?? 0);
-      merge(res.messages, res.rolls);
+      merge(res.messages, res.rolls, res.hidden);
+      setTurn(res.turn ?? null);
     } catch {
       /* next poll retries */
     }
@@ -79,15 +87,17 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   useEffect(() => {
     if (info) loadSeats();
   }, [info, loadSeats]);
+  const running = turn?.status === "running";
   useEffect(() => {
     if (!seats) return;
     poll();
+    let n = 0;
     const t = setInterval(() => {
       poll();
-      loadSeats();
-    }, 5000);
+      if (++n % (running ? 4 : 1) === 0) loadSeats();
+    }, running ? 1500 : 5000);
     return () => clearInterval(t);
-  }, [seats === null, poll]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [seats === null, poll, running]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     loadSheet();
   }, [loadSheet, messages.length]);
@@ -117,27 +127,52 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         </div>
         <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} matchId={matchId} fail={fail}
           luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null}
-          onDecided={(res) => { merge(res.messages, [res.roll]); loadSheet(); }} />
+          onDecided={(res) => { merge(res.messages, [res.roll]); loadSheet(); poll(); }}
+          turn={turn} isAdmin={isAdmin} spectator={spectator}
+          onTurn={async (fn) => {
+            try {
+              await fn();
+              await poll();
+            } catch (err) {
+              fail(err);
+            }
+          }} />
+        <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
         <Composer
           matchId={matchId}
           disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : null}
-          onSent={(msgs) => merge(msgs)}
+          busyReason={running ? `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…` : null}
+          onSent={(res) => {
+            merge(res.messages);
+            if (res.turn !== undefined) setTurn(res.turn);
+          }}
           fail={fail}
           options={sheet?.roll_options}
           modifiers={sheet?.check_modifiers}
         />
       </div>
       <aside className="side-panel">
-        {sheet && mine ? (
-          <CharacterSheet view={sheet} onChange={spectator ? null : () => setPicking(true)} />
-        ) : !spectator && (
-          <section className="cs-empty">
-            <p>Non hai ancora un personaggio in questa partita.</p>
-            <button className="primary" onClick={() => setPicking(true)}>Scegli il personaggio</button>
-          </section>
+        <div className="side-tabs" role="tablist">
+          <button className={side === "sheet" ? "active" : ""} onClick={() => setSide("sheet")}>{mine ? "Scheda" : "Tavolo"}</button>
+          <button className={side === "diary" ? "active" : ""} onClick={() => setSide("diary")}>Diario</button>
+          {isAdmin && <button className={side === "memory" ? "active" : ""} onClick={() => setSide("memory")}>Memoria</button>}
+        </div>
+        {side === "sheet" && (
+          <>
+            {sheet && mine ? (
+              <CharacterSheet view={sheet} onChange={spectator ? null : () => setPicking(true)} />
+            ) : !spectator && (
+              <section className="cs-empty">
+                <p>Non hai ancora un personaggio in questa partita.</p>
+                <button className="primary" onClick={() => setPicking(true)}>Scegli il personaggio</button>
+              </section>
+            )}
+            <SeatsList seats={seats} isAdmin={isAdmin} matchId={matchId} reload={loadSeats} fail={fail} />
+            {isAdmin && <AdminState matchId={matchId} seats={seats} fail={fail} onDone={poll} />}
+          </>
         )}
-        <SeatsList seats={seats} isAdmin={isAdmin} matchId={matchId} reload={loadSeats} fail={fail} />
-        {isAdmin && <AdminState matchId={matchId} seats={seats} fail={fail} onDone={poll} />}
+        {side === "diary" && <Diary matchId={matchId} refreshKey={turn?.id} fail={fail} />}
+        {side === "memory" && isAdmin && <MemoryPanel matchId={matchId} seats={seats} refreshKey={`${turn?.id}-${turn?.status}`} fail={fail} onChanged={poll} />}
       </aside>
       {picking && !spectator && (
         <SeatPicker
@@ -156,20 +191,81 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   );
 }
 
-function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail }) {
+function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail, turn, isAdmin, spectator, onTurn }) {
   const end = useRef(null);
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
+  const lastMaster = [...messages].reverse().find((m) => m.role === "master");
+  // Undo and regenerate: on the Master's last answer, for whoever played that turn or the admin.
+  const canUndo = turn && turn.status === "done" && lastMaster?.turn_id === turn.id && (isAdmin || (!spectator && turn.actor_character_id === mine));
+  const asAdmin = isAdmin && turn?.actor_character_id !== mine;
   return (
     <div className="messages">
-      {messages.length === 0 && <div className="empty-state small"><p>Ancora nessun messaggio. Il Master risponderà dalla Fase 4.</p></div>}
+      {messages.length === 0 && <div className="empty-state small"><p>Ancora nessun messaggio. Scrivi cosa fa il tuo personaggio: il Master risponde.</p></div>}
       {messages.map((m) =>
-        m.roll ? (
+        m.roll?.reaction ? (
+          <ReactionCard key={m.id} message={m} color={colors[m.character_id] ?? "#6d5bd0"} />
+        ) : m.roll ? (
           <RollCard key={m.id} message={m} color={colors[m.character_id] ?? "#6d5bd0"} mine={!!mine && m.roll.character_id === mine}
             luck={luck} matchId={matchId} onDecided={onDecided} fail={fail} />
         ) : m.role === "system" ? (
           <div key={m.id} className="system-line">{m.content}</div>
+        ) : m.role === "master" ? (
+          <div key={m.id} className="message master">
+            <div className="message-head">
+              <strong>Master</strong>
+              <small>{new Date(m.created_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</small>
+            </div>
+            <div className="message-body">{m.content}</div>
+            {m === lastMaster && m.meta?.roll_requests?.length > 0 && (
+              <div className="roll-requests">
+                {m.meta.roll_requests.map((r) =>
+                  r.character_id === mine ? (
+                    <button key={r.args} className="primary" onClick={() => onTurn(() => api.postMessage(matchId, `/roll ${r.args}`))}>
+                      🎲 Tira {r.args}
+                    </button>
+                  ) : (
+                    <span key={r.args} className="tag">Tiro per {r.character_name}: {r.args}</span>
+                  ),
+                )}
+              </div>
+            )}
+            {m.meta?.reaction_requests?.map((r, i) => (
+              <div key={i} className={`reaction ${r.done ? "done" : ""}`}>
+                <span>⚔ {r.attacker} attacca {r.character_name}{r.weapon === "firearm" ? " con un'arma da fuoco" : ""}.</span>
+                {r.done ? (
+                  <small className="muted">{REACTION_IT[r.done.choice]}</small>
+                ) : r.character_id === mine ? (
+                  <div className="roll-requests">
+                    {(r.weapon === "firearm" ? ["cover", "none"] : ["dodge", "fight_back"]).map((choice) => (
+                      <button key={choice} className={choice === "none" ? "" : "primary"} onClick={() => onTurn(() => api.react(matchId, m.id, i, choice))}>
+                        {REACTION_BUTTON[choice]}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <small className="muted">Sceglie {r.character_name}…</small>
+                )}
+              </div>
+            ))}
+            {m === lastMaster && canUndo && (
+              <div className="turn-actions">
+                <button className="link-btn" onClick={() => window.confirm("Annullare l'ultimo turno? Il Master dimentica cosa è successo.") && onTurn(() => api.undoTurn(matchId, asAdmin))}>
+                  Annulla turno
+                </button>
+                <button className="link-btn" onClick={() => onTurn(() => api.regenerateTurn(matchId, asAdmin))}>Rigenera risposta</button>
+              </div>
+            )}
+          </div>
+        ) : m.role === "oog_question" || m.role === "oog_answer" ? (
+          <div key={m.id} className={`message oog ${m.role}`}>
+            <div className="message-head">
+              <strong>{m.role === "oog_answer" ? "Master" : m.display_name} <span className="tag">fuori gioco</span></strong>
+              <small>{new Date(m.created_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</small>
+            </div>
+            <div className="message-body">{m.content}</div>
+          </div>
         ) : (
           <div key={m.id} className={`message ${m.role}`} style={{ borderLeftColor: colors[m.character_id] ?? "#6d5bd0" }}>
             <div className="message-head">
@@ -180,21 +276,85 @@ function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail }) 
           </div>
         ),
       )}
+      {turn?.status === "running" && (
+        <div className="message master thinking"><span className="dots"><i /><i /><i /></span> Il Master sta scrivendo…</div>
+      )}
       <div ref={end} />
+    </div>
+  );
+}
+
+// Reactions to an attack (rulebook pp. 103–108): melee, dodge or fight back; firearms, dive for cover.
+const REACTION_BUTTON = { dodge: "🛡 Schiva", fight_back: "⚔ Contrattacca", cover: "🏃 Mettiti al riparo", none: "Resta allo scoperto" };
+const REACTION_IT = { dodge: "Ha schivato.", fight_back: "Ha contrattaccato.", cover: "Si è messo al riparo.", none: "È rimasto allo scoperto." };
+
+/** The outcome of a reaction: the defender's roll, the attacker's, who won (rulebook pp. 103–108). */
+function ReactionCard({ message, color }) {
+  const r = message.roll;
+  const x = r.reaction;
+  const LEVEL = { critical: "critico", extreme: "estremo", hard: "difficile", regular: "normale", failure: "fallito", fumble: "disastroso" };
+  const hit = x.winner === "attacker";
+  const outcome = message.content.split("→ ").at(-1);
+  return (
+    <div className={`roll-card reaction-card ${hit ? "hit" : x.winner === "defender" ? "saved" : ""}`} style={{ borderLeftColor: color }}>
+      <div className="reaction-sides">
+        {x.choice !== "none" && (
+          <div>
+            <small className="muted">{REACTION_BUTTON[x.choice].replace(/^\S+\s/, "")}</small>
+            <strong>{r.total}</strong>
+            <span>{r.label.split(" contro ")[0]} {r.target} · {LEVEL[r.level]}</span>
+          </div>
+        )}
+        <div>
+          <small className="muted">{x.attacker}{r.net < 0 ? " · dado penalità" : ""}</small>
+          <strong>{x.attack.roll}</strong>
+          <span>attacco {x.attack.target} · {LEVEL[x.attack.level]}</span>
+        </div>
+      </div>
+      <div className="reaction-outcome">{outcome}</div>
+    </div>
+  );
+}
+
+/** A failed turn (10.1): who played it, or the admin, can retry; everyone sees what happened. */
+function TurnBar({ turn, mine, isAdmin, spectator, matchId, fail, onDone }) {
+  const [busy, setBusy] = useState(false);
+  if (!turn || turn.status !== "failed") return null;
+  const mineTurn = !spectator && turn.actor_character_id === mine;
+  return (
+    <div className="turn-bar failed">
+      <span>Il Master non è riuscito a rispondere{turn.actor_name ? ` a ${turn.actor_name}` : ""}: {turn.error ?? "errore"}.</span>
+      {(mineTurn || isAdmin) && (
+        <button disabled={busy} onClick={async () => {
+          setBusy(true);
+          try {
+            await api.retryTurn(matchId, turn.id, isAdmin && !mineTurn);
+            await onDone();
+          } catch (err) {
+            fail(err);
+          } finally {
+            setBusy(false);
+          }
+        }}>Riprova</button>
+      )}
     </div>
   );
 }
 
 const KIND_LABEL = { abilita: "abilità", caratteristica: "caratteristica", attacco: "attacco", danno: "danno", tabella: "tabella", dadi: "dadi" };
 
-function Composer({ matchId, disabledReason, onSent, fail, options = [], modifiers = [] }) {
+function Composer({ matchId, disabledReason, busyReason, onSent, fail, options = [], modifiers = [] }) {
   const [text, setText] = useState("");
+  const [mode, setMode] = useState("narrative"); // narrative, or oog: a question to the Master out of game
   const [busy, setBusy] = useState(false);
   const [category, setCategory] = useState(null);
   const [active, setActive] = useState(null); // null: the menu's default
   const [closed, setClosed] = useState(false);
   const input = useRef(null);
-  const menu = closed || disabledReason ? { items: [], title: null } : suggest(text, options, modifiers, category);
+  const menu = closed || disabledReason || mode === "oog" ? { items: [], title: null } : suggest(text, options, modifiers, category);
+  const isRoll = /^\/(roll|tira)\b/i.test(text.trim());
+  // 10.1: while the Master answers, actions wait; rolls and out of game questions do not.
+  const blocked = mode === "narrative" && !isRoll && !!busyReason;
   // Modifiers are optional: after a space nothing is highlighted, so Enter sends the roll.
   const start = menu.defaultIndex ?? 0;
   const current = Math.min(active ?? start, menu.items.length - 1);
@@ -217,13 +377,13 @@ function Composer({ matchId, disabledReason, onSent, fail, options = [], modifie
     input.current?.focus();
   };
   const send = async () => {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy || blocked) return;
     setBusy(true);
     try {
-      const res = await api.postMessage(matchId, text.trim());
+      const res = await api.postMessage(matchId, text.trim(), isRoll ? "narrative" : mode);
       setText("");
       setCategory(null);
-      onSent(res.messages);
+      onSent(res);
     } catch (err) {
       fail(err);
     } finally {
@@ -281,8 +441,16 @@ function Composer({ matchId, disabledReason, onSent, fail, options = [], modifie
         </div>
       )}
       <div className="mode-switch">
+        {!disabledReason && (
+          <div className="segmented" role="radiogroup">
+            <button className={mode === "narrative" ? "active" : ""} onClick={() => setMode("narrative")}>In gioco</button>
+            <button className={mode === "oog" ? "active" : ""} onClick={() => setMode("oog")}>Fuori gioco</button>
+          </div>
+        )}
         <span className="mode-hint">
-          {disabledReason ?? "Scrivi cosa fa il tuo personaggio. Per tirare i dadi scrivi / e scegli dal menu."}
+          {disabledReason ?? (mode === "oog"
+            ? "Una domanda al Master su regole o situazione: non cambia la storia."
+            : busyReason ?? "Scrivi cosa fa il tuo personaggio. Per tirare i dadi scrivi / e scegli dal menu.")}
         </span>
       </div>
       <div className="input-row">
@@ -291,11 +459,11 @@ function Composer({ matchId, disabledReason, onSent, fail, options = [], modifie
           rows={2}
           value={text}
           disabled={!!disabledReason || busy}
-          placeholder={disabledReason ?? "Cosa fa il tuo personaggio? (/ per i tiri)"}
+          placeholder={disabledReason ?? (mode === "oog" ? "Chiedi al Master fuori gioco…" : busyReason ?? "Cosa fa il tuo personaggio? (/ per i tiri)")}
           onChange={(e) => change(e.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button className="primary" onClick={send} disabled={!!disabledReason || busy || !text.trim()}>Invia</button>
+        <button className="primary" onClick={send} disabled={!!disabledReason || busy || blocked || !text.trim()}>Invia</button>
       </div>
     </div>
   );

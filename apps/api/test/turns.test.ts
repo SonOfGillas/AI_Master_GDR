@@ -97,7 +97,10 @@ async function setup() {
   const invite = await call("POST", `/admin/campaigns/${c}/invites`);
   for (const key of [KEY_A, KEY_B]) await call("POST", "/join", { campaign_id: c, invite_token: invite.data.token }, as(key));
   expect((await call("PUT", `/admin/campaigns/${c}/sheet-template`, TEMPLATE)).status).toBe(200);
-  mockLlm();
+  // Ada also fights: Dodge and Fighting (Brawl), for the reactions to an attack.
+  const adaSheet = structuredClone(EXTRACTED);
+  adaSheet.abilita.push({ name: "Dodge", value: 35, half: null, fifth: null }, { name: "Fighting (Brawl)", value: 25, half: null, fifth: null });
+  mockLlm({ extract: adaSheet });
   const ada = (await call("POST", `/admin/campaigns/${c}/characters`, { source_text: SOURCE })).data.character.id as string;
   vi.restoreAllMocks();
   const other = structuredClone(EXTRACTED);
@@ -164,7 +167,7 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     const prompt = calls.find((x) => x.role === "master")!.user;
     expect(prompt.indexOf("<scheda_pg_attivo>")).toBeLessThan(prompt.indexOf("<recenti>"));
     expect(prompt).toContain(`ID ${ada}`);
-    expect(prompt.trim().endsWith("righe TIRO.")).toBe(true);
+    expect(prompt.trim().endsWith("Bruno Neri è il PG di un altro giocatore: non parla, non agisce e non decide in questo turno. Puoi solo dire dov'è e cosa si vede.")).toBe(true);
     // 9.1 point 6: the archivist is capped at 500 output tokens.
     expect(calls.find((x) => x.role === "archivist")!.body.max_tokens).toBe(500);
 
@@ -212,6 +215,62 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     expect(calls.find((x) => x.role === "archivist")!.system).toContain("scena.ordine_iniziativa");
   });
 
+  it("lets the attacked player dodge or fight back, and dive for cover only against firearms (Riccardo, 20/12/2026)", async () => {
+    const { m, ada, stub } = await setup();
+    const calls = mockLlm({
+      master: "Il guardiano ti si scaglia contro con un uncino.\nREAZIONE: Ada Ferri | Il guardiano | mischia | 50\nREAZIONE: Bruno Neri | Il marinaio | pistola | 40",
+    });
+    await say(m, "Salgo in cima al faro");
+    await drainJobs(stub);
+    const master = (await log(m)).messages.find((x: { role: string }) => x.role === "master");
+    expect(master.content).toBe("Il guardiano ti si scaglia contro con un uncino.");
+    expect(master.meta.reaction_requests).toMatchObject([
+      { character_id: ada, attacker: "Il guardiano", weapon: "melee", attack_value: 50 },
+      { character_name: "Bruno Neri", attacker: "Il marinaio", weapon: "firearm", attack_value: 40 },
+    ]);
+    const url = `/matches/${m}/messages/${master.id}/reaction`;
+    expect((await call("POST", url, { index: 0, choice: "cover" }, as(KEY_A))).status).toBe(400); // no cover in melee
+    expect((await call("POST", url, { index: 0, choice: "dodge" }, as(KEY_B))).status).toBe(403); // not Bruno's attack
+    expect((await call("POST", url, { index: 1, choice: "dodge" }, as(KEY_B))).status).toBe(400); // no dodging bullets
+    // Ada dodges with 20 (a regular success against 35); the guardian rolls 33 against 50, a regular success: dodged.
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3, 4, 4]);
+    });
+    const res = await call("POST", url, { index: 0, choice: "dodge" }, as(KEY_A));
+    expect(res.status).toBe(202);
+    expect(res.data.messages[0].content).toBe(
+      "Il guardiano attacca Ada Ferri; Ada Ferri schiva. Dodge 35: 20, successo normale. Attacco di Il guardiano 50: 33, successo normale. → Ada Ferri evita il colpo.",
+    );
+    expect(res.data.turn).toMatchObject({ status: "running", mode: "roll" });
+    await drainJobs(stub);
+    expect((await call("POST", url, { index: 0, choice: "fight_back" }, as(KEY_A))).status).toBe(400); // already reacted
+    expect(calls.filter((x) => x.role === "master").at(-1)!.user).toContain("Ada Ferri evita il colpo.");
+
+    const first = (await log(m)).messages.filter((x: { role: string }) => x.role === "master")[0];
+    expect(first.meta.reaction_requests[0].done).toMatchObject({ choice: "dodge" });
+    // Bruno has no Dodge and this campaign no catalogue of base values: he is told, nothing is rolled.
+    const cover = await call("POST", url, { index: 1, choice: "cover" }, as(KEY_B));
+    expect(cover.status).toBe(400);
+    expect(cover.data.message).toBe("non trovo Schivare nella scheda di Bruno Neri");
+  });
+
+  it("resolves reactions by the rules: ties, fighting back, cover", async () => {
+    const { resolveReaction } = await import("../src/dice/d100");
+    // d100 faces: units then tens. 20 vs 35 regular; 33 vs 50 regular: a dodge tie goes to the defender.
+    expect(resolveReaction(scriptedRng([1, 3, 4, 4]), "dodge", 35, 50).winner).toBe("defender");
+    // Fighting back, same levels: the attacker wins the tie.
+    expect(resolveReaction(scriptedRng([1, 3, 4, 4]), "fight_back", 35, 50)).toMatchObject({ winner: "attacker", defenderHits: false });
+    // Fighting back with a better level (05 is extreme on 35): the defender lands the blow.
+    expect(resolveReaction(scriptedRng([6, 1, 4, 4]), "fight_back", 35, 50)).toMatchObject({ winner: "defender", defenderHits: true });
+    // Diving for cover succeeds: the shooter rolls with a penalty die (two tens, the worse counts).
+    const cover = resolveReaction(scriptedRng([1, 3, 4, 4, 9]), "cover", 35, 50);
+    expect(cover.attacker.net).toBe(-1);
+    expect(cover.attacker.roll).toBe(83);
+    expect(cover.winner).toBe("defender");
+    // Both fail: nobody is hurt.
+    expect(resolveReaction(scriptedRng([10, 9, 10, 9]), "dodge", 35, 50).winner).toBe("none");
+  });
+
   it("writes the push warning for the scene", async () => {
     const { m, stub } = await setup();
     const calls = mockLlm();
@@ -253,6 +312,11 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     const masters = (await log(m)).messages.filter((x: { role: string }) => x.role === "master");
     expect(masters).toHaveLength(1); // the first turn was undone by the regenerate
     expect((await log(m)).messages.filter((x: { content: string }) => x.content === "Entro nel faro")).toHaveLength(1);
+    // Undoing the only turn left removes every plan born from it, the first one included (16.6).
+    expect((await dump(stub)).plans).not.toEqual([]);
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await dump(stub)).plans).toEqual([]);
+    expect((await call("POST", `/matches/${m}/turns/last/regenerate`)).status).toBe(400);
   });
 
   it("keeps the turn done when the archivist fails twice, with a retry for the admin", async () => {

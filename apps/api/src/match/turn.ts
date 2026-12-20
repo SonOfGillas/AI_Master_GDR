@@ -73,28 +73,54 @@ export interface RollRequest {
   args: string;
 }
 
+export interface ReactionRequest {
+  character_id: string;
+  character_name: string;
+  attacker: string;
+  weapon: "melee" | "firearm";
+  /** The attacker's skill value, from the NPC's stats in the scenario: the server rolls for it. */
+  attack_value: number;
+  done?: { choice: string; message_id: number };
+}
+
 /**
- * "TIRO: Ada Ferri | Stealth difficile" lines at the end of the Master's text (SINGLE_TAIL_V1) become
+ * "TIRO: Ada Ferri | Stealth difficile" lines, and "REAZIONE: Ada Ferri | Il guardiano | mischia | 45"
+ * when an enemy attacks a PC (Riccardo, 20/12/2026): the player chooses how to react. at the end of the Master's text (SINGLE_TAIL_V1) become
  * buttons for that PC's player; the lines leave the narration. Unknown PCs are dropped, at most 2.
  */
-export function parseRollRequests(raw: string, seated: { id: string; name: string }[]): { text: string; requests: RollRequest[] } {
+export function parseRollRequests(raw: string, seated: { id: string; name: string }[]): { text: string; requests: RollRequest[]; reactions: ReactionRequest[] } {
   const requests: RollRequest[] = [];
+  const reactions: ReactionRequest[] = [];
   const kept: string[] = [];
+  const findPc = (name: string) => {
+    const who = normName(name);
+    return (
+      seated.find((s) => normName(s.name) === who) ??
+      seated.find((s) => normName(s.name).split(" ").includes(who.split(" ")[0]!)) ??
+      (seated.length === 1 ? seated[0] : undefined)
+    );
+  };
   for (const line of raw.split("\n")) {
+    const r = /^\s*[*_]*REAZIONE[*_]*\s*:\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*\D*?(\d{1,3})\D*$/i.exec(line);
+    if (r) {
+      const pc = findPc(r[1]!);
+      const value = Number(r[4]);
+      const weapon = /fuoco|pistol|fucil|spar|arma da|firearm|gun|rifle|shotgun/i.test(r[3]!) ? "firearm" : "melee";
+      if (pc && value >= 1 && value <= 100 && reactions.length < 2 && !reactions.some((x) => x.character_id === pc.id)) {
+        reactions.push({ character_id: pc.id, character_name: pc.name, attacker: r[2]!.replace(/[*_`]/g, "").slice(0, 60), weapon, attack_value: value });
+      }
+      continue;
+    }
     const m = /^\s*[*_]*TIRO[*_]*\s*:\s*(.+?)\s*\|\s*(.+?)\s*$/i.exec(line);
     if (!m) {
       kept.push(line);
       continue;
     }
-    const who = normName(m[1]!);
-    const pc =
-      seated.find((s) => normName(s.name) === who) ??
-      seated.find((s) => normName(s.name).split(" ").includes(who.split(" ")[0]!)) ??
-      (seated.length === 1 ? seated[0] : undefined);
+    const pc = findPc(m[1]!);
     const args = m[2]!.replace(/^\/(roll|tira)\s+/i, "").replace(/[*_`]/g, "").trim().slice(0, 100);
     if (pc && args && requests.length < 2) requests.push({ character_id: pc.id, character_name: pc.name, args });
   }
-  return { text: kept.join("\n").trim(), requests };
+  return { text: kept.join("\n").trim(), requests, reactions };
 }
 
 // ======================= Master plan (16.6) =======================
