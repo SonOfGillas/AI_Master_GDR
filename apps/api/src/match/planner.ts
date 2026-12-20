@@ -40,8 +40,13 @@ export const TurnPlanSchema = z.object({
   // Party NPCs: the server rolls for them before the narration.
   prove_png: List(z.object({ id: z.string().trim().regex(/^n\d$/), chi: S(40), prova: S(100) }), 3),
   effetti: List(z.object({ chi: S(40), campo: S(100), op: z.enum(["delta", "set"]), valore: z.union([z.string().trim().max(40), z.number()]), condizione: Cond, motivo: S(200) }), 6),
+  // Combat turns (combat.ts): the server orders by DEX and keeps the turns; the planner says when.
+  combattimento: z.object({
+    azione: z.enum(["nessuna", "inizia", "finisce"]).catch("nessuna"),
+    combattenti: List(z.object({ nome: S(60), des: z.coerce.number().int().min(1).max(300).catch(50) }), 12),
+  }).default({ azione: "nessuna", combattenti: [] }),
   // Enemies entering a fight, with their HP from the scenario's stats: the server keeps the count.
-  nemici: List(z.object({ nome: S(60), pf_max: z.coerce.number().int().min(1).max(500), note: S(120).default("") }), 6),
+  nemici: List(z.object({ nome: S(60), pf_max: z.coerce.number().int().min(1).max(500), des: z.coerce.number().int().min(1).max(300).optional().catch(undefined), note: S(120).default("") }), 6),
   azioni_png_party: List(z.object({ chi: S(60), cosa_fa: S(300) }), 4),
   png: List(z.object({ nome: S(60), obiettivo: S(200).default(""), tono: S(120).default("") }), 5),
   battute: z.array(z.object({ testo: S(400), condizione: Cond })).min(1, "almeno una battuta").transform((xs) => xs.slice(0, 10)),

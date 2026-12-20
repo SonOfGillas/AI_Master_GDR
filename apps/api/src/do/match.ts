@@ -33,6 +33,7 @@ import {
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
+import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { enemyKey, enemyState, hpField, hpMax, renderEnemies, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
@@ -84,6 +85,10 @@ export type RollInfo = {
 const OPENING_ACTION =
   "La partita comincia ora. Apri con la scena iniziale dello scenario, come la descrive il primo capitolo in <scenario>: dove si trovano i PG, perché sono lì, cosa vedono e sentono. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
 
+// Free play, without a scenario: an opening situation that fits the game and the PCs.
+const OPENING_FREE =
+  "La partita comincia ora, senza uno scenario scritto: improvvisa tu una scena iniziale adatta al gioco e ai PG, con un luogo concreto, un'ora del giorno e un motivo per cui i PG sono lì insieme. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
+
 export type MessageRow = {
   id: number;
   turn_id: number | null;
@@ -98,7 +103,7 @@ interface TurnOutput {
   text: string;
   requests: ReturnType<typeof parseRollRequests>["requests"];
   reactions: ReactionRequest[];
-  meta: { refused?: boolean; difficult?: string | boolean };
+  meta: { refused?: boolean; difficult?: string | boolean; combat?: Record<string, unknown> };
 }
 
 function findByName<T extends { name: string }>(list: T[], name: string): T | undefined {
@@ -201,7 +206,7 @@ export class MatchDO extends DurableObject<Env> {
    * and introduces the seated PCs, without making them act. Only with a scenario, before any turn.
    */
   startMatch(): { turn: TurnInfo | null } {
-    if (!getMeta(this.sql, "scenario_id")) throw new Error("bad_request: scegli prima lo scenario della partita");
+    // Without a scenario the match is free play (Riccardo, 20/12/2026): the Master improvises the opening.
     if (this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status <> 'undone'").one().n) throw new Error("bad_request: la partita è già cominciata");
     const first = this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats ORDER BY claimed_at LIMIT 1").toArray()[0];
     if (!first) throw new Error("bad_request: serve almeno un giocatore seduto al tavolo");
@@ -563,6 +568,15 @@ export class MatchDO extends DurableObject<Env> {
     const c = await this.playable(seat.character_id);
     // A dead PC no longer acts in the story (out of game is still open); a new one waits for its entry.
     if (mode === "narrative" && this.fallenIds().includes(c.id)) throw new Error(`character_dead: ${c.name} è morto: scegli se guardare, prendere un PNG del party o entrare con un nuovo personaggio`);
+    // Combat turns (Riccardo, 20/12/2026): in a fight only the PC whose turn it is acts in the story.
+    if (mode === "narrative") {
+      const world = loadWorld(this.sql);
+      const cs = world[COMBAT_KEY] as CombatState | undefined;
+      if (cs && cs.ordine.some((x) => x.tipo === "pg" && sameName(x.nome, c.name))) {
+        const w = waitingPc(cs, this.combatOut(world));
+        if (w && !sameName(w.nome, c.name)) throw new Error(`not_your_turn: combattimento, round ${cs.round}: tocca a ${w.nome}. Puoi scrivere fuori gioco.`);
+      }
+    }
     if (mode === "narrative" && this.sql.exec("SELECT 1 FROM entries WHERE character_id = ? AND status = 'pending'", c.id).toArray().length) {
       throw new Error("entry_pending: il Master sta preparando il tuo ingresso nella storia");
     }
@@ -760,7 +774,7 @@ export class MatchDO extends DurableObject<Env> {
    * `rollsRev` (a choice made on an older message: polling only fetches new messages).
    */
   messages(after: number, limit = 100, rollsRev = 0): {
-    messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number; turn: TurnInfo | null; hidden: number[];
+    messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number; turn: TurnInfo | null; hidden: number[]; combat: { round: number; order: { nome: string; tipo: string; out: boolean }[]; next: string | null; waiting: string | null } | null;
   } {
     const rows = this.sql
       .exec<MessageRow & { meta_json: string | null }>(
@@ -787,6 +801,7 @@ export class MatchDO extends DurableObject<Env> {
       }),
       rolls: changed.map((r) => this.rollInfo(r)),
       rolls_rev: this.sql.exec<{ v: number }>("SELECT coalesce(max(rev), 0) AS v FROM rolls").one().v,
+      combat: this.combatInfo(),
       turn: this.turnStatus(),
       hidden,
     };
@@ -1183,17 +1198,17 @@ export class MatchDO extends DurableObject<Env> {
         ? this.sql.exec<MessageRow>("SELECT * FROM messages WHERE id = ?", turn.trigger_message_id).toArray()[0]
         : undefined;
       // The opening needs a preparation: the Master reads the scenario ahead before the first scene.
-      if (turn.mode === "opening" && !this.latestPrep()) {
+      if (turn.mode === "opening" && !this.latestPrep() && getMeta(this.sql, "scenario_id")) {
         this.sql.exec("UPDATE turns SET step = 'prepare' WHERE id = ?", turnId);
         const ok = await this.prepareSession("inizio", turnId);
         if (!ok) throw new Error(`Preparazione della sessione non riuscita: ${getMeta(this.sql, "prep_error") ?? "errore"}`);
         if (this.turnRow(turnId)?.status !== "running") return;
       }
       const action =
-        turn.mode === "opening" ? OPENING_ACTION
+        turn.mode === "opening" ? (getMeta(this.sql, "scenario_id") ? OPENING_ACTION : OPENING_FREE)
         : turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}`
         : `${actor.name}: ${trigger?.content ?? ""}`;
-      const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId });
+      const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId, mode: turn.mode });
       this.sql.exec("UPDATE turns SET step = 'narrate', context_json = ? WHERE id = ?", JSON.stringify(ctx.meta), turnId);
       // Close to the end, where it weighs most: the other players' PCs are theirs (seen on 20/12/2026: the
       // Master voiced another player's PC).
@@ -1216,6 +1231,10 @@ export class MatchDO extends DurableObject<Env> {
         });
         if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return;
         out = { ...parseRollRequests(raw, ctx.seated), meta: {} };
+        if (turn.mode !== "opening") {
+          const cr = this.advanceCombat(turnId, actor.name, turn.mode, { actorRollPending: out.requests.some((r) => r.character_id === actor.id) });
+          if (cr.meta) out.meta.combat = cr.meta;
+        }
       }
       const { text, requests, reactions } = out;
       if (!text.trim()) throw new Error("Il Master ha risposto senza testo");
@@ -1336,6 +1355,11 @@ export class MatchDO extends DurableObject<Env> {
       diceLines.push(line);
     }
 
+    // Combat turns: start, order, who acts in this turn, end (combat.ts).
+    const actorName = (await this.playable(turn.actor_character_id)).name;
+    const combat = await this.combatFromPlan(turnId, plan, actorName, turn.mode, ctx);
+    if (combat.line) diceLines.push(combat.line);
+
     // 3. Scene change: its own call, to reason on the passage and move to the next prepared scene.
     const transition = plan.cambio_scena.serve ? await this.sceneChange(turnId, plan, ctx.prompt) : "";
     if (!running()) return null;
@@ -1358,6 +1382,7 @@ export class MatchDO extends DurableObject<Env> {
       block("pg_presenti", [...ctx.seated.map((x) => `${x.name} (PG di un giocatore)`), ...ctx.npcs.map((x) => `${x.name} (PNG del party)`)].join("\n")),
       block("recenti", this.recentLines(turn.trigger_message_id, 900)),
       block("non_ripetere", style.join("\n")),
+      block("combattimento", combat.text),
       block("piano", narratorPlanText),
       block("dadi", diceLines.join("\n")),
       block("azione", action),
@@ -1385,7 +1410,7 @@ export class MatchDO extends DurableObject<Env> {
       text: fromText.text,
       requests: fromPlan.requests.length ? fromPlan.requests : fromText.requests,
       reactions: fromPlan.reactions.length ? fromPlan.reactions : fromText.reactions,
-      meta: hard ? { difficult: plan.valutazione.motivo || true } : {},
+      meta: { ...(hard ? { difficult: plan.valutazione.motivo || true } : {}), ...(combat.meta ? { combat: combat.meta } : {}) },
     };
   }
 
@@ -1517,6 +1542,130 @@ export class MatchDO extends DurableObject<Env> {
     return text;
   }
 
+  // ======================= combat turns (combat.ts) =======================
+
+  /** Out of the fight: dead PCs and NPCs, PCs without a player, enemies at 0 HP. */
+  private combatOut(world: Record<string, unknown>): (c: Combatant) => boolean {
+    const fallen = new Set(this.fallenIds());
+    const seated = new Set(this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => s.character_id));
+    return (c) =>
+      c.tipo === "nemico" ? (((world[enemyKey(c.nome)] as Enemy | undefined)?.pf ?? 1) <= 0)
+      : !!c.id && (fallen.has(c.id) || (c.tipo === "pg" && !seated.has(c.id)));
+  }
+
+  /** For the match page: the round, the order and whose turn it is. */
+  private combatInfo() {
+    const world = loadWorld(this.sql);
+    const cs = world[COMBAT_KEY] as CombatState | undefined;
+    if (!cs) return null;
+    const out = this.combatOut(world);
+    return {
+      round: cs.round,
+      order: cs.ordine.map((c) => ({ nome: c.nome, tipo: c.tipo, out: out(c) })),
+      next: cs.ordine[cs.indice]?.nome ?? null,
+      waiting: cs.attesa ?? waitingPc(cs, out)?.nome ?? null,
+    };
+  }
+
+  /** The <fase> block during a fight, or null outside one. */
+  private combatPhase(world: Record<string, unknown>, actor: string, mode: string): string | null {
+    const cs = world[COMBAT_KEY] as CombatState | undefined;
+    if (!cs) return null;
+    const out = this.combatOut(world);
+    if (mode === "roll") return cs.attesa && sameName(cs.attesa, actor) ? renderCombat({ ...cs, attesa: undefined }, actor, out) : renderCombat(cs, null, out, true);
+    return renderCombat(cs, mode === "opening" ? null : actor, out);
+  }
+
+  /** A character's DEX from the sheet (for the order), or null. */
+  private dexOf(c: PlayCharacter): number | null {
+    for (const g of c.template.groups) {
+      if (g.type === "list") continue;
+      const f = (g.fields ?? []).find((x) => /^(des|dex|destrezza|dexterity)$/i.test(x.key));
+      const v = f ? (c.data[g.key] as Record<string, unknown> | undefined)?.[f.key] : undefined;
+      if (typeof v === "number") return v;
+    }
+    return null;
+  }
+
+  /** The planner's start or end of a fight, then this turn's slots. */
+  private async combatFromPlan(
+    turnId: number, plan: TurnPlan, actor: string, mode: string,
+    ctx: { seated: { id: string; name: string }[]; npcs: { id: string; name: string }[] },
+  ): Promise<{ text: string; line: string; meta?: Record<string, unknown> }> {
+    let start: Combatant[] | undefined;
+    // A fight starts when the planner says so, and also when an enemy enters or is hit: the live test
+    // (20/12/2026) had a dog with HP and a blow, and no turns, because "inizia" never came.
+    const world0 = loadWorld(this.sql);
+    const hitEnemies = plan.effetti.map((e) => world0[enemyKey(e.chi)] as Enemy | undefined).filter((e): e is Enemy => !!e && e.pf > 0);
+    const implied = plan.combattimento.azione === "nessuna" && (plan.nemici.length > 0 || hitEnemies.length > 0);
+    if ((plan.combattimento.azione === "inizia" || implied) && !world0[COMBAT_KEY]) {
+      const party = [...ctx.seated.map((x) => ({ ...x, tipo: "pg" as const })), ...ctx.npcs.map((x) => ({ ...x, tipo: "png" as const }))];
+      const listed = [
+        ...plan.combattimento.combattenti,
+        ...plan.nemici.map((n) => ({ nome: n.nome, des: n.des ?? 50 })),
+        ...hitEnemies.map((e) => ({ nome: e.nome, des: 50 })),
+      ];
+      const named = party.filter((p) => listed.some((l) => sameName(l.nome, p.name)) || sameName(p.name, actor));
+      // The party fights together unless the planner named only some of them.
+      const members = named.length > 1 ? named : party;
+      start = [];
+      for (const p of members) start.push({ nome: p.name, id: p.id, des: this.dexOf(await this.playable(p.id)) ?? listed.find((l) => sameName(l.nome, p.name))?.des ?? 50, tipo: p.tipo });
+      for (const l of listed) if (!party.some((p) => sameName(l.nome, p.name))) start.push({ nome: l.nome, des: l.des, tipo: "nemico" });
+    }
+    const end = plan.combattimento.azione === "finisce";
+    return this.advanceCombat(turnId, actor, mode, { start, end, actorRollPending: plan.richieste_tiro.some((r) => sameName(r.chi, actor)) });
+  }
+
+  /**
+   * Moves the fight on by this turn: who acted, who waits, the round. Recorded with the turn (undo
+   * takes it back). Returns the text for the narrator and a line for the dice block.
+   */
+  private advanceCombat(
+    turnId: number, actor: string, mode: string,
+    o: { start?: Combatant[]; end?: boolean; actorRollPending: boolean },
+  ): { text: string; line: string; meta?: Record<string, unknown> } {
+    let world = loadWorld(this.sql);
+    let cs = world[COMBAT_KEY] as CombatState | undefined;
+    const say = (t: string) => {
+      const msg = this.systemMessage(t, null, "Master");
+      this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+    };
+    const finish = (why: string) => {
+      setWorld(this.sql, COMBAT_KEY, null, turnId, "archivist");
+      setWorld(this.sql, "scena.combattimento", false, turnId, "archivist");
+      say(`Fine del combattimento: ${why}.`);
+      return { text: `Il combattimento è finito (${why}): si torna alla narrazione.`, line: `Fine del combattimento: ${why}` , meta: { ended: true } };
+    };
+    if (cs && o.end) return finish("lo ha deciso il Master");
+    if (!cs && o.start?.length) {
+      cs = startCombat(o.start);
+      setWorld(this.sql, COMBAT_KEY, cs, turnId, "archivist");
+      setWorld(this.sql, "scena.combattimento", true, turnId, "archivist");
+      say(`Inizia il combattimento. Ordine per DES: ${cs.ordine.map((c) => `${c.nome} (${c.des})`).join(" → ")}.`);
+      world = loadWorld(this.sql);
+    }
+    if (!cs) return { text: "", line: "" };
+    const out = this.combatOut(world);
+    const enemies = cs.ordine.filter((c) => c.tipo === "nemico");
+    if (enemies.length && enemies.every(out)) return finish("tutti i nemici sono fuori combattimento");
+    if (mode === "roll" && !(cs.attesa && sameName(cs.attesa, actor))) {
+      return { text: renderCombat(cs, null, out, true), line: "", meta: { round: cs.round } };
+    }
+    const base: CombatState = { ...cs, attesa: undefined };
+    const who = o.actorRollPending ? null : actor;
+    const r = resolveSlots(base, who, out);
+    const attesa = o.actorRollPending && r.waitingFor && sameName(r.waitingFor.nome, actor) ? actor : undefined;
+    const next: CombatState = { ...r.next, ...(attesa ? { attesa } : {}) };
+    setWorld(this.sql, COMBAT_KEY, next, turnId, "archivist");
+    if (next.round > cs.round) say(`Round ${next.round} del combattimento.`);
+    const waiting = attesa ?? r.waitingFor?.nome ?? null;
+    return {
+      text: renderCombat(base, who, out),
+      line: `Combattimento, round ${cs.round}: agiscono ${r.resolved.map((x) => x.c.nome).join(", ") || "nessuno"}${waiting ? `; poi tocca a ${waiting}` : ""}`,
+      meta: { round: next.round, waiting },
+    };
+  }
+
   /**
    * After a party member's HP change (effects and archivist): major wound, a blow that kills, 0 HP
    * (wounds.ts). A death goes in "fallen" with the turn, so undo takes it back.
@@ -1641,7 +1790,7 @@ export class MatchDO extends DurableObject<Env> {
     actor: PlayCharacter,
     action: string,
     triggerId: number | null,
-    o: { purpose: "master" | "oog"; turnId: number | null },
+    o: { purpose: "master" | "oog"; turnId: number | null; mode?: string },
   ): Promise<{ prompt: string; meta: Record<string, unknown>; seated: { id: string; name: string }[]; npcs: { id: string; name: string }[]; blocks: Block[] }> {
     const scenarioId = getMeta(this.sql, "scenario_id");
     const world = loadWorld(this.sql);
@@ -1736,7 +1885,7 @@ export class MatchDO extends DurableObject<Env> {
       block("caduti", this.sql.exec<{ character_id: string; cause: string }>("SELECT character_id, cause FROM fallen ORDER BY created_at").toArray()
         .map((f) => `${getMeta(this.sql, `name:${f.character_id}`) ?? f.character_id}: morto (${f.cause}). Non agisce più.`).join("\n")),
       block("ingressi", o.purpose === "master" ? this.entryLines(seated.map((x) => x.id)) : ""),
-      block("fase", o.purpose === "master" ? phaseText(world) : ""),
+      block("fase", o.purpose === "master" ? this.combatPhase(world, actor.name, o.mode ?? "narrative") ?? phaseText(world) : ""),
       block("presenze", presence.text),
       block("nemici", renderEnemies(world)),
       block("stato", fitLines(renderWorld(world, { skipPresence: true }).split("\n"), BUDGET_P4.state).text),
@@ -1886,7 +2035,11 @@ export class MatchDO extends DurableObject<Env> {
       for (const f of a.fatti) {
         insertFact(this.sql, { turn_id: turnId, text: f.testo, entities: f.entita, keywords: f.parole_chiave, importance: f.importanza, visibility: f.visibilita }, "it");
       }
-      for (const op of a.operazioni_stato) setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
+      // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
+      for (const op of a.operazioni_stato) {
+        if (/^(combattimento\.|nemici\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
+        setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
+      }
       // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).
       const pn = this.prepNow();
       if (pn && a.scena_preparata) {

@@ -570,3 +570,12 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .memory-panel .kv { width: 100%; border-collapse: collapse; font-size: 13px; }
 .memory-panel .kv td { padding: 5px 6px; border-bottom: 1px solid #262236; vertical-align: top; }
 .memory-panel h4 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #9d97b5; }
+
+.combat-bar { margin: 6px 12px; padding: 8px 12px; border-radius: 10px; background: #2a1518; border: 1px solid #7f1d1d; font-size: 14px; }
+.combat-bar.mine { border-color: #f59e0b; background: #2d2210; }
+.combat-order { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; padding: 0; }
+.combat-order li { padding: 2px 8px; border-radius: 999px; background: #1b1b25; font-size: 12px; }
+.combat-order li.nemico { color: #fca5a5; }
+.combat-order li.png { color: #c4b5fd; }
+.combat-order li.now { outline: 2px solid #f59e0b; }
+.combat-order li.out { text-decoration: line-through; opacity: .5; }

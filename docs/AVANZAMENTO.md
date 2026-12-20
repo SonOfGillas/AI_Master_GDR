@@ -564,3 +564,18 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
 5. Memoria › Strumenti: modalità del turno e temperatura del narratore.
 6. Fai morire un PG (o fallo cadere a 0 PF) e prova le tre strade; guarda i PF dei nemici in Memoria › Stato.
 7. Leggi la partita «Banco 50 turni (Fase 5)»: il racconto, i rifiuti, il combattimento, e in Memoria il piano di ogni turno.
+
+### Combattimento a turni e gioco libero (20/12/2026, richiesta di Riccardo)
+
+- Server (`match/combat.ts`):
+  - il server tiene l'ordine dei combattenti per DES, con i PG davanti in caso di parità;
+  - scrive nella storia solo il PG di turno: gli altri ricevono 409 `not_your_turn` e possono scrivere fuori gioco;
+  - il Master risolve nemici e PNG del party fino al PG successivo; un'azione che aspetta un tiro si risolve dopo il tiro;
+  - conta i round, salta chi è fuori combattimento e chiude lo scontro con «finisce» o quando tutti i nemici sono a terra;
+  - lo stato è registrato con il turno, quindi l'annullamento lo riporta indietro, e l'archivista non tocca le chiavi del combattimento.
+- Interfaccia: la barra «Combattimento · round N» mostra l'ordine e di chi è il turno.
+- Correzioni dalla prova dal vivo:
+  - lo scontro parte anche se il pianificatore registra un nemico o lo colpisce senza dire «inizia»;
+  - sinonimi italiano/inglese delle abilità («Lotta» → Fighting (Brawl)).
+- Partite senza scenario: si possono avviare come gioco libero, e il Master improvvisa l'apertura.
+- Da fare: ripetere l'esempio dal vivo dopo le due correzioni. Nella prima prova lo scontro col cane non era partito e «Lotta» era stato rifiutato.

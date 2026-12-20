@@ -1,0 +1,95 @@
+// Combat turns kept by the server (Riccardo, 20/12/2026: "è importante che vengano rispettati i turni").
+// The planner says when a fight starts and ends and who fights; the server orders the combatants by DEX,
+// lets only the PC whose turn it is act, has the Master resolve enemies and party NPCs up to the next PC,
+// and counts the rounds. The state lives in the world ("combattimento.stato"), so undo takes it back.
+
+export const COMBAT_KEY = "combattimento.stato";
+
+export interface Combatant {
+  nome: string;
+  des: number;
+  /** pg: a player's character, who waits for their player; png: a party NPC; nemico: an enemy. */
+  tipo: "pg" | "png" | "nemico";
+  /** The character's id, for PCs and party NPCs. */
+  id?: string;
+}
+
+export interface CombatState {
+  round: number;
+  ordine: Combatant[];
+  /** The next slot to act. */
+  indice: number;
+  /** A PC whose action waits for their roll: the turn after the roll resolves it and the slots after. */
+  attesa?: string;
+}
+
+const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+export const sameName = (a: string, b: string) => norm(a) === norm(b) || norm(a).split(" ")[0] === norm(b).split(" ")[0];
+
+/** DEX order, highest first; on a tie the PCs act before the others (they hold initiative in the rules' spirit). */
+export function startCombat(list: Combatant[]): CombatState {
+  const seen = new Set<string>();
+  const ordine = list.filter((c) => (seen.has(norm(c.nome)) ? false : (seen.add(norm(c.nome)), true)))
+    .sort((a, b) => b.des - a.des || (a.tipo === "pg" ? -1 : 0) - (b.tipo === "pg" ? -1 : 0));
+  return { round: 1, ordine, indice: 0 };
+}
+
+/**
+ * The slots this Master turn resolves, from the next slot: the non-PCs up to the first PC who can act;
+ * if that PC is the actor, their action and then the non-PCs up to the next PC. `out` (dead PCs, enemies
+ * down) are skipped. Returns the new state and who waits next.
+ */
+export function resolveSlots(s: CombatState, actor: string | null, out: (c: Combatant) => boolean): {
+  next: CombatState; resolved: { c: Combatant; round: number }[]; waitingFor: Combatant | null; actorActed: boolean;
+} {
+  const n = s.ordine.length;
+  let { indice, round } = s;
+  const resolved: { c: Combatant; round: number }[] = [];
+  let actorActed = false;
+  for (let steps = 0; steps < 2 * n + 1 && n > 0; steps++) {
+    const c = s.ordine[indice]!;
+    if (!out(c)) {
+      if (c.tipo === "pg") {
+        if (actorActed || !actor || !sameName(c.nome, actor)) return { next: { ...s, indice, round }, resolved, waitingFor: c, actorActed };
+        actorActed = true;
+      }
+      resolved.push({ c, round });
+    }
+    indice++;
+    if (indice >= n) {
+      indice = 0;
+      round++;
+    }
+  }
+  return { next: { ...s, indice, round }, resolved, waitingFor: null, actorActed };
+}
+
+/** The PC who must act now, if any (the first PC from the next slot who is not out). */
+export function waitingPc(s: CombatState, out: (c: Combatant) => boolean): Combatant | null {
+  for (let i = 0; i < s.ordine.length; i++) {
+    const c = s.ordine[(s.indice + i) % s.ordine.length]!;
+    if (!out(c) && c.tipo === "pg") return c;
+  }
+  return null;
+}
+
+const TIPO_IT = { pg: "PG", png: "PNG del party", nemico: "nemico" };
+
+/** The <fase> block in combat: the order with who acts now, and what this turn resolves. */
+export function renderCombat(s: CombatState, actor: string | null, out: (c: Combatant) => boolean, rollOnly = false): string {
+  const r = resolveSlots(s, actor, out);
+  const order = s.ordine.map((c, i) => `${i === s.indice ? "▶ " : ""}${c.nome} (${TIPO_IT[c.tipo]}, DES ${c.des})${out(c) ? " [fuori combattimento]" : ""}`).join(" → ");
+  if (rollOnly) {
+    return `Combattimento in corso, round ${s.round}. Ordine per DES (lo tiene il sistema): ${order}.\nRisolvi solo l'esito del tiro appena fatto: nessun altro combattente agisce ora.`;
+  }
+  return [
+    `Combattimento in corso, round ${s.round}. Ordine per DES (lo tiene il sistema): ${order}.`,
+    "Se chiedi un tiro al PG di turno, racconta fino alla sua azione e fermati: il suo esito e chi viene dopo si risolvono dopo il tiro.",
+    r.resolved.length
+      ? `In questo turno risolvi, in quest'ordine e una sola azione ciascuno: ${r.resolved.map((x) => `${x.c.nome}${x.round > s.round ? ` (round ${x.round})` : ""}`).join(", ")}.`
+      : "In questo turno nessun combattente agisce prima del PG che aspetti.",
+    r.waitingFor ? `Poi tocca a ${r.waitingFor.nome}: fermati lì, descrivi la situazione e chiedigli cosa fa. Non decidere la sua azione.` : "",
+    "I nemici e i PNG del party agiscono quando arriva il loro posto: attacchi, schivate e danni vanno in richieste_tiro, reazioni ed effetti.",
+    "Il combattimento finisce con la fuga, la resa o la sconfitta di una parte: allora metti combattimento.azione = \"finisce\".",
+  ].filter(Boolean).join("\n");
+}

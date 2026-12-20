@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cryptoRng } from "../src/dice/rng";
+import { resolveSlots, startCombat } from "../src/match/combat";
 import { CLOSINGS, OPENINGS, narratorPlan, parseTurnPlan, pickConstraints, renderPresence, type Constraints } from "../src/match/planner";
 
 describe("Phase 5 planner helpers", () => {
@@ -70,5 +71,30 @@ describe("long texts are shortened, not rejected (Riccardo, 20/12/2026)", () => 
       expect(r.data.ritmo.length).toBeLessThanOrEqual(400);
       expect(r.data.ritmo.endsWith("…")).toBe(true);
     }
+  });
+});
+
+describe("combat turns (Riccardo, 20/12/2026)", () => {
+  const s = startCombat([
+    { nome: "Ada Ferri", des: 60, tipo: "pg" }, { nome: "Il guardiano", des: 70, tipo: "nemico" },
+    { nome: "Bruno Neri", des: 40, tipo: "pg" }, { nome: "Carla Rossi", des: 50, tipo: "png" },
+  ]);
+  const none = () => false;
+  it("orders by DEX and resolves the non-PCs up to the next PC", () => {
+    expect(s.ordine.map((c) => c.nome)).toEqual(["Il guardiano", "Ada Ferri", "Carla Rossi", "Bruno Neri"]);
+    const r = resolveSlots(s, "Ada Ferri", none);
+    expect(r.resolved.map((x) => x.c.nome)).toEqual(["Il guardiano", "Ada Ferri", "Carla Rossi"]);
+    expect(r.waitingFor?.nome).toBe("Bruno Neri");
+    const r2 = resolveSlots(r.next, "Bruno Neri", none);
+    expect(r2.resolved.map((x) => `${x.c.nome}@${x.round}`)).toEqual(["Bruno Neri@1", "Il guardiano@2"]);
+    expect(r2.next.round).toBe(2);
+    expect(r2.waitingFor?.nome).toBe("Ada Ferri");
+  });
+  it("holds an action that waits for a roll and skips who is out", () => {
+    const r = resolveSlots(s, null, none);
+    expect(r.resolved.map((x) => x.c.nome)).toEqual(["Il guardiano"]);
+    expect(r.waitingFor?.nome).toBe("Ada Ferri");
+    const r2 = resolveSlots(s, "Bruno Neri", (c) => c.nome === "Ada Ferri");
+    expect(r2.resolved.map((x) => x.c.nome)).toEqual(["Il guardiano", "Carla Rossi", "Bruno Neri", "Il guardiano", "Carla Rossi"]);
   });
 });

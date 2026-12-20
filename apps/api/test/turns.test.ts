@@ -354,7 +354,6 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
 
   it("deletes a match only with the admin key typed again (Riccardo, 20/12/2026)", async () => {
     const { c, m } = await setup();
-    expect((await call("POST", `/admin/matches/${m}/start`)).data.message).toBe("scegli prima lo scenario della partita");
     expect((await call("DELETE", `/admin/matches/${m}`, {})).status).toBe(400);
     const wrong = await call("DELETE", `/admin/matches/${m}`, { admin_key: "sbagliata" });
     expect(wrong.status).toBe(403);
@@ -879,5 +878,52 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(seats.characters.find((x: { id: string }) => x.id === ada).fallen).toBe(null);
     lines = (await log(m)).messages.map((x: { content: string }) => x.content);
     expect(lines.some((l: string) => l.includes("ferita mortale"))).toBe(false);
+  });
+
+  it("keeps combat turns: DEX order, only the PC whose turn it is acts, rounds, end and undo (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [{ chiave: "scena.combattimento", op: "set", valore: true }], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let plan: Record<string, unknown> = {
+      ...PLAN, richieste_tiro: [],
+      nemici: [{ nome: "Il guardiano", pf_max: 12 }],
+      combattimento: { azione: "inizia", combattenti: [{ nome: "Il guardiano", des: 300 }, { nome: "Ada Ferri", des: 1 }] },
+    };
+    const calls = mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Il guardiano mi sbarra la strada: lo colpisco");
+    await drainJobs(stub);
+    let d = await log(m);
+    expect(d.combat.order[0]).toMatchObject({ nome: "Il guardiano", tipo: "nemico" });
+    expect(d.combat.order.map((x: { nome: string }) => x.nome).sort()).toEqual(["Ada Ferri", "Bruno Neri", "Il guardiano"]); // the whole party fights
+    expect(d.combat.waiting).toBe("Bruno Neri");
+    expect(d.messages.some((x: { content: string }) => x.content.startsWith("Inizia il combattimento. Ordine per DES: Il guardiano (300)"))).toBe(true);
+    expect(calls.filter((x) => x.role === "narrator").at(-1)!.user).toContain("<combattimento>");
+    // Not Ada's turn: refused until Bruno has acted.
+    const r = await say(m, "Colpisco ancora");
+    expect(r.status).toBe(409);
+    expect(r.data.message).toContain("tocca a Bruno Neri");
+    plan = { ...PLAN, richieste_tiro: [] };
+    await say(m, "Mi butto sul guardiano", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.combat.waiting).toBe("Ada Ferri");
+    expect(calls.filter((x) => x.role === "planner").at(-1)!.user).toMatch(/Combattimento in corso, round \d\. Ordine per DES \(lo tiene il sistema\): /);
+    // The archivist does not touch the combat keys; the planner ends the fight, undo brings it back.
+    plan = { ...PLAN, richieste_tiro: [], combattimento: { azione: "finisce", combattenti: [] } };
+    await say(m, "Il guardiano fugge: lo lascio andare");
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.combat).toBe(null);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["scena.combattimento"]).toBe(false);
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await log(m)).combat.waiting).toBe("Ada Ferri");
+  });
+
+  it("starts a match without a scenario as free play (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const calls = mockLlm({ archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] } });
+    expect((await call("POST", `/admin/matches/${m}/start`)).status).toBe(202);
+    await drainJobs(stub);
+    expect(calls.some((x) => x.user.includes("senza uno scenario scritto"))).toBe(true);
+    expect((await log(m)).messages.some((x: { role: string }) => x.role === "master")).toBe(true);
   });
 });

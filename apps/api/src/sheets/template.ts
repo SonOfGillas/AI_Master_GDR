@@ -469,7 +469,33 @@ export interface Rollable {
 }
 
 /** Finds what a player means by "Stealth", "spot hidden", "STR", "Forza": field keys, labels, item names. */
+// Italian and English names of the same skill (live combat test, 20/12/2026: the Master asked for
+// «Lotta» on an English sheet, eight times refused). Tried only when the name itself is not found.
+const SKILL_SYNONYMS = [
+  ["Fighting (Brawl)", "Brawl", "Fighting", "Combattere (Rissa)", "Rissa", "Lotta", "Combattere", "Corpo a corpo", "Pugno"],
+  ["Dodge", "Schivare", "Schivata"],
+  ["Firearms (Handgun)", "Handgun", "Armi da fuoco (Pistola)", "Pistola", "Armi da fuoco"],
+  ["Firearms (Rifle/Shotgun)", "Rifle/Shotgun", "Armi da fuoco (Fucile)", "Fucile"],
+  ["Listen", "Ascoltare"], ["Spot Hidden", "Individuare", "Osservare", "Notare"], ["Stealth", "Furtività", "Nascondersi"],
+  ["Jump", "Saltare"], ["Climb", "Arrampicarsi", "Scalare"], ["Swim", "Nuotare"], ["Throw", "Lanciare"],
+  ["Psychology", "Psicologia"], ["Persuade", "Persuadere"], ["Fast Talk", "Raggirare"], ["Intimidate", "Intimidire"], ["Charm", "Fascino"],
+  ["First Aid", "Pronto Soccorso"], ["Medicine", "Medicina"], ["Library Use", "Biblioteca", "Usare biblioteche"], ["Track", "Seguire tracce"],
+];
+
 export function findRollable(t: SheetTemplate, data: SheetData, state: StateMap, query: string): Rollable | undefined {
+  const direct = findRollableExact(t, data, state, query);
+  if (direct) return direct;
+  const q = slug(query);
+  const group = SKILL_SYNONYMS.find((g) => g.some((n) => slug(n) === q));
+  for (const n of group ?? []) {
+    if (slug(n) === q) continue;
+    const hit = findRollableExact(t, data, state, n);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function findRollableExact(t: SheetTemplate, data: SheetData, state: StateMap, query: string): Rollable | undefined {
   const q = slug(query);
   if (!q) return undefined;
   for (const g of t.groups) {

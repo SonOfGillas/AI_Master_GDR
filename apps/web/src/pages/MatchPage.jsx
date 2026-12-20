@@ -25,6 +25,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [pane, setPane] = useState("chat"); // phone only: chat, or sheet and seats
   const [side, setSide] = useState("sheet"); // sheet, diary, memory (admin)
   const [turn, setTurn] = useState(null);
+  const [combat, setCombat] = useState(null);
   const lastId = useRef(0);
   const rollsRev = useRef(0);
 
@@ -45,6 +46,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
     rollsRev.current = 0;
     setMessages([]);
     setTurn(null);
+    setCombat(null);
     api.getMatch(matchId).then(setInfo).catch((err) => setError(err.message));
   }, [matchId]);
 
@@ -69,6 +71,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
       rollsRev.current = Math.max(rollsRev.current, res.rolls_rev ?? 0);
       merge(res.messages, res.rolls, res.hidden);
       setTurn(res.turn ?? null);
+      setCombat(res.combat ?? null);
     } catch {
       /* next poll retries */
     }
@@ -152,12 +155,13 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
               fail(err);
             }
           }} />
+        {combat && <CombatBar combat={combat} me={myChar} />}
         <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
         {!spectator && myChar?.fallen && <FallenChoice seats={seats} me={myChar} matchId={matchId} fail={fail} onDone={async () => { await loadSeats(); await poll(); }} />}
         {!spectator && myChar?.entry === "pending" && <p className="turn-bar"><span className="dots"><i /><i /><i /></span> Il Master prepara l'arrivo di {myChar.name} nella storia…</p>}
         <Composer
           matchId={matchId}
-          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? "Il Master prepara il tuo ingresso." : null}
+          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? "Il Master prepara il tuo ingresso." : null}
           busyReason={running ? (turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
@@ -573,6 +577,21 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
  * A dead PC (Riccardo, 20/12/2026): watch, take one of the party NPCs the Master plays, or, once per
  * match, enter with a new character: the Master writes how they reach the scene and what they know.
  */
+/** Combat turns (Riccardo, 20/12/2026): the round, the DEX order and whose turn it is. */
+function CombatBar({ combat, me }) {
+  const mine = me && combat.waiting === me.name;
+  return (
+    <div className={`combat-bar ${mine ? "mine" : ""}`}>
+      <div><strong>⚔ Combattimento · round {combat.round}</strong>{combat.waiting && <span> · {mine ? "tocca a te" : `tocca a ${combat.waiting}`}</span>}</div>
+      <ol className="combat-order">
+        {combat.order.map((c) => (
+          <li key={c.nome} className={`${c.tipo} ${c.out ? "out" : ""} ${c.nome === combat.waiting ? "now" : ""}`}>{c.nome}</li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 function FallenChoice({ seats, me, matchId, fail, onDone }) {
   const [busy, setBusy] = useState(false);
   const npcs = seats.characters.filter((ch) => ch.party_npc && !ch.fallen);
