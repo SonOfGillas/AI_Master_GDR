@@ -210,3 +210,9 @@ describe("a weakness to one object of the plot (Riccardo, 20/12/2026)", () => {
     expect(applyDefenses(4, 1, damageTags("mischia", "coltello", true), silver, "coltello").total).toBe(1);
   });
 });
+
+describe("no dialogue in a fight unless the PC spoke (live test 17)", () => {
+  it("drops every quoted sentence with maxQuotes 0, keeps the closing question", () => {
+    expect(tightenCombat("La Cosa scatta. «Sempre le mani, Jacob.» Gli artigli scendono. Cosa fa Jacob?", 100, 0)).toBe("La Cosa scatta. Gli artigli scendono. Cosa fa Jacob?");
+  });
+});

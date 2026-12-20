@@ -724,4 +724,19 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - le fiamme si spengono da sole quando lo scontro finisce;
   - chi brucia compare in <fase>;
   - una **debolezza a un oggetto preciso della trama** (l'argento, il Segno degli Antichi) si confronta con il nome dell'arma: un pugnale d'argento fa danno doppio a chi teme l'argento, un coltello no.
-- In tutto 132 test Worker verdi.
+- **Prova 17** (cripta, Jacob e Melissa contro una creatura con armatura 2, metà danno dai proiettili, danno doppio dal fuoco):
+  - è andato bene:
+    - Jacob, con la rivoltella già in pugno, ha agito a DES 95 (45+50);
+    - i tre colpi sono stati tirati con un dado penalità ciascuno, e i colpi nel tamburo contati;
+    - la ricarica ha portato il tamburo a 3/6 (era rimasto 1 colpo, più due);
+    - l'incantesimo ha pagato i suoi costi (PM 14 → 11, SAN 70 → 67) e ha chiesto POW difficile; fallito, non è successo nulla;
+    - la torcia impugnata è diventata un attacco di Brawl;
+  - da correggere:
+    - nell'apertura il Master ha ignorato la cripta e ha inventato un'altra creatura, quindi l'armatura e la riduzione ai proiettili si sono perse;
+    - Jacob ha detto «a due passi» ma non ha avuto il dado bonus del bruciapelo;
+    - la creatura parlava in ogni messaggio.
+- Correzioni dalla prova 17:
+  - se il giocatore dice «a bruciapelo», «a due passi», «addosso» o simili, il colpo è a bruciapelo;
+  - un nemico prende l'armatura dalla sua scheda («Armatura: 2») quando il pianificatore non la scrive;
+  - nello scontro il server toglie tutte le battute di dialogo, salvo quando il PG di turno ha parlato: allora ne resta una.
+- In tutto 133 test Worker verdi.

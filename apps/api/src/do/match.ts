@@ -1422,7 +1422,10 @@ export class MatchDO extends DurableObject<Env> {
     const worldNow = loadWorld(this.sql);
     for (const en of plan.nemici) {
       const k = enemyKey(en.nome);
-      const def = { ...(en.armatura ? { armatura: en.armatura } : {}), ...(en.speciali.length ? { speciali: en.speciali } : {}) };
+      // Armour from the creature's card when the planner left it out (live test 17).
+      const card = `${en.note} ${findEntity(this.sql, en.nome)?.card ?? ""}`;
+      const armour = en.armatura || Number(/\b(?:armatura|armor|armour)\s*:?\s*(\d{1,2})/i.exec(card)?.[1] ?? 0);
+      const def = { ...(armour ? { armatura: armour } : {}), ...(en.speciali.length ? { speciali: en.speciali } : {}) };
       if (worldNow[k]) {
         // Armour learnt later (the planner read the stats in a later turn) completes the record.
         const old = worldNow[k] as Enemy;
@@ -1537,7 +1540,8 @@ export class MatchDO extends DurableObject<Env> {
     const fromText = parseRollRequests(raw, ctx.seated);
     this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(retried.length ? { retried } : {}) }), turnId);
     return {
-      text: combat.text ? tightenCombat(fromText.text) : fromText.text,
+      // Dialogue only when the PC spoke (Riccardo: "il master deve evitarli il più possibile").
+      text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : fromText.text,
       requests: fromPlan.requests.length ? fromPlan.requests : fromText.requests,
       reactions: fromPlan.reactions.length ? fromPlan.reactions : fromText.reactions,
       meta: { ...(hard ? { difficult: plan.valutazione.motivo || true } : {}), ...(combat.meta ? { combat: combat.meta } : {}) },
@@ -2094,6 +2098,8 @@ export class MatchDO extends DurableObject<Env> {
         difficulty: "regular", bonus: 0, penalty: 0, notes: [], modo: "singolo",
       };
       // Rounds in the gun: an empty one does not fire (an enemy reloads instead).
+      // Point-blank from the player's words (live test 17: «a due passi da me», shot at base range).
+      if (kind === "fuoco" && pc && pc.id === turn.actor_character_id && base.distanza === "base" && /\b(a bruciapelo|a (un|due|pochi) pass|a un metro|a due metri|addosso|a contatto|alla tempia|in faccia)/i.test(action)) base.distanza = "bruciapelo";
       const ammo = kind === "fuoco" ? this.ammoOf(a.attaccante, a.arma, a.automatica, a.caricatore, turnId) : null;
       if (ammo && ammo.colpi <= 0) {
         const pcEmpty = findByName(ctx.seated, a.attaccante);

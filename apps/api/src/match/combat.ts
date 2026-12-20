@@ -112,7 +112,7 @@ export function renderCombat(s: CombatState, actor: string | null, out: (c: Comb
  * Keeps the first quoted line only, drops the sentences past the word limit, and always keeps the last
  * sentence, the one that asks the PC what they do.
  */
-export function tightenCombat(text: string, maxWords = 100): string {
+export function tightenCombat(text: string, maxWords = 100, maxQuotes = 1): string {
   const paragraphs = text.trim().split(/\n\s*\n/).map(sentences);
   // Cut by the token limit in the middle of a sentence: that piece goes.
   const tail = paragraphs[paragraphs.length - 1]!;
@@ -124,7 +124,7 @@ export function tightenCombat(text: string, maxWords = 100): string {
   let words = last.split(/\s+/).length;
   const kept = paragraphs.map((ss) => ss.filter((s) => {
     if (s === last) return true;
-    if (/«/.test(s) && ++quotes > 1) return false;
+    if (/«/.test(s) && ++quotes > maxQuotes) return false;
     const w = s.split(/\s+/).length;
     if (words + w > maxWords) return false;
     words += w;
