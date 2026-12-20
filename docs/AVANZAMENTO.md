@@ -894,3 +894,10 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   - prova 2: Sanità chiesta a tutti e due, ma il tiro non trovava SAN;
   - prova 3: lanterna, fiammiferi e coltello registrati, ognuno al suo PG. Questa volta il Master ha chiesto solo Spot Hidden ad Ada: davanti al cadavere la Sanità non è ancora sicura in ogni partita.
 - In tutto 160 test Worker verdi. Il test delle armi da fuoco a volte fallisce nella suite completa e passa da solo.
+
+## Correzioni dalla prova di Riccardo del gioco asincrono (20/12/2026)
+
+- Il Master rispondeva subito a ogni giocatore, e un solo «Non faccio nulla» bastava per l'avviso. La causa: nell'apertura l'archivista aveva scritto per Ada «biblioteca della Miskatonic University» e per Bruno «portone di servizio della biblioteca…», e per il sistema il party era diviso. Ora due PG stanno insieme anche quando un luogo contiene l'altro, o quando sono tutti e due in scena.presenti. L'archivista deve scrivere lo stesso «luogo» per chi sta nello stesso posto.
+- Bottone «Non faccio nulla» ridisegnato: accanto a «Invia», alto uguale, con un'icona; su telefono sta sopra «Invia».
+- Party diviso: il messaggio del Master porta l'etichetta «Scena di: …» con i PG che la scena riguarda («te» se è la tua). La decide il raggruppamento del sistema, non l'LLM. Con il party tutto insieme non c'è.
+- In tutto 160 test Worker verdi.

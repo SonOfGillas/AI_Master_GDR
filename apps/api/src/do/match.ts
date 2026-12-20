@@ -1475,12 +1475,23 @@ export class MatchDO extends DurableObject<Env> {
     return l.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim() || null;
   }
 
-  /** The PCs in the same place as this one. A PC whose place is unknown is with everyone. */
+  /**
+   * The PCs in the same place as this one. A PC whose place is unknown is with everyone; a place inside the
+   * other ("portone della biblioteca" and "biblioteca") is the same; two PCs both in scena.presenti are
+   * together (async test, 20/12/2026: two ways of writing the library split the party, and the Master
+   * answered each player at once).
+   */
   private groupOf(id: string, world = loadWorld(this.sql)): string[] {
     const here = this.placeOf(id, world);
+    const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    const present = Array.isArray(world["scena.presenti"]) ? (world["scena.presenti"] as unknown[]).filter((x): x is string => typeof x === "string").map(norm) : [];
+    const inScene = (x: string) => {
+      const n = norm(this.characterName(x) ?? "");
+      return !!n && present.some((p) => p === n || p.split(" ")[0] === n.split(" ")[0]);
+    };
     const out = this.activePcIds().filter((x) => {
       const p = this.placeOf(x, world);
-      return x === id || !here || !p || p === here;
+      return x === id || !here || !p || p === here || p.includes(here) || here.includes(p) || (inScene(id) && inScene(x));
     });
     return out.includes(id) ? out : [id, ...out];
   }
@@ -1684,6 +1695,15 @@ export class MatchDO extends DurableObject<Env> {
         if (keep.length) requests = [...requests, ...keep.map(({ done: _d, ...r }) => r)];
       }
       if (!text.trim()) throw new Error("Il Master ha risposto senza testo");
+      // Who this scene is for (Riccardo, 20/12/2026): when the party is divided, the PCs of the actor's
+      // group, from the system's grouping, not from the LLM. Absent when the whole party is there.
+      {
+        const all = this.activePcIds();
+        const group = this.groupOf(turn.actor_character_id).filter((id) => all.includes(id));
+        if (all.length > 1 && group.length && group.length < all.length) {
+          (out.meta as Record<string, unknown>).scene_for = group.map((id) => this.characterName(id) ?? id);
+        }
+      }
       const created = now();
       this.ctx.storage.transactionSync(() => {
         this.sql.exec(

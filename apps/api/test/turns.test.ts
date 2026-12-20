@@ -1749,6 +1749,9 @@ describe("rounds of declarations and the Master resuming after a god correction 
     expect((await say(m, "Guardo dalla finestra")).status).toBe(202);
     await drainJobs(stub);
     expect((await turns(stub)).length).toBe(n + 1);
+    // The Master's answer says whose scene it is (Riccardo, 20/12/2026); with the party together, nothing.
+    const apart = (await log(m)).messages.findLast((x: { role: string }) => x.role === "master");
+    expect(apart.meta.scene_for).toEqual(["Ada Ferri"]);
     expect((await say(m, "Chiedo al pescatore", KEY_B)).status).toBe(202);
     await drainJobs(stub);
     expect((await turns(stub)).length).toBe(n + 2);
@@ -1756,6 +1759,14 @@ describe("rounds of declarations and the Master resuming after a god correction 
     await place(stub, "ada_ferri", "Porto.");
     await place(stub, "bruno_neri", "porto");
     expect((await say(m, "Raggiungo Bruno")).status).toBe(201);
+    expect((await say(m, "Aspetto Ada", KEY_B)).status).toBe(202);
+    await drainJobs(stub);
+    expect((await log(m)).messages.findLast((x: { role: string }) => x.role === "master").meta?.scene_for).toBeUndefined();
+    // A place inside the other (async test, 20/12/2026): the same group, the Master waits for both.
+    await place(stub, "ada_ferri", "Biblioteca della Miskatonic University");
+    await place(stub, "bruno_neri", "Portone di servizio della biblioteca della Miskatonic University");
+    expect((await say(m, "Cosa vuole, buon uomo?")).status).toBe(201);
+    expect((await log(m)).round).toEqual([{ declared: ["Ada Ferri"], waiting: ["Bruno Neri"], rolls: false }]);
   });
 
   it("play by post: «Non faccio nulla», everyone passing calls no Master, a PC without its player is still awaited", async () => {

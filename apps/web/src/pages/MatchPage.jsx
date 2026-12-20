@@ -154,7 +154,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         </div>
         {combat && <CombatBar combat={combat} me={myChar} colors={colors} />}
         {!combat && chase && <ChaseBar chase={chase} me={myChar} colors={colors} />}
-        <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} matchId={matchId} fail={fail}
+        <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} myName={spectator ? null : myChar?.name} matchId={matchId} fail={fail}
           luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null}
           onDecided={(res) => { merge(res.messages, [res.roll]); loadSheet(); poll(); }}
           turn={turn} isAdmin={isAdmin} spectator={spectator}
@@ -229,7 +229,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   );
 }
 
-function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail, turn, isAdmin, spectator, onTurn }) {
+function Transcript({ messages, colors, mine, myName, luck, matchId, onDecided, fail, turn, isAdmin, spectator, onTurn }) {
   const end = useRef(null);
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
@@ -255,6 +255,13 @@ function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail, tu
           <div key={m.id} className={`message master ${m.meta?.refused ? "refused" : ""}`}>
             <div className="message-head">
               <strong>Master</strong>
+              {/* A divided party (Riccardo, 20/12/2026): whose scene this is, from the system's grouping. */}
+              {m.meta?.scene_for?.length > 0 && (
+                <span className={`tag scene-for ${myName && m.meta.scene_for.includes(myName) ? "mine" : ""}`}
+                  title="Il party è diviso: questa scena riguarda solo questi personaggi">
+                  Scena di: {m.meta.scene_for.map((n) => (myName && n === myName ? "te" : n)).join(", ")}
+                </span>
+              )}
               {m.meta?.refused && <span className="tag warn">fuori dalla storia: azione non possibile</span>}
               {m.meta?.difficult && <span className="tag warn">quasi impossibile</span>}
               <small>{new Date(m.created_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</small>
@@ -781,10 +788,13 @@ function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason
           onKeyDown={onKeyDown}
         />
         <div className="send-col">
-          <button className="primary" onClick={send} disabled={!!disabledReason || busy || blocked || !text.trim()}>Invia</button>
           {canPass && mode === "narrative" && !disabledReason && (
-            <button className="small" onClick={passTurn} disabled={busy || blocked} title="Rispondi al Master senza fare niente">Non faccio nulla</button>
+            <button className="pass-btn" onClick={passTurn} disabled={busy || blocked} title="Rispondi al Master senza fare niente: conta come la tua risposta a questo giro">
+              <span className="pass-icon" aria-hidden="true">⏸</span>
+              <span>Non faccio nulla</span>
+            </button>
           )}
+          <button className="primary" onClick={send} disabled={!!disabledReason || busy || blocked || !text.trim()}>Invia</button>
         </div>
       </div>
     </div>
