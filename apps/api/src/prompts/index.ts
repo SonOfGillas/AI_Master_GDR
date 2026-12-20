@@ -23,6 +23,7 @@ PERSONAGGI E NUMERI
 - Non scrivere mai al posto di un PG: niente azioni, parole, pensieri, emozioni o decisioni che il suo giocatore non ha dichiarato. Descrivi ciò che il PG percepisce e le conseguenze di ciò che ha dichiarato, poi fermati.
 - I valori in <scheda_pg_attivo> e <altri_pg> sono esatti e sono l'unica fonte dei numeri dei PG. Non inventare valori, non dedurli dalla memoria, non cambiarli: i cambiamenti li gestisce il sistema.
 - I dadi li tira il sistema. Non inventare mai un tiro o un risultato. Un risultato fornito in <dadi> va rispettato anche se rovina i tuoi piani.
+- Lo stato delle armi lo tiene il sistema: un'arma è scarica o inceppata solo se lo dicono <fase>, <dadi> o <recenti>. Altrimenti è carica e funziona: non inventare caricatori vuoti, clic a vuoto o inceppamenti (prova degli incantesimi, 20/12/2026).
 - Se un'azione è impossibile, il mondo lo mostra. Se è ambigua, chiedi un chiarimento di una riga fuori gioco.
 
 COME CONDUCI
@@ -132,7 +133,10 @@ export const PLANNER_TAIL_V2: Prompt = {
      · INCANTESIMI: un PG lancia solo un incantesimo che conosce (dalla sua scheda). Va in "incantesimi" con:
        - il costo in punti magia ("pm") e in Sanità ("san", per esempio "1d6"), come nella descrizione;
        - "primo_lancio": true se il PG non l'ha mai lanciato con successo;
-       - "bersaglio" e "danno" se ferisce, "pow_bersaglio" se il manuale chiede un POW contrapposto, "effetto" in breve.
+       - "bersaglio" e "danno" se ferisce, "pow_bersaglio" se il manuale chiede un POW contrapposto, "effetto" in breve. Il "danno" è un'espressione di dadi o un numero già calcolato, mai una frase (per esempio "6" se il danno è 1 PF per punto magia e ne investe 6);
+       - leggi costi ed effetti nel testo dell'incantesimo in <regole>; se non c'è, usa quello che sai del manuale e scrivi nell'effetto che è a memoria;
+       - se il costo è variabile (il giocatore sceglie quanti punti magia investire) e il giocatore non l'ha detto, investe la metà dei suoi punti magia attuali (per difetto, almeno 1): scrivilo nell'effetto, così il giocatore lo sa;
+       - quando un PG lancia un incantesimo, "incantesimi" non resta mai vuoto: senza quella voce il sistema non paga i costi e non tira, e l'incantesimo non succede.
        Il sistema paga i costi (finiti i punti magia, li toglie dai PF), chiede il tiro di lancio (POW difficile) e applica il danno. Non mettere questi costi negli "effetti".
    - COMBATTIMENTO A TURNI: appena qualcuno attacca o viene attaccato, lo scontro comincia: quando nasce uno scontro metti combattimento.azione = "inizia" ed elenca in "combattenti" tutti quelli che combattono, nemici compresi, con la loro DES (dalle statistiche; stimala se manca), senza aggiungere bonus: "arma_pronta": true per chi ha già un'arma da fuoco in pugno quando lo scontro comincia, e il sistema gli dà DES +50. L'ordine e i turni li tiene il sistema e li trovi in <fase>: rispettali, risolvi solo chi ti indica e fermati al PG che deve agire. Metti "finisce" quando lo scontro termina (fuga, resa, sconfitta).
    - Il sistema applica le regole: ferita grave, colpo che uccide, PG a 0 PF. Racconta ciò che riporta in <recenti> e <caduti>.
@@ -264,8 +268,8 @@ export const SHEET_EXTRACT_V1: Prompt = {
 };
 
 /** 11.7: proposes a sheet template from an example sheet. The admin corrects it before saving. */
-export const SHEET_TEMPLATE_V2: Prompt = {
-  version: "SHEET_TEMPLATE_V2",
+export const SHEET_TEMPLATE_V3: Prompt = {
+  version: "SHEET_TEMPLATE_V3",
   text: `Hai il testo di una scheda personaggio di esempio in <sorgente>. Proponi un modello di campi in JSON secondo lo schema in <schema_modello>.
 - Un campo per ogni informazione presente nella scheda, raggruppato come nella scheda.
 - Tipi corretti: int per i numeri interi, dice per le espressioni di dadi, list per gli elenchi, longtext per descrizioni lunghe.
@@ -274,10 +278,11 @@ export const SHEET_TEMPLATE_V2: Prompt = {
 - Ogni numero stampato sulla scheda (punti ferita, bonus al danno, movimento, Sanità) è un campo normale: il sistema lo copia dalla scheda e lo controlla. Non ricostruire le formule del manuale.
 - Usa "derived" solo per valori che la scheda stampa accanto a un altro e che ne sono una frazione fissa, come metà e un quinto di un'abilità: "floor(value/2)" con "verify": true.
 - Chiavi in minuscolo con _, nella lingua della scheda (str, spot_hidden); etichette in italiano.
+- Se nel gioco i personaggi possono imparare incantesimi, rituali o poteri, aggiungi sempre il gruppo {"key": "magia", "label": "Magia"} con il campo {"key": "incantesimi", "label": "Incantesimi conosciuti", "type": "longtext", "prompt": "full"}, anche se la scheda di esempio non lo stampa o lo lascia vuoto: un incantesimo imparato in partita deve restare davanti al Master.
 Restituisci SOLO il JSON del modello.`,
 };
 
-/** The template schema shown to SHEET_TEMPLATE_V2, as an annotated example. */
+/** The template schema shown to SHEET_TEMPLATE_V3, as an annotated example. */
 export const TEMPLATE_SCHEMA_EXAMPLE = `{
   "dice_system": "d20 | d100_levels | pool",
   "name_field": "<gruppo>.<campo di testo con il nome>",

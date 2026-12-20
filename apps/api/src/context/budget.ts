@@ -19,6 +19,8 @@ export const BUDGET = {
   /** Rules: approved digest ≤ 1,600 tokens is enforced by the prompt; retrieved chunks below. */
   rulesChunks: 900,
   rulesChunksMax: 2,
+  /** Room for the best chunk of the player's own words, when the main query missed it. */
+  rulesFocus: 600,
   glossary: 300,
   /** 16.8: list of showable handouts of the current chapter (label + one line). */
   handouts: 300,

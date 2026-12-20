@@ -3,10 +3,17 @@
 // checks and applies each one in a turn of its own, so "annulla" takes it back.
 
 import { z } from "zod";
+import { enemyKey } from "./wounds";
 
 const Who = z.string().trim().min(1).max(80);
 // Keys may hold a character id (condizioni.30phsjEh10He): capitals and dashes after the first dot.
-const Key = z.string().regex(/^[a-z][a-z0-9_]*(\.[A-Za-z0-9_-]+){0,3}$/).max(80);
+// A name written as it reads ("nemici.Elia Moro", spell test 20/12/2026) becomes the key the server uses.
+const Key = z.preprocess((v) => {
+  if (typeof v !== "string") return v;
+  const k = v.trim();
+  if (/^nemici\.[^.]+$/.test(k) && !/^nemici\.[a-z0-9_]+$/.test(k)) return enemyKey(k.slice("nemici.".length));
+  return k.split(".").map((part, i) => (i === 0 ? part.toLowerCase() : part.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "_").replace(/[^A-Za-z0-9_-]/g, ""))).join(".");
+}, z.string().regex(/^[a-z][a-z0-9_]*(\.[A-Za-z0-9_-]+){0,3}$/).max(80));
 
 export const GodOpSchema = z.discriminatedUnion("tipo", [
   // A dynamic value of a PC or party NPC (HP, Sanity, Luck, magic points…).

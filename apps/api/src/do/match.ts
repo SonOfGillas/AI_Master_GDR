@@ -42,7 +42,7 @@ import {
 } from "../match/attack";
 import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
-import { applyDefenses, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
+import { applyDefenses, asEnemy, specialsOf, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
 import type { CampaignInfo, PlayCharacter } from "./campaign";
@@ -105,6 +105,20 @@ type GodUndo = {
 
 const OPENING_FREE =
   "La partita comincia ora, senza uno scenario scritto. Se <memoria> descrive già la situazione di partenza (dove sono i PG, chi c'è, cosa sta accadendo), parti esattamente da quella, con quei luoghi, quei nomi e quegli oggetti (live test 17: il Master l'aveva ignorata). Altrimenti improvvisa tu una scena iniziale adatta al gioco e ai PG, con un luogo concreto, un'ora del giorno e un motivo per cui i PG sono lì insieme. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
+
+/** The spell of the sheet ("Incantesimi …: a, b, c") that the player's words cast, if any. */
+export function castSpellNamed(action: string, sheet: string): string | null {
+  const line = /incantesimi[^:\n]*:\s*([^\n]+)/i.exec(sheet)?.[1];
+  if (!line) return null;
+  const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const said = ` ${plain(action)} `;
+  if (!/\b(lanci|evoc|recit|pronunci|cant|tracci|uso|usa|soffi|gett|prepar|incid|invoc|chiam|contatt|vincol|incant|faccio)/.test(said)) return null;
+  for (const name of line.split(/[,;]/).map((x) => x.trim().replace(/\.$/, "")).filter((x) => x.length > 3)) {
+    const parts = name.replace(/\(.*?\)/g, "").split("/").map(plain).filter(Boolean);
+    if (parts.some((p) => said.includes(` ${p} `))) return name;
+  }
+  return null;
+}
 
 /** God mode (Riccardo, 20/12/2026): "ogni volta che faccio una modifica il master deve prendere atto del nuovo contesto e riprendere la narrazione da lì". */
 function resumeAction(r: { instruction?: string; done?: string[] } | undefined): string {
@@ -1537,7 +1551,18 @@ export class MatchDO extends DurableObject<Env> {
           if (cr.meta) out.meta.combat = cr.meta;
         }
       }
-      const { text, requests, reactions } = out;
+      const { text, reactions } = out;
+      let requests = out.requests;
+      // A roll the Master asked and nobody made yet stays asked (spell test, 20/12/2026: Ada's casting
+      // roll vanished when the enemy's attack and her dodge made a new message). The PCs who acted in
+      // this turn chose something else; a god correction and the opening start afresh.
+      if (turn.mode === "narrative" || turn.mode === "roll") {
+        const prev = this.sql.exec<{ meta_json: string | null }>("SELECT meta_json FROM messages WHERE role = 'master' AND hidden = 0 ORDER BY id DESC LIMIT 1").toArray()[0];
+        const old = ((prev?.meta_json ? JSON.parse(prev.meta_json) : {}) as { roll_requests?: (RollRequest & { done?: boolean })[] }).roll_requests ?? [];
+        const acted = turn.mode === "narrative" ? actors : new Set<string>();
+        const keep = old.filter((r) => !r.done && !acted.has(r.character_id) && !requests.some((n) => n.character_id === r.character_id) && !this.fallenIds().includes(r.character_id));
+        if (keep.length) requests = [...requests, ...keep.map(({ done: _d, ...r }) => r)];
+      }
       if (!text.trim()) throw new Error("Il Master ha risposto senza testo");
       const created = now();
       this.ctx.storage.transactionSync(() => {
@@ -1616,6 +1641,13 @@ export class MatchDO extends DurableObject<Env> {
       const r = parseTurnPlan(raw);
       if (r.ok) plan = r.value;
       else error = r.error;
+      // A spell of the sheet cast in the player's words must be in "incantesimi" (spell test, 20/12/2026:
+      // the planner narrated Shrivelling and left the list empty, so nothing was paid or rolled).
+      const cast = plan && turn.mode === "narrative" && !plan.incantesimi.length && plan.valutazione.esito !== "rifiuta" ? castSpellNamed(action, ctx.blocks.find((b) => b.name === "scheda_pg_attivo")?.text ?? "") : null;
+      if (cast && attempt === 0) {
+        error = `il PG lancia ${cast}: metti l'incantesimo in "incantesimi" con costi, bersaglio ed effetto`;
+        plan = null;
+      }
       if (!plan) retried.push(error);
     }
     if (!plan) {
@@ -1671,6 +1703,12 @@ export class MatchDO extends DurableObject<Env> {
       diceLines.push(`Le fiamme su ${n} si spengono.`);
     }
     await this.planCures(turn, plan, ctx, turnId, diceLines);
+    // A casting still waiting for its roll (it may be another PC's turn meanwhile): no outcome yet.
+    for (const [k, v] of Object.entries(loadWorld(this.sql))) {
+      if (!k.startsWith("incantesimo.") || !v || typeof v !== "object") continue;
+      const sp = v as Spell;
+      diceLines.push(`${sp.chi} sta lanciando ${sp.incantesimo}: il tiro di lancio non è ancora fatto. Non raccontare se riesce o fallisce.`);
+    }
     await this.planSpells(turn, plan, ctx, turnId, diceLines);
     const attacks = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
     const applied: string[] = [];
@@ -2023,6 +2061,9 @@ export class MatchDO extends DurableObject<Env> {
       if (pc || npc) {
         const c = await this.playable((pc ?? npc)!.id);
         diceLines.push(...await this.payMagic(c, sp, 1, turnId, party));
+        // An opposed POW written only in the effect (spell test, 20/12/2026): the target's POW from its
+        // record or card, else 50.
+        if (!sp.pow_bersaglio && sp.bersaglio && /contrappost|opposed|contro il (pow|pot)/i.test(`${sp.effetto}`)) sp.pow_bersaglio = await this.targetPow(sp.bersaglio);
         const known = ((loadWorld(this.sql)[`incantesimi_noti.${c.id}`] as string[] | undefined) ?? []).includes(normName(sp.incantesimo));
         // NPCs and monsters do not roll to cast (p. 177).
         const lancio = !!pc && sp.primo_lancio && !known;
@@ -2035,6 +2076,8 @@ export class MatchDO extends DurableObject<Env> {
           continue;
         }
         diceLines.push(...await this.castResolved(c, { ...sp, lancio: false }, true, "regular", false, turnId, party));
+        // Cast without a roll: a POW roll the planner also asked would be a second, pointless casting roll.
+        plan.richieste_tiro = plan.richieste_tiro.filter((r) => !(sameName(r.chi, c.name) && /^(POW|POT|Potere)\b/i.test(r.prova)));
         continue;
       }
       // An enemy casts: no costs counted, no casting roll; the damage the spell deals.
@@ -2043,6 +2086,19 @@ export class MatchDO extends DurableObject<Env> {
       diceLines.push(t);
       if (sp.danno && sp.bersaglio) diceLines.push(await this.dealDamage(null, sp.chi, sp.bersaglio, sp.danno, sp.incantesimo, "magia", "normal", turnId, party));
     }
+  }
+
+  /** The POW of a spell's target: a party member's sheet, an enemy's record or card, else 50. */
+  private async targetPow(name: string): Promise<number> {
+    const party = [...this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats").toArray().map((r) => r.character_id), ...this.partyNpcIds()];
+    for (const id of party) {
+      const c = await this.playable(id).catch(() => null);
+      if (c && sameName(c.name, name)) return this.powOf(c)?.value ?? 50;
+    }
+    const e = loadWorld(this.sql)[enemyKey(name)] as Enemy | undefined;
+    const text = `${typeof e === "object" ? `${e?.note ?? ""} ${JSON.stringify(e)}` : ""} ${findEntity(this.sql, name)?.card ?? ""}`;
+    const v = Number(/\b(?:POW|POT|Potere)\b\s*:?\s*(\d{1,3})/i.exec(text)?.[1] ?? 0);
+    return v > 0 ? v : 50;
   }
 
   private powOf(c: PlayCharacter) {
@@ -2786,7 +2842,7 @@ export class MatchDO extends DurableObject<Env> {
     const rolledTotal = total;
     let reduced: string[] = [];
     const foe = !who ? (loadWorld(this.sql)[enemyKey(target)] as Enemy | undefined) : undefined;
-    if (foe && typeof foe === "object" && (foe.armatura || foe.speciali?.length)) {
+    if (foe && typeof foe === "object" && (foe.armatura || specialsOf(foe).length)) {
       const min = Math.max(0, rollDice(exp, { die: () => 1 }).total);
       const d = applyDefenses(total, Math.min(total, min), damageTags(kind, weapon, impales(kind, weapon)), foe, weapon);
       reduced = d.notes;
@@ -3209,7 +3265,7 @@ export class MatchDO extends DurableObject<Env> {
     // Session preparation: the current scene decides which chapter and which sections the Master rereads.
     const prepNow = this.prepNow();
     const game = (await this.campaign().gameContext(scenarioId, {
-      purpose: o.purpose, query: rulesQuery, chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0],
+      purpose: o.purpose, query: rulesQuery, focus: action.slice(0, 1000), chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0],
     })) as unknown as { stable: Block[]; variable: Block[]; warnings: string[] };
     const warnings = [...game.warnings];
     const truncated: string[] = [];
@@ -4264,8 +4320,19 @@ export class MatchDO extends DurableObject<Env> {
           if (typeof cs.indice !== "number" || cs.indice < 0 || cs.indice >= cs.ordine.length) (cs as CombatState).indice = 0;
           setWorld(this.sql, "scena.combattimento", true, turnId, "admin");
         }
-        setWorld(this.sql, op.chiave, op.valore ?? null, turnId, "admin");
-        if (op.chiave === COMBAT_KEY && (op.valore === undefined || op.valore === null)) setWorld(this.sql, "scena.combattimento", false, turnId, "admin");
+        const empty = op.valore === undefined || op.valore === null || (typeof op.valore === "object" && !Array.isArray(op.valore) && !Object.keys(op.valore).length);
+        // "nemici = {}" (spell test, 20/12/2026): emptying a group takes away every key under it.
+        const under = Object.keys(loadWorld(this.sql)).filter((k) => k.startsWith(`${op.chiave}.`) && k !== COMBAT_KEY);
+        if (empty && under.length) {
+          for (const k of under) setWorld(this.sql, k, null, turnId, "admin");
+          if (loadWorld(this.sql)[op.chiave] !== undefined) setWorld(this.sql, op.chiave, null, turnId, "admin");
+          return `tolti ${under.length} valori di ${op.chiave}: ${under.map((k) => k.slice(op.chiave.length + 1)).join(", ").slice(0, 200)}`;
+        }
+        const value = op.chiave.startsWith("nemici.") ? asEnemy(op.chiave.slice("nemici.".length).replace(/_/g, " "), op.valore) : op.valore;
+        if (empty && loadWorld(this.sql)[op.chiave] === undefined) throw new Error(`${op.chiave} non c'è`);
+        setWorld(this.sql, op.chiave, empty ? null : value, turnId, "admin");
+        if (op.chiave === COMBAT_KEY && empty) setWorld(this.sql, "scena.combattimento", false, turnId, "admin");
+        op.valore = empty ? undefined : value;
         return op.valore === undefined || op.valore === null ? `tolto ${op.chiave}` : `${op.chiave} = ${JSON.stringify(op.valore).slice(0, 200)}`;
       }
       case "fine_combattimento": {

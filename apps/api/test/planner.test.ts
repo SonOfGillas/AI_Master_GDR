@@ -226,8 +226,13 @@ describe("god mode replies (Riccardo, 20/12/2026)", () => {
         { tipo: "mondo", chiave: "combattimento", valore: { round: 6, ordine: [{ nome: "Jacob" }, { nome: "La Cosa", des: 50 }], indice: 1 } },
         { tipo: "mondo", chiave: "condizioni.30phsjEh10He" },
         { tipo: "volare" },
+        // Written as it reads (spell test, 20/12/2026): the server's own keys.
+        { tipo: "mondo", chiave: "nemici.Elia Moro", valore: { nome: "Elia Moro", pf: 12 } },
+        { tipo: "mondo", chiave: "Scena.Luogo del culto" },
       ],
     }));
+    expect(r.ops[2]).toMatchObject({ chiave: "nemici.elia_moro" });
+    expect(r.ops[3]).toMatchObject({ chiave: "scena.Luogo_del_culto" });
     expect(r.ops[0]).toEqual({ tipo: "scontro", round: 6, ordine: [{ nome: "Jacob" }, { nome: "La Cosa", des: 50 }], tocca_a: "La Cosa" });
     expect(r.ops[1]).toMatchObject({ tipo: "mondo", chiave: "condizioni.30phsjEh10He" });
     expect(r.invalid).toHaveLength(1);
@@ -280,5 +285,17 @@ describe("malfunction of well-known automatic weapons (live test 19)", () => {
     expect(knownMalfunction("Thompson SMG", 100)).toBe(96);
     expect(knownMalfunction("Thompson SMG", 98)).toBe(98);
     expect(knownMalfunction("rivoltella .38", 100)).toBe(100);
+  });
+});
+
+describe("a spell cast in the player's words (spell test, 20/12/2026)", () => {
+  it("finds the spell of the sheet that the action casts", async () => {
+    const { castSpellNamed } = await import("../src/do/match");
+    const sheet = "Ada Ferri\nMagia: Incantesimi conosciuti: Shrivelling, Contact Deity (Nodens), Summon/Bind Byakhee, Elder Sign";
+    expect(castSpellNamed("Lancio Shrivelling su Elia Moro.", sheet)).toBe("Shrivelling");
+    expect(castSpellNamed("Lancio Contact Deity per chiamare Nodens.", sheet)).toBe("Contact Deity (Nodens)");
+    expect(castSpellNamed("Traccio l'Elder Sign sulla porta", sheet)).toBe("Elder Sign");
+    expect(castSpellNamed("Leggo dell'Elder Sign nel libro", sheet)).toBeNull();
+    expect(castSpellNamed("Lancio Shrivelling", "Ada Ferri, nessuna magia")).toBeNull();
   });
 });

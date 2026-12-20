@@ -96,6 +96,34 @@ export interface Enemy {
 export type Special = { contro: string; effetto: "immune" | "dimezzato" | "minimo" | "uno" | "doppio" };
 export const SPECIAL_EFFECTS = ["immune", "dimezzato", "minimo", "uno", "doppio"] as const;
 
+/** The valid specials of an enemy record (one written by hand or by god mode may hold a plain text). */
+export function specialsOf(e: { speciali?: unknown }): Special[] {
+  if (!Array.isArray(e.speciali)) return [];
+  return e.speciali.filter((x): x is Special => !!x && typeof x === "object" && typeof (x as Special).contro === "string" &&
+    (SPECIAL_EFFECTS as readonly string[]).includes((x as Special).effetto));
+}
+
+/** An enemy record as the server keeps it: numbers as numbers, specials as a list, any other text in the notes. */
+export function asEnemy(name: string, v: unknown): Enemy | unknown {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+  const e = v as Record<string, unknown>;
+  const num = (x: unknown) => (x === undefined || x === null || x === "" || !Number.isFinite(Number(x)) ? undefined : Number(x));
+  const pf = num(e.pf);
+  const max = num(e.pf_max) ?? pf;
+  const sp = specialsOf(e);
+  const loose = [e.speciali].flat().filter((x): x is string => typeof x === "string" && !!x.trim());
+  const note = [typeof e.note === "string" ? e.note : "", ...loose].filter(Boolean).join("; ");
+  const out: Record<string, unknown> = { ...e, nome: typeof e.nome === "string" && e.nome ? e.nome : name };
+  delete out.speciali;
+  if (pf !== undefined) out.pf = pf;
+  if (max !== undefined) out.pf_max = max;
+  if (e.armatura !== undefined) out.armatura = num(e.armatura) ?? 0;
+  if (sp.length) out.speciali = sp;
+  if (note) out.note = note;
+  if (typeof out.stato !== "string") out.stato = pf === 0 ? "a terra" : "illeso";
+  return out as unknown as Enemy;
+}
+
 const SPECIAL_IT: Record<Special["effetto"], string> = {
   immune: "immune a", dimezzato: "danno dimezzato da", minimo: "danno minimo da", uno: "un solo punto da", doppio: "danno doppio da",
 };
@@ -133,7 +161,7 @@ export function applyDefenses(total: number, min: number, tags: string[], e: Pic
   const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const notes: string[] = [];
   let t = total;
-  for (const sp of e.speciali ?? []) {
+  for (const sp of specialsOf(e)) {
     const word = TAG_WORDS.find(([re]) => re.test(sp.contro.toLowerCase()))?.[1];
     const object = !word && plain(sp.contro).length > 2 && plain(weapon).includes(plain(sp.contro));
     if (!object && (!word || !tags.includes(word))) continue;
@@ -175,7 +203,7 @@ export function renderEnemies(world: Record<string, unknown>): string {
     .filter(([k, v]) => k.startsWith("nemici.") && v && typeof v === "object")
     .map(([, v]) => {
       const e = v as Enemy;
-      const def = [...(e.armatura ? [`armatura ${e.armatura}`] : []), ...(e.speciali ?? []).map((s) => `${SPECIAL_IT[s.effetto]} ${s.contro}`)];
+      const def = [...(e.armatura ? [`armatura ${e.armatura}`] : []), ...specialsOf(e).map((s) => `${SPECIAL_IT[s.effetto]} ${s.contro}`)];
       return `${e.nome}: ${e.pf}/${e.pf_max} PF, ${e.stato}${e.condizione ? `, ${e.condizione}${e.penalita ? " (un dado penalità alle sue azioni)" : ""}` : ""}${def.length ? `; ${def.join(", ")} (lo applica il sistema)` : ""}${e.note ? ` (${e.note})` : ""}`;
     })
     .join("\n");

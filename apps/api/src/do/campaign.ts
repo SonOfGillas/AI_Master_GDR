@@ -9,7 +9,7 @@ import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/cl
 import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
 import {
   CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V1,
-  ROLLABLES_V3, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V2, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
+  ROLLABLES_V3, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V3, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
 } from "../prompts";
 import { checkSheet, type ExtractionReport } from "../sheets/checks";
 import { baseSkills, baseSkillsLine, normalizeRollables, type RollableCatalog } from "../sheets/rollables";
@@ -1587,13 +1587,28 @@ export class CampaignDO extends DurableObject<Env> {
   }
 
   /** Rules part (16.7 point 3): approved digest, ≤ 2 relevant chunks, filtered glossary. */
-  async rulesContext(query: string, sourceText: string, sourceLang: Lang): Promise<Block[]> {
+  async rulesContext(query: string, sourceText: string, sourceLang: Lang, focus?: string): Promise<Block[]> {
     const playLang = this.playLang();
     const digest = this.approvedDigest() ?? "";
     const found = await this.search(query, { kind: "rules", k: 6 });
     // Relevant: semantically close, or the best keyword match (glossary-bridged across languages).
-    const relevant = found.results.filter((r) => (r.vector_score ?? 0) >= RULES_MIN_COSINE || r.lexical_rank === 1);
-    const chunks = fit(relevant, BUDGET.rulesChunks, BUDGET.rulesChunksMax);
+    const isRelevant = (r: (typeof found.results)[number]) => (r.vector_score ?? 0) >= RULES_MIN_COSINE || r.lexical_rank === 1;
+    let relevant = found.results.filter(isRelevant);
+    let chunks = fit(relevant, BUDGET.rulesChunks, BUDGET.rulesChunksMax);
+    // The player's own words first (spell test, 20/12/2026): in a fight the combat words of the query
+    // buried the rules of the spell being cast. Their best chunk comes first, with room for one more.
+    if (focus && focus !== query) {
+      // The first of the fused ranking, if its words match (a spell's name is in its heading): the
+      // semantic score of a short action is low (0.36 for "Lancio Shrivelling su Elia Moro").
+      const words = (x: string) => new Set(x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4));
+      const said = words(focus);
+      const named = (r: { heading_path: string }) => [...words(r.heading_path.split("›").at(-1) ?? "")].some((w) => said.has(w));
+      const best = (await this.search(focus, { kind: "rules", k: 3 })).results.find((r) => isRelevant(r) || ((r.lexical_rank ?? 99) <= 3 && named(r)));
+      if (best && !chunks.some((c) => c.id === best.id)) {
+        relevant = [best, ...relevant.filter((r) => r.id !== best.id)];
+        chunks = fit(relevant, BUDGET.rulesChunks + BUDGET.rulesFocus, BUDGET.rulesChunksMax + 1);
+      }
+    }
     const rulesText = chunks
       .map((r) => `### ${r.doc_title} › ${r.heading_path}${r.page_from ? ` [p. ${r.page_from}]` : ""}\n${r.text}`)
       .join("\n\n");
@@ -1611,7 +1626,7 @@ export class CampaignDO extends DurableObject<Env> {
    * - oog: no scenario text, only the approved narrator excerpt (no secrets), plus the rules.
    * - plan: the scenario only (the Master plan's canon), no rules.
    */
-  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; chapterOrd?: number; focusSectionOrd?: number }): Promise<{
+  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; focus?: string; chapterOrd?: number; focusSectionOrd?: number }): Promise<{
     stable: Block[];
     variable: Block[];
     warnings: string[];
@@ -1641,7 +1656,7 @@ export class CampaignDO extends DurableObject<Env> {
       }
     }
     if (opts.purpose !== "plan") {
-      const rules = await this.rulesContext(opts.query, sourceText, sourceLang);
+      const rules = await this.rulesContext(opts.query, sourceText, sourceLang, opts.focus);
       const digest = rules.find((b) => b.name === "digest_regole")!;
       if (!digest.text) warnings.push("Digest delle regole non approvato");
       stable.push(digest);
@@ -1981,7 +1996,7 @@ export class CampaignDO extends DurableObject<Env> {
   /** 11.7: the LLM proposes a template from an example sheet. Saved as a draft for the admin to fix. */
   async proposeSheetTemplate(sourceText: string): Promise<{ json: string; error: string | null }> {
     const user = `<schema_modello>\n${TEMPLATE_SCHEMA_EXAMPLE}\n</schema_modello>\n\n<sorgente>\n${sourceText}\n</sorgente>`;
-    const text = await this.llm("sheet_template", SHEET_TEMPLATE_V2, user, 6000, true, 0);
+    const text = await this.llm("sheet_template", SHEET_TEMPLATE_V3, user, 6000, true, 0);
     let json = text.trim();
     let error: string | null = null;
     try {

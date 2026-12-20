@@ -1659,6 +1659,19 @@ describe("rounds of declarations and the Master resuming after a god correction 
     // No planner: the resume narrates, it does not act for anyone.
     expect(calls.some((x) => x.role === "planner")).toBe(false);
     expect((await log(m)).messages.at(-1)).toMatchObject({ role: "master", content: expect.stringContaining("cripta") });
+    // An enemy written as it reads, with its specials as plain text: the server's own record (spell test).
+    mockLlm({ god: JSON.stringify({ risposta: "Metto Elia Moro.", operazioni: [{ tipo: "mondo", chiave: "nemici.Elia Moro", valore: { nome: "Elia Moro", pf: "12", speciali: "cultista", arma: "coltello 1d4" } }] }), archivist: quiet });
+    await call("POST", `/admin/matches/${m}/god`, { text: "c'è Elia Moro" });
+    await drainJobs(stub);
+    let world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["nemici.elia_moro"]).toMatchObject({ nome: "Elia Moro", pf: 12, pf_max: 12, note: "cultista", stato: "illeso" });
+    expect(world["nemici.elia_moro"].speciali).toBeUndefined();
+    // "nemici = {}" empties the group instead of writing a key "nemici".
+    mockLlm({ god: JSON.stringify({ risposta: "Tolgo i nemici.", operazioni: [{ tipo: "mondo", chiave: "nemici", valore: {} }] }), archivist: quiet });
+    await call("POST", `/admin/matches/${m}/god`, { text: "togli i nemici" });
+    await drainJobs(stub);
+    world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(Object.keys(world).filter((k) => k.startsWith("nemici"))).toEqual([]);
     // A correction that changes nothing: no resume.
     mockLlm({ god: JSON.stringify({ risposta: "Non c'è niente da cambiare.", operazioni: [] }) });
     await call("POST", `/admin/matches/${m}/god`, { text: "va tutto bene così" });
