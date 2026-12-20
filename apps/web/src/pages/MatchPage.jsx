@@ -227,9 +227,11 @@ function Transcript({ messages, colors, mine, luck, matchId, onDecided, fail, tu
         ) : m.role === "system" ? (
           <div key={m.id} className="system-line">{m.content}</div>
         ) : m.role === "master" ? (
-          <div key={m.id} className="message master">
+          <div key={m.id} className={`message master ${m.meta?.refused ? "refused" : ""}`}>
             <div className="message-head">
               <strong>Master</strong>
+              {m.meta?.refused && <span className="tag warn">fuori dalla storia: azione non possibile</span>}
+              {m.meta?.difficult && <span className="tag warn">quasi impossibile</span>}
               <small>{new Date(m.created_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</small>
             </div>
             <div className="message-body">{m.content}</div>
@@ -548,12 +550,12 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
         {seats.characters.length === 0 && <p className="muted">Nessun personaggio disponibile: l'admin deve importarli.</p>}
         <div className="cards">
           {seats.characters.map((ch) => {
-            const taken = ch.seat && !ch.seat.mine;
+            const taken = (ch.seat && !ch.seat.mine) || ch.party_npc;
             return (
               <button key={ch.id} className="card card-btn" disabled={!!taken} onClick={() => claim(ch)} style={{ borderLeft: `4px solid ${ch.color}` }}>
                 <div className="card-title">
                   <strong>{ch.name}</strong>
-                  {ch.seat ? <span className="tag">{ch.seat.mine ? "tuo" : ch.seat.display_name}</span> : <span className="tag ok">libero</span>}
+                  {ch.party_npc ? <span className="tag">PNG del party</span> : ch.seat ? <span className="tag">{ch.seat.mine ? "tuo" : ch.seat.display_name}</span> : <span className="tag ok">libero</span>}
                 </div>
                 <div className="card-meta">{ch.concept || "—"}{ch.verified ? "" : " · scheda non verificata"}</div>
               </button>
@@ -567,10 +569,38 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
 
 function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
   const taken = seats.characters.filter((ch) => ch.seat);
+  const npcs = seats.characters.filter((ch) => ch.party_npc);
+  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_npc);
+  const setNpc = async (ch, inParty) => {
+    try {
+      await api.setPartyNpc(matchId, ch.id, inParty);
+      await reload();
+    } catch (err) {
+      fail(err);
+    }
+  };
   return (
     <section>
       <h3 className="review-title">Al tavolo</h3>
-      {taken.length === 0 && <p className="muted">Nessuno.</p>}
+      {taken.length === 0 && npcs.length === 0 && <p className="muted">Nessuno.</p>}
+      {npcs.map((ch) => (
+        <div key={ch.id} className="invite-row">
+          <span><strong style={{ color: ch.color }}>{ch.name}</strong> <small className="muted">PNG del party · lo interpreta il Master</small></span>
+          {isAdmin && <button className="danger-text" onClick={() => setNpc(ch, false)}>Togli dal party</button>}
+        </div>
+      ))}
+      {isAdmin && free.length > 0 && (
+        <details className="party-add">
+          <summary>Aggiungi un PNG al party</summary>
+          <p className="muted">Un personaggio libero entra nel party e lo interpreta il Master: agisce, parla e tira come i PG, ma nessun giocatore lo controlla.</p>
+          {free.map((ch) => (
+            <div key={ch.id} className="invite-row">
+              <span><strong style={{ color: ch.color }}>{ch.name}</strong> {ch.concept && <small className="muted">{ch.concept}</small>}</span>
+              <button onClick={() => setNpc(ch, true)}>Nel party</button>
+            </div>
+          ))}
+        </details>
+      )}
       {taken.map((ch) => (
         <div key={ch.id} className="invite-row">
           <span><strong style={{ color: ch.color }}>{ch.name}</strong> <small className="muted">{ch.seat.display_name}</small></span>

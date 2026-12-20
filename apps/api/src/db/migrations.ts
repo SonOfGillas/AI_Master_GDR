@@ -259,4 +259,19 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
     version INTEGER PRIMARY KEY, based_on_turn INTEGER NOT NULL, trigger TEXT NOT NULL, chapter_ord INTEGER,
     prep_json TEXT NOT NULL, notes TEXT, tokens INTEGER NOT NULL, context_tokens INTEGER NOT NULL, created_at TEXT NOT NULL);
   `,
+  // v6 — Phase 5: Plan → Narrate. NPCs in the party, played by the Master, and the relations between
+  // characters (Riccardo, 20/12/2026); every
+  // player message gets two calls, so the existing matches move from the single call to "always".
+  `
+  CREATE TABLE party_npcs (character_id TEXT PRIMARY KEY, added_at TEXT NOT NULL);
+  CREATE TABLE relations (
+    from_key TEXT NOT NULL, to_key TEXT NOT NULL, from_name TEXT NOT NULL, to_name TEXT NOT NULL,
+    livello TEXT NOT NULL, impressione TEXT NOT NULL, pensa TEXT, prova TEXT, vuole TEXT, diffida TEXT,
+    episodi_json TEXT NOT NULL DEFAULT '[]', last_up_turn INTEGER, updated_turn_id INTEGER,
+    PRIMARY KEY (from_key, to_key));
+  CREATE TABLE relation_history (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, from_key TEXT NOT NULL, to_key TEXT NOT NULL,
+    old_json TEXT, new_json TEXT, source TEXT NOT NULL, created_at TEXT NOT NULL);
+  UPDATE meta SET value = 'always' WHERE key = 'plan_mode' AND value = 'off';
+  `,
 ];

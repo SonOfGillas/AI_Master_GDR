@@ -67,6 +67,75 @@ export const PLANNER_TAIL_V1: Prompt = {
 - Campi brevi, frasi telegrafiche, niente prosa.`,
 };
 
+/**
+ * Phase 5 planner (11.2), with Riccardo's additions of 20/12/2026: judge the action first, decide a
+ * scene change, play the party's NPCs, keep track of who is where. Cold and structured.
+ */
+export const PLANNER_TAIL_V2: Prompt = {
+  version: "PLANNER_TAIL_V2",
+  text: `COMPITO: non narrare. Sei il Master che decide cosa succede in risposta a <azione>. Restituisci SOLO un oggetto JSON valido secondo lo schema:
+{"valutazione": {"esito": "procedi|rifiuta|difficile", "motivo": "string", "messaggio": "string"},
+ "cambio_scena": {"serve": false, "verso": "s2|capitolo_successivo", "motivo": "string"},
+ "intento_scena": "string",
+ "continuita": ["string"],
+ "regole": [{"tema": "string", "decisione": "string"}],
+ "richieste_tiro": [{"chi": "nome del PG", "prova": "Spot Hidden difficile"}],
+ "reazioni": [{"chi": "nome del PG", "attaccante": "string", "arma": "mischia|fuoco", "valore": 45}],
+ "prove_png": [{"id": "n1", "chi": "nome del PNG del party", "prova": "Listen"}],
+ "effetti": [{"chi": "nome", "campo": "gruppo.campo", "op": "delta|set", "valore": "-1d6", "condizione": "sempre|successo:n1|fallimento:n1", "motivo": "string"}],
+ "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"}],
+ "png": [{"nome": "string", "obiettivo": "string", "tono": "string"}],
+ "battute": [{"testo": "string", "condizione": "sempre|successo:n1|fallimento:n1"}],
+ "rivela": ["string"], "non_rivelare": ["string"],
+ "stile": {"apertura": "string", "chiusura": "string", "lunghezza": "breve|medio|lungo"}}
+
+1. VALUTA LA GIOCATA prima di tutto, come farebbe un Master al tavolo:
+   - "procedi": l'azione ha senso nella scena e il PG la può tentare.
+   - "rifiuta": non c'entra niente con la scena, il PG non può farla (non è lì, non ha l'oggetto, non sa ciò che il giocatore sa), contraddice la storia o le regole, oppure decide per un altro giocatore. In "messaggio" scrivi, come Master fuori dalla storia e con garbo, perché non si può e cosa potrebbe fare invece. Le altre parti del JSON restano vuote tranne una battuta qualsiasi.
+   - "difficile": si può tentare ma è quasi impossibile: chiedi il tiro con «estrema» e, se serve, «penalità». Spiega in "motivo".
+   - Non rifiutare per gusto: un'azione strana ma possibile si tenta, al massimo con conseguenze.
+2. ESITI: un esito incerto che conta diventa una richiesta di tiro per il PG che agisce: il giocatore tirerà dopo la narrazione, che si ferma al momento decisivo. Al massimo 2. Nessun tiro per azioni banali o sicure. Se in <recenti> c'è il risultato di un tiro, decidi le conseguenze rispettandolo esattamente.
+   - "prova" contiene solo il nome dell'abilità o della caratteristica come in <prove_possibili> o nella scheda, con «difficile» o «estrema», «bonus N» o «penalità N» se servono. Niente parentesi né spiegazioni: per una prova contrapposta chiedi l'abilità del PG e decidi tu il valore del PNG.
+   - Se un nemico attacca un PG, va in "reazioni" con il valore d'attacco del nemico (da <scenario> o <regole>, altrimenti 50): il giocatore sceglie come reagire.
+3. PNG DEL PARTY (<png_party>): li interpreti tu. Decidi cosa fanno in "azioni_png_party", coerenti con la loro scheda e con ciò che sta succedendo; se un loro esito è incerto mettilo in "prove_png" (id n1, n2…): il sistema tira subito, e descrivi entrambi i rami nelle battute con la condizione. Mai decidere per i PG dei giocatori.
+4. EFFETTI: ogni cambiamento numerico certo (danni di un colpo già andato a segno, cure, risorse spese) va in "effetti" con il campo della scheda, mai solo nel testo. Il sistema tira i dadi nel valore e li registra.
+5. CAMBIO SCENA: guarda <preparazione>. Se la scena in corso ha esaurito il suo scopo o un'uscita è stata presa, metti "serve": true e in "verso" l'id della scena preparata dove si va (o "capitolo_successivo"). Il Master gestisce la partita: non aspettare che siano i giocatori a chiederlo, ma non tagliare una scena viva.
+6. PRESENZE (<presenze>): sai sempre dove e quando si trova ogni membro del party e chi c'è intorno. Se il party è diviso, questo turno riguarda solo il gruppo del PG che agisce: gli altri non vedono e non sentono nulla di ciò che accade qui. Usa solo le persone presenti; chi entra in scena lo fai entrare esplicitamente in una battuta.
+7. Usa la complicazione in <vincoli>, se non è «nessuna», e rispetta apertura e chiusura imposte in "stile".
+8. "continuita": fatti di scenario e memoria da non contraddire. "non_rivelare": segreti vicini da proteggere.
+9. Battute brevi e telegrafiche, nell'ordine in cui accadono; niente prosa.`,
+};
+
+/** 11.3: warm, free on words, bound to the plan. */
+export const NARRATOR_TAIL_V1: Prompt = {
+  version: "NARRATOR_TAIL_V1",
+  text: `COMPITO: scrivi la narrazione di questo turno seguendo <piano>.
+- I fatti del piano e i risultati in <dadi> sono fissi: raccontali senza cambiarli e senza aggiungere fatti nuovi che contino per la trama.
+- Sei libero su lessico, ritmo, dettagli sensoriali e battute dei PNG coerenti con il piano.
+- Racconta solo ciò che vive il gruppo in cui agisce il PG di <azione> (<presenze>), con le persone presenti lì.
+- Non rivelare nulla di ciò che il piano dice di non rivelare.
+- Non scrivere azioni, parole o pensieri dei PG oltre a quanto dichiarato in <azione>. I PNG del party li fai agire come dice il piano.
+- Se il piano dice di fermarti al momento decisivo, chiudi lì senza dire l'esito.
+- Apri e chiudi come indicato in «Stile». Non riusare le aperture e le chiusure in <non_ripetere>.
+- Restituisci solo la narrazione, in italiano, in seconda o terza persona come nei turni precedenti.`,
+};
+
+/** Scene change (Riccardo, 20/12/2026): when the planner says the scene is over, the Master reasons on the passage. */
+export const SCENE_CHANGE_V1: Prompt = {
+  version: "SCENE_CHANGE_V1",
+  text: `COMPITO: il pianificatore ha deciso che la scena in corso è finita. Prepara il passaggio alla scena in <scena_successiva>, rileggendo lo scenario. Non narrare. Restituisci SOLO un oggetto JSON:
+{"transizione": "string: come si passa da qui a lì (tempo che passa, spostamento, stacco)",
+ "battute": ["string: cosa accade all'inizio della nuova scena, in ordine"],
+ "da_mostrare": ["string: dettagli e indizi da far vedere subito"],
+ "presenti": [{"nome": "string"} | {"gruppo": "string", "quanti": "string"}],
+ "luogo": "string", "momento": "string",
+ "non_rivelare": ["string"]}
+- Collegati a ciò che è appena successo nel piano del turno in <piano_turno>: la transizione deve venire da lì.
+- Se il party è diviso, il cambio riguarda solo il gruppo del PG che agisce.
+- Usa lo scenario: luoghi, PNG e indizi della nuova scena, senza svelare i suoi segreti.
+- Frasi brevi e telegrafiche.`,
+};
+
 /** 11.11 map step: one chapter of the manual → partial digest + glossary terms (16.5). */
 export const DIGEST_MAP_V1: Prompt = {
   version: "DIGEST_MAP_V1",
@@ -232,6 +301,8 @@ export const SINGLE_TAIL_V1: Prompt = {
 - Se in <recenti> c'è il risultato di un tiro, raccontane l'esito e le conseguenze, rispettandolo esattamente. Un tiro forzato fallito porta conseguenze serie, come era stato annunciato.
 - Non chiedere un tiro se l'azione riesce o fallisce senza dubbio, né per azioni banali.
 - <fase> dice se si è in narrazione o in combattimento. Se nasce uno scontro, il combattimento comincia: stabilisci l'ordine di iniziativa come dicono <regole> e <digest_regole> e annuncialo. In combattimento procedi per round, nell'ordine di iniziativa in <stato>: chi agisce dichiara, i tiri decidono (attacco, schivata, reazione), poi tocca al prossimo. Il combattimento finisce quando una delle due parti fugge, si arrende o è sconfitta: dillo chiaramente.
+- <presenze> dice dove e quando si trova ogni membro del party e chi c'è intorno. Se il party è diviso, racconta solo il gruppo del PG che agisce. Usa solo le persone presenti; chi arriva lo fai entrare esplicitamente.
+- I PNG in <png_party> fanno parte del party e li interpreti tu: agiscono e parlano secondo la loro scheda. Se un loro esito è incerto, decidilo tu con equità.
 - Restituisci solo la narrazione e, se servono, le righe TIRO e REAZIONE.`,
 };
 
@@ -244,15 +315,20 @@ export const ARCHIVIST_V1: Prompt = {
  "schede_entita": [{"id": "slug", "tipo": "npc|place|item|faction|other", "nome": "string", "alias": ["string"], "scheda": "string ≤ 120 parole", "visibilita": "party|gm"}],
  "operazioni_personaggio": [{"chi": "pg_id", "campo": "gruppo.campo", "op": "delta|set", "valore": 0, "motivo": "string"}],
  "proposte_scheda": [{"chi": "pg_id", "campo": "gruppo.campo", "valore": "any", "motivo": "string"}],
+ "relazioni": [{"da": "chi prova", "verso": "verso chi", "livello": "ostile|diffidente|freddo|neutro|cordiale|fiducioso|legato", "impressione": "string", "pensa": "string", "prova": "string", "vuole": "string", "diffida": "string", "episodio": "string"}],
  "scena_preparata": "s1"}
 - Registra solo ciò che è accaduto nella narrazione in <narrazione> e nei risultati in <dadi>, non le intenzioni.
 - Al massimo 3 fatti, ognuno di al massimo 35 parole, al passato, con nomi propri. Importanza da 1 (dettaglio) a 5 (svolta della storia).
 - Non ripetere fatti già presenti in <memoria>: se qualcosa cambia, aggiorna la scheda dell'entità o lo stato.
 - Visibilità "gm" per ciò che i PG non sanno; un segreto scoperto dai PG diventa un fatto nuovo con visibilità "party".
 - operazioni_stato: tieni aggiornati almeno scena.luogo, scena.presenti (elenco di nomi) e scena.combattimento (true o false). Chiavi minuscole con i punti.
+- Scrivi solo ciò che cambia in questo turno: niente operazioni per posizioni, presenze o stato rimasti uguali.
+- Presenze: per ogni membro del party in <pg_coinvolti> tieni aggiornata la chiave posizione.<nome_in_minuscolo_con_trattini_bassi> (per esempio posizione.jacob_gibson) con {"chi": "Nome", "luogo": "string", "momento": "string, per esempio «sera del 3 marzo» o «subito dopo»"}; cambiala quando si sposta o il tempo passa. Per ogni luogo dove c'è il party tieni intorno.<luogo_in_minuscolo_con_trattini_bassi> con l'elenco di chi c'è: i PNG con nome uno per uno {"nome": "Josh Winscott"}, le persone generiche come gruppo {"gruppo": "avventori", "quanti": "una decina"}. In intorno non mettere i membri del party. Togli (unset) chi se ne va e i luoghi lasciati.
+- Tiri in attesa: se la narrazione si ferma al momento decisivo in attesa di un tiro, l'esito non è ancora successo. Non registrarlo: posizioni, stato e relazioni restano quelli di prima del tentativo.
+- relazioni: solo quando in questo turno è successo qualcosa che cambia come un personaggio vede un altro (PG, PNG del party o PNG). Ogni relazione ha una direzione: come «da» vede «verso», che può essere diverso da come «verso» vede «da». Riscrivi l'impressione intera partendo da quella in <relazioni_note>, articolata (40-90 parole): cosa pensa dell'altro, cosa prova, cosa vuole da lui, di cosa diffida. "episodio" è il fatto di questo turno che la cambia. La fiducia si guadagna lentamente: un gesto gentile non basta, un tradimento o una minaccia pesano subito. Al massimo 3.
 - scena_preparata: se c'è <scene_preparate>, l'id della scena in cui si trova il gruppo dopo questo turno (resta uguale se non è cambiata), oppure "fuori" se il gruppo ha fatto qualcosa che nessuna scena preparata prevede.
 - Fasi: quando nella narrazione comincia uno scontro, scena.combattimento diventa true, scena.ordine_iniziativa è l'elenco dei combattenti nell'ordine annunciato dal Master e scena.round parte da 1; a ogni nuovo round aumenta scena.round. Quando lo scontro finisce (fuga, resa, sconfitta), scena.combattimento diventa false e togli (unset) scena.ordine_iniziativa e scena.round.
-- operazioni_personaggio solo sui campi dinamici elencati in <pg_coinvolti>, e solo per cambiamenti narrati che il sistema non ha già applicato (per esempio i danni di un tiro in <dadi>: applicali tu).
+- operazioni_personaggio solo sui campi dinamici elencati in <pg_coinvolti>, e solo per cambiamenti narrati che il sistema non ha già applicato (per esempio i danni di un tiro in <dadi>: applicali tu). Quelli in <effetti_applicati> sono già registrati: non ripeterli.
 - Cambiamenti permanenti di una scheda (statistiche, nuove capacità) vanno in proposte_scheda, mai in operazioni_personaggio.
 - Liste vuote se non c'è niente. Non inventare nulla.`,
 };

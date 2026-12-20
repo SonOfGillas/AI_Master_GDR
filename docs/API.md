@@ -52,6 +52,9 @@ Errori con un codice: `character_required` (403), `seat_taken` e `already_seated
 | `GET /matches/:id/characters/:cid` | il giocatore del posto, admin | `{ character, render, base_skills, sheet, name_field, concept_field, roll_options, check_modifiers, luck_key, state, history }`. `sheet` è la stessa scheda come dati per la pagina: `{ dice_system, groups }`, con per ogni campo `value` (dallo stato della partita se dinamico), `max` risolto, `dynamic`, `computed`, `is_limit`; le liste hanno `columns` e `rows`. `roll_options` sono i tiri da suggerire dopo `/roll`: `{ kind, label, insert, value, check, base, detail }`, con `kind` tra `caratteristica`, `abilita`, `attacco`, `danno`, `dadi` |
 | `PUT /admin/matches/:id/characters/:cid/state` | admin | Corpo `{ key, value, reason }`: solo campi `dynamic`, limitati ai loro `min`/`max` |
 | `PUT /admin/matches/:id/scenario` | admin | Corpo `{ scenario_id }` (o `null`): lo scenario di cui la partita è un'istanza. Solo prima del primo turno, altrimenti 400 |
+| `PUT /admin/matches/:id/party/:character_id` | admin | Un personaggio libero entra nel party come PNG interpretato dal Master (409 se un giocatore lo ha) → `{ characters, … }` con `party_npc` |
+| `DELETE /admin/matches/:id/party/:character_id` | admin | Il PNG lascia il party |
+| `PUT /admin/matches/:id/plan-mode` | admin | Corpo `{ plan_mode: "always" \| "auto" \| "off", narrator_temperature? }`: Pianifica → Narra |
 | `GET /admin/matches/:id/session-prep` | admin | La preparazione della sessione: `{ prep: { version, trigger, plan, current_scene, context_tokens, … }, versions, pending, error, off_plan, markdown }` |
 | `POST /admin/matches/:id/session-prep` | admin | Corpo `{ notes? }`: «Prepara la sessione», con note per il Master → 202 |
 | `POST /admin/matches/:id/start` | admin | «Inizia la partita»: il Master prepara la sessione, poi apre con la scena iniziale dello scenario → 202 `{ turn }`. Serve uno scenario e almeno un giocatore seduto |
@@ -103,3 +106,15 @@ curl -X POST localhost:8787/join -H "x-player-key: 0123456789abcdef0123456789abc
 ## Link d'invito
 
 Il formato è `<url del frontend>#/join/<campaign_id>/<token>`. Il token sta nel frammento dell'URL, quindi non arriva nei log dei server (12.1). Dopo l'ingresso, il frontend sostituisce la voce della cronologia, così il token sparisce anche dalla barra degli indirizzi e dal tasto "indietro".
+
+### Fase 5
+
+- `GET /matches/:id` restituisce anche `match.plan_mode` e `match.narrator_temperature`.
+- Un messaggio del Master può avere in `meta`:
+  - `refused: true`: l'azione non si può fare e il testo spiega perché;
+  - `difficult`: il motivo per cui l'azione è quasi impossibile, con il tiro «estrema».
+- `GET /admin/matches/:id/memory` restituisce anche `relations` (una per direzione: `from_name`, `to_name`, `livello`, `impressione`, `pensa`, `prova`, `vuole`, `diffida`, `episodi_json`) e `relation_levels`.
+- `POST /admin/matches/:id/memory` accetta anche:
+  - `{ kind: "relation", da, verso, livello, impressione, pensa?, prova?, vuole?, diffida?, episodio }`: l'admin non ha i limiti di crescita;
+  - `{ kind: "relation_delete", da, verso }`.
+- `GET /admin/matches/:id/turns/:tid/backstage`: `turn.plan_json` (piano, esiti dei PNG, effetti, transizione, tentativi falliti) e `turn.constraints_json`.

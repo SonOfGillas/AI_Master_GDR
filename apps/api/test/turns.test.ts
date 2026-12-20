@@ -31,7 +31,7 @@ async function call(method: string, path: string, body?: unknown, who: { admin?:
 }
 const as = (player: string) => ({ player });
 
-type Role = "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract";
+type Role = "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract";
 type Call = { role: Role; system: string; user: string; body: Record<string, unknown> };
 
 /** Answers each LLM call by role; `answers` overrides the defaults (a function gets the call). */
@@ -53,6 +53,9 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
       : system.startsWith("Sei il Master che prepara") ? "master_plan"
       : user.includes("rispondi fuori gioco") ? "oog"
       : user.includes("vuole forzare un tiro") ? "push_warning"
+      : user.includes("COMPITO: non narrare. Sei il Master che decide") ? "planner"
+      : user.includes("COMPITO: scrivi la narrazione di questo turno seguendo <piano>") ? "narrator"
+      : user.includes("il pianificatore ha deciso che la scena in corso è finita") ? "scene_change"
       : "master";
     const c: Call = { role, system, user, body };
     calls.push(c);
@@ -78,6 +81,9 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
       oog: "Per una prova difficile serve la metà del valore.",
       push_warning: "Se fallisci, il pavimento marcio cede e Ada precipita al piano di sotto.",
       session_prep: PREP,
+      planner: PLAN,
+      narrator: "Ada spinge la porta. Dentro, l'odore di sale e di olio bruciato; in alto, un passo.",
+      scene_change: { transizione: "Le scale portano su", battute: ["La porta della lanterna è aperta"], da_mostrare: ["La luce accesa"], luogo: "Lanterna", momento: "subito dopo", non_rivelare: ["Chi è il guardiano"] },
     };
     const a = role in answers ? answers[role] : def[role];
     const value = await (typeof a === "function" ? (a as (c: Call) => unknown)(c) : a);
@@ -108,6 +114,20 @@ const PREP = {
   ritmo: "lento poi rapido",
 };
 
+/** An invented planner answer: Ada sneaks in, the party NPC Bruno listens. */
+const PLAN = {
+  valutazione: { esito: "procedi", motivo: "", messaggio: "" },
+  cambio_scena: { serve: false },
+  intento_scena: "Entrare nel faro senza farsi sentire",
+  continuita: ["Il faro è spento"],
+  richieste_tiro: [{ chi: "Ada Ferri", prova: "Stealth" }],
+  prove_png: [],
+  effetti: [],
+  battute: [{ testo: "Ada scivola dentro", condizione: "sempre" }],
+  non_rivelare: ["Il guardiano è vivo"],
+  stile: { apertura: "azione in corso", chiusura: "domanda aperta", lunghezza: "breve" },
+};
+
 async function sha(text: string) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -131,7 +151,7 @@ async function uploadLighthouse(c: string) {
   return sid;
 }
 
-async function setup() {
+async function setup(planMode: "off" | "always" = "off") {
   const created = await call("POST", "/admin/campaigns", { title: "Faro" });
   const c = created.data.campaign.id as string;
   const m = created.data.match.id as string;
@@ -151,6 +171,8 @@ async function setup() {
   vi.restoreAllMocks();
   await call("POST", `/matches/${m}/seats/${ada}/claim`, { display_name: "Riccardo" }, as(KEY_A));
   await call("POST", `/matches/${m}/seats/${bruno}/claim`, { display_name: "Luca" }, as(KEY_B));
+  // The Phase 4 tests check the single call; Phase 5 ones ask for Plan → Narrate.
+  expect((await call("PUT", `/admin/matches/${m}/plan-mode`, { plan_mode: planMode })).status).toBe(200);
   return { c, m, ada, bruno, stub: env.MATCH.get(env.MATCH.idFromName(m)) };
 }
 
@@ -209,8 +231,8 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     expect(prompt.indexOf("<scheda_pg_attivo>")).toBeLessThan(prompt.indexOf("<recenti>"));
     expect(prompt).toContain(`ID ${ada}`);
     expect(prompt.trim().endsWith("Bruno Neri è il PG di un altro giocatore: non parla, non agisce e non decide in questo turno. Puoi solo dire dov'è e cosa si vede.")).toBe(true);
-    // 9.1 point 6: the archivist is capped at 500 output tokens.
-    expect(calls.find((x) => x.role === "archivist")!.body.max_tokens).toBe(500);
+    // 9.1 point 6 said 500; Phase 5 raised it to 1200 for presences and relations (Riccardo, 20/12/2026).
+    expect(calls.find((x) => x.role === "archivist")!.body.max_tokens).toBe(1200);
 
     const view = (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data;
     expect(view.state["derivati.hp"]).toBe(9);
@@ -558,5 +580,190 @@ describe("chapters, profiles, out of game and the Master plan (9.2, 7.5, 10.3, 1
     expect(diary).not.toContain("spiava Ada");
     expect(diary).not.toContain("guardiano");
     void calls;
+  });
+});
+
+describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
+  it("plans cold, narrates warm, and keeps secrets and the scenario away from the narrator", async () => {
+    const { m, stub } = await setup("always");
+    const calls = mockLlm();
+    expect((await say(m, "Entro piano nel faro")).status).toBe(202);
+    await drainJobs(stub);
+    const planner = calls.find((x) => x.role === "planner")!;
+    const narrator = calls.find((x) => x.role === "narrator")!;
+    expect(planner.body.temperature).toBe(0.3);
+    expect(planner.body.response_format).toBeTruthy();
+    expect(planner.user).toMatch(/<vincoli>\nApertura: .+\nChiusura: .+\nComplicazione: /);
+    expect(planner.user).toContain("Bruno Neri è il PG di un altro giocatore");
+    expect(narrator.body.temperature).toBe(0.9);
+    expect(narrator.user).toContain("<piano>\nIntento della scena: Entrare nel faro senza farsi sentire\n- Ada scivola dentro");
+    expect(narrator.user).toContain("Fermati al momento decisivo: il sistema chiederà Stealth a Ada Ferri");
+    expect(narrator.user).not.toContain("<scenario");
+    expect(narrator.user).not.toContain("<master_plan>");
+    expect(calls.some((x) => x.role === "master")).toBe(false);
+    const master = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.content).toContain("Ada spinge la porta");
+    expect(master.meta.roll_requests).toEqual([expect.objectContaining({ character_name: "Ada Ferri", args: "Stealth" })]);
+    const bs = (await call("GET", `/admin/matches/${m}/turns/1/backstage`)).data;
+    expect(bs.turn.plan_json).toContain("Entrare nel faro");
+    expect(bs.usage.map((u: { role: string }) => u.role)).toEqual(["planner", "narrator", "archivist"]);
+  });
+
+  it("refuses an action that does not fit, with the Master's reasons and nothing archived", async () => {
+    const { m, stub } = await setup("always");
+    const calls = mockLlm({
+      planner: { ...PLAN, valutazione: { esito: "rifiuta", motivo: "Ada non ha un aereo", messaggio: "Ada non ha un aereo né sa pilotarlo: potrebbe cercare una barca al porto." } },
+    });
+    await say(m, "Prendo il mio aereo e volo sulla luna");
+    await drainJobs(stub);
+    expect(calls.some((x) => x.role === "narrator" || x.role === "archivist")).toBe(false);
+    const master = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master).toMatchObject({ content: expect.stringContaining("potrebbe cercare una barca"), meta: { refused: true } });
+  });
+
+  it("makes a nearly impossible action an extreme roll", async () => {
+    const { m, stub } = await setup("always");
+    mockLlm({ planner: { ...PLAN, valutazione: { esito: "difficile", motivo: "saltare dieci metri" }, richieste_tiro: [{ chi: "Ada", prova: "Jump (base 20) contrapposta" }] } });
+    await say(m, "Salto sul tetto del faro");
+    await drainJobs(stub);
+    const master = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.meta.roll_requests[0].args).toBe("Jump estrema");
+    expect(master.meta.difficult).toBe("saltare dieci metri");
+  });
+
+  it("falls back to the single call when the plan is invalid twice", async () => {
+    const { m, stub } = await setup("always");
+    const calls = mockLlm({ planner: { valutazione: { esito: "forse" } } });
+    await say(m, "Entro");
+    await drainJobs(stub);
+    expect(calls.filter((x) => x.role === "planner")).toHaveLength(2);
+    expect(calls.filter((x) => x.role === "planner")[1]!.user).toContain("Il JSON precedente non era valido: valutazione.esito");
+    expect(calls.some((x) => x.role === "master")).toBe(true);
+    expect((await call("GET", `/admin/matches/${m}/turns/1/backstage`)).data.turn.plan_json).toContain("fallback");
+  });
+
+  it("lets the admin add party NPCs, which the Master plays and the server rolls for", async () => {
+    const { m, ada, bruno, stub } = await setup("always");
+    // Bruno is a player's: freed first, then he joins as an NPC; nobody can take his seat then.
+    expect((await call("PUT", `/admin/matches/${m}/party/${bruno}`)).status).toBe(409);
+    await call("POST", `/matches/${m}/seats/${bruno}/release`, undefined, as(KEY_B));
+    const party = (await call("PUT", `/admin/matches/${m}/party/${bruno}`)).data;
+    expect(party.characters.find((x: { id: string }) => x.id === bruno).party_npc).toBe(true);
+    expect((await call("POST", `/matches/${m}/seats/${bruno}/claim`, { display_name: "Luca" }, as(KEY_B))).status).toBe(409);
+    const hp0 = (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.hp"];
+    await runInDurableObject(stub, (inst: MatchDO) => {
+      inst.rng = scriptedRng([1, 2]); // Bruno's Spot Hidden: units 0, tens 10 → 10, a success
+    });
+    const calls = mockLlm({
+      planner: {
+        ...PLAN,
+        richieste_tiro: [],
+        prove_png: [{ id: "n1", chi: "Bruno Neri", prova: "Spot Hidden" }],
+        azioni_png_party: [{ chi: "Bruno Neri", cosa_fa: "tende l'orecchio verso le scale" }],
+        effetti: [{ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: "-1d6", condizione: "fallimento:n1", motivo: "colpita al buio" },
+          { chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: -1, condizione: "successo:n1", motivo: "graffio sulla ringhiera" }],
+        battute: [{ testo: "Bruno sente dei passi in alto", condizione: "successo:n1" }, { testo: "Qualcuno colpisce Ada al buio", condizione: "fallimento:n1" }],
+      },
+      archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] },
+    });
+    await say(m, "Entro con Bruno");
+    await drainJobs(stub);
+    const planner = calls.find((x) => x.role === "planner")!.user;
+    expect(planner).toContain("<png_party>\nID " + bruno + " — PNG del party, lo interpreti tu");
+    expect(planner).toContain("PNG del party, che interpreti tu: Bruno Neri.");
+    const narrator = calls.find((x) => x.role === "narrator")!.user;
+    expect(narrator).toContain("- Bruno sente dei passi in alto");
+    expect(narrator).not.toContain("Qualcuno colpisce Ada");
+    expect(narrator).toContain("- Bruno Neri (PNG del party): tende l'orecchio verso le scale");
+    expect(narrator).toMatch(/<dadi>\nn1: Tiro di Bruno Neri \(PNG del party\), Spot Hidden 70: 1d100 \(decine 10; unità 0 → 10\), .+ → riuscita\nAda Ferri: .+ → .+ \(graffio sulla ringhiera\)/);
+    expect(calls.find((x) => x.role === "archivist")!.user).toContain("<effetti_applicati>\n- Ada Ferri:");
+    const hp1 = (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.hp"];
+    expect(hp1).toBe(hp0 - 1);
+    // Undo takes back the NPC's roll and the effect.
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.hp"]).toBe(hp0);
+    expect((await log(m)).messages.some((x: { content: string }) => x.content.includes("Tiro di Bruno Neri"))).toBe(false);
+  });
+
+  it("changes scene with its own call and moves the party to the next prepared scene", async () => {
+    const { c, m, stub } = await setup("always");
+    const sid = await uploadLighthouse(c);
+    await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: sid });
+    const calls = mockLlm({
+      planner: { ...PLAN, richieste_tiro: [], cambio_scena: { serve: true, verso: "s2", motivo: "la porta è aperta" } },
+      archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] },
+    });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["scena.preparata"]).toBe("s1");
+    await say(m, "Salgo");
+    await drainJobs(stub);
+    const sc = calls.find((x) => x.role === "scene_change")!;
+    expect(sc.user).toContain("<scena_successiva>");
+    expect(sc.user).toContain("Scena in corso: s2. La scala");
+    expect(calls.find((x) => x.role === "narrator")!.user).toContain("CAMBIO SCENA → La scala. Transizione: Le scale portano su");
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["scena.preparata"]).toBe("s2");
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["scena.preparata"]).toBe("s1");
+  });
+
+  it("knows who is where: the party split, and who is around (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const calls = mockLlm({
+      archivist: {
+        fatti: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [],
+        operazioni_stato: [
+          { op: "set", chiave: "posizione.ada_ferri", valore: { chi: "Ada Ferri", luogo: "Faro", momento: "notte" } },
+          { op: "set", chiave: "posizione.bruno_neri", valore: { chi: "Bruno Neri", luogo: "Osteria del porto", momento: "notte" } },
+          { op: "set", chiave: "intorno.osteria_del_porto", valore: [{ nome: "Il gestore" }, { gruppo: "pescatori", quanti: "una decina" }] },
+        ],
+      },
+    });
+    await say(m, "Vado al faro, Bruno resta all'osteria");
+    await drainJobs(stub);
+    await say(m, "Bevo qualcosa", KEY_B);
+    await drainJobs(stub);
+    const planner = calls.filter((x) => x.role === "planner").at(-1)!.user;
+    expect(planner).toContain("<presenze>\nIL PARTY È DIVISO in 2 gruppi.");
+    expect(planner).toContain("Gruppo 1 (qui agisce il PG di questo turno): Bruno Neri — Osteria del porto, notte\n  Intorno: Il gestore; una decina pescatori [generici]");
+    expect(planner).toContain("Gruppo 2: Ada Ferri — Faro, notte\n  Intorno: nessun altro registrato");
+    expect(calls.filter((x) => x.role === "narrator").at(-1)!.user).toContain("IL PARTY È DIVISO");
+  });
+
+  it("keeps relations directed and articulated, and makes trust slow to grow (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const rel = (livello: string, episodio: string) => ({
+      da: "Bruno Neri", verso: "Ada Ferri", livello, episodio,
+      impressione: "La trova sveglia ma imprudente: entra nei posti senza pensare e trascina gli altri con sé, e questo lo irrita.",
+      pensa: "che sia brava a notare i dettagli", prova: "un misto di stima e nervosismo", vuole: "che lo ascolti prima di agire", diffida: "della sua fretta",
+    });
+    let answer = rel("legato", "Ada lo ha tirato fuori dall'acqua");
+    const calls = mockLlm({ archivist: () => ({ fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [], relazioni: [answer] }) });
+    await say(m, "Aiuto Bruno a uscire dall'acqua");
+    await drainJobs(stub);
+    let mem = (await call("GET", `/admin/matches/${m}/memory`)).data;
+    expect(mem.relations).toHaveLength(1);
+    expect(mem.relations[0]).toMatchObject({ from_name: "Bruno Neri", to_name: "Ada Ferri", livello: "cordiale" }); // a first impression is at most cordial
+    expect(mem.turns[0].archive_error).toContain("prima impressione al massimo «cordiale»");
+    answer = rel("fiducioso", "Ada gli offre da bere");
+    await say(m, "Offro da bere a Bruno");
+    await drainJobs(stub);
+    mem = (await call("GET", `/admin/matches/${m}/memory`)).data;
+    expect(mem.relations[0].livello).toBe("cordiale"); // one kind gesture is not enough
+    expect(mem.turns[0].archive_error).toContain("non sale ancora");
+    // The planner sees the full impression of the people in the scene; only from Bruno to Ada (directed).
+    await say(m, "Guardo Bruno", KEY_A);
+    await drainJobs(stub);
+    const planner = calls.filter((x) => x.role === "planner").at(-1)!.user;
+    expect(planner).toContain("<relazioni>\nBruno Neri → Ada Ferri [cordiale]: La trova sveglia ma imprudente");
+    expect(planner).toContain("  Diffida di: della sua fretta\n  Nasce da: Ada lo ha tirato fuori dall'acqua; Ada gli offre da bere");
+    expect(planner).not.toContain("Ada Ferri → Bruno Neri");
+    // A betrayal weighs at once, two steps at most; undo puts it back.
+    answer = rel("ostile", "Ada lo ha lasciato solo nel faro");
+    await say(m, "Scappo e lascio Bruno nel faro");
+    await drainJobs(stub);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.relations[0].livello).toBe("freddo");
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.relations[0].livello).toBe("cordiale");
   });
 });

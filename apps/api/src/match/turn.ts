@@ -225,6 +225,14 @@ export const MemoryEditSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("fact_edit"), id: z.number().int(), text: z.string().trim().min(3).max(400).optional(), importance: z.number().int().min(1).max(5).optional(), visibility: z.enum(["party", "gm"]).optional(), retracted: z.boolean().optional() }),
   z.object({ kind: z.literal("entity"), id: z.string().max(60).optional(), tipo: z.enum(["npc", "place", "item", "faction", "other"]), nome: z.string().trim().min(1).max(80), alias: z.array(z.string().max(80)).max(6).optional(), scheda: z.string().trim().min(1).max(900), visibilita: z.enum(["party", "gm"]).optional() }),
   z.object({ kind: z.literal("entity_delete"), id: z.string().max(60) }),
+  // Relations (Riccardo, 20/12/2026): the admin may set any level, the rules of slow change bind the archivist.
+  z.object({
+    kind: z.literal("relation"), da: z.string().trim().min(1).max(80), verso: z.string().trim().min(1).max(80),
+    livello: z.enum(["ostile", "diffidente", "freddo", "neutro", "cordiale", "fiducioso", "legato"]), impressione: z.string().trim().min(10).max(700),
+    pensa: z.string().max(300).optional(), prova: z.string().max(300).optional(), vuole: z.string().max(300).optional(), diffida: z.string().max(300).optional(),
+    episodio: z.string().trim().min(5).max(300),
+  }),
+  z.object({ kind: z.literal("relation_delete"), da: z.string().trim().min(1).max(80), verso: z.string().trim().min(1).max(80) }),
   z.object({ kind: z.literal("world"), key: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/).max(80), value: z.unknown().optional() }),
   z.object({ kind: z.literal("profile"), character_id: z.string().max(40), text: z.string().trim().min(10).max(5000) }),
   z.object({ kind: z.literal("settings"), values: z.record(z.enum(["chapter_every_turns", "master_plan_every_turns"]), z.number().int()) }),

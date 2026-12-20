@@ -427,9 +427,97 @@ In tutto: 89 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, 
 
 ### Revisione di Riccardo
 
-1. **Inizia «Doors to Darkness»** con «Inizia la partita» (qualche minuto: prima prepara la sessione). Guarda in Memoria › Sessione le scene preparate e se l'apertura le segue.
+1. **Inizia la partita** («Test», che ha preso il posto di «Doors to Darkness») con «Inizia la partita» (qualche minuto: prima prepara la sessione). Guarda in Memoria › Sessione le scene preparate e se l'apertura le segue.
 2. **Gioca qualche turno** in una partita: un'azione, un tiro chiesto dal Master, una domanda Fuori gioco. Guarda se il Master rispetta il tuo PG e quello degli altri.
 3. **Prova un combattimento**: provoca uno scontro e controlla che il Master annunci l'iniziativa e ti chieda la reazione, e che nel pannello Memoria › Stato compaiano `scena.combattimento` e `scena.round`.
 4. **Annulla e rigenera** l'ultima risposta.
 5. **Memoria** (admin): guarda fatti, schede, «Dietro le quinte» di un turno e il Master plan. Prova a bloccare una voce del piano e ad aggiornarlo.
 6. Dimmi se vuoi che esegua i due test con il modello vero. Costano crediti HF: stimo circa 200 chiamate per il replay.
+
+## Fase 5: Pianifica → Narra (`versione_dev`)
+
+**Stato:** in revisione. Fatta il 20/12/2026, con le richieste di Riccardo dello stesso giorno: due chiamate per messaggio, valutazione della giocata, cambio scena, PNG nel party, presenze nella scena, grafo delle relazioni. In attesa dell'ok di Riccardo.
+
+### Fatto
+
+- **Due chiamate per ogni messaggio** (`plan_mode = always`, il nuovo predefinito; la migrazione v6 porta lì anche le partite esistenti):
+  - **pianificatore**: temperatura 0,3, JSON validato con zod (`match/planner.ts`), fino a 2.000 token in uscita. Riceve lo stesso contesto della chiamata unica, più `<vincoli>`;
+  - **narratore**: temperatura 0,9, regolabile per partita in Memoria › Strumenti. Se fa agire i PG dei giocatori, va abbassata. Riceve solo presenze, stato, chi è presente, relazioni in breve, gli ultimi messaggi, `<non_ripetere>`, il piano filtrato, `<dadi>` e l'azione. Non vede lo scenario, i segreti né il Master plan;
+  - modalità `auto` (pianifica solo per azioni rischiose, in combattimento e dopo un tiro) e `off` (chiamata unica), dall'admin;
+  - se il JSON è invalido due volte si passa alla chiamata unica, e l'evento resta nel turno. L'apertura resta a chiamata unica, perché segue la preparazione della sessione.
+- **Valutazione della giocata**, primo campo del piano:
+  - `procedi`;
+  - `rifiuta`: il Master risponde fuori dalla storia spiegando perché non si può e cosa si potrebbe fare. Non c'è narrazione e non si archivia niente;
+  - `difficile`: il tiro diventa «estrema».
+  - Nella prova vera: «faccio saltare in aria Providence con il lanciarazzi» è stato rifiutato con una spiegazione e tre alternative; il salto di dieci metri è diventato «Saltare estremo».
+- **Cambio scena**: se il pianificatore dice che la scena è finita, una chiamata in più rilegge la scena preparata successiva e pianifica il passaggio (transizione, cosa mostrare subito, chi è presente). Poi il gruppo passa alla scena nuova, e un annullamento lo riporta indietro. Senza scene preparate rimaste, parte una nuova preparazione della sessione.
+- **PNG del party**: l'admin aggiunge un personaggio libero al party, da «Al tavolo › Aggiungi un PNG al party». Lo interpreta il Master:
+  - agisce in `azioni_png_party`;
+  - le sue prove le tira subito il server, senza Fortuna né prove forzate, e i rami del piano seguono l'esito;
+  - nessun giocatore può prenderne il posto.
+- **Effetti** (10.4): danni, cure e risorse decisi dal pianificatore. Il server tira i dadi nel valore, applica i limiti della scheda e lo registra con `source = 'dice'`. L'archivista li vede in `<effetti_applicati>` e non li ripete.
+- **Varietà** (10.5): apertura, chiusura e complicazione le sceglie il server, senza ripetere le ultime 4. Usa un generatore suo, non i dadi di gioco.
+- **Presenze** (richiesta di Riccardo): lo stato tiene `posizione.<nome>` (luogo e momento) per ogni membro del party, e `intorno.<luogo>` con i PNG con nome uno per uno e le persone generiche come gruppo con quanti sono. Il blocco `<presenze>` raggruppa il party per luogo. Se il party si divide lo dice, e il turno riguarda solo il gruppo di chi agisce. Chi non ha posizione è elencato come tale.
+- **Grafo delle relazioni** (richiesta di Riccardo): una relazione per direzione (come A vede B), con:
+  - impressione articolata;
+  - cosa pensa, prova, vuole, di cosa diffida;
+  - gli episodi da cui nasce;
+  - un livello qualitativo, da «ostile» a «legato».
+
+  Migliorarla è difficile, e lo impone il server, non il modello:
+  - la prima impressione arriva al massimo a «cordiale»;
+  - la fiducia sale di un gradino alla volta, non prima di 8 turni dall'ultima salita;
+  - un tradimento può farla scendere di due gradini subito;
+  - ogni cambiamento richiede un episodio.
+
+  L'archivista la aggiorna, l'annullamento la riporta indietro. Il pianificatore vede le relazioni tra chi è in scena; il narratore solo l'impressione. In Memoria › Relazioni c'è il grafo con le frecce colorate per livello, le schede e l'editor.
+- **Dietro le quinte**: per ogni turno il piano, i vincoli, gli esiti dei PNG, gli effetti applicati e gli eventuali tentativi falliti del pianificatore.
+
+### Provato in locale con il modello vero (20/12/2026)
+
+Partita temporanea con The Darkness Beneath the Hill, Jacob seduto e Jessica Brooks PNG del party, poi eliminata.
+
+- **Cinque turni**, tutti finiti:
+  - apertura;
+  - visita alla breccia, dove Jessica fruga tra i detriti come deciso dal pianificatore;
+  - rifiuto del lanciarazzi;
+  - salto estremo;
+  - confronto con Winscott, con una relazione Jacob → Winscott «diffidente» ben articolata.
+- **Token per turno**: pianificatore circa 23.000 in ingresso e 1.000 in uscita, in circa 5 secondi; narratore circa 3.000 → 450, in circa 2,5 secondi; archivista circa 3.000 in ingresso.
+- **Costo stimato**: circa 0,5 centesimi a turno prima della cache, sopra l'obiettivo di 0,4 del piano.
+- **Difetti trovati e corretti**:
+  - il pianificatore tagliato a 1.200 token: ora 2.000;
+  - l'archivista tagliato: ora 1.200, e scrive solo ciò che cambia;
+  - l'archivista spostava Jacob nel tunnel prima del tiro del salto: ora non registra esiti di tiri ancora da fare;
+  - la richiesta «Psicologia (base 10) contrapposta» non era tirabile: ora il server la ripulisce;
+  - Jessica compariva tra le persone «intorno» pur essendo del party: ora è esclusa.
+- **Trovato da Riccardo** (apertura con tre PNG nel party): la preparazione falliva se il campo «ritmo» superava 400 caratteri, due volte di fila. Ora i testi troppo lunghi della preparazione e del piano vengono accorciati con «…» e le liste troppo lunghe tagliate, invece di far fallire la chiamata. C'è un test.
+- In 2 turni su 4 il primo JSON del pianificatore non era valido, e il secondo tentativo l'ha corretto. Ora l'errore resta nel turno per capirne il motivo.
+
+### Test di accettazione (piano, Fase 5)
+
+- **JSON validi almeno al 98% su 50 turni**: non eseguito. Nella prova vera sono validi al primo tentativo 2 turni su 4, e tutti dopo il secondo. Serve il banco di 50 turni con il modello vero, che costa crediti HF.
+- **Nessuna apertura ripetuta in 5 turni**: garantito dal server, test su 200 estrazioni.
+- **PF dopo un effetto uguali al calcolo a mano**: test con i dadi scriptati, annullamento compreso.
+- **Costo per turno sotto 0,4 centesimi**: circa 0,5 stimati, sopra la soglia. Si può scendere accorciando il contesto del pianificatore, che pesa per l'80%, o con la cache del provider.
+- In tutto 101 test Worker verdi.
+
+### Differenze rispetto al piano
+
+- Il narratore non è in streaming: lo streaming arriva con i WebSocket della Fase 6.
+- I tiri dei PG restano pulsanti per il giocatore (Fortuna e prove forzate), invece di essere tirati dal server come le `prove` di 11.2. Il server tira solo per i PNG del party.
+- L'archivista va a 1.200 token in uscita invece di 500, per le presenze e le relazioni.
+- Valutazione della giocata, cambio scena, PNG del party, presenze e relazioni non sono nel piano: li ha chiesti Riccardo il 20/12/2026.
+
+### Nota
+
+Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test» (`OhM8kGqKaAhs`), con lo stesso scenario. La partita di prova di Riccardo ora è «Test».
+
+### Revisione di Riccardo
+
+1. In una partita, scrivi un'azione normale, una fuori luogo e una quasi impossibile. Guarda come il Master valuta ognuna.
+2. Aggiungi un PNG al party («Al tavolo › Aggiungi un PNG al party») e guarda se il Master lo fa agire senza far agire i PG dei giocatori.
+3. Dividi il party e guarda in Memoria › Stato le chiavi `posizione.*` e `intorno.*`. Il Master deve raccontare solo il gruppo di chi agisce.
+4. Memoria › Relazioni: guarda le impressioni che nascono. Prova a creare una relazione a mano.
+5. Memoria › Strumenti: modalità del turno e temperatura del narratore.
+6. Dimmi se vuoi il banco di 50 turni con il modello vero, che costa crediti HF.

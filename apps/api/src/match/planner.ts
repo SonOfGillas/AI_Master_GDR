@@ -1,0 +1,200 @@
+// Phase 5: Plan → Narrate (plan 10.2, 10.5, 11.2, 11.3), with Riccardo's additions of 20/12/2026: the
+// planner judges the action (it may refuse it, or make it nearly impossible), decides when to change
+// scene, and plays the party's NPCs. PCs' rolls stay buttons for their players (Luck and pushing).
+
+import { z } from "zod";
+
+import type { Rng } from "../dice/rng";
+import { clip } from "./prep";
+
+export type PlanMode = "always" | "auto" | "off";
+export const PLAN_MODES: PlanMode[] = ["always", "auto", "off"];
+
+/** 10.7 and 11.3: planner cold and structured, narrator warm (lowered if it plays the players' PCs). */
+// 2000: on the live test (20/12/2026) a full plan took up to ~1200 tokens and got cut.
+export const PLANNER = { temperature: 0.3, maxTokens: 2_000 } as const;
+export const NARRATOR = { temperature: 0.9, maxTokens: 700 } as const;
+
+/** 10.2 point 6: words that make the auto mode plan. */
+export const AUTO_WORDS = ["attacco", "attacca", "colpisco", "sparo", "provo a", "cerco di", "convinco", "lancio", "scasso", "mi nascondo", "fuggo", "scappo", "rubo", "minaccio", "mento"];
+
+// Too long is shortened, never rejected (as in prep.ts).
+const S = (n = 400) => z.string().trim().transform((x) => clip(x, n));
+const List = <T extends z.ZodTypeAny>(t: T, max: number) => z.array(t).transform((xs) => xs.slice(0, max)).default([]);
+const Cond = z.string().trim().regex(/^(sempre|successo:n\d|fallimento:n\d)$/, "sempre, successo:n1 o fallimento:n1").default("sempre");
+
+export const TurnPlanSchema = z.object({
+  valutazione: z.object({
+    esito: z.enum(["procedi", "rifiuta", "difficile"]),
+    motivo: S(400).default(""),
+    // With "rifiuta": what the Master says to the player, out of the story, kindly.
+    messaggio: S(800).default(""),
+  }),
+  cambio_scena: z.object({ serve: z.boolean().default(false), verso: S(20).default(""), motivo: S(300).default("") }).default({ serve: false, verso: "", motivo: "" }),
+  intento_scena: S(300).default(""),
+  continuita: List(S(300), 6),
+  regole: List(z.object({ tema: S(80), decisione: S(300) }), 4),
+  // PCs: the player rolls (a button). "prova" is a skill or characteristic, with difficulty and dice.
+  richieste_tiro: List(z.object({ chi: S(40), prova: S(100) }), 2),
+  reazioni: List(z.object({ chi: S(40), attaccante: S(60), arma: z.enum(["mischia", "fuoco"]), valore: z.coerce.number().int().min(1).max(100) }), 2),
+  // Party NPCs: the server rolls for them before the narration.
+  prove_png: List(z.object({ id: z.string().trim().regex(/^n\d$/), chi: S(40), prova: S(100) }), 3),
+  effetti: List(z.object({ chi: S(40), campo: S(100), op: z.enum(["delta", "set"]), valore: z.union([z.string().trim().max(40), z.number()]), condizione: Cond, motivo: S(200) }), 6),
+  azioni_png_party: List(z.object({ chi: S(60), cosa_fa: S(300) }), 4),
+  png: List(z.object({ nome: S(60), obiettivo: S(200).default(""), tono: S(120).default("") }), 5),
+  battute: z.array(z.object({ testo: S(400), condizione: Cond })).min(1, "almeno una battuta").transform((xs) => xs.slice(0, 10)),
+  rivela: List(S(300), 5),
+  non_rivelare: List(S(300), 6),
+  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.enum(["breve", "medio", "lungo"]).default("medio") }).default({ apertura: "", chiusura: "", lunghezza: "medio" }),
+});
+export type TurnPlan = z.infer<typeof TurnPlanSchema>;
+
+export function parseTurnPlan(raw: unknown): { ok: true; value: TurnPlan } | { ok: false; error: string } {
+  const r = TurnPlanSchema.safeParse(raw);
+  if (r.success) return { ok: true, value: r.data };
+  return { ok: false, error: r.error.issues.slice(0, 6).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+}
+
+// ======================= variety (10.5) =======================
+
+export const OPENINGS = ["azione in corso", "battuta di un PNG", "dettaglio sensoriale insolito", "reazione dell'ambiente", "salto temporale breve", "focus su un altro PG presente"];
+export const CLOSINGS = ["domanda aperta", "cliffhanger", "battuta di un PNG", "silenzio carico", "scelta implicita", "pressione crescente"];
+export const COMPLICATIONS: [string, number][] = [["nessuna", 50], ["sociale", 10], ["ambiente", 10], ["tempo", 10], ["risorse", 10], ["rivelazione", 10]];
+
+export interface Constraints {
+  apertura: string;
+  chiusura: string;
+  complicazione: string;
+}
+
+/** The server, not the model, picks opening, closing and complication; recent ones are excluded. */
+export function pickConstraints(rng: Rng, recent: Constraints[]): Constraints {
+  const pick = (all: string[], used: string[]) => {
+    const free = all.filter((x) => !used.includes(x));
+    const from = free.length ? free : all;
+    return from[rng.die(from.length) - 1]!;
+  };
+  const roll = rng.die(100);
+  let acc = 0;
+  let complicazione = "nessuna";
+  for (const [name, w] of COMPLICATIONS) {
+    acc += w;
+    if (roll <= acc) {
+      complicazione = name;
+      break;
+    }
+  }
+  return {
+    apertura: pick(OPENINGS, recent.slice(0, 4).map((c) => c.apertura)),
+    chiusura: pick(CLOSINGS, recent.slice(0, 4).map((c) => c.chiusura)),
+    complicazione,
+  };
+}
+
+export function renderConstraints(c: Constraints): string {
+  return [
+    `Apertura: ${c.apertura}`,
+    `Chiusura: ${c.chiusura}`,
+    `Complicazione: ${c.complicazione}${c.complicazione === "nessuna" ? "" : " (introducila se l'azione lo permette, senza annullare ciò che il PG ha dichiarato)"}`,
+  ].join("\n");
+}
+
+/** 10.2 point 6: the auto mode plans for risky actions, in combat, and after a roll was asked. */
+export function autoNeedsPlanner(action: string, combat: boolean, lastAskedRoll: boolean): boolean {
+  const a = action.toLowerCase();
+  return combat || lastAskedRoll || AUTO_WORDS.some((w) => a.includes(w));
+}
+
+/** NPC check outcomes by id, for the branches of the plan. */
+export type CheckOutcomes = Record<string, boolean>;
+
+const holds = (cond: string, outcomes: CheckOutcomes) => {
+  if (cond === "sempre") return true;
+  const [kind, id] = cond.split(":");
+  if (!(id! in outcomes)) return false;
+  return kind === "successo" ? outcomes[id!] === true : outcomes[id!] === false;
+};
+
+/** 11.2: before the narrator, the beats of the branches that did not happen are removed. */
+export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
+  const lines = [
+    plan.intento_scena && `Intento della scena: ${plan.intento_scena}`,
+    ...plan.battute.filter((b) => holds(b.condizione, outcomes)).map((b) => `- ${b.testo}`),
+    ...plan.azioni_png_party.map((a) => `- ${a.chi} (PNG del party): ${a.cosa_fa}`),
+    plan.png.length ? `PNG: ${plan.png.map((n) => `${n.nome}${n.obiettivo ? `, vuole ${n.obiettivo}` : ""}${n.tono ? `, tono ${n.tono}` : ""}`).join("; ")}` : "",
+    plan.rivela.length ? `Si può rivelare: ${plan.rivela.join("; ")}` : "",
+    plan.non_rivelare.length ? `Non rivelare: ${plan.non_rivelare.join("; ")}` : "",
+    plan.continuita.length ? `Non contraddire: ${plan.continuita.join("; ")}` : "",
+    plan.richieste_tiro.length ? `Fermati al momento decisivo: il sistema chiederà ${plan.richieste_tiro.map((r) => `${r.prova} a ${r.chi}`).join(" e ")}. Non dire l'esito.` : "",
+    plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
+    `Stile: apertura «${plan.stile.apertura || "libera"}», chiusura «${plan.stile.chiusura || "libera"}», lunghezza ${plan.stile.lunghezza}.`,
+  ];
+  return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");
+}
+
+export function effectApplies(e: TurnPlan["effetti"][number], outcomes: CheckOutcomes): boolean {
+  return holds(e.condizione, outcomes);
+}
+
+// ======================= who is where (Riccardo, 20/12/2026) =======================
+// The world state keeps, for every party member, where and when they are ("posizione.<slug>":
+// {chi, luogo, momento}); for every place, who else is around ("intorno.<slug>": [{nome} | {gruppo, quanti}]).
+
+interface Position { chi: string; luogo: string; momento?: string }
+interface Around { nome?: string; gruppo?: string; quanti?: number | string; note?: string }
+
+const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * The <presenze> block: the party grouped by place and time, who is around each place, and whether
+ * the party is split (the Master then alternates between the groups). Party members without a position
+ * are listed as such, so the model never guesses.
+ */
+export function renderPresence(world: Record<string, unknown>, party: { name: string; npc: boolean }[], actorName: string | null): { text: string; split: boolean } {
+  const positions: Position[] = [];
+  const around = new Map<string, Around[]>();
+  for (const [k, v] of Object.entries(world)) {
+    if (k.startsWith("posizione.") && v && typeof v === "object" && !Array.isArray(v)) {
+      const p = v as Partial<Position>;
+      if (typeof p.chi === "string" && typeof p.luogo === "string") positions.push({ chi: p.chi, luogo: p.luogo, momento: typeof p.momento === "string" ? p.momento : undefined });
+    } else if (k.startsWith("intorno.") && Array.isArray(v)) {
+      around.set(norm(k.slice("intorno.".length)), v.filter((x): x is Around => !!x && typeof x === "object"));
+    }
+  }
+  const posOf = (name: string) => positions.find((p) => norm(p.chi) === norm(name)) ?? positions.find((p) => norm(p.chi).split(" ")[0] === norm(name).split(" ")[0]);
+  const groups = new Map<string, { luogo: string; momento?: string; who: string[] }>();
+  const unknown: string[] = [];
+  for (const m of party) {
+    const label = `${m.name}${m.npc ? " (PNG del party)" : ""}`;
+    const p = posOf(m.name);
+    if (!p) {
+      unknown.push(label);
+      continue;
+    }
+    const key = `${norm(p.luogo)}|${norm(p.momento ?? "")}`;
+    const g = groups.get(key) ?? { luogo: p.luogo, momento: p.momento, who: [] };
+    g.who.push(label);
+    groups.set(key, g);
+  }
+  const fallbackPlace = typeof world["scena.luogo"] === "string" ? String(world["scena.luogo"]) : null;
+  const lines: string[] = [];
+  const split = groups.size > 1;
+  if (split) lines.push(`IL PARTY È DIVISO in ${groups.size} gruppi. Gestisci un gruppo alla volta e alterna la scena tra i gruppi; non mescolare quello che vede o sente un gruppo con l'altro.`);
+  let i = 0;
+  for (const g of groups.values()) {
+    i++;
+    // Party members are in the groups, not among the people around.
+    const here = (around.get(norm(g.luogo)) ?? []).filter((a) => !a.nome || !party.some((m) => norm(m.name) === norm(a.nome!)));
+    const actorHere = actorName && g.who.some((w) => norm(w).startsWith(norm(actorName)));
+    lines.push(`${split ? `Gruppo ${i}` : "Party"}${actorHere ? " (qui agisce il PG di questo turno)" : ""}: ${g.who.join(", ")} — ${g.luogo}${g.momento ? `, ${g.momento}` : ""}`);
+    lines.push(`  Intorno: ${here.length ? here.map(aroundText).join("; ") : "nessun altro registrato"}`);
+  }
+  if (unknown.length) lines.push(`Posizione non registrata: ${unknown.join(", ")}${fallbackPlace ? ` (ultimo luogo della scena: ${fallbackPlace})` : ""}. Dalla al primo momento utile.`);
+  return { text: lines.join("\n"), split };
+}
+
+function aroundText(a: Around): string {
+  if (a.nome) return `${a.nome}${a.note ? ` (${a.note})` : ""}`;
+  const n = a.quanti === undefined || a.quanti === "" ? "" : `${a.quanti} `;
+  return `${n}${a.gruppo ?? "persone"}${a.note ? ` (${a.note})` : ""} [generici]`;
+}

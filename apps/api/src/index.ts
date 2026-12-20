@@ -130,6 +130,19 @@ const adminSessionPrep: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.requestSessionPrep(body.notes ?? null), 202);
 };
 
+/** Admin: a free character joins the party as an NPC the Master plays, or leaves it (Riccardo, 20/12/2026). */
+const adminPartyNpc: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.setPartyNpc(params[1]!, request.method === "PUT"));
+};
+
+/** Admin: Plan → Narrate always, auto or off, and the narrator's temperature. */
+const adminPlanMode: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, z.object({ plan_mode: z.enum(["always", "auto", "off"]), narrator_temperature: z.number().optional() }));
+  return json(await stub.setPlanMode(body.plan_mode, body.narrator_temperature));
+};
+
 /** Admin: "Inizia la partita", the Master's opening scene → 202 with the turn. */
 const adminStartMatch: Handler = async ({ env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
@@ -412,6 +425,9 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/admin/matches/${SEG}/start$`), adminStartMatch],
   ["GET", new RegExp(`^/admin/matches/${SEG}/session-prep$`), adminSessionPrep],
   ["POST", new RegExp(`^/admin/matches/${SEG}/session-prep$`), adminSessionPrep],
+  ["PUT", new RegExp(`^/admin/matches/${SEG}/party/${SEG}$`), adminPartyNpc],
+  ["DELETE", new RegExp(`^/admin/matches/${SEG}/party/${SEG}$`), adminPartyNpc],
+  ["PUT", new RegExp(`^/admin/matches/${SEG}/plan-mode$`), adminPlanMode],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}$`), adminDeleteMatch],
   ["POST", /^\/admin\/campaigns$/, adminCreateCampaign],
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/matches$`), adminCreateMatch],

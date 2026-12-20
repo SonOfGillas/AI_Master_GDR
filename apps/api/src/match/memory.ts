@@ -15,6 +15,12 @@ const now = () => new Date().toISOString();
 const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 const StateKey = z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/, "chiave di stato: minuscole con punti, per esempio scena.luogo").max(80);
 const Scalar = z.union([z.number(), z.string().max(300), z.boolean()]);
+// Who is where (Riccardo, 20/12/2026): a party member's place and time, and who is around a place.
+const Position = z.object({ chi: z.string().trim().min(1).max(80), luogo: z.string().trim().min(1).max(160), momento: z.string().trim().max(120).default("") });
+const Around = z.union([
+  z.object({ nome: z.string().trim().min(1).max(80), note: z.string().trim().max(120).optional() }),
+  z.object({ gruppo: z.string().trim().min(1).max(80), quanti: z.union([z.string().trim().max(40), z.number()]).default(""), note: z.string().trim().max(120).optional() }),
+]);
 
 export const ArchiveSchema = z.object({
   fatti: z
@@ -30,8 +36,8 @@ export const ArchiveSchema = z.object({
     .max(3, "al massimo 3 fatti")
     .default([]),
   operazioni_stato: z
-    .array(z.object({ op: z.enum(["set", "unset"]), chiave: StateKey, valore: z.union([Scalar, z.array(Scalar).max(12)]).optional() }))
-    .max(10)
+    .array(z.object({ op: z.enum(["set", "unset"]), chiave: StateKey, valore: z.union([Scalar, z.array(Scalar).max(12), Position, z.array(Around).max(12)]).optional() }))
+    .max(16)
     .default([]),
   schede_entita: z
     .array(
@@ -54,6 +60,8 @@ export const ArchiveSchema = z.object({
     .array(z.object({ chi: z.string().trim().min(1).max(80), campo: z.string().trim().min(3).max(100), valore: Scalar, motivo: z.string().trim().min(1).max(200) }))
     .max(4)
     .default([]),
+  // Relations between characters (Riccardo, 20/12/2026): each item is checked on its own (relations.ts).
+  relazioni: z.array(z.unknown()).max(3).default([]),
   // The prepared scene the party is in after this turn (session preparation), or "fuori".
   scena_preparata: z.string().trim().max(20).optional(),
 });
@@ -281,9 +289,11 @@ export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: n
 }
 
 /** "scena.luogo: Biblioteca · scena.presenti: Ada, Bruno": compact and in a stable order. */
-export function renderWorld(world: Record<string, unknown>): string {
+export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
+  const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));
   return Object.entries(world)
-    .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : String(v)}`)
+    .filter(([k]) => !o.skipPresence || !(k.startsWith("posizione.") || k.startsWith("intorno.")))
+    .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
     .join("\n");
 }
 

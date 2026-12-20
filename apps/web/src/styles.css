@@ -485,3 +485,14 @@ table.usage th { color: var(--muted); font-weight: 500; }
   .modal-backdrop { align-items: center; }
   .modal { width: min(860px, 92vw); max-height: 86vh; border: 1px solid #30303e; border-radius: 12px; padding: 20px 24px; }
 }
+
+/* Phase 5 */
+.message.master.refused { border-left: 3px solid #f59e0b; background: #2a2414; }
+.party-add { margin-top: 8px; }
+.party-add summary { cursor: pointer; color: #c4b5fd; }
+.relations { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.rel-graph { width: 100%; max-width: 420px; align-self: center; }
+.rel-card p { margin: 4px 0; line-height: 1.5; }
+.rel-form { display: flex; flex-direction: column; gap: 6px; }
+.row-actions { display: flex; gap: 12px; margin-top: 4px; }
+.pre-wrap { white-space: pre-wrap; font-size: 12px; max-height: 360px; overflow: auto; }

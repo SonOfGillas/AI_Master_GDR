@@ -15,12 +15,15 @@ export const PREP_MIN_TURNS = 6;
 
 export type PrepTrigger = "inizio" | "nuova_sessione" | "scene_finite" | "fuori_piano" | "admin";
 
-const S = (n = 600) => z.string().trim().max(n);
-const List = <T extends z.ZodTypeAny>(t: T, max: number) => z.array(t).max(max).default([]);
+// Too long is not wrong (Riccardo, 20/12/2026: "ritmo" over 400 characters failed an opening twice):
+// texts are shortened and lists cut, never rejected.
+const S = (n = 600, min = 0) => z.string().trim().min(min).transform((x) => clip(x, n));
+const List = <T extends z.ZodTypeAny>(t: T, max: number) => z.array(t).transform((xs) => xs.slice(0, max)).default([]);
+export const clip = (x: string, n: number) => (x.length > n ? `${x.slice(0, n - 1).trimEnd()}…` : x);
 
 export const SceneSchema = z.object({
   id: z.string().trim().regex(/^s\d{1,2}$/, "id come s1, s2…"),
-  titolo: S(120).min(1),
+  titolo: S(120, 1),
   capitolo: z.coerce.number().int().min(0).max(500).nullable().default(null),
   sezioni: List(z.coerce.number().int().min(0), 12),
   scopo: S(400).default(""),
@@ -36,7 +39,7 @@ export type Scene = z.infer<typeof SceneSchema>;
 
 export const PrepSchema = z
   .object({
-    dove_siamo: S(800).min(1),
+    dove_siamo: S(800, 1),
     obiettivo_sessione: S(500).default(""),
     scene: z.array(SceneSchema).min(2, "almeno 2 scene").max(8, "al massimo 8 scene"),
     scena_corrente: z.string().trim().max(20),

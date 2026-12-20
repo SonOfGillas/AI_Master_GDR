@@ -99,6 +99,10 @@ export const api = {
   retryTurn: (matchId, turnId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/${turnId}/retry`, { asPlayer: !asAdmin }),
   diary: (matchId) => request("GET", `/matches/${matchId}/diary`),
   storyLogUrl: (matchId) => requestBlobUrl(`/matches/${matchId}/story-log.md`),
+  // Phase 5: party NPCs played by the Master, and Plan → Narrate per match.
+  setPartyNpc: (matchId, characterId, inParty) => request(inParty ? "PUT" : "DELETE", `/admin/matches/${matchId}/party/${characterId}`),
+  setPlanMode: (matchId, planMode, narratorTemperature) =>
+    request("PUT", `/admin/matches/${matchId}/plan-mode`, { body: { plan_mode: planMode, ...(narratorTemperature !== undefined ? { narrator_temperature: narratorTemperature } : {}) } }),
   memory: (matchId) => {
     const base = `/admin/matches/${matchId}`;
     return {

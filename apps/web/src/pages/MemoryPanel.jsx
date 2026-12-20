@@ -40,7 +40,7 @@ export default function MemoryPanel({ matchId, seats, refreshKey, fail, onChange
   return (
     <section className="memory-panel">
       <div className="segmented wrap">
-        {[["session", "Sessione"], ["facts", "Fatti"], ["entities", "Schede"], ["world", "Stato"], ["proposals", `Proposte${pending.length ? ` (${pending.length})` : ""}`], ["turns", "Turni"], ["plan", "Master plan"], ["tools", "Strumenti"]].map(([k, label]) => (
+        {[["session", "Sessione"], ["facts", "Fatti"], ["entities", "Schede"], ["world", "Stato"], ["relations", "Relazioni"], ["proposals", `Proposte${pending.length ? ` (${pending.length})` : ""}`], ["turns", "Turni"], ["plan", "Master plan"], ["tools", "Strumenti"]].map(([k, label]) => (
           <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
@@ -48,10 +48,11 @@ export default function MemoryPanel({ matchId, seats, refreshKey, fail, onChange
       {tab === "facts" && <Facts view={view} run={run} mem={mem} />}
       {tab === "entities" && <Entities view={view} run={run} mem={mem} />}
       {tab === "world" && <World view={view} run={run} mem={mem} />}
+      {tab === "relations" && <Relations view={view} run={run} mem={mem} names={names} />}
       {tab === "proposals" && <Proposals view={view} run={run} mem={mem} names={names} />}
       {tab === "turns" && <Turns view={view} run={run} mem={mem} names={names} fail={fail} />}
       {tab === "plan" && <Plan mem={mem} fail={fail} refreshKey={refreshKey} />}
-      {tab === "tools" && <Tools view={view} run={run} mem={mem} names={names} fail={fail} />}
+      {tab === "tools" && <Tools view={view} run={run} mem={mem} names={names} fail={fail} matchId={matchId} />}
     </section>
   );
 }
@@ -149,6 +150,96 @@ function SessionPrep({ mem, fail, refreshKey }) {
           <summary>Preparazioni precedenti ({v.versions.length - 1})</summary>
           <ul>{v.versions.slice(1).map((x) => <li key={x.version}>v{x.version} · {TRIGGER_IT[x.trigger] ?? x.trigger} · turno {x.based_on_turn} · {x.created_at.slice(0, 16).replace("T", " ")}</li>)}</ul>
         </details>
+      )}
+    </div>
+  );
+}
+
+const LEVEL_COLOR = { ostile: "#ef4444", diffidente: "#f97316", freddo: "#94a3b8", neutro: "#a1a1aa", cordiale: "#86efac", fiducioso: "#22c55e", legato: "#a78bfa" };
+
+/**
+ * Relations (Riccardo, 20/12/2026): who sees whom how. Directed edges with an articulated impression;
+ * the archivist changes them slowly, the admin can set or remove any.
+ */
+function Relations({ view, run, mem }) {
+  const [edit, setEdit] = useState(null);
+  const rels = view.relations;
+  const people = [...new Set(rels.flatMap((r) => [r.from_name, r.to_name]))];
+  const R = 120;
+  const pos = Object.fromEntries(people.map((n, i) => {
+    const a = (2 * Math.PI * i) / Math.max(people.length, 1) - Math.PI / 2;
+    return [n, { x: 160 + R * Math.cos(a), y: 150 + R * Math.sin(a) }];
+  }));
+  const blank = { da: "", verso: "", livello: "neutro", impressione: "", pensa: "", prova: "", vuole: "", diffida: "", episodio: "" };
+  return (
+    <div className="relations">
+      <p className="muted">Come ogni personaggio vede gli altri: una freccia per direzione. L'archivista le cambia poco per volta e solo con un episodio; la fiducia sale di un gradino ogni {8} turni al massimo, un tradimento pesa subito.</p>
+      {people.length > 1 && (
+        <svg viewBox="0 0 320 300" className="rel-graph" role="img" aria-label="Grafo delle relazioni">
+          <defs>
+            {Object.entries(LEVEL_COLOR).map(([k, c]) => (
+              <marker key={k} id={`arr-${k}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill={c} /></marker>
+            ))}
+          </defs>
+          {rels.map((r) => {
+            const a = pos[r.from_name], b = pos[r.to_name];
+            const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+            const ox = (-dy / len) * 6, oy = (dx / len) * 6; // two directions side by side
+            return (
+              <line key={`${r.from_key}>${r.to_key}`} x1={a.x + (dx / len) * 22 + ox} y1={a.y + (dy / len) * 22 + oy} x2={b.x - (dx / len) * 22 + ox} y2={b.y - (dy / len) * 22 + oy}
+                stroke={LEVEL_COLOR[r.livello]} strokeWidth="2" markerEnd={`url(#arr-${r.livello})`}>
+                <title>{`${r.from_name} → ${r.to_name}: ${r.livello}`}</title>
+              </line>
+            );
+          })}
+          {people.map((n) => (
+            <g key={n}>
+              <circle cx={pos[n].x} cy={pos[n].y} r="20" fill="#221d35" stroke="#a78bfa" />
+              <text x={pos[n].x} y={pos[n].y + 34} textAnchor="middle" fontSize="10" fill="#e8e6f0">{n}</text>
+            </g>
+          ))}
+        </svg>
+      )}
+      {rels.length === 0 && <p className="muted">Ancora nessuna relazione: nascono quando i personaggi si incontrano e qualcosa succede tra loro.</p>}
+      {rels.map((r) => (
+        <div key={`${r.from_key}>${r.to_key}`} className="card rel-card" style={{ borderLeft: `4px solid ${LEVEL_COLOR[r.livello]}` }}>
+          <div className="message-head">
+            <strong>{r.from_name} → {r.to_name}</strong>
+            <span className="tag">{r.livello}</span>
+          </div>
+          <p>{r.impressione}</p>
+          {r.pensa && <p><strong>Pensa:</strong> {r.pensa}</p>}
+          {r.prova && <p><strong>Prova:</strong> {r.prova}</p>}
+          {r.vuole && <p><strong>Vuole:</strong> {r.vuole}</p>}
+          {r.diffida && <p><strong>Diffida di:</strong> {r.diffida}</p>}
+          <small className="muted">Nasce da: {JSON.parse(r.episodi_json).join("; ")}</small>
+          <div className="row-actions">
+            <button className="link-btn" onClick={() => setEdit({ ...blank, da: r.from_name, verso: r.to_name, livello: r.livello, impressione: r.impressione, pensa: r.pensa ?? "", prova: r.prova ?? "", vuole: r.vuole ?? "", diffida: r.diffida ?? "" })}>Modifica</button>
+            <button className="link-btn danger-text" onClick={() => run(() => mem.edit({ kind: "relation_delete", da: r.from_name, verso: r.to_name }))}>Elimina</button>
+          </div>
+        </div>
+      ))}
+      {!edit && <button onClick={() => setEdit(blank)}>Nuova relazione</button>}
+      {edit && (
+        <form className="rel-form" onSubmit={(e) => {
+          e.preventDefault();
+          run(async () => {
+            const r = await mem.edit({ kind: "relation", ...edit });
+            setEdit(null);
+            return r;
+          });
+        }}>
+          <div className="inline-form">
+            <input required placeholder="Chi (da)" value={edit.da} onChange={(e) => setEdit({ ...edit, da: e.target.value })} />
+            <span>→</span>
+            <input required placeholder="Verso chi" value={edit.verso} onChange={(e) => setEdit({ ...edit, verso: e.target.value })} />
+            <select value={edit.livello} onChange={(e) => setEdit({ ...edit, livello: e.target.value })}>{view.relation_levels.map((l) => <option key={l}>{l}</option>)}</select>
+          </div>
+          <textarea required minLength={10} rows={3} placeholder="Impressione articolata" value={edit.impressione} onChange={(e) => setEdit({ ...edit, impressione: e.target.value })} />
+          {["pensa", "prova", "vuole", "diffida"].map((k) => <input key={k} placeholder={k === "diffida" ? "Diffida di…" : `${k[0].toUpperCase()}${k.slice(1)}…`} value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />)}
+          <input required minLength={5} placeholder="Episodio da cui nasce (obbligatorio)" value={edit.episodio} onChange={(e) => setEdit({ ...edit, episodio: e.target.value })} />
+          <div className="inline-form"><button className="primary">Salva</button><button type="button" onClick={() => setEdit(null)}>Annulla</button></div>
+        </form>
       )}
     </div>
   );
@@ -346,6 +437,12 @@ function Backstage({ data }) {
         </tbody>
       </table>
       {data.facts.length > 0 && <ul>{data.facts.map((f) => <li key={f.id}>{f.text}</li>)}</ul>}
+      {data.turn.plan_json && (
+        <details>
+          <summary>Piano del turno{data.turn.constraints_json ? ` · ${Object.values(JSON.parse(data.turn.constraints_json)).join(" · ")}` : ""}</summary>
+          <pre className="pre-wrap">{JSON.stringify(JSON.parse(data.turn.plan_json), null, 2)}</pre>
+        </details>
+      )}
     </div>
   );
 }
@@ -454,11 +551,33 @@ function Plan({ mem, fail, refreshKey }) {
   );
 }
 
-function Tools({ view, run, mem, names, fail }) {
+function Tools({ view, run, mem, names, fail, matchId }) {
   const [est, setEst] = useState(null);
   const [settings, setSettings] = useState(view.settings);
+  const [mode, setMode] = useState(null);
+  useEffect(() => {
+    api.getMatch(matchId).then((r) => setMode({ plan_mode: r.match.plan_mode, narrator_temperature: r.match.narrator_temperature })).catch(fail);
+  }, [matchId]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="tools">
+      <h4>Turno del Master</h4>
+      {mode && (
+        <form className="inline-form" onSubmit={(e) => {
+          e.preventDefault();
+          run(() => api.setPlanMode(matchId, mode.plan_mode, Number(mode.narrator_temperature)));
+        }}>
+          <label>Modalità{" "}
+            <select value={mode.plan_mode} onChange={(e) => setMode({ ...mode, plan_mode: e.target.value })}>
+              <option value="always">Pianifica → Narra a ogni messaggio</option>
+              <option value="auto">Pianifica solo per azioni rischiose, combattimento e tiri</option>
+              <option value="off">Chiamata unica</option>
+            </select>
+          </label>
+          <label>Temperatura del narratore <input type="number" step="0.05" min={0.2} max={1.2} value={mode.narrator_temperature} onChange={(e) => setMode({ ...mode, narrator_temperature: e.target.value })} /></label>
+          <button>Salva</button>
+        </form>
+      )}
+      <p className="muted">Il pianificatore (temperatura 0,3) valuta la giocata, decide tiri, effetti e cambi di scena; il narratore la racconta. Se il narratore fa agire i PG dei giocatori, abbassa la sua temperatura.</p>
       <h4>Capitoli e piano</h4>
       <form className="inline-form" onSubmit={(e) => {
         e.preventDefault();
