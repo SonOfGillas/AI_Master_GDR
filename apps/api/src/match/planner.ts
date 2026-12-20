@@ -127,7 +127,8 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
     plan.continuita.length ? `Non contraddire: ${plan.continuita.join("; ")}` : "",
     plan.richieste_tiro.length ? `Fermati al momento decisivo: il sistema chiederà ${plan.richieste_tiro.map((r) => `${r.prova} a ${r.chi}`).join(" e ")}. Non dire l'esito.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
-    `Stile: apertura «${plan.stile.apertura || "libera"}», chiusura «${plan.stile.chiusura || "libera"}», lunghezza ${plan.stile.lunghezza}.`,
+    // An instruction, not a heading: on the 50-turn bench the narrator copied "Reazione dell'ambiente:" into the text.
+    `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza: ${plan.stile.lunghezza}.`,
   ];
   return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");
 }

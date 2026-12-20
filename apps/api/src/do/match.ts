@@ -1202,7 +1202,8 @@ export class MatchDO extends DurableObject<Env> {
       ...plan.richieste_tiro.filter((r) => !isNpc(r.chi)).map((r) => {
         // Only what /roll understands: "Psicologia (base 10) contrapposta" → "Psicologia".
         const prova = r.prova.replace(/\([^)]*\)/g, " ").replace(/\b(contrapposta|contrapposto|opposta|opposto|opposed|vs\.?.*)$/i, " ").replace(/\s+/g, " ").trim() || r.prova;
-        return `TIRO: ${r.chi} | ${hard && !/estrem|extreme/i.test(prova) ? `${prova} estrema` : prova}`;
+        const extreme = hard && !/estrem|extreme/i.test(prova) ? `${prova.replace(/\b(difficile|hard)\b/i, "").replace(/\s+/g, " ").trim()} estrema` : prova;
+        return `TIRO: ${r.chi} | ${extreme}`;
       }),
       ...plan.reazioni.filter((r) => !isNpc(r.chi)).map((r) => `REAZIONE: ${r.chi} | ${r.attaccante} | ${r.arma} | ${r.valore}`),
     ];
@@ -1711,7 +1712,9 @@ export class MatchDO extends DurableObject<Env> {
           skipped.push(`relazione scartata: ${r.error.issues.slice(0, 2).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
           continue;
         }
-        const { note } = applyRelation(this.sql, r.data, turnId, "archivist");
+        // Names, not ids (the bench saved "jessica_brooks"): a PC or entity id becomes its name.
+        const nameOf = (ref: string) => byRef(ref)?.name ?? findEntity(this.sql, ref)?.name ?? ref;
+        const { note } = applyRelation(this.sql, { ...r.data, da: nameOf(r.data.da), verso: nameOf(r.data.verso) }, turnId, "archivist");
         if (note) skipped.push(note);
       }
       for (const p of a.proposte_scheda) {

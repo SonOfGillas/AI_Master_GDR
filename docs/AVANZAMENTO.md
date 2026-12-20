@@ -492,14 +492,27 @@ Partita temporanea con The Darkness Beneath the Hill, Jacob seduto e Jessica Bro
   - la richiesta «Psicologia (base 10) contrapposta» non era tirabile: ora il server la ripulisce;
   - Jessica compariva tra le persone «intorno» pur essendo del party: ora è esclusa.
 - **Trovato da Riccardo** (apertura con tre PNG nel party): la preparazione falliva se il campo «ritmo» superava 400 caratteri, due volte di fila. Ora i testi troppo lunghi della preparazione e del piano vengono accorciati con «…» e le liste troppo lunghe tagliate, invece di far fallire la chiamata. C'è un test.
-- In 2 turni su 4 il primo JSON del pianificatore non era valido, e il secondo tentativo l'ha corretto. Ora l'errore resta nel turno per capirne il motivo.
+- In 2 turni su 4 il primo JSON del pianificatore non era valido, e il secondo tentativo l'ha corretto. Ora l'errore resta nel turno. Con il tetto a 2.000 token non è più successo: il banco ha avuto 50 su 50.
 
 ### Test di accettazione (piano, Fase 5)
 
-- **JSON validi almeno al 98% su 50 turni**: non eseguito. Nella prova vera sono validi al primo tentativo 2 turni su 4, e tutti dopo il secondo. Serve il banco di 50 turni con il modello vero, che costa crediti HF.
+- **JSON validi almeno al 98% su 50 turni**: superato, 50 su 50 al primo tentativo e nessun ripiego. Il banco è stato eseguito il 20/12/2026 con il modello vero, nella partita «Banco 50 turni (Fase 5)» (`YEAc31l7nqjt`), lasciata perché Riccardo la possa leggere. Script in `scratchpad`, fuori dal repository:
+  - 50 azioni, compresi biblioteca, tunnel, un combattimento con schivata e azioni assurde, con Jessica Brooks PNG del party;
+  - 22 minuti in tutto;
+  - nessun turno fallito, nessun errore dell'archivista;
+  - 10 rifiuti e 1 azione quasi impossibile.
 - **Nessuna apertura ripetuta in 5 turni**: garantito dal server, test su 200 estrazioni.
 - **PF dopo un effetto uguali al calcolo a mano**: test con i dadi scriptati, annullamento compreso.
-- **Costo per turno sotto 0,4 centesimi**: circa 0,5 stimati, sopra la soglia. Si può scendere accorciando il contesto del pianificatore, che pesa per l'80%, o con la cache del provider.
+- **Costo per turno sotto 0,4 centesimi**: superato. Sul banco il provider riporta 0,114 $ per 130 chiamate, circa 0,23 centesimi a turno. Il pianificatore pesa per circa l'80% dei token in ingresso, circa 27.000 a turno.
+- **Difetti del banco, corretti e riprovati con 4 turni in più nella stessa partita**:
+  - il narratore scriveva l'etichetta di stile in testa al testo («Reazione dell'ambiente: …») in circa 8 turni su 40: ora il piano la dà come istruzione;
+  - 5 rifiuti riguardavano spostamenti possibili («vado all'università»): ora uno spostamento o un salto di tempo si racconta, salvo pericolo in corso;
+  - in 50 turni è nata una sola relazione, salvata con l'id (`jessica_brooks`) invece del nome: ora gli id diventano nomi, e l'archivista crea la relazione al primo incontro significativo;
+  - «Forza difficile penalità 1 estrema»: ora «difficile» diventa «estrema».
+- **Rimasto aperto**:
+  - a fine banco `scena.combattimento` era ancora vero dopo la fuga;
+  - il cambio scena del pianificatore non è mai scattato, perché l'avanzamento l'ha fatto l'archivista (s1 → s4);
+  - una richiesta «Lotta» non era sulla scheda (il nome inglese è Fighting).
 - In tutto 101 test Worker verdi.
 
 ### Differenze rispetto al piano
@@ -520,4 +533,4 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
 3. Dividi il party e guarda in Memoria › Stato le chiavi `posizione.*` e `intorno.*`. Il Master deve raccontare solo il gruppo di chi agisce.
 4. Memoria › Relazioni: guarda le impressioni che nascono. Prova a creare una relazione a mano.
 5. Memoria › Strumenti: modalità del turno e temperatura del narratore.
-6. Dimmi se vuoi il banco di 50 turni con il modello vero, che costa crediti HF.
+6. Leggi la partita «Banco 50 turni (Fase 5)»: il racconto, i rifiuti, il combattimento, e in Memoria il piano di ogni turno.

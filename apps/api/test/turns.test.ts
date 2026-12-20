@@ -623,7 +623,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
 
   it("makes a nearly impossible action an extreme roll", async () => {
     const { m, stub } = await setup("always");
-    mockLlm({ planner: { ...PLAN, valutazione: { esito: "difficile", motivo: "saltare dieci metri" }, richieste_tiro: [{ chi: "Ada", prova: "Jump (base 20) contrapposta" }] } });
+    mockLlm({ planner: { ...PLAN, valutazione: { esito: "difficile", motivo: "saltare dieci metri" }, richieste_tiro: [{ chi: "Ada", prova: "Jump difficile (base 20) contrapposta" }] } });
     await say(m, "Salto sul tetto del faro");
     await drainJobs(stub);
     const master = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1);
