@@ -12,7 +12,7 @@ import {
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  GOD_V1, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, PLANNER_TAIL_V2, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
+  GOD_V1, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
@@ -34,6 +34,7 @@ import {
 } from "../match/planner";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
+import { CHASE_KEY } from "../match/chase";
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { damageBonusOf, damageExpression } from "../sheets/options";
 import {
@@ -1600,6 +1601,19 @@ export class MatchDO extends DurableObject<Env> {
     return ids;
   }
 
+  /**
+   * Which rules the planner gets (Riccardo, 20/12/2026: phases with their own rules). The fight's in
+   * full during a fight, when the action looks like an attack or enemies are on the scene; the chase's
+   * in full during a chase; spells when a sheet in the prompt lists some.
+   */
+  private plannerPhase(action: string, prompt: string): PlannerPhase {
+    const world = loadWorld(this.sql);
+    const enemies = Object.entries(world).some(([k, v]) => k.startsWith("nemici.") && Number((v as Enemy | null)?.pf ?? 0) > 0);
+    const attack = /\b(colpisc|attacc|spar|pugn|calci|accoltell|fend|mazzat|randell|aggred|mi (butto|lancio) su|atterr|disarm|immobilizz|blocc|spingo|uccid|ammazz)/i.test(action);
+    const magic = /incantesimi[^:\n]*:\s*(?![—–-]|nessun)[A-Za-zÀ-ÿ]/i.test(prompt) || Object.keys(world).some((k) => k.startsWith("incantesimo."));
+    return { combat: world[COMBAT_KEY] || enemies || attack ? "full" : "short", chase: world[CHASE_KEY] ? "full" : "short", magic };
+  }
+
   private lastMasterAskedRoll(): boolean {
     const m = this.sql.exec<{ meta_json: string | null }>("SELECT meta_json FROM messages WHERE role = 'master' AND hidden = 0 ORDER BY id DESC LIMIT 1").toArray()[0];
     return !!m?.meta_json && m.meta_json.includes("roll_requests");
@@ -1627,14 +1641,15 @@ export class MatchDO extends DurableObject<Env> {
     const fightHead = fightNow
       ? `⚔ SEI IN UN COMBATTIMENTO, round ${fightNow.round}. Non è esplorazione: segui l'ordine e chi agisce in <fase>. Ogni attacco di chiunque va in "attacchi" (il sistema tira per colpire e il danno); un'azione per combattente; i PF aggiornati sono in <nemici> e nelle schede.\n\n`
       : "";
-    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons))])}\n\n${PLANNER_TAIL_V2.text}${guard}${npcNote}`;
+    const tail = plannerTail(this.plannerPhase(action, ctx.prompt));
+    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons))])}\n\n${tail.text}${guard}${npcNote}`;
     this.sql.exec("UPDATE turns SET step = 'plan', constraints_json = ? WHERE id = ?", JSON.stringify(cons), turnId);
 
     let plan: TurnPlan | null = null;
     let error = "";
     const retried: string[] = [];
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
-      const text = await this.llm("planner", `${MASTER_V1.version}+${PLANNER_TAIL_V2.version}`, MASTER_V1.text,
+      const text = await this.llm("planner", `${MASTER_V1.version}+${tail.version}`, MASTER_V1.text,
         attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`,
         { maxTokens: PLANNER.maxTokens, temperature: PLANNER.temperature, json: true, turnId });
       if (!running()) return null;
