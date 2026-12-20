@@ -409,6 +409,8 @@ table.usage th { color: var(--muted); font-weight: 500; }
 .input-row textarea { flex: 1; min-width: 0; resize: none; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 10px; padding: 10px 12px; line-height: 1.4; }
 .log-editor { resize: vertical; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 10px; padding: 12px; line-height: 1.5; }
 .input-row .primary { min-height: 44px; }
+.send-col { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+.send-col .small { white-space: nowrap; }
 
 /* /roll suggestions: full width above the keyboard, big rows to tap */
 .roll-menu {

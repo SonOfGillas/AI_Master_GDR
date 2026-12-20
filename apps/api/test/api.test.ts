@@ -210,7 +210,7 @@ describe("migrations", () => {
     const stub = env.MATCH.get(env.MATCH.idFromName(g.match.id));
     await runInDurableObject(stub, async (_i: MatchDO, state) => {
       const v = state.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='schema_version'").one();
-      expect(v.value).toBe("7");
+      expect(v.value).toBe("8");
       const hf = state.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='hf_session_id'").one();
       expect(hf.value).toMatch(/^[0-9a-f-]{36}$/);
     });

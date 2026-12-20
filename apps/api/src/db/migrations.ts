@@ -282,4 +282,12 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
     character_id TEXT PRIMARY KEY, player_key_hash TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending','done','failed')),
     context_json TEXT, error TEXT, created_at TEXT NOT NULL);
   `,
+  // v8 — play by post (Riccardo, 20/12/2026): the party is fixed when the match starts, and a PC stays a
+  // PC when its player is away or frees the seat. A round where everyone passes is closed without the Master.
+  `
+  CREATE TABLE party_pcs (character_id TEXT PRIMARY KEY, added_at TEXT NOT NULL);
+  INSERT INTO party_pcs (character_id, added_at)
+    SELECT character_id, claimed_at FROM seats WHERE EXISTS (SELECT 1 FROM turns WHERE status <> 'undone');
+  ALTER TABLE messages ADD COLUMN closed INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

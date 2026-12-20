@@ -15,6 +15,11 @@ export function playerKey() {
   return key;
 }
 
+/** "Link per rientrare" (play by post, Riccardo 20/12/2026): the same key on another device, same PC. */
+export function setPlayerKey(key) {
+  if (/^[A-Za-z0-9_-]{22,128}$/.test(key)) localStorage.setItem(PLAYER_KEY, key);
+}
+
 export const adminKey = () => sessionStorage.getItem(ADMIN_KEY);
 export const setAdminKey = (key) =>
   key ? sessionStorage.setItem(ADMIN_KEY, key) : sessionStorage.removeItem(ADMIN_KEY);

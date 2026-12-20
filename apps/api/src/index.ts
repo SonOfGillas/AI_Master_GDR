@@ -31,7 +31,10 @@ const NewCampaignBody = z.object({ title: Title, first_match_title: Title.option
 const NewMatchBody = z.object({ title: Title, scenario_id: z.string().regex(ID).optional() });
 const ClaimBody = z.object({ display_name: z.string().trim().min(1).max(40), switch: z.boolean().default(false) });
 // Unknown fields (a "character_id" in the body, say) are dropped: the author is the seat's character.
-const MessageBody = z.object({ content: z.string().trim().min(1).max(4_000), mode: z.enum(["narrative", "oog"]).default("narrative") });
+// "pass" is the "Non faccio nulla" button (play by post, Riccardo 20/12/2026): no text needed.
+const MessageBody = z
+  .object({ content: z.string().trim().max(4_000).default(""), mode: z.enum(["narrative", "oog", "pass"]).default("narrative") })
+  .refine((b) => b.mode === "pass" || b.content.length > 0, { message: "scrivi qualcosa", path: ["content"] });
 // Luck and pushed rolls (rulebook pp. 84–86, 99): what the player does with a roll that waits.
 const RollDecisionBody = z.object({
   choice: z.enum(["accept", "luck", "push", "push_confirm", "push_cancel"]),

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { adminKey, api, setAdminKey } from "./api.js";
+import { adminKey, api, setAdminKey, setPlayerKey } from "./api.js";
 import CampaignPage from "./pages/CampaignPage.jsx";
 import ContentPage from "./pages/ContentPage.jsx";
 import HomePage from "./pages/HomePage.jsx";
@@ -19,6 +19,13 @@ export default function App() {
   useEffect(() => {
     setMenuOpen(false);
   }, [route.name, route.params.join("/")]);
+
+  // "#/rientra/<match>/<key>": the player's key from another device; the key leaves the address at once.
+  useEffect(() => {
+    if (route.name !== "rientra") return;
+    setPlayerKey(route.params[1] ?? "");
+    window.location.replace(`${window.location.pathname}#/match/${encodeURIComponent(route.params[0] ?? "")}`);
+  }, [route.name, route.params.join("/")]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fail = useCallback((err) => setError(err?.message || String(err)), []);
 

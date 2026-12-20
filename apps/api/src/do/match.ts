@@ -95,6 +95,16 @@ const OPENING_ACTION =
   "La partita comincia ora. Apri con la scena iniziale dello scenario, come la descrive il primo capitolo in <scenario>: dove si trovano i PG, perché sono lì, cosa vedono e sentono. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
 
 // Free play, without a scenario: an opening situation that fits the game and the PCs.
+/** A "Non faccio nulla" declaration (play by post, Riccardo 20/12/2026). */
+function isPass(metaJson: string | null): boolean {
+  if (!metaJson) return false;
+  try {
+    return (JSON.parse(metaJson) as { pass?: unknown }).pass === true;
+  } catch {
+    return false;
+  }
+}
+
 /** What a god turn changed that undoTurnRows cannot take back by itself. */
 type GodUndo = {
   sheets: { id: string; data: unknown; verified: boolean }[];
@@ -275,6 +285,8 @@ export class MatchDO extends DurableObject<Env> {
     if (!first) throw new Error("bad_request: serve almeno un giocatore seduto al tavolo");
     if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
     this.ctx.storage.transactionSync(() => {
+      // Play by post (Riccardo, 20/12/2026): who is seated now is the party, online or not.
+      this.sql.exec("INSERT OR IGNORE INTO party_pcs (character_id, added_at) SELECT character_id, claimed_at FROM seats");
       setMeta(this.sql, "chapter_ord", "0");
       this.startTurn("opening", first.character_id, null);
     });
@@ -330,12 +342,14 @@ export class MatchDO extends DurableObject<Env> {
     const entryRows = this.sql.exec<{ character_id: string; status: string; error: string | null }>("SELECT character_id, status, error FROM entries").toArray();
     const entries = new Map(entryRows.map((r) => [r.character_id, r.status]));
     const entryErrors = new Map(entryRows.map((r) => [r.character_id, r.error]));
+    const pcs = new Set(this.partyPcIds());
     return {
+      started: this.storyBegun(),
       new_character_used: keyHash ? this.sql.exec("SELECT 1 FROM entries WHERE player_key_hash = ?", keyHash).toArray().length > 0 : false,
       characters: characters.map((c) => {
         const seat = seats.get(c.id);
         return {
-          id: c.id, name: c.name, concept: c.concept, color: c.color, verified: !!c.verified_at, party_npc: npcs.has(c.id),
+          id: c.id, name: c.name, concept: c.concept, color: c.color, verified: !!c.verified_at, party_npc: npcs.has(c.id), party_pc: pcs.has(c.id),
           fallen: fallen.get(c.id) ?? null, entry: entries.get(c.id) ?? null, entry_error: entryErrors.get(c.id) ?? null,
           seat: seat ? { display_name: seat.display_name, claimed_at: seat.claimed_at, mine: seat.player_key_hash === keyHash } : null,
         };
@@ -367,6 +381,10 @@ export class MatchDO extends DurableObject<Env> {
       const holder = this.sql.exec<SeatRow>("SELECT * FROM seats WHERE character_id = ?", characterId).toArray()[0];
       if (holder && holder.player_key_hash !== keyHash) throw new Error(`seat_taken: ${c.name} è già di ${holder.display_name}`);
       if (this.partyNpcIds().includes(characterId)) throw new Error(`seat_taken: ${c.name} è un PNG del party, lo interpreta il Master`);
+      // Once the story has begun the party is fixed: a player takes back a PC of the party, not a new one.
+      if (this.storyBegun() && !this.partyPcIds().includes(characterId)) {
+        throw new Error(`bad_request: la partita è già cominciata e ${c.name} non è nel party: puoi prendere solo un PG del party rimasto senza giocatore`);
+      }
       const mine = this.seatOf(keyHash);
       if (mine && mine.character_id !== characterId) {
         if (!switchSeat) throw new Error("already_seated: hai già un personaggio in questa partita: conferma il cambio");
@@ -392,12 +410,37 @@ export class MatchDO extends DurableObject<Env> {
     if (keyHash !== null && seat.player_key_hash !== keyHash) throw new Error("forbidden: puoi liberare solo il tuo posto");
     this.sql.exec("DELETE FROM seats WHERE character_id = ?", characterId);
     this.settlePending(characterId); // a roll left waiting keeps its result
-    this.systemMessage(`${seat.display_name} lascia il personaggio.`, characterId);
+    this.systemMessage(
+      this.partyPcIds().includes(characterId)
+        ? `${seat.display_name} lascia ${this.characterName(characterId) ?? "il personaggio"}: resta un PG del party, e il Master aspetta chi lo riprende.`
+        : `${seat.display_name} lascia il personaggio.`,
+      characterId,
+    );
     return { released: true };
   }
 
   // ======================= party NPCs (Riccardo, 20/12/2026) =======================
   // Characters of the party that no player holds: the Master plays them. Any game has a party.
+
+  /** The party's PCs since the start (play by post): they stay PCs while their players are away. */
+  private partyPcIds(): string[] {
+    return this.sql.exec<{ character_id: string }>("SELECT character_id FROM party_pcs ORDER BY added_at").toArray().map((r) => r.character_id);
+  }
+
+  /**
+   * Every PC: the party's (held or not) and the seated ones, in order of arrival. A dead PC whose player
+   * moved on is left out, as when the seats were the list.
+   */
+  private pcIds(): string[] {
+    const seated = new Set(this.sql.exec<{ id: string }>("SELECT character_id AS id FROM seats").toArray().map((x) => x.id));
+    const fallen = new Set(this.fallenIds());
+    const npcs = new Set(this.partyNpcIds());
+    return this.sql
+      .exec<{ id: string }>(
+        "SELECT character_id AS id, min(t) AS t FROM (SELECT character_id, added_at AS t FROM party_pcs UNION ALL SELECT character_id, claimed_at AS t FROM seats) GROUP BY character_id ORDER BY t",
+      )
+      .toArray().map((r) => r.id).filter((id) => !npcs.has(id) && (seated.has(id) || !fallen.has(id)));
+  }
 
   private partyNpcIds(): string[] {
     return this.sql.exec<{ character_id: string }>("SELECT character_id FROM party_npcs ORDER BY added_at").toArray().map((r) => r.character_id);
@@ -424,6 +467,7 @@ export class MatchDO extends DurableObject<Env> {
       if (inParty && !isNpc) {
         const seat = this.sql.exec<SeatRow>("SELECT * FROM seats WHERE character_id = ?", c.id).toArray()[0];
         if (seat) throw new Error(`seat_taken: ${c.name} è di ${seat.display_name}: prima va liberato il posto`);
+        if (this.partyPcIds().includes(c.id)) throw new Error(`bad_request: ${c.name} è un PG del party: resta di un giocatore anche quando nessuno lo tiene`);
         this.sql.exec("INSERT INTO party_npcs (character_id, added_at) VALUES (?, ?)", c.id, now());
         this.ensureState(c);
         setMeta(this.sql, `name:${c.id}`, c.name);
@@ -491,6 +535,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       this.sql.exec("DELETE FROM party_npcs WHERE character_id = ?", c.id);
       this.sql.exec("DELETE FROM seats WHERE character_id = ?", seat.character_id);
+      this.sql.exec("INSERT OR IGNORE INTO party_pcs (character_id, added_at) VALUES (?, ?)", c.id, now());
       this.sql.exec(
         "INSERT INTO seats (character_id, player_key_hash, display_name, claimed_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
         c.id, keyHash, seat.display_name, now(), now(),
@@ -548,7 +593,7 @@ export class MatchDO extends DurableObject<Env> {
       this.ensureState(c);
       const world = loadWorld(this.sql);
       const party = [
-        ...this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => getMeta(this.sql, `name:${s.character_id}`) ?? s.character_id),
+        ...this.pcIds().map((id) => getMeta(this.sql, `name:${id}`) ?? id),
         ...(await this.partyNpcs()).map((n) => n.name),
       ].map((name) => ({ name, npc: false }));
       const pn = this.prepNow();
@@ -627,7 +672,7 @@ export class MatchDO extends DurableObject<Env> {
    * A player's message. Without a seat: 403 character_required. The author is always the seat's
    * character, never a field of the request. Narrative turns (the Master's reply) arrive in Phase 4.
    */
-  postMessage(keyHash: string, content: string, mode: "narrative" | "oog" = "narrative"): Promise<{ messages: MessageRow[]; turn?: TurnInfo | null }> {
+  postMessage(keyHash: string, content: string, mode: "narrative" | "oog" | "pass" = "narrative"): Promise<{ messages: MessageRow[]; turn?: TurnInfo | null }> {
     // Checks synchronously: an async method that throws before its first await is reported by
     // workerd as an unhandled rejection.
     const seat = this.seatOf(keyHash);
@@ -637,16 +682,23 @@ export class MatchDO extends DurableObject<Env> {
       throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
     }
     // The Master asks for the rolls (Riccardo, 20/12/2026): checked here, before any await.
-    if (/^\/(?:roll|tira)\b/i.test(content.trim()) && this.storyBegun() && !this.openRollRequest(seat.character_id)) {
+    if (mode === "pass") {
+      if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
+      if (!this.storyBegun()) throw new Error("bad_request: la storia non è ancora cominciata");
+    }
+    if (mode !== "pass" && /^\/(?:roll|tira)\b/i.test(content.trim()) && this.storyBegun() && !this.openRollRequest(seat.character_id)) {
       throw new Error("roll_not_requested: il Master non ti ha chiesto un tiro. Scrivi cosa fa il tuo personaggio: è il Master a chiedere i tiri.");
     }
     return this.postSeated(seat, content, mode);
   }
 
-  private async postSeated(seat: SeatRow, content: string, mode: "narrative" | "oog"): Promise<{ messages: MessageRow[]; turn?: TurnInfo | null }> {
+  private async postSeated(seat: SeatRow, content: string, mode0: "narrative" | "oog" | "pass"): Promise<{ messages: MessageRow[]; turn?: TurnInfo | null }> {
     this.sql.exec("UPDATE seats SET last_seen_at = ? WHERE character_id = ?", now(), seat.character_id);
-    const text = content.trim();
-    const roll = /^\/(?:roll|tira)\b\s*(.*)$/is.exec(text);
+    // "Non faccio nulla" (Riccardo, 20/12/2026): a declaration like any other, that says the PC does nothing.
+    const pass = mode0 === "pass";
+    const mode: "narrative" | "oog" = pass ? "narrative" : mode0;
+    const text = pass ? `${this.characterName(seat.character_id) ?? seat.display_name} non fa nulla.` : content.trim();
+    const roll = pass ? null : /^\/(?:roll|tira)\b\s*(.*)$/is.exec(text);
     if (roll && this.fallenIds().includes(seat.character_id)) throw new Error("character_dead: il tuo personaggio è morto");
     if (roll) {
       // The Master asks for the rolls (Riccardo, 20/12/2026): once the story has begun, a player rolls only
@@ -707,8 +759,8 @@ export class MatchDO extends DurableObject<Env> {
       if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
       id = this.sql
         .exec<{ id: number }>(
-          "INSERT INTO messages (role, character_id, display_name, content, created_at) VALUES ('player', ?, ?, ?, ?) RETURNING id",
-          c.id, c.name, text, created,
+          "INSERT INTO messages (role, character_id, display_name, content, created_at, meta_json) VALUES ('player', ?, ?, ?, ?, ?) RETURNING id",
+          c.id, c.name, text, created, pass ? JSON.stringify({ pass: true }) : null,
         )
         .one().id;
       // A round: the Master answers once the group has spoken (or the rolls he asked are in).
@@ -1365,8 +1417,7 @@ export class MatchDO extends DurableObject<Env> {
   private activePcIds(): string[] {
     const fallen = new Set(this.fallenIds());
     const entering = new Set(this.sql.exec<{ character_id: string }>("SELECT character_id FROM entries WHERE status = 'pending'").toArray().map((r) => r.character_id));
-    return this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats ORDER BY claimed_at").toArray()
-      .map((r) => r.character_id).filter((id) => !fallen.has(id) && !entering.has(id));
+    return this.pcIds().filter((id) => !fallen.has(id) && !entering.has(id));
   }
 
   /** Where a PC is (the archivist's posizione.<name>), normalized; null when unknown. */
@@ -1400,7 +1451,7 @@ export class MatchDO extends DurableObject<Env> {
   private roundOf(group: string[], rolling?: string) {
     const since = this.lastMasterId();
     const said = this.sql
-      .exec<{ id: number; character_id: string }>("SELECT id, character_id FROM messages WHERE role = 'player' AND hidden = 0 AND turn_id IS NULL AND id > ? ORDER BY id", since)
+      .exec<{ id: number; character_id: string; meta_json: string | null }>("SELECT id, character_id, meta_json FROM messages WHERE role = 'player' AND hidden = 0 AND closed = 0 AND turn_id IS NULL AND id > ? ORDER BY id", since)
       .toArray().filter((m) => group.includes(m.character_id));
     const rolls = this.sql
       .exec<{ character_id: string | null; status: string; message_id: number }>("SELECT character_id, status, message_id FROM rolls WHERE message_id > ? ORDER BY id", since)
@@ -1426,6 +1477,17 @@ export class MatchDO extends DurableObject<Env> {
   private startRound(actor: string, triggerId: number, o: { rolling?: string; force?: boolean } = {}): TurnRow | null {
     const r = this.roundOf(this.groupOf(actor), o.rolling);
     if (!o.force && r.waiting.length) return null;
+    // Everyone of the group chose "Non faccio nulla" (Riccardo, 20/12/2026): the story does not move, and
+    // the Master is not called. The round starts again.
+    if (r.said.length && !r.rolled.length && r.said.every((m) => isPass(m.meta_json))) {
+      for (const m of r.said) this.sql.exec("UPDATE messages SET closed = 1 WHERE id = ?", m.id);
+      const names = [...new Set(r.said.map((m) => this.characterName(m.character_id) ?? "?"))];
+      this.systemEvent(
+        `Nessuno fa niente (${names.join(", ")}): la storia resta ferma qui. Scrivete di nuovo cosa fanno i vostri personaggi.`,
+        null, { kind: "round", phase: "all_passed", who: names }, null,
+      );
+      return null;
+    }
     const t = this.startTurn(r.rolled.length ? "roll" : "narrative", actor, triggerId);
     for (const m of r.said) this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", t.id, m.id);
     return t;
@@ -1435,14 +1497,16 @@ export class MatchDO extends DurableObject<Env> {
   proceed(keyHash: string | null): { turn: TurnInfo | null } {
     if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
     if (!this.gathering()) throw new Error("bad_request: adesso il Master non sta aspettando un giro di azioni");
-    const seat = keyHash ? this.seatOf(keyHash) : undefined;
-    if (keyHash && !seat) throw new Error("character_required: scegli un personaggio");
+    // Play by post (Riccardo, 20/12/2026): "solo dopo che hanno risposto tutti la storia va avanti". Only
+    // the admin sends a round as it is, for a PC whose player is gone.
+    if (keyHash) throw new Error("forbidden: il Master risponde quando hanno risposto tutti; solo l'admin può farlo rispondere prima");
+    const seat = undefined as SeatRow | undefined;
     const since = this.lastMasterId();
     const group = seat ? this.groupOf(seat.character_id) : null;
     const last = this.sql
       .exec<{ id: number; character_id: string }>(
         `SELECT id, character_id FROM messages WHERE hidden = 0 AND id > ? AND character_id IS NOT NULL AND
-           ((role = 'player' AND turn_id IS NULL) OR id IN (SELECT message_id FROM rolls WHERE status IN ('final','pushed'))) ORDER BY id DESC`, since,
+           ((role = 'player' AND turn_id IS NULL AND closed = 0) OR id IN (SELECT message_id FROM rolls WHERE status IN ('final','pushed'))) ORDER BY id DESC`, since,
       )
       .toArray().find((m) => !group || group.includes(m.character_id));
     if (!last) throw new Error("bad_request: nessuno ha ancora detto cosa fa");
@@ -2137,7 +2201,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** The POW of a spell's target: a party member's sheet, an enemy's record or card, else 50. */
   private async targetPow(name: string): Promise<number> {
-    const party = [...this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats").toArray().map((r) => r.character_id), ...this.partyNpcIds()];
+    const party = [...this.pcIds(), ...this.partyNpcIds()];
     for (const id of party) {
       const c = await this.playable(id).catch(() => null);
       if (c && sameName(c.name, name)) return this.powOf(c)?.value ?? 50;
@@ -2276,7 +2340,7 @@ export class MatchDO extends DurableObject<Env> {
     const lines: string[] = [];
     const world = loadWorld(this.sql);
     const party = [
-      ...this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => ({ id: s.character_id, name: getMeta(this.sql, `name:${s.character_id}`) ?? s.character_id })),
+      ...this.pcIds().map((id) => ({ id, name: getMeta(this.sql, `name:${id}`) ?? id })),
       ...(await this.partyNpcs()).map((n) => ({ id: n.id, name: n.name })),
     ];
     for (const [k, v] of Object.entries(world)) {
@@ -2667,7 +2731,7 @@ export class MatchDO extends DurableObject<Env> {
     const lines: string[] = [];
     const world = loadWorld(this.sql);
     const party = [
-      ...this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => ({ id: s.character_id, name: getMeta(this.sql, `name:${s.character_id}`) ?? s.character_id })),
+      ...this.pcIds().map((id) => ({ id, name: getMeta(this.sql, `name:${id}`) ?? id })),
       ...(await this.partyNpcs()).map((n) => ({ id: n.id, name: n.name })),
     ];
     if (!party.some((p) => p.id === actor.id)) party.push({ id: actor.id, name: actor.name });
@@ -3021,7 +3085,7 @@ export class MatchDO extends DurableObject<Env> {
   /** Out of the fight: dead PCs and NPCs, PCs without a player, enemies at 0 HP. */
   private combatOut(world: Record<string, unknown>): (c: Combatant) => boolean {
     const fallen = new Set(this.fallenIds());
-    const seated = new Set(this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => s.character_id));
+    const seated = new Set(this.pcIds());
     // A PC or party NPC at 0 HP is unconscious or dying: out of the turns (live test 11: Jacob at 0 HP was
     // still the one to act).
     const down = (c: Combatant) => {
@@ -3532,7 +3596,7 @@ export class MatchDO extends DurableObject<Env> {
     if (estimateTokens(sheet) > BUDGET_P4.sheet) warnings.push(`La scheda di ${actor.name} supera ${BUDGET_P4.sheet} token: sposta dei campi su «retrieval»`);
     const seated: { id: string; name: string }[] = [{ id: actor.id, name: actor.name }];
     const others: string[] = [];
-    for (const s of this.sql.exec<SeatRow>("SELECT * FROM seats WHERE character_id <> ? ORDER BY claimed_at", actor.id).toArray()) {
+    for (const s of this.pcIds().filter((x) => x !== actor.id).map((character_id) => ({ character_id }))) {
       if (this.fallenIds().includes(s.character_id)) continue;
       try {
         const c = await this.playable(s.character_id);
@@ -3667,7 +3731,7 @@ export class MatchDO extends DurableObject<Env> {
 
     // <pg_coinvolti>: the seated PCs with id, name and their dynamic values.
     const pcs: PlayCharacter[] = [];
-    for (const s of this.sql.exec<SeatRow>("SELECT * FROM seats").toArray()) {
+    for (const s of this.pcIds().map((character_id) => ({ character_id }))) {
       try {
         pcs.push(await this.playable(s.character_id));
       } catch {
@@ -4026,7 +4090,7 @@ export class MatchDO extends DurableObject<Env> {
     const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
     const chapter = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
     const locked = prev?.locked_json ? (JSON.parse(prev.locked_json) as LockedPlan) : { fields: [], items: [] };
-    const profiles = this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => {
+    const profiles = this.pcIds().map((character_id) => ({ character_id })).map((s) => {
       const p = this.latestProfile(s.character_id);
       return `${this.characterName(s.character_id) ?? s.character_id}: ${(p?.text ?? "").slice(0, 600)}`;
     });
@@ -4168,7 +4232,7 @@ export class MatchDO extends DurableObject<Env> {
       const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY kind, name").toArray()
         .map((e) => `[${e.kind}] ${e.name}: ${e.card}${e.visibility === "gm" ? " [segreto]" : ""}`);
       const pcs: string[] = [];
-      for (const s of this.sql.exec<SeatRow>("SELECT * FROM seats ORDER BY claimed_at").toArray()) {
+      for (const s of this.pcIds().map((character_id) => ({ character_id }))) {
         try {
           const c = await this.playable(s.character_id);
           this.ensureState(c);
@@ -4391,7 +4455,7 @@ export class MatchDO extends DurableObject<Env> {
   /** The characters of this match: seated, party NPCs, dead ones; name and id. */
   private async godRoster(): Promise<{ id: string; name: string }[]> {
     const ids = new Set([
-      ...this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats").toArray().map((r) => r.character_id),
+      ...this.pcIds(),
       ...this.partyNpcIds(),
       ...this.fallenIds(),
     ]);
@@ -4525,7 +4589,7 @@ export class MatchDO extends DurableObject<Env> {
     const cur = loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined;
     const base: CombatState = cur ? structuredClone(cur) : { round: 1, ordine: [], indice: 0 };
     if (!cur && !op.ordine) throw new Error("non c'è uno scontro in corso: dimmi chi combatte");
-    const seated = new Set(this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats").toArray().map((r) => r.character_id));
+    const seated = new Set(this.pcIds());
     if (op.ordine) {
       const ordine: Combatant[] = [];
       for (const e of op.ordine) {
@@ -4630,7 +4694,7 @@ export class MatchDO extends DurableObject<Env> {
               const k = findRollable(c.template, c.data, st, x.veicolo ? "Drive Auto" : "CON");
               if (k) con.set(c.name, k.value);
             }
-            const seatedPc = r ? this.sql.exec("SELECT 1 FROM seats WHERE character_id = ?", r.id).toArray().length > 0 : false;
+            const seatedPc = r ? this.pcIds().includes(r.id) : false;
             parts.push({
               nome: r?.name ?? x.nome, ...(r ? { id: r.id } : {}), tipo: r ? (seatedPc ? "pg" : "png") : "nemico", ruolo,
               des: (c ? this.dexOf(c) : null) ?? x.des ?? 50, mov_base: (c ? this.movOf(c) : null) ?? x.mov ?? 8, ...(x.veicolo ? { veicolo: x.veicolo } : {}),

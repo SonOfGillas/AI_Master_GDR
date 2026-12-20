@@ -854,3 +854,17 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
 
 ### Test
 - In tutto 158 test Worker verdi. Un test sulle armi da fuoco (le manovre) a volte fallisce nella suite completa e passa da solo: va guardato.
+
+## Gioco asincrono, al posto del tempo reale (Riccardo, 20/12/2026)
+
+Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti insieme: ognuno risponde quando può, e la storia va avanti solo quando hanno risposto tutti.
+
+- **Il party è fisso.** Quando la partita comincia, i personaggi presi dai giocatori diventano i PG del party; gli altri del party sono i PNG che interpreta il Master. Un PG resta un PG anche quando il suo giocatore è offline o lascia il posto: il Master lo aspetta. Il PG può cambiare solo se muore (scelta già esistente: guardare, prendere un PNG del party, entrare con un personaggio nuovo).
+- **Dopo l'inizio** si può prendere solo un PG del party rimasto senza giocatore, non un personaggio nuovo. Nella lista «Al tavolo» un PG senza giocatore è segnato come tale.
+- **Il Master risponde quando hanno risposto tutti i PG del gruppo**, online o no. Il party diviso in luoghi diversi resta com'era: ogni gruppo va avanti per conto suo. I messaggi degli altri si vedono subito, prima che vadano al Master, così ognuno decide se reagire.
+- **«Non faccio nulla»**: un bottone accanto a «Invia». Conta come una risposta, e il Master la legge («Ada Ferri non fa nulla.»).
+- **Se tutti scelgono «Non faccio nulla»**, il Master non viene chiamato: in chat compare un avviso («Nessuno fa niente… Scrivete di nuovo cosa fanno i vostri personaggi») e il giro ricomincia.
+- **«Fai rispondere il Master ora»** resta solo all'admin, per un PG il cui giocatore è sparito.
+- **Rientrare**: dallo stesso browser si ritrova subito il proprio PG. Da un altro dispositivo: «Link per rientrare» sulla propria carta in «Al tavolo» copia un link personale che porta con sé la chiave del giocatore. Vale come una password e non va dato a nessuno.
+- Migrazione 8 della partita: tabella `party_pcs` (per le partite già cominciate la riempie con chi è seduto) e colonna `closed` dei messaggi, per i giri chiusi senza Master.
+- In tutto 159 test Worker verdi.

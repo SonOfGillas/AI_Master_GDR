@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api } from "../api.js";
-import { go } from "../router.js";
+import { api, playerKey } from "../api.js";
+import { absoluteLink, go } from "../router.js";
 import { suggest } from "../rollSuggest.js";
 import CharacterSheet from "./CharacterSheet.jsx";
 import Diary from "./Diary.jsx";
@@ -183,6 +183,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
           options={sheet?.roll_options}
           modifiers={sheet?.check_modifiers}
           rollAllowed={!started || !!lastAsked?.meta?.roll_requests?.some((r) => r.character_id === mine && !r.done)}
+          canPass={started && !!mine && !spectator}
         />
       </div>
       <aside className="side-panel">
@@ -603,7 +604,7 @@ function TurnBar({ turn, mine, isAdmin, spectator, matchId, fail, onDone }) {
 
 const KIND_LABEL = { abilita: "abilità", caratteristica: "caratteristica", attacco: "attacco", danno: "danno", tabella: "tabella", dadi: "dadi" };
 
-function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason, onSent, fail, options = [], modifiers = [], rollAllowed = true }) {
+function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason, onSent, fail, options = [], modifiers = [], rollAllowed = true, canPass = false }) {
   const [text, setText] = useState("");
   const [mode, setMode] = useState("narrative"); // narrative; oog: a question to the Master out of game; god: the admin changes anything
   // God mode (Riccardo, 20/12/2026) is for the admin, with or without a seat, even when it is someone else's turn.
@@ -647,6 +648,18 @@ function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason
       setText("");
       setCategory(null);
       onSent(res);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // "Non faccio nulla" (play by post, Riccardo 20/12/2026): the player answers the Master by doing nothing.
+  const passTurn = async () => {
+    if (busy || blocked) return;
+    setBusy(true);
+    try {
+      onSent(await api.postMessage(matchId, "", "pass"));
     } catch (err) {
       fail(err);
     } finally {
@@ -729,7 +742,12 @@ function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason
           onChange={(e) => change(e.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button className="primary" onClick={send} disabled={!!disabledReason || busy || blocked || !text.trim()}>Invia</button>
+        <div className="send-col">
+          <button className="primary" onClick={send} disabled={!!disabledReason || busy || blocked || !text.trim()}>Invia</button>
+          {canPass && mode === "narrative" && !disabledReason && (
+            <button className="small" onClick={passTurn} disabled={busy || blocked} title="Rispondi al Master senza fare niente">Non faccio nulla</button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -762,12 +780,13 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
         {seats.characters.length === 0 && <p className="muted">Nessun personaggio disponibile: l'admin deve importarli.</p>}
         <div className="cards">
           {seats.characters.map((ch) => {
-            const taken = (ch.seat && !ch.seat.mine) || ch.party_npc;
+            // Once the story has begun the party is fixed: only a PC of the party can be taken back.
+            const taken = (ch.seat && !ch.seat.mine) || ch.party_npc || (seats.started && !ch.party_pc);
             return (
               <button key={ch.id} className="card card-btn" disabled={!!taken} onClick={() => claim(ch)} style={{ borderLeft: `4px solid ${ch.color}` }}>
                 <div className="card-title">
                   <strong>{ch.name}</strong>
-                  {ch.party_npc ? <span className="tag">PNG del party</span> : ch.seat ? <span className="tag">{ch.seat.mine ? "tuo" : ch.seat.display_name}</span> : <span className="tag ok">libero</span>}
+                  {ch.party_npc ? <span className="tag">PNG del party</span> : ch.seat ? <span className="tag">{ch.seat.mine ? "tuo" : ch.seat.display_name}</span> : seats.started && !ch.party_pc ? <span className="tag">non nel party</span> : <span className="tag ok">{ch.party_pc ? "da riprendere" : "libero"}</span>}
                 </div>
                 <div className="card-meta">{ch.concept || "—"}{ch.verified ? "" : " · scheda non verificata"}</div>
               </button>
@@ -789,15 +808,15 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
  */
 /**
  * Rounds (Riccardo, 20/12/2026): the Master answers once every player of the group has said what they
- * do. Who has spoken and who is awaited, for everyone; anyone of the group, or the admin, can send the
- * round as it is (no timer: a person decides).
+ * do, or chose "Non faccio nulla"; each answers when they can (play by post). Who has spoken and who is
+ * awaited, for everyone; only the admin can send the round as it is (a PC whose player is gone).
  */
 function RoundBar({ round, me, isAdmin, matchId, fail, onDone }) {
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
     try {
-      await api.proceedTurn(matchId, !me);
+      await api.proceedTurn(matchId, true);
       await onDone();
     } catch (err) {
       fail(err);
@@ -808,7 +827,6 @@ function RoundBar({ round, me, isAdmin, matchId, fail, onDone }) {
   return (
     <div className="round-bar">
       {round.map((g, i) => {
-        const inGroup = me && (g.declared.includes(me.name) || g.waiting.includes(me.name));
         const waitingMe = me && g.waiting.includes(me.name);
         return (
           <div key={i} className={`round-group ${waitingMe ? "mine" : ""}`}>
@@ -818,7 +836,7 @@ function RoundBar({ round, me, isAdmin, matchId, fail, onDone }) {
                 : "Il Master ha tutto."}
               {g.declared.length > 0 && <span className="muted"> · hanno già detto: {g.declared.join(", ")}</span>}
             </span>
-            {(inGroup || isAdmin) && g.declared.length > 0 && g.waiting.length > 0 && (
+            {isAdmin && g.declared.length > 0 && g.waiting.length > 0 && (
               <button className="small" disabled={busy} onClick={go}>Fai rispondere il Master ora</button>
             )}
           </div>
@@ -966,9 +984,20 @@ function SeatCard({ ch, subtitle, tags, children }) {
 
 function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
   const [adding, setAdding] = useState("");
-  const taken = seats.characters.filter((ch) => ch.seat);
+  // Play by post (Riccardo, 20/12/2026): a PC of the party stays a PC when nobody holds it.
+  const taken = seats.characters.filter((ch) => ch.seat || ch.party_pc);
   const npcs = seats.characters.filter((ch) => ch.party_npc);
-  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_npc && !ch.fallen);
+  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_pc && !ch.party_npc && !ch.fallen);
+  const [copied, setCopied] = useState(false);
+  // The player's key in a link: opened on another device, it gives back the same PC (no accounts).
+  const copyReturnLink = async () => {
+    try {
+      await navigator.clipboard.writeText(absoluteLink(`/rientra/${encodeURIComponent(matchId)}/${playerKey()}`));
+      setCopied(true);
+    } catch (err) {
+      fail(err);
+    }
+  };
   const act = (fn) => async () => {
     try {
       await fn();
@@ -991,14 +1020,20 @@ function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
       {taken.length > 0 && <div className="seat-group-label">Giocatori</div>}
       {taken.map((ch) => (
         <SeatCard key={ch.id} ch={ch}
-          subtitle={<>Lo gioca <strong>{ch.seat.display_name}</strong></>}
+          subtitle={ch.seat ? <>Lo gioca <strong>{ch.seat.display_name}</strong></> : "Nessun giocatore adesso: resta un PG, e il Master aspetta chi lo riprende"}
           tags={[
-            ch.seat.mine && <span key="mine" className="tag ok">tu</span>,
+            ch.seat?.mine && <span key="mine" className="tag ok">tu</span>,
+            !ch.seat && <span key="free" className="tag">senza giocatore</span>,
             ch.fallen && <span key="dead" className="tag danger" title={ch.fallen}>morto</span>,
             ch.entry === "pending" && <span key="entry" className="tag">sta arrivando</span>,
           ].filter(Boolean)}>
           {deathButtons(ch)}
-          {(ch.seat.mine || isAdmin) && (
+          {ch.seat?.mine && (
+            <button className="small" onClick={copyReturnLink} title="Aprilo su un altro dispositivo per riprendere questo personaggio. Non darlo a nessuno: vale come una password.">
+              {copied ? "Link copiato" : "Link per rientrare"}
+            </button>
+          )}
+          {ch.seat && (ch.seat.mine || isAdmin) && (
             <button className="small" onClick={act(() => api.releaseSeat(matchId, ch.id, !ch.seat.mine))}>{ch.seat.mine ? "Lascia il posto" : "Libera il posto"}</button>
           )}
         </SeatCard>

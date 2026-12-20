@@ -1126,3 +1126,8 @@ Richiesta di Riccardo: una campagna può essere scritta per un'edizione diversa 
 - Un job genera un blocco `<conversione>` di ≤ 600 token (regole pratiche: per esempio "caratteristiche ×5, punti ferita = (COS+TAG)/10"), da approvare come il digest. Entra nel prompt del planner dopo `<digest_regole>`, solo per quello scenario.
 - Le statistiche dei PNG nello scenario restano originali nel testo. Il planner le converte quando servono, seguendo `<conversione>`. Per i numeri delle schede dei PG vale la regola di sempre: il sistema li convalida e li registra, il modello no.
 - **Horror on the Orient Express non ne ha bisogno**: è l'edizione Chaosium 2014 per la 7ª edizione ("prepared for use with Call of Cthulhu 7th edition", Book IV p. 169). Le sue note di conversione servono a chi gioca con edizioni precedenti.
+
+### 16.x Gioco asincrono al posto del tempo reale (Riccardo, 20/12/2026)
+
+Sostituisce la parte «tempo reale» della Fase 6 (WebSocket, presenze): non si fa. Il gioco è asincrono: il party è fisso dall'inizio della partita, un PG resta un PG anche quando il suo giocatore è offline, il Master risponde solo quando hanno risposto tutti i PG del gruppo (anche con «Non faccio nulla»), e se nessuno fa niente il giro ricomincia senza chiamare l'LLM. Un giocatore rientra nel suo PG dallo stesso browser o con il suo link personale. Della Fase 6 restano da decidere con Riccardo i limiti (al minuto per posto, tetto giornaliero), la pagina dei consumi e `docs/ADMIN.md`.
+

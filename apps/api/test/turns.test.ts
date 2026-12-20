@@ -15,6 +15,7 @@ import { drainJobs } from "./helpers/jobs";
 const ADMIN = "test-admin-key";
 const KEY_A = "a".repeat(32);
 const KEY_B = "b".repeat(32);
+const KEY_C = "c".repeat(32);
 
 async function call(method: string, path: string, body?: unknown, who: { admin?: boolean; player?: string } = { admin: true }) {
   const headers: Record<string, string> = {};
@@ -162,7 +163,7 @@ async function setup(planMode: "off" | "always" = "off") {
   const c = created.data.campaign.id as string;
   const m = created.data.match.id as string;
   const invite = await call("POST", `/admin/campaigns/${c}/invites`);
-  for (const key of [KEY_A, KEY_B]) await call("POST", "/join", { campaign_id: c, invite_token: invite.data.token }, as(key));
+  for (const key of [KEY_A, KEY_B, KEY_C]) await call("POST", "/join", { campaign_id: c, invite_token: invite.data.token }, as(key));
   expect((await call("PUT", `/admin/campaigns/${c}/sheet-template`, TEMPLATE)).status).toBe(200);
   // Ada also fights: Dodge and Fighting (Brawl), for the reactions to an attack.
   const adaSheet = structuredClone(EXTRACTED);
@@ -1730,12 +1731,14 @@ describe("rounds of declarations and the Master resuming after a god correction 
     mockLlm({ master: "Il faro è buio. Cosa fate?", planner: { ...PLAN, richieste_tiro: [] }, archivist: quiet });
     await call("POST", `/admin/matches/${m}/start`);
     await drainJobs(stub);
-    // Together: Ada waits for Bruno. "Fai rispondere il Master": the round goes as it is.
+    // Together: Ada waits for Bruno. A player cannot send the round without the others (play by post);
+    // the admin can: the round goes as it is.
     expect((await say(m, "Salgo le scale")).status).toBe(201);
-    expect((await call("POST", `/matches/${m}/turns/last/proceed`, undefined, as(KEY_B))).status).toBe(202);
+    expect((await call("POST", `/matches/${m}/turns/last/proceed`, undefined, as(KEY_B))).status).toBe(403);
+    expect((await call("POST", `/matches/${m}/turns/last/proceed`)).status).toBe(202);
     await drainJobs(stub);
     expect((await log(m)).messages.at(-1).role).toBe("master");
-    expect((await call("POST", `/matches/${m}/turns/last/proceed`, undefined, as(KEY_A))).status).toBe(400);
+    expect((await call("POST", `/matches/${m}/turns/last/proceed`)).status).toBe(400);
     // Apart: Ada in the lantern room, Bruno at the harbour. Each group goes on its own.
     await place(stub, "ada_ferri", "Stanza della lanterna");
     await place(stub, "bruno_neri", "Porto");
@@ -1750,6 +1753,43 @@ describe("rounds of declarations and the Master resuming after a god correction 
     await place(stub, "ada_ferri", "Porto.");
     await place(stub, "bruno_neri", "porto");
     expect((await say(m, "Raggiungo Bruno")).status).toBe(201);
+  });
+
+  it("play by post: «Non faccio nulla», everyone passing calls no Master, a PC without its player is still awaited", async () => {
+    const { m, stub, bruno, c } = await setup("always");
+    mockLlm({ master: "Il faro è buio. Cosa fate?", planner: { ...PLAN, richieste_tiro: [] }, archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    const pass = (key = KEY_A) => call("POST", `/matches/${m}/messages`, { mode: "pass" }, as(key));
+    const n = (await turns(stub)).length;
+    // Both pass: a notice in the chat, no turn, and the round starts again.
+    expect((await pass()).status).toBe(201);
+    expect((await log(m)).round).toEqual([{ declared: ["Ada Ferri"], waiting: ["Bruno Neri"], rolls: false }]);
+    expect((await pass(KEY_B)).status).toBe(201);
+    expect((await turns(stub)).length).toBe(n);
+    const d = await log(m);
+    expect(d.messages.at(-1)).toMatchObject({ role: "system" });
+    expect(d.messages.at(-1).content).toContain("Nessuno fa niente");
+    expect(d.round).toBeNull();
+    // One passes, the other acts: the Master answers both, the pass included.
+    const calls = mockLlm({ master: "Bruno sale da solo.", planner: { ...PLAN, richieste_tiro: [] }, archivist: quiet });
+    await pass();
+    expect((await say(m, "Salgo le scale", KEY_B)).status).toBe(202);
+    await drainJobs(stub);
+    expect((await turns(stub)).length).toBe(n + 1);
+    const prompt = calls.find((c) => c.role === "planner")!.user;
+    expect(prompt).toContain("Ada Ferri non fa nulla.");
+    expect(prompt).toContain("Salgo le scale");
+    // Bruno's player frees the seat: Bruno is still a PC of the party, and the round waits for him.
+    expect((await call("POST", `/matches/${m}/seats/${bruno}/release`, undefined, as(KEY_B))).status).toBe(200);
+    expect((await say(m, "Aspetto Bruno")).status).toBe(201);
+    expect((await log(m)).round).toEqual([{ declared: ["Ada Ferri"], waiting: ["Bruno Neri"], rolls: false }]);
+    // The party is fixed: a character outside it cannot be taken now; Bruno can be taken back.
+    mockLlm({ extract: EXTRACTED });
+    const carla = (await call("POST", `/admin/campaigns/${c}/characters`, { source_text: SOURCE.replace("ADA FERRI", "CARLA ROSSI") })).data.character.id as string;
+    const late = await call("POST", `/matches/${m}/seats/${carla}/claim`, { display_name: "Marta" }, as(KEY_C));
+    expect(late.status).toBe(400);
+    expect((await call("POST", `/matches/${m}/seats/${bruno}/claim`, { display_name: "Marta" }, as(KEY_C))).status).toBe(200);
   });
 
   it("the Master asks two players to roll: he answers once both have rolled, with both rolls", async () => {
