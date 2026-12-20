@@ -60,6 +60,8 @@ export const TurnPlanSchema = z.object({
     malfunzionamento: z.coerce.number().int().min(1).max(100).catch(100),
     // A fighting maneuver (p. 105): its goal, and the Builds compared.
     manovra: S(80).default(""),
+    /** The target catches fire: the damage it takes every round until put out ("1d6" for a torch, rulebook p. 123). */
+    incendia: S(20).default(""),
     /** Rounds the firearm holds, when the sheet or the scenario says (a revolver 6, a pistol 8). */
     caricatore: z.coerce.number().int().min(1).max(200).optional().catch(undefined),
     corporatura_bersaglio: z.coerce.number().int().min(-2).max(20).optional().catch(undefined),
@@ -85,6 +87,8 @@ export const TurnPlanSchema = z.object({
     pow_bersaglio: z.coerce.number().int().min(1).max(300).optional().catch(undefined),
     effetto: S(200).default(""),
   }), 3),
+  /** Who is no longer burning in this turn (rolled on the ground, doused with water). */
+  spegne: List(S(60), 6),
   /** Who reloads a firearm in this turn: the server counts the rounds (ammo.ts). */
   ricariche: List(S(60), 6),
   // Combat turns (combat.ts): the server orders by DEX and keeps the turns; the planner says when.

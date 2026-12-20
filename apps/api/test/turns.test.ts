@@ -1272,6 +1272,46 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(world[`incantesimi_noti.${ada}`]).toEqual(["fiamma nera"]);
   });
 
+  it("a torch sets an enemy on fire: it burns every round until put out (rulebook p. 123; Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    const growl = { chi: "Il guardiano", cosa: "ringhia" };
+    let plan: Record<string, unknown> = {
+      ...PLAN, richieste_tiro: [], combattimento: { azione: "inizia", combattenti: [] }, azioni_nemici: [growl],
+      nemici: [{ nome: "Il guardiano", pf_max: 30, des: 300, speciali: [{ contro: "fuoco", effetto: "doppio" }] }],
+      attacchi: [{ attaccante: "Ada Ferri", bersaglio: "Il guardiano", arma: "torcia accesa", abilita: "Fighting (Brawl)", danno: "1d6", incendia: "1d6", difesa: { scelta: "nessuna" } }],
+    };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Gli spingo la torcia in faccia");
+    await drainJobs(stub);
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3, 3]); // Brawl 20 on 25; the torch 1d6 = 3, doubled by the weakness
+    });
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [growl] };
+    const r = await say(m, "/roll Fighting (Brawl)");
+    if (r.data.messages[0].roll.status === "pending") await call("POST", `/matches/${m}/rolls/${r.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_A));
+    await drainJobs(stub);
+    let lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Il guardiano prende fuoco (torcia accesa): 1d6 a ogni round finché le fiamme non si spengono.");
+    let world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["nemici.il_guardiano"]).toMatchObject({ pf: 24 });
+    // Bruno waits: the round ends and the fire burns, 1d6 = 2, doubled.
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([2]);
+    });
+    await say(m, "Aspetto", KEY_B);
+    await drainJobs(stub);
+    world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["nemici.il_guardiano"]).toMatchObject({ pf: 20 });
+    // The guardian rolls on the ground: no more fire.
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [{ chi: "Il guardiano", cosa: "si rotola a terra" }], spegne: ["Il guardiano"] };
+    await say(m, "Lo guardo");
+    await drainJobs(stub);
+    lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Le fiamme su Il guardiano si spengono.");
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["in_fiamme.il_guardiano"]).toBeUndefined();
+  });
+
   it("ends the fight when nobody of the party can act (Riccardo, 20/12/2026)", async () => {
     const { m, stub } = await setup("always");
     const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };

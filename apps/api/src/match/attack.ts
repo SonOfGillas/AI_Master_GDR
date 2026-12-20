@@ -136,6 +136,8 @@ export function maneuverEffect(goal: string, attacker: string): { state: string;
 /** A PC's attack between its declaration and its roll, and the shape the server resolves any attack with. */
 export interface PendingAttack {
   bersaglio: string;
+  /** Damage every round once the target catches fire. */
+  incendia?: string;
   arma: string;
   danno: string;
   abilita: string;

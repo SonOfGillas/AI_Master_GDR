@@ -994,7 +994,7 @@ export class MatchDO extends DurableObject<Env> {
         setWorld(this.sql, `colpi_subiti.${c.id}`, {
           attaccante: req.attacker, danno: req.damage ?? (req.weapon === "firearm" ? "1d10" : "1d6"),
           arma: req.weapon_name ?? (req.weapon === "firearm" ? "arma da fuoco" : "attacco"),
-          tipo: req.maneuver ? "manovra" : req.weapon === "firearm" ? "fuoco" : "mischia", manovra: req.maneuver, livello: res.attacker.level,
+          tipo: req.maneuver ? "manovra" : req.weapon === "firearm" ? "fuoco" : "mischia", manovra: req.maneuver, livello: res.attacker.level, ...(req.burn ? { incendia: req.burn } : {}),
         }, null, "archivist");
       } else if (res.defenderHits) {
         setWorld(this.sql, `contrattacco.${c.id}`, { bersaglio: req.attacker }, null, "archivist");
@@ -1433,6 +1433,13 @@ export class MatchDO extends DurableObject<Env> {
       diceLines.push(`${en.nome} entra nello scontro: ${en.pf_max} PF`);
     }
     this.reloads(plan.ricariche, turnId, diceLines);
+    for (const n of plan.spegne) {
+      const k = `in_fiamme.${enemyKey(n).slice("nemici.".length)}`;
+      if (!loadWorld(this.sql)[k]) continue;
+      setWorld(this.sql, k, null, turnId, "archivist");
+      this.systemEvent(`Le fiamme su ${n} si spengono.`, null, { kind: "fire", who: n, out: true }, turnId);
+      diceLines.push(`Le fiamme su ${n} si spengono.`);
+    }
     await this.planCures(turn, plan, ctx, turnId, diceLines);
     await this.planSpells(turn, plan, ctx, turnId, diceLines);
     const attacks = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
@@ -1889,7 +1896,39 @@ export class MatchDO extends DurableObject<Env> {
       const a = world[ammoKey(n)] as Ammo | undefined;
       return a && typeof a === "object" ? [`${n}, ${a.arma}: ${ammoText(a)} colpi`] : [];
     });
-    return list.length ? `\nMunizioni (le tiene il sistema): ${list.join("; ")}.` : "";
+    const burning = Object.entries(world).filter(([k, v]) => k.startsWith("in_fiamme.") && v).map(([, v]) => v as { chi: string; danno: string });
+    return (list.length ? `\nMunizioni (le tiene il sistema): ${list.join("; ")}.` : "") + (burning.length ? `\nIn fiamme (il sistema tira il danno a ogni round, finché qualcuno non spegne le fiamme): ${burning.map((b) => `${b.chi} (${b.danno})`).join(", ")}.` : "");
+  }
+
+  /** The target catches fire (rulebook p. 123: one round of being burned is one incident). */
+  private ignite(target: string, damage: string, source: string, turnId: number): string {
+    const k = `in_fiamme.${enemyKey(target).slice("nemici.".length)}`;
+    const t = `${target} prende fuoco (${source}): ${damage} a ogni round finché le fiamme non si spengono.`;
+    setWorld(this.sql, k, { chi: target, danno: damage, fonte: source }, turnId, "archivist");
+    this.systemEvent(t, null, { kind: "fire", who: target, damage, source }, turnId);
+    return t;
+  }
+
+  /** At the end of every round each burning combatant takes the fire's damage. */
+  private async burnRolls(turnId: number): Promise<string[]> {
+    const lines: string[] = [];
+    const world = loadWorld(this.sql);
+    const party = [
+      ...this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => ({ id: s.character_id, name: getMeta(this.sql, `name:${s.character_id}`) ?? s.character_id })),
+      ...(await this.partyNpcs()).map((n) => ({ id: n.id, name: n.name })),
+    ];
+    for (const [k, v] of Object.entries(world)) {
+      if (!k.startsWith("in_fiamme.") || !v) continue;
+      const b = v as { chi: string; danno: string };
+      const foe = world[enemyKey(b.chi)] as Enemy | undefined;
+      const pc = findByName(party, b.chi);
+      if ((foe && foe.pf <= 0) || (pc && this.fallenIds().includes(pc.id)) || (!foe && !pc)) {
+        setWorld(this.sql, k, null, turnId, "archivist");
+        continue;
+      }
+      lines.push(await this.dealDamage(null, "il fuoco", b.chi, b.danno, "fiamme", "ambiente", "normal", turnId, party));
+    }
+    return lines;
   }
 
   /** Who reloads in this turn (rulebook p. 113): a clip in one round, two shells a round otherwise. */
@@ -1973,7 +2012,7 @@ export class MatchDO extends DurableObject<Env> {
       plan.attacchi.push({
         attaccante: actorPc.name, bersaglio: aliveEnemies[0]!, arma: fire ? "arma da fuoco" : "colpo", abilita: fire ? "Firearms (Handgun)" : "Fighting (Brawl)",
         valore: undefined, danno: fire ? "1d10" : "1d3+db", tipo: undefined, distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100,
-        manovra: man, corporatura_bersaglio: undefined, difesa: undefined,
+        manovra: man, corporatura_bersaglio: undefined, difesa: undefined, incendia: "",
       });
     }
     // A PC attacks only with their own message, never in the turn after a roll (live test: the planner
@@ -2000,7 +2039,7 @@ export class MatchDO extends DurableObject<Env> {
         const last = en?.arma ?? weaponFromNote(`${en?.note ?? ""} ${findEntity(this.sql, c.nome)?.card ?? ""}`);
         plan.attacchi.push({
           attaccante: c.nome, bersaglio: target, arma: last?.arma ?? "attacco", abilita: "", valore: last?.valore ?? 40, danno: last?.danno ?? "1d4",
-          tipo: last?.tipo ?? "mischia", distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100, manovra: "", corporatura_bersaglio: undefined, difesa: undefined,
+          tipo: last?.tipo ?? "mischia", distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100, manovra: "", corporatura_bersaglio: undefined, difesa: undefined, incendia: "",
         });
         diceLines.push(`(${c.nome} doveva agire e il piano non gli dava un'azione: attacca ${target})`);
       }
@@ -2045,7 +2084,7 @@ export class MatchDO extends DurableObject<Env> {
       const skill = parseCheckWords(a.abilita).query.trim() || (kind === "ambiente" ? "Throw" : kind === "fuoco" ? (isHandgun(a.arma, "") || !/fucil|rifle|shotgun|carabin/i.test(a.arma) ? "Firearms (Handgun)" : "Firearms (Rifle/Shotgun)") : "Fighting (Brawl)");
       const base: PendingAttack = {
         bersaglio: a.bersaglio, arma: a.arma, danno: a.danno, abilita: skill, tipo: kind, distanza: a.distanza, condizioni: a.condizioni,
-        malf: a.malfunzionamento, manovra: a.manovra, automatica: a.automatica,
+        malf: a.malfunzionamento, manovra: a.manovra, automatica: a.automatica, ...(a.incendia ? { incendia: a.incendia } : {}),
         // The scene as a weapon: no defense unless the Master grants a dodge, never a counter-attack
         // (Riccardo, 20/12/2026: "se uno fa una bella azione è giusto che il nemico … subisca l'effetto e basta").
         difesa: {
@@ -2121,7 +2160,7 @@ export class MatchDO extends DurableObject<Env> {
         }
         reactions.push({
           pcId: targetPc.id, attacker: a.attaccante,
-          extra: { damage: a.danno, weapon_name: a.arma, attack_bonus: base.bonus, attack_penalty: base.penalty, attack_difficulty: base.difficulty, maneuver: kind === "manovra" ? a.manovra : undefined, notes: base.notes },
+          extra: { damage: a.danno, weapon_name: a.arma, attack_bonus: base.bonus, attack_penalty: base.penalty, attack_difficulty: base.difficulty, maneuver: kind === "manovra" ? a.manovra : undefined, notes: base.notes, ...(a.incendia ? { burn: a.incendia } : {}) },
         });
         diceLines.push(`${a.attaccante} attacca ${targetPc.name} (${a.arma}${kind === "manovra" ? `, manovra: ${a.manovra}` : ""}): il giocatore sceglie come reagire, poi il sistema tira. Non raccontare l'esito.`);
       } else if (targetNpc) {
@@ -2235,11 +2274,12 @@ export class MatchDO extends DurableObject<Env> {
       setWorld(this.sql, `prova_cos.${actor.id}`, null, turnId, "archivist");
       lines.push(this.conOutcome(actor, roll.outcome === "success", turnId));
     }
-    const hit = world[`colpi_subiti.${actor.id}`] as { attaccante: string; danno: string; arma: string; tipo?: AttackKind; manovra?: string; livello?: Level } | undefined;
+    const hit = world[`colpi_subiti.${actor.id}`] as { attaccante: string; danno: string; arma: string; tipo?: AttackKind; manovra?: string; livello?: Level; incendia?: string } | undefined;
     if (hit) {
       setWorld(this.sql, `colpi_subiti.${actor.id}`, null, turnId, "archivist");
       if (hit.manovra) lines.push(this.applyManeuver(hit.attaccante, actor.name, hit.manovra, party, turnId));
       else lines.push(await this.dealDamage(null, hit.attaccante, actor.name, hit.danno, hit.arma, hit.tipo ?? "mischia", hit.livello && extremeDamage(hit.livello, "regular") ? (impales(hit.tipo ?? "mischia", hit.arma) ? "impale" : "max") : "normal", turnId, party));
+      if (!hit.manovra && hit.incendia) lines.push(this.ignite(actor.name, hit.incendia, hit.arma, turnId));
     }
     const back = world[`contrattacco.${actor.id}`] as { bersaglio: string } | undefined;
     if (back) {
@@ -2325,6 +2365,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       const mode = extremeDamage(r.level, p.difficulty) ? (impales(p.tipo, p.arma) ? "impale" : "max") : "normal";
       lines.push(await this.dealDamage(attacker.id, attacker.name, p.bersaglio, p.danno, shots > 1 ? `${p.arma}, colpo ${i + 1}` : p.arma, p.tipo, mode, turnId, party));
+      if (p.incendia) lines.push(this.ignite(p.bersaglio, p.incendia, p.arma, turnId));
     }
     return lines;
   }
@@ -2375,7 +2416,7 @@ export class MatchDO extends DurableObject<Env> {
     const foe = !who ? (loadWorld(this.sql)[enemyKey(target)] as Enemy | undefined) : undefined;
     if (foe && typeof foe === "object" && (foe.armatura || foe.speciali?.length)) {
       const min = Math.max(0, rollDice(exp, { die: () => 1 }).total);
-      const d = applyDefenses(total, Math.min(total, min), damageTags(kind, weapon, impales(kind, weapon)), foe);
+      const d = applyDefenses(total, Math.min(total, min), damageTags(kind, weapon, impales(kind, weapon)), foe, weapon);
       reduced = d.notes;
       total = d.total;
     }
@@ -2586,7 +2627,7 @@ export class MatchDO extends DurableObject<Env> {
     const res = this.advanceCombat(turnId, actor, mode, { start, end, actorRollPending: plan.richieste_tiro.some((r) => sameName(r.chi, actor)) });
     const roundAfter = (loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined)?.round ?? 0;
     if (roundBefore && roundAfter > roundBefore) {
-      const dying = await this.dyingRolls(turnId);
+      const dying = [...await this.burnRolls(turnId), ...await this.dyingRolls(turnId)];
       if (dying.length) res.line = [res.line, ...dying].filter(Boolean).join("\n");
     }
     return res;
@@ -2605,6 +2646,7 @@ export class MatchDO extends DurableObject<Env> {
     const say = (t: string, event: Record<string, unknown> = { kind: "combat" }) => this.systemEvent(t, null, event, turnId);
     const finish = (why: string) => {
       for (const [k, v] of Object.entries(loadWorld(this.sql))) {
+        if (k.startsWith("in_fiamme.") && v) setWorld(this.sql, k, null, turnId, "archivist");
         if (k.startsWith("condizioni.") && (v as { stato?: string } | null)?.stato === LEFT_FIGHT) setWorld(this.sql, k, null, turnId, "archivist");
       }
       setWorld(this.sql, COMBAT_KEY, null, turnId, "archivist");
@@ -3032,7 +3074,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
       for (const op of a.operazioni_stato) {
-        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|cura\.|incantesimo\.|incantesimi_noti\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
+        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
         setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
       }
       // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).

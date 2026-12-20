@@ -86,10 +86,11 @@ export const PLANNER_TAIL_V2: Prompt = {
  "nemici": [{"nome": "string", "pf_max": 12, "des": 50, "note": "string", "armatura": 0, "speciali": []}],
  "combattimento": {"azione": "nessuna|inizia|finisce", "combattenti": [{"nome": "string", "des": 50, "arma_pronta": false}], "escono": ["chi lascia lo scontro"]},
  "attacchi": [{"attaccante": "nome", "bersaglio": "nome", "arma": "string", "abilita": "abilità della scheda o delle statistiche", "valore": 45, "danno": "1d6+db",
-   "tipo": "mischia|fuoco|manovra|ambiente", "distanza": "bruciapelo|base|lunga|molto_lunga", "condizioni": ["riparo_parziale"], "automatica": false, "malfunzionamento": 100, "caricatore": 6,
+   "tipo": "mischia|fuoco|manovra|ambiente", "distanza": "bruciapelo|base|lunga|molto_lunga", "condizioni": ["riparo_parziale"], "automatica": false, "malfunzionamento": 100, "caricatore": 6, "incendia": "",
    "manovra": "", "corporatura_bersaglio": 0, "difesa": {"scelta": "schiva|contrattacca|nessuna", "valore": 30, "danno": "1d3"}}],
  "azioni_nemici": [{"chi": "nome del nemico", "cosa": "fugge verso la porta"}],
  "ricariche": ["chi ricarica la sua arma da fuoco in questo turno"],
+ "spegne": ["chi non brucia più"],
  "cure": [{"chi": "chi cura", "paziente": "chi viene curato", "abilita": "First Aid"}],
  "incantesimi": [{"chi": "chi lancia", "incantesimo": "nome", "pm": 0, "san": "1d6", "primo_lancio": false, "bersaglio": "", "danno": "", "effetto": "string"}],
  "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"}],
@@ -117,6 +118,10 @@ export const PLANNER_TAIL_V2: Prompt = {
      · MANOVRE: per disarmare, atterrare, immobilizzare, spingere o liberarsi da una presa, "tipo": "manovra" e in "manovra" lo scopo ("atterrare", "disarmare", "immobilizzare", "spingere", "liberarsi"). "corporatura_bersaglio": la Corporatura del bersaglio (dalle statistiche; 0 per un adulto medio). Il sistema confronta le Corporature, tira il contrapposto e registra l'effetto (a terra, disarmato, immobilizzato: un dado penalità alle sue azioni). Una manovra non fa danno.
      · DIFESA DEL NEMICO: quando un PG lo attacca in mischia o con una manovra, in "difesa" scegli come reagisce il nemico ("schiva" o "contrattacca", con il suo valore e il danno del suo colpo). Un nemico già difeso nel round è in inferiorità: il sistema dà un dado bonus a chi lo attacca dopo.
      · NEMICI NEL LORO TURNO: ogni nemico che <fase> ti dice di risolvere in questo turno DEVE agire: attacca (in "attacchi", con il PG o il PNG che colpisce) oppure, se non attacca, scrivi in "azioni_nemici" cosa fa (fugge, si arrende, si nasconde, ricarica). Se non gli dai né un attacco né un'azione, il sistema lo fa attaccare il PG di turno.
+     · OGGETTI DELLA SCENA E DELLA TRAMA (una torcia, una lampada a olio, l'acqua santa, un pugnale d'argento, un sigillo): sono armi come le altre.
+       - Impugnato è "mischia" con Fighting (Brawl); lanciato, versato o fatto cadere è "ambiente". Il danno lo indica il manuale: una torcia accesa "1d6" (fuoco), una bottiglia d'olio in fiamme "1d6", l'acido forte "1d6".
+       - Se il bersaglio prende fuoco metti "incendia" con il danno a ogni round ("1d6"): il sistema lo fa bruciare finché qualcuno non spegne le fiamme. Chi si getta a terra o in acqua, o viene coperto, va in "spegne".
+       - Le debolezze a un oggetto preciso (questa creatura teme l'argento, il Segno degli Antichi la ferisce) vanno negli "speciali" del nemico, con "contro" uguale al nome dell'oggetto.
      · NON SOLO ATTACCHI: nel suo turno un PG può fare altro, e non va trasformato in un attacco:
        - parlare per fermare lo scontro (Persuade, Intimidate, Fast Talk, Charm; difficile se il nemico ha buone ragioni per combattere): se riesce, metti in "azioni_nemici" che esitano, trattano o si arrendono, e "finisce" quando smettono tutti;
        - usare l'ambiente contro qualcuno (spingergli addosso una pila di casse, fargli cadere in testa una lampada, lanciargli qualcosa): è un attacco con "tipo": "ambiente", "abilita" la prova adatta (Throw per lanciare, STR per spingere qualcosa di pesante, DEX per un gesto rapido) e "danno" per quanto è pesante ("1d3" un oggetto piccolo, "1d6" una cassa, "2d6" una pila di casse o una trave). Il sistema chiede il tiro e tira il danno: non metterlo negli "effetti". Una bella giocata va premiata: di solito il bersaglio non si difende ("difesa": {"scelta": "nessuna"}). Concedi "schiva" solo se è davvero verosimile che lo veda arrivare e si sposti in tempo;

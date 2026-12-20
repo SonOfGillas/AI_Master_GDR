@@ -109,7 +109,7 @@ export function damageTags(kind: string, weapon: string, impaling: boolean): str
   if (kind === "fuoco") tags.push("proiettili");
   if (kind === "fuoco" && /pallettoni|doppietta|shotgun|a pompa|canne mozze|calibro 12/.test(w)) tags.push("pallettoni");
   if (/fuoco|fiamm|olio|incendi|benzina|torcia|brucia|molotov|dinamite|esplos/.test(w)) tags.push("fuoco");
-  if (kind !== "fuoco") tags.push(impaling ? "lame" : "contundenti");
+  if (kind !== "fuoco" && !tags.includes("fuoco")) tags.push(impaling ? "lame" : "contundenti");
   return tags;
 }
 
@@ -128,12 +128,15 @@ const TAG_WORDS: [RegExp, string][] = [
  * An enemy's specials, then its armour, on a blow's total (`min`: the lowest the dice could give).
  * Fire and magic go through armour made of hide; a weakness doubles before armour.
  */
-export function applyDefenses(total: number, min: number, tags: string[], e: Pick<Enemy, "armatura" | "speciali">): { total: number; notes: string[] } {
+export function applyDefenses(total: number, min: number, tags: string[], e: Pick<Enemy, "armatura" | "speciali">, weapon = ""): { total: number; notes: string[] } {
+  // A special against one object of the plot (a silver dagger, holy water): matched on the weapon's name.
+  const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const notes: string[] = [];
   let t = total;
   for (const sp of e.speciali ?? []) {
     const word = TAG_WORDS.find(([re]) => re.test(sp.contro.toLowerCase()))?.[1];
-    if (!word || !tags.includes(word)) continue;
+    const object = !word && plain(sp.contro).length > 2 && plain(weapon).includes(plain(sp.contro));
+    if (!object && (!word || !tags.includes(word))) continue;
     const before = t;
     t = sp.effetto === "immune" ? 0 : sp.effetto === "uno" ? Math.min(t, 1) : sp.effetto === "minimo" ? Math.min(t, min) : sp.effetto === "dimezzato" ? Math.floor(t / 2) : t * 2;
     notes.push(`${SPECIAL_IT[sp.effetto]} ${sp.contro} (${before} → ${t})`);

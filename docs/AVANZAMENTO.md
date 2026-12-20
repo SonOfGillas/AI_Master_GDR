@@ -718,4 +718,10 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - la riduzione si legge nella scheda del danno in chat, per esempio «2d6 (3, 4) = 7; armatura 2 (7 → 5): 5 a segno»;
   - l'armatura non ferma la magia; un nemico immune alle armi materiali si ferisce solo con il fuoco o con un incantesimo;
   - armatura e speciali compaiono in <nemici>, così il Master li tiene presenti nel racconto.
-- In tutto 130 test Worker verdi.
+- **Oggetti della scena e della trama come armi** (Riccardo: «in uno scenario abbiamo usato delle torce per dar fuoco a un nemico»):
+  - una torcia impugnata è un attacco in mischia con Fighting (Brawl); un oggetto lanciato, versato o fatto cadere è «ambiente». Il danno è quello del manuale: torcia 1d6, fuoco (p. 123);
+  - **prendere fuoco** (`incendia` nell'attacco): il bersaglio brucia e alla fine di ogni round il server tira il danno del fuoco, finché qualcuno non spegne le fiamme (`spegne` nel piano);
+  - le fiamme si spengono da sole quando lo scontro finisce;
+  - chi brucia compare in <fase>;
+  - una **debolezza a un oggetto preciso della trama** (l'argento, il Segno degli Antichi) si confronta con il nome dell'arma: un pugnale d'argento fa danno doppio a chi teme l'argento, un coltello no.
+- In tutto 132 test Worker verdi.

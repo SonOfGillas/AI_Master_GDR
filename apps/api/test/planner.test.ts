@@ -201,3 +201,12 @@ describe("enemy armour, immunities and weaknesses (rulebook p. 108; Riccardo, 20
     expect(applyDefenses(4, 1, damageTags("ambiente", "lampada a olio", false), { armatura: 1, speciali: [{ contro: "fuoco", effetto: "doppio" }] }).total).toBe(7);
   });
 });
+
+describe("a weakness to one object of the plot (Riccardo, 20/12/2026)", () => {
+  it("matches the special on the weapon's name", async () => {
+    const { applyDefenses, damageTags } = await import("../src/match/wounds");
+    const silver = { armatura: 3, speciali: [{ contro: "argento", effetto: "doppio" as const }] };
+    expect(applyDefenses(4, 1, damageTags("mischia", "pugnale d'argento", true), silver, "pugnale d'argento").total).toBe(5); // 4 × 2 − 3
+    expect(applyDefenses(4, 1, damageTags("mischia", "coltello", true), silver, "coltello").total).toBe(1);
+  });
+});

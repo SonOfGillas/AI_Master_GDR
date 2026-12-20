@@ -93,6 +93,8 @@ export interface ReactionRequest {
   attack_difficulty?: "regular" | "hard" | "extreme";
   /** A fighting maneuver instead of a blow: the goal ("atterrare", "disarmare"). */
   maneuver?: string;
+  /** The blow sets the PC on fire: the damage every round. */
+  burn?: string;
   notes?: string[];
   done?: { choice: string; message_id: number };
 }
