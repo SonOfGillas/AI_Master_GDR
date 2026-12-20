@@ -15,7 +15,7 @@ const PLAN_IT = {
 export default function MemoryPanel({ matchId, seats, refreshKey, fail, onChanged }) {
   const mem = api.memory(matchId);
   const [view, setView] = useState(null);
-  const [tab, setTab] = useState("facts");
+  const [tab, setTab] = useState("session");
 
   const load = useCallback(() => api.memory(matchId).view().then(setView).catch(fail), [matchId, fail]);
   useEffect(() => {
@@ -40,10 +40,11 @@ export default function MemoryPanel({ matchId, seats, refreshKey, fail, onChange
   return (
     <section className="memory-panel">
       <div className="segmented wrap">
-        {[["facts", "Fatti"], ["entities", "Schede"], ["world", "Stato"], ["proposals", `Proposte${pending.length ? ` (${pending.length})` : ""}`], ["turns", "Turni"], ["plan", "Master plan"], ["tools", "Strumenti"]].map(([k, label]) => (
+        {[["session", "Sessione"], ["facts", "Fatti"], ["entities", "Schede"], ["world", "Stato"], ["proposals", `Proposte${pending.length ? ` (${pending.length})` : ""}`], ["turns", "Turni"], ["plan", "Master plan"], ["tools", "Strumenti"]].map(([k, label]) => (
           <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
+      {tab === "session" && <SessionPrep mem={mem} fail={fail} refreshKey={refreshKey} />}
       {tab === "facts" && <Facts view={view} run={run} mem={mem} />}
       {tab === "entities" && <Entities view={view} run={run} mem={mem} />}
       {tab === "world" && <World view={view} run={run} mem={mem} />}
@@ -52,6 +53,104 @@ export default function MemoryPanel({ matchId, seats, refreshKey, fail, onChange
       {tab === "plan" && <Plan mem={mem} fail={fail} refreshKey={refreshKey} />}
       {tab === "tools" && <Tools view={view} run={run} mem={mem} names={names} fail={fail} />}
     </section>
+  );
+}
+
+const TRIGGER_IT = { inizio: "inizio della partita", nuova_sessione: "nuova sessione", scene_finite: "scene preparate finite", fuori_piano: "giocatori fuori dal piano", admin: "a mano" };
+
+/**
+ * Session preparation (Riccardo, 20/12/2026): the scenes the Master planned before the session, the one
+ * the party is in, and "Prepara la sessione" with notes. Rare and wide: it reads the scenario ahead.
+ */
+function SessionPrep({ mem, fail, refreshKey }) {
+  const [v, setV] = useState(null);
+  const [notes, setNotes] = useState("");
+  const [open, setOpen] = useState(null);
+  const load = useCallback(() => mem.sessionPrep().then(setV).catch(fail), [mem.sessionPrep]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+  }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!v?.pending) return;
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [v?.pending, load]);
+  if (!v) return <p className="muted">Caricamento…</p>;
+  const p = v.prep?.plan;
+  const prepare = async () => {
+    try {
+      setV(await mem.prepareSession(notes));
+      setNotes("");
+    } catch (err) {
+      fail(err);
+    }
+  };
+  return (
+    <div className="prep">
+      <p className="muted">
+        Prima di una sessione il Master rilegge lo scenario dal punto in cui siete in avanti e prepara le prossime scene. Succede da sola all'inizio della partita,
+        dopo ore di pausa, quando le scene preparate finiscono o i giocatori escono dal piano; oppure qui, a mano.
+      </p>
+      {v.pending && <p className="prep-pending"><span className="dots"><i /><i /><i /></span> Il Master sta preparando la sessione ({TRIGGER_IT[v.pending] ?? v.pending})…</p>}
+      {v.error && !v.pending && <p className="danger-text">Ultima preparazione non riuscita: {v.error}</p>}
+      {p ? (
+        <>
+          <div className="prep-head">
+            <div><strong>Dove siamo</strong><p>{p.dove_siamo}</p></div>
+            {p.obiettivo_sessione && <div><strong>Obiettivo della sessione</strong><p>{p.obiettivo_sessione}</p></div>}
+          </div>
+          {v.off_plan > 0 && <p className="tag warn">Fuori dal piano da {v.off_plan} turn{v.off_plan > 1 ? "i" : "o"}</p>}
+          <ol className="prep-scenes">
+            {p.scene.map((sc) => (
+              <li key={sc.id} className={sc.id === v.prep.current_scene ? "current" : ""}>
+                <button className="link-btn prep-scene-title" onClick={() => setOpen(open === sc.id ? null : sc.id)}>
+                  <span className="tag">{sc.id}</span> {sc.titolo}{sc.id === v.prep.current_scene && <span className="tag ok">in corso</span>}
+                </button>
+                <small className="muted">{sc.scopo}</small>
+                {open === sc.id && (
+                  <div className="prep-detail">
+                    {sc.cosa_succede && <p>{sc.cosa_succede}</p>}
+                    {sc.cosa_mostrare.length > 0 && <p><strong>Da mostrare:</strong> {sc.cosa_mostrare.join("; ")}</p>}
+                    {sc.indizi.length > 0 && (
+                      <ul>{sc.indizi.map((i, k) => <li key={k}>{i.essenziale && <span className="tag warn">essenziale</span>} {i.cosa}{i.come ? `: ${i.come}` : ""}{i.alternative?.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}</li>)}</ul>
+                    )}
+                    {sc.png.length > 0 && <p><strong>PNG:</strong> {sc.png.map((n) => `${n.nome} (vuole ${n.vuole || "—"}): ${n.reazioni}`).join(" · ")}</p>}
+                    {sc.segreti.length > 0 && <p><strong>Segreti:</strong> {sc.segreti.join("; ")}</p>}
+                    {sc.tiri_probabili.length > 0 && <p><strong>Tiri probabili:</strong> {sc.tiri_probabili.join("; ")}</p>}
+                    {sc.uscite.length > 0 && <p><strong>Uscite:</strong> {sc.uscite.map((u) => `se ${u.se} → ${u.verso}`).join("; ")}</p>}
+                    {sc.sezioni.length > 0 && <small className="muted">Sezioni dello scenario: {sc.sezioni.map((n) => `§${n}`).join(", ")}{sc.capitolo !== null ? ` · capitolo ${sc.capitolo + 1}` : ""}</small>}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+          {p.reazioni_previste.length > 0 && (
+            <details>
+              <summary>Se i giocatori… ({p.reazioni_previste.length})</summary>
+              <ul>{p.reazioni_previste.map((r, k) => <li key={k}><strong>{r.se}</strong> → {r.allora}</li>)}</ul>
+            </details>
+          )}
+          {p.passaggio_capitolo?.quando && <p><strong>Passaggio al capitolo successivo:</strong> {p.passaggio_capitolo.quando}</p>}
+          <small className="muted">
+            Versione {v.prep.version} · {TRIGGER_IT[v.prep.trigger] ?? v.prep.trigger} · dopo il turno {v.prep.based_on_turn} · ha letto circa {Math.round(v.prep.context_tokens / 1000)}k token
+            {v.prep.notes ? ` · note: «${v.prep.notes}»` : ""}
+          </small>
+        </>
+      ) : (
+        !v.pending && <p className="muted">Ancora nessuna preparazione: la prima si fa con «Inizia la partita» o qui sotto.</p>
+      )}
+      <div className="prep-form">
+        <textarea rows={2} value={notes} maxLength={2000} onChange={(e) => setNotes(e.target.value)}
+          placeholder="Note per il Master (facoltative): dove vorresti arrivare stasera, cosa evitare, chi manca…" />
+        <button className="primary" disabled={!!v.pending} onClick={prepare}>Prepara la sessione</button>
+      </div>
+      {v.versions.length > 1 && (
+        <details>
+          <summary>Preparazioni precedenti ({v.versions.length - 1})</summary>
+          <ul>{v.versions.slice(1).map((x) => <li key={x.version}>v{x.version} · {TRIGGER_IT[x.trigger] ?? x.trigger} · turno {x.based_on_turn} · {x.created_at.slice(0, 16).replace("T", " ")}</li>)}</ul>
+        </details>
+      )}
+    </div>
   );
 }
 

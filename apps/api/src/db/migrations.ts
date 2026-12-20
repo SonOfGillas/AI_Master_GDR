@@ -253,4 +253,10 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   -- The Master's roll requests ("TIRO:" lines) and other per-message data.
   ALTER TABLE messages ADD COLUMN meta_json TEXT;
   `,
+  // v5 — session preparation (Riccardo, 20/12/2026): the scenes planned before a session of play.
+  `
+  CREATE TABLE session_preps (
+    version INTEGER PRIMARY KEY, based_on_turn INTEGER NOT NULL, trigger TEXT NOT NULL, chapter_ord INTEGER,
+    prep_json TEXT NOT NULL, notes TEXT, tokens INTEGER NOT NULL, context_tokens INTEGER NOT NULL, created_at TEXT NOT NULL);
+  `,
 ];

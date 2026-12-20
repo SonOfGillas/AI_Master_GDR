@@ -1,0 +1,124 @@
+// Session preparation (Riccardo, 20/12/2026): a rare, wide call that reads the scenario ahead and plans
+// the scenes to show the players next, with the ways from one to the next. Every turn then gets only the
+// current scene in full; the archivist says which prepared scene the party is in.
+
+import { z } from "zod";
+
+/** How much of the scenario the preparation reads (tokens): far more than a turn, because it is rare. */
+export const PREP_BUDGET = { scenario: 70_000, memory: 6_000, perTurn: 1_400 } as const;
+
+/** A new session: the last message is older than this, and the next narrative turn prepares again. */
+export const SESSION_GAP_MS = 6 * 60 * 60_000;
+
+/** Turns that must pass between two automatic preparations (a manual one is always allowed). */
+export const PREP_MIN_TURNS = 6;
+
+export type PrepTrigger = "inizio" | "nuova_sessione" | "scene_finite" | "fuori_piano" | "admin";
+
+const S = (n = 600) => z.string().trim().max(n);
+const List = <T extends z.ZodTypeAny>(t: T, max: number) => z.array(t).max(max).default([]);
+
+export const SceneSchema = z.object({
+  id: z.string().trim().regex(/^s\d{1,2}$/, "id come s1, s2…"),
+  titolo: S(120).min(1),
+  capitolo: z.coerce.number().int().min(0).max(500).nullable().default(null),
+  sezioni: List(z.coerce.number().int().min(0), 12),
+  scopo: S(400).default(""),
+  cosa_succede: S(1200).default(""),
+  cosa_mostrare: List(S(300), 8),
+  indizi: List(z.object({ cosa: S(300), come: S(300).default(""), essenziale: z.boolean().default(false), alternative: List(S(200), 3) }).passthrough(), 8),
+  png: List(z.object({ nome: S(80), vuole: S(300).default(""), reazioni: S(400).default("") }).passthrough(), 6),
+  segreti: List(S(300), 6),
+  tiri_probabili: List(S(120), 6),
+  uscite: List(z.object({ se: S(300), verso: z.string().trim().max(20) }).passthrough(), 6),
+});
+export type Scene = z.infer<typeof SceneSchema>;
+
+export const PrepSchema = z
+  .object({
+    dove_siamo: S(800).min(1),
+    obiettivo_sessione: S(500).default(""),
+    scene: z.array(SceneSchema).min(2, "almeno 2 scene").max(8, "al massimo 8 scene"),
+    scena_corrente: z.string().trim().max(20),
+    reazioni_previste: List(z.object({ se: S(300), allora: S(500) }).passthrough(), 10),
+    passaggio_capitolo: z.object({ quando: S(400), verso_capitolo: z.coerce.number().int().min(0).nullable().default(null) }).partial().optional(),
+    ritmo: S(400).default(""),
+    note_per_il_master: S(800).default(""),
+  })
+  .superRefine((p, ctx) => {
+    const ids = new Set(p.scene.map((s) => s.id));
+    if (ids.size !== p.scene.length) ctx.addIssue({ code: "custom", path: ["scene"], message: "id di scena ripetuti" });
+    if (!ids.has(p.scena_corrente)) ctx.addIssue({ code: "custom", path: ["scena_corrente"], message: "non è l'id di una scena" });
+    for (const s of p.scene) {
+      for (const u of s.uscite) {
+        if (u.verso !== "fine" && u.verso !== "capitolo_successivo" && !ids.has(u.verso)) {
+          ctx.addIssue({ code: "custom", path: ["scene", s.id, "uscite"], message: `uscita verso «${u.verso}» che non esiste` });
+        }
+      }
+    }
+  });
+export type Prep = z.infer<typeof PrepSchema>;
+
+export type PrepRow = {
+  version: number;
+  based_on_turn: number;
+  trigger: PrepTrigger;
+  chapter_ord: number | null;
+  prep_json: string;
+  notes: string | null;
+  tokens: number;
+  context_tokens: number;
+  created_at: string;
+};
+
+/** The current scene: the one the archivist marked, if it is in this preparation, else the prepared start. */
+export function currentScene(prep: Prep, marked: unknown): Scene {
+  return prep.scene.find((s) => s.id === marked) ?? prep.scene.find((s) => s.id === prep.scena_corrente) ?? prep.scene[0]!;
+}
+
+const bullets = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((x) => `- ${x}`)] : []);
+
+/** <preparazione> in the Master's prompt: the current scene in full, the others in a line, where to go. */
+export function renderPrepForTurn(prep: Prep, current: Scene): string {
+  const exits = (s: Scene) => s.uscite.map((u) => `se ${u.se} → ${u.verso}`).join("; ");
+  const lines = [
+    `Obiettivo della sessione: ${prep.obiettivo_sessione || "—"}`,
+    `Scena in corso: ${current.id}. ${current.titolo}${current.capitolo !== null ? ` (capitolo ${current.capitolo + 1})` : ""}`,
+    current.scopo && `Scopo: ${current.scopo}`,
+    current.cosa_succede && `Cosa succede: ${current.cosa_succede}`,
+    ...bullets("Da mostrare", current.cosa_mostrare),
+    ...bullets("Indizi", current.indizi.map((i) => `${i.essenziale ? "[essenziale] " : ""}${i.cosa}${i.come ? `: ${i.come}` : ""}${i.alternative.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}`)),
+    ...bullets("PNG", current.png.map((n) => `${n.nome}: vuole ${n.vuole || "—"}; ${n.reazioni}`)),
+    ...bullets("Segreti da non rivelare ancora", current.segreti),
+    current.tiri_probabili.length ? `Tiri probabili: ${current.tiri_probabili.join("; ")}` : "",
+    exits(current) && `Uscite: ${exits(current)}`,
+    "",
+    "Altre scene preparate:",
+    ...prep.scene.filter((s) => s.id !== current.id).map((s) => `- ${s.id}. ${s.titolo}: ${s.scopo}${exits(s) ? ` [${exits(s)}]` : ""}`),
+    ...bullets("Se i giocatori…", prep.reazioni_previste.map((r) => `${r.se} → ${r.allora}`)),
+    prep.passaggio_capitolo?.quando ? `Passaggio al capitolo successivo: ${prep.passaggio_capitolo.quando}` : "",
+    prep.ritmo && `Ritmo: ${prep.ritmo}`,
+  ];
+  return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");
+}
+
+/** <scene_preparate> for the archivist: ids, titles and exits, nothing secret it does not need. */
+export function renderScenesForArchivist(prep: Prep, current: Scene): string {
+  return [
+    `Scena in corso: ${current.id}`,
+    ...prep.scene.map((s) => `${s.id}. ${s.titolo}${s.uscite.length ? ` (uscite: ${s.uscite.map((u) => `${u.se} → ${u.verso}`).join("; ")})` : ""}`),
+  ].join("\n");
+}
+
+/** Readable preparation for the admin. */
+export function prepMarkdown(prep: Prep, row: Pick<PrepRow, "version" | "trigger" | "based_on_turn" | "created_at">): string {
+  const out = [`# Preparazione della sessione, versione ${row.version}`, "", `Dopo il turno ${row.based_on_turn} (${row.trigger}), ${row.created_at.slice(0, 16).replace("T", " ")}.`, "", `**Dove siamo:** ${prep.dove_siamo}`, "", `**Obiettivo:** ${prep.obiettivo_sessione}`, ""];
+  for (const s of prep.scene) {
+    out.push(`## ${s.id}. ${s.titolo}${s.id === prep.scena_corrente ? " (partenza)" : ""}`, "");
+    out.push(renderPrepForTurn({ ...prep, scene: [s], reazioni_previste: [], passaggio_capitolo: undefined, ritmo: "", obiettivo_sessione: "" }, s).split("\n").slice(1).join("\n"), "");
+  }
+  if (prep.reazioni_previste.length) out.push("## Se i giocatori…", "", ...prep.reazioni_previste.map((r) => `- ${r.se} → ${r.allora}`), "");
+  if (prep.passaggio_capitolo?.quando) out.push(`**Passaggio al capitolo successivo:** ${prep.passaggio_capitolo.quando}`, "");
+  if (prep.note_per_il_master) out.push(`**Note:** ${prep.note_per_il_master}`, "");
+  return out.join("\n");
+}

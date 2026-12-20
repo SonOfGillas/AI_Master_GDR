@@ -31,7 +31,7 @@ async function call(method: string, path: string, body?: unknown, who: { admin?:
 }
 const as = (player: string) => ({ player });
 
-type Role = "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract";
+type Role = "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract";
 type Call = { role: Role; system: string; user: string; body: Record<string, unknown> };
 
 /** Answers each LLM call by role; `answers` overrides the defaults (a function gets the call). */
@@ -46,6 +46,7 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
     const role: Role = system.includes("scheda personaggio di esempio") ? "template"
       : system.includes("<modello>") || user.includes("<modello>") ? "extract"
       : system.startsWith("Sei l'archivista") ? "archivist"
+      : system.startsWith("Sei il Master e prepari") ? "session_prep"
       : system.startsWith("RIASSUNTO") ? "summary"
       : system.startsWith("SINOSSI") ? "synopsis"
       : system.startsWith("Scrivi il profilo") ? "profile"
@@ -76,6 +77,7 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
       },
       oog: "Per una prova difficile serve la metà del valore.",
       push_warning: "Se fallisci, il pavimento marcio cede e Ada precipita al piano di sotto.",
+      session_prep: PREP,
     };
     const a = role in answers ? answers[role] : def[role];
     const value = await (typeof a === "function" ? (a as (c: Call) => unknown)(c) : a);
@@ -89,6 +91,45 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+/** An invented preparation for the invented lighthouse scenario below. */
+const PREP = {
+  dove_siamo: "I PG arrivano al faro di Punta Nera.",
+  obiettivo_sessione: "Scoprire chi accende la lanterna.",
+  scene: [
+    { id: "s1", titolo: "Arrivo al faro", capitolo: null, sezioni: [0, 99], scopo: "Aprire la storia", cosa_succede: "La porta è socchiusa.",
+      cosa_mostrare: ["Il faro spento"], indizi: [{ cosa: "Impronte bagnate", come: "Spot Hidden", essenziale: true, alternative: ["Il guardiano le nomina"] }],
+      png: [], segreti: ["Il guardiano è vivo"], tiri_probabili: ["Spot Hidden"], uscite: [{ se: "salgono le scale", verso: "s2" }] },
+    { id: "s2", titolo: "La scala", capitolo: null, sezioni: [1], scopo: "Tensione", cosa_succede: "Gradini marci.", uscite: [{ se: "arrivano in cima", verso: "s3" }] },
+    { id: "s3", titolo: "La lanterna", capitolo: null, sezioni: [2], scopo: "Rivelazione", cosa_succede: "Il guardiano li aspetta.", uscite: [{ se: "lo affrontano", verso: "fine" }] },
+  ],
+  scena_corrente: "s1",
+  reazioni_previste: [{ se: "chiamano la polizia", allora: "il telefono del paese è guasto" }],
+  ritmo: "lento poi rapido",
+};
+
+async function sha(text: string) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A short invented scenario, uploaded like the CLI does. */
+async function uploadLighthouse(c: string) {
+  const sections = [
+    { ord: 0, heading_path: "Arrival", page_from: 1, page_to: 1, text: "The lighthouse of Punta Nera is dark; the door is ajar." },
+    { ord: 1, heading_path: "The Stairs", page_from: 2, page_to: 2, text: "Rotten steps climb to the lantern room." },
+    { ord: 2, heading_path: "The Lantern", page_from: 3, page_to: 3, text: "The keeper, believed dead, lights the lantern every night." },
+  ];
+  const lines: string[] = [];
+  for (const x of sections) lines.push(`${x.ord}\t${await sha(`${x.heading_path}\n${x.text}`)}`);
+  const created = await call("POST", `/admin/campaigns/${c}/scenarios`, {
+    title: "The Lighthouse", page_from: 1, page_to: 3, lang: "en", content_sha256: await sha(lines.join("\n")), expected_sections: sections.length,
+  });
+  const sid = created.data.scenario.id as string;
+  const up = await call("POST", `/admin/campaigns/${c}/scenarios/${sid}/sections`, { version: 1, sections });
+  expect(up.data.complete).toBe(true);
+  return sid;
+}
 
 async function setup() {
   const created = await call("POST", "/admin/campaigns", { title: "Faro" });
@@ -349,6 +390,19 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     expect((await call("POST", `/matches/${m}/turns/last/regenerate`)).status).toBe(400);
   });
 
+  it("keeps the valid part when the archivist's JSON is cut at 500 tokens", async () => {
+    const { m, stub } = await setup();
+    mockLlm({
+      archivist: '{"fatti": [{"testo": "Ada Ferri entrò nel faro di Punta Nera.", "entita": ["Ada Ferri"], "importanza": 3}], "operazioni_stato": [{"op": "set", "chiave": "scena.luogo", "valore": "Faro"}], "schede_entita": [{"tipo": "place", "nome": "Faro", "scheda": "Spento."}, {"tipo": "npc", "nome": "Il guardiano", "sche',
+    });
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    const mem = (await call("GET", `/admin/matches/${m}/memory`)).data;
+    expect(mem.turns[0]).toMatchObject({ archive_status: "done", archive_error: "scartati: schede_entita.1" });
+    expect(mem.facts).toHaveLength(1);
+    expect(mem.entities.map((e: { name: string }) => e.name)).toEqual(["Faro"]);
+  });
+
   it("keeps the turn done when the archivist fails twice, with a retry for the admin", async () => {
     const { m, stub } = await setup();
     const calls = mockLlm({ archivist: { fatti: [{ testo: "x".repeat(10), importanza: 9 }] } });
@@ -385,6 +439,54 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     expect((await call("POST", `/matches/${m}/turns/${next.data.turn.id}/retry`, undefined, as(KEY_A))).status).toBe(202);
     await drainJobs(stub);
     expect((await log(m)).turn.status).toBe("done");
+  });
+});
+
+describe("session preparation (Riccardo, 20/12/2026)", () => {
+  it("prepares before the opening, guides every turn with the current scene, and moves on with the archivist", async () => {
+    const { c, m, stub } = await setup();
+    const sid = await uploadLighthouse(c);
+    expect((await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: sid })).data.scenario.title).toBe("The Lighthouse");
+    let prepCalls = 0;
+    const calls = mockLlm({
+      // First answer invalid (an exit to a scene that does not exist): the retry gets the error.
+      session_prep: () => (++prepCalls === 1 ? { ...PREP, scene: PREP.scene.map((x) => (x.id === "s2" ? { ...x, uscite: [{ se: "x", verso: "s9" }] } : x)) } : PREP),
+      archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [], scena_preparata: "s2" },
+    });
+    expect((await call("POST", `/admin/matches/${m}/start`)).status).toBe(202);
+    await drainJobs(stub);
+    const prep = calls.filter((x) => x.role === "session_prep");
+    expect(prep).toHaveLength(2);
+    expect(prep[1]!.user).toContain("uscita verso «s9» che non esiste");
+    expect(prep[0]!.user).toContain("[§2] The keeper, believed dead");
+    expect(prep[0]!.body.reasoning_effort).toBe("medium");
+    const view = (await call("GET", `/admin/matches/${m}/session-prep`)).data;
+    expect(view.prep).toMatchObject({ version: 1, trigger: "inizio", current_scene: "s2" }); // moved by the opening's archivist
+    expect(view.prep.plan.scene[0].sezioni).toEqual([0]); // §99 does not exist: dropped
+    const opening = calls.find((x) => x.role === "master")!.user;
+    expect(opening).toContain("<preparazione>\nObiettivo della sessione: Scoprire chi accende la lanterna.\nScena in corso: s1. Arrivo al faro");
+    expect(opening).toContain("[essenziale] Impronte bagnate: Spot Hidden (altrimenti: Il guardiano le nomina)");
+    // The archivist moved the party to s2; the next turn is guided by s2.
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["scena.preparata"]).toBe("s2");
+    expect(calls.find((x) => x.role === "archivist")!.user).toContain("<scene_preparate>\nScena in corso: s1");
+    await say(m, "Salgo le scale");
+    await say(m, "Che regole ci sono per le scale marce?", KEY_B, "oog");
+    await drainJobs(stub);
+    expect(calls.filter((x) => x.role === "master").at(-1)!.user).toContain("Scena in corso: s2. La scala");
+    expect(calls.find((x) => x.role === "oog")!.user).not.toContain("<preparazione>");
+    // Undo puts the party back in s2's place before the turn (s2 again here: set by the opening's archivist).
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["scena.preparata"]).toBe("s2");
+
+    // "Prepara la sessione" with notes: the previous preparation and where the party is go in.
+    expect((await call("POST", `/admin/matches/${m}/session-prep`, { notes: "Stasera vorrei arrivare alla lanterna" })).status).toBe(202);
+    await drainJobs(stub);
+    const again = calls.filter((x) => x.role === "session_prep").at(-1)!.user;
+    expect(again).toContain("<note_admin>\nStasera vorrei arrivare alla lanterna");
+    expect(again).toContain("Scena dove è arrivato il gruppo: s2. La scala");
+    const v2 = (await call("GET", `/admin/matches/${m}/session-prep`)).data;
+    expect(v2.prep).toMatchObject({ version: 2, trigger: "admin", current_scene: "s1" });
+    expect(v2.markdown).toContain("## s3. La lanterna");
   });
 });
 

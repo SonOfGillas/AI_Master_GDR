@@ -156,7 +156,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         <Composer
           matchId={matchId}
           disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : null}
-          busyReason={running ? (turn.mode === "opening" ? "Il Master apre la partita…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
+          busyReason={running ? (turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
             if (res.turn !== undefined) setTurn(res.turn);
@@ -359,7 +359,7 @@ function MatchStart({ info, matchId, seats, fail, onChanged }) {
       </select>
       {info.scenario && (
         <button className="primary" disabled={busy || !seated} onClick={() => run(() => api.startMatch(matchId))}
-          title={seated ? "Il Master apre con la scena iniziale dello scenario" : "Serve almeno un giocatore seduto"}>
+          title={seated ? "Il Master prepara la sessione leggendo lo scenario, poi apre con la scena iniziale (qualche minuto)" : "Serve almeno un giocatore seduto"}>
           Inizia la partita
         </button>
       )}

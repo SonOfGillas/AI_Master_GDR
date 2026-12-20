@@ -370,6 +370,39 @@ Riccardo ha notato che nelle partite di prova il Master non giocava uno scenario
   - «Partita di Test», senza scenario, è stata eliminata su richiesta di Riccardo, dopo averne salvato una copia del database locale.
 - Prova vera su una partita temporanea, poi eliminata: l'apertura segue lo scenario (la casa di Power Street, Josh Winscott in cantina, il foro nel muro), con circa 13.900 token di scenario nel contesto. Un difetto minore: il PG presentato a volte fa qualche gesto (fuma, guarda il foro).
 
+### Preparazione della sessione (richiesta di Riccardo, 20/12/2026)
+
+Serve un elemento strutturato per l'avanzamento della trama: il Master pianifica quale parte dello scenario far vivere e come si passa alla successiva. Lo fa prima di una sessione, non a ogni turno.
+
+- **La chiamata è rara e ampia**:
+  - il modello lavora con il ragionamento acceso e fino a 16.000 token in uscita;
+  - legge lo scenario per intero se è breve; se è lungo, l'indice, il capitolo corrente e i successivi (fino a 70.000 token) con le schede;
+  - legge anche sinossi, capitoli giocati, fatti, stato, entità, PG con profili, piano del Master, la preparazione precedente con la scena raggiunta, e le note dell'admin.
+- **Cosa ne esce**: da 3 a 8 scene in ordine probabile. Ognuna ha:
+  - scopo e cosa succede;
+  - cosa mostrare;
+  - indizi, quelli essenziali sempre con almeno un'alternativa;
+  - PNG con cosa vogliono e come reagiscono;
+  - segreti da proteggere e tiri probabili;
+  - uscite verso altre scene;
+  - le sezioni `[§n]` dello scenario su cui si basa.
+
+  In più, le reazioni previste dei giocatori e quando passare al capitolo dopo. Il JSON è validato: le uscite devono portare a scene esistenti, e i numeri di sezione e di capitolo inventati vengono scartati.
+- **A ogni turno** il Master riceve il blocco `<preparazione>`, con la scena in corso per esteso e le altre in una riga (al massimo 1.400 token). Negli scenari lunghi la scena decide anche quale capitolo e quali sezioni rileggere. Il blocco non va mai nel Fuori gioco.
+- **L'avanzamento** lo segna l'archivista: a ogni turno indica in quale scena preparata si trova il gruppo, oppure «fuori». È stato del mondo con la sua storia, quindi un annullamento lo riporta indietro.
+- **Quando si prepara**:
+  - prima dell'apertura («Inizia la partita»);
+  - alla prima azione dopo 6 ore di silenzio, cioè una nuova sessione, in sottofondo;
+  - quando il gruppo arriva all'ultima scena preparata, o è fuori dal piano da 2 turni, con almeno 6 turni dalla preparazione precedente;
+  - a mano dall'admin, con note («stasera vorrei arrivare a…»).
+- Le preparazioni non si cancellano con un annullamento, perché sono gli appunti di lettura del Master. Cambiando scenario si cancellano.
+- **Pannello Memoria › Sessione** (admin): dove siamo, l'obiettivo, le scene con quella in corso evidenziata e i dettagli apribili, le reazioni previste, il pulsante con le note e le versioni.
+- **Prova vera** con The Darkness Beneath the Hill su una partita temporanea, poi eliminata:
+  - la preparazione ha letto circa 16.000 token e ne ha scritti circa 5.900 (due tentativi da circa 50 secondi l'uno, perché il primo JSON non era valido);
+  - ha preparato l'invito di Winscott, le ricerche alla John Hay Library e all'Athenaeum con la lettera di Jacob Bishop, la discesa nel tunnel e le scene successive, con indizi essenziali e alternative;
+  - il turno d'apertura l'ha seguita.
+- **Difetto trovato e corretto**: sull'apertura, che è lunga, l'archivista ha toccato i 500 token. Il JSON tagliato aveva l'ultima scheda incompleta, e veniva scartato tutto. Ora, dopo il secondo tentativo, si tengono gli elementi validi e si scartano solo quelli rotti, segnalandoli nel turno.
+
 ### Test di accettazione (piano, Fase 4)
 
 | Verifica | Stato |
@@ -383,18 +416,18 @@ Riccardo ha notato che nelle partite di prova il Master non giocava uno scenario
 | Replay di 100 turni con richiamo ≥ 8/10 | **da fare**: chiede circa 200 chiamate al modello vero su una storia inventata |
 | 10 aggiornamenti del piano di fila danno JSON valido | **da fare** con il modello vero; con il modello finto il JSON non valido è respinto e il piano precedente resta |
 
-In tutto: 87 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, build web ok.
+In tutto: 89 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, build web ok.
 
 ### Differenze rispetto al piano
 
-- Scenario obbligatorio, «Inizia la partita» ed «Elimina» non sono nel piano: li ha chiesti Riccardo il 20/12/2026.
+- La preparazione della sessione, lo scenario obbligatorio, «Inizia la partita» ed «Elimina» non sono nel piano: li ha chiesti Riccardo il 20/12/2026.
 - Le reazioni in combattimento e le fasi di narrazione e combattimento non sono nel piano: le ha chieste Riccardo il 20/12/2026.
 - Il turno parte anche da un tiro definitivo, non solo da un messaggio: così il Master racconta l'esito senza che il giocatore debba riscrivere.
 - `character_chunks` (estratti della scheda da cercare) non serve: la scheda intera del PG che agisce sta nel budget di 1.500 token.
 
 ### Revisione di Riccardo
 
-1. **Inizia «Doors to Darkness»** con «Inizia la partita» e guarda se l'apertura segue The Darkness Beneath the Hill.
+1. **Inizia «Doors to Darkness»** con «Inizia la partita» (qualche minuto: prima prepara la sessione). Guarda in Memoria › Sessione le scene preparate e se l'apertura le segue.
 2. **Gioca qualche turno** in una partita: un'azione, un tiro chiesto dal Master, una domanda Fuori gioco. Guarda se il Master rispetta il tuo PG e quello degli altri.
 3. **Prova un combattimento**: provoca uno scontro e controlla che il Master annunci l'iniziativa e ti chieda la reazione, e che nel pannello Memoria › Stato compaiano `scena.combattimento` e `scena.round`.
 4. **Annulla e rigenera** l'ultima risposta.

@@ -54,6 +54,8 @@ export const ArchiveSchema = z.object({
     .array(z.object({ chi: z.string().trim().min(1).max(80), campo: z.string().trim().min(3).max(100), valore: Scalar, motivo: z.string().trim().min(1).max(200) }))
     .max(4)
     .default([]),
+  // The prepared scene the party is in after this turn (session preparation), or "fuori".
+  scena_preparata: z.string().trim().max(20).optional(),
 });
 export type Archive = z.infer<typeof ArchiveSchema>;
 
@@ -61,6 +63,31 @@ export type Archive = z.infer<typeof ArchiveSchema>;
 export function parseArchive(raw: unknown): { ok: true; value: Archive } | { ok: false; error: string } {
   const r = ArchiveSchema.safeParse(raw);
   if (r.success) return { ok: true, value: r.data };
+  return { ok: false, error: r.error.issues.slice(0, 6).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+}
+
+/**
+ * Last resort after the retry: keep the valid items and drop the broken ones (a long narration can cut
+ * the JSON at 500 tokens, leaving the last entity card without its text). Dropped items are reported.
+ */
+export function parseArchiveLenient(raw: unknown): { ok: true; value: Archive; dropped: string[] } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "non è un oggetto" };
+  const obj: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  const dropped: string[] = [];
+  for (const [key, field] of Object.entries(ArchiveSchema.shape)) {
+    const value = obj[key];
+    if (!Array.isArray(value)) continue;
+    // z.array(...).max(n).default([]): unwrap the default, then the element schema.
+    const arr = (field as unknown as { unwrap(): { element: z.ZodTypeAny; def: { checks?: unknown[] } } }).unwrap();
+    const kept = value.filter((item, i) => {
+      const ok = arr.element.safeParse(item).success;
+      if (!ok) dropped.push(`${key}.${i}`);
+      return ok;
+    });
+    obj[key] = kept;
+  }
+  const r = ArchiveSchema.safeParse(obj);
+  if (r.success) return { ok: true, value: r.data, dropped };
   return { ok: false, error: r.error.issues.slice(0, 6).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
 }
 
@@ -236,7 +263,7 @@ export function loadWorld(sql: SqlStorage): Record<string, unknown> {
   return out;
 }
 
-export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: number | null, source: "archivist" | "admin") {
+export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: number | null, source: "archivist" | "admin" | "prep") {
   const old = sql.exec<{ value_json: string }>("SELECT value_json FROM world_state WHERE key = ?", key).toArray()[0]?.value_json ?? null;
   const next = value === undefined || value === null ? null : JSON.stringify(value);
   if (old === next) return;

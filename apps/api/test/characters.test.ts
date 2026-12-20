@@ -365,6 +365,8 @@ describe("Luck and pushed rolls (rulebook pp. 84–86, 99; Riccardo, 19/12/2026)
     const second = await roll("Stealth");
     expect(second.roll.total).toBe(89);
     expect((await decide(second.roll.id, { choice: "push" })).data.message).toBe("scrivi come forzi la situazione");
+    // Phase 4: the Master writes the warning; a provider refusal (no retry) leaves the generic one.
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ error: "no" }), { status: 400 }));
     const asked = await decide(second.roll.id, { choice: "push", reason: "Striscio sotto le finestre, senza badare al fango" });
     expect(asked.data.roll).toMatchObject({ status: "push_requested", push_reason: "Striscio sotto le finestre, senza badare al fango" });
     expect(asked.data.roll.push_warning).toMatch(/mano libera/);

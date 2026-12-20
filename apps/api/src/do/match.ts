@@ -5,16 +5,20 @@ import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord } from "../llm/client";
 import {
   entitiesFor, factLine, findEntity, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
-  setFactEmbedding, setWorld, undoTurnRows, upsertEntity, type Archive, type EntityRow, type FactRow,
+  setFactEmbedding, setWorld, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
 } from "../match/memory";
 import {
   applyLocks, BUDGET_P4, COMBAT_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, SYNOPSIS_V1,
+  ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
+import {
+  currentScene, PREP_BUDGET, PREP_MIN_TURNS, prepMarkdown, PrepSchema, renderPrepForTurn, renderScenesForArchivist, SESSION_GAP_MS,
+  type Prep, type PrepRow, type PrepTrigger, type Scene,
+} from "../match/prep";
 
 import { d100Check, DIFFICULTY_IT, LEVEL_IT, luckOptions, resolveReaction, type D100Result, type Difficulty, type Reaction } from "../dice/d100";
 import { DiceError, isDiceExpression, rollDice } from "../dice/expr";
@@ -144,8 +148,11 @@ export class MatchDO extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       if (scenarioId) setMeta(this.sql, "scenario_id", scenarioId);
       else this.sql.exec("DELETE FROM meta WHERE key = 'scenario_id'");
-      // A plan made for another scenario (or none) no longer applies.
+      // A plan or a preparation made for another scenario (or none) no longer applies.
       this.sql.exec("DELETE FROM master_plans");
+      this.sql.exec("DELETE FROM session_preps");
+      this.sql.exec("DELETE FROM meta WHERE key IN ('prep_pending', 'prep_error', 'prep_notes')");
+      setWorld(this.sql, "scena.preparata", null, null, "prep");
       this.systemMessage(scenarioId ? `Scenario della partita: ${title ?? scenarioId}.` : "La partita non ha più uno scenario: il Master improvvisa sulle regole.", null);
     });
     return this.info();
@@ -322,6 +329,9 @@ export class MatchDO extends DurableObject<Env> {
     }
     let turn: TurnRow | null = null;
     let id = 0;
+    // A new session of play after hours of silence: the Master prepares again (in the background).
+    const lastAt = this.sql.exec<{ t: string | null }>("SELECT max(created_at) AS t FROM messages WHERE role IN ('player','master')").one().t;
+    const newSession = !!lastAt && Date.now() - Date.parse(lastAt) > SESSION_GAP_MS;
     this.ctx.storage.transactionSync(() => {
       if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
       id = this.sql
@@ -332,6 +342,7 @@ export class MatchDO extends DurableObject<Env> {
         .one().id;
       turn = this.startTurn("narrative", c.id, id);
     });
+    if (newSession) void this.queuePrep("nuova_sessione", true);
     return {
       messages: [{ id, turn_id: turn!.id, role: "player", character_id: c.id, display_name: c.name, content: text, created_at: created }],
       turn: this.turnStatus(),
@@ -805,6 +816,7 @@ export class MatchDO extends DurableObject<Env> {
         update_master_plan: () => this.updateMasterPlan(),
         oog_answer: (p) => this.answerOog(Number(p.message_id)),
         rebuild_memory: (_p, _job, slice) => this.rebuildMemory(slice),
+        prepare_session: async (p) => void (await this.prepareSession(p.trigger as PrepTrigger, null)),
       },
       this.env.JOB_SLICE_MS !== undefined ? Number(this.env.JOB_SLICE_MS) : undefined,
     );
@@ -831,12 +843,12 @@ export class MatchDO extends DurableObject<Env> {
     version: string,
     system: string,
     user: string,
-    o: { maxTokens: number; temperature: number; topP?: number; json?: boolean; turnId?: number | null },
+    o: { maxTokens: number; temperature: number; topP?: number; json?: boolean; turnId?: number | null; reasoning?: "low" | "medium" | "high" },
   ): Promise<string> {
     const res = await chat(
       llmConfig(this.env),
       {
-        role, promptVersion: version, maxTokens: o.maxTokens, temperature: o.temperature, topP: o.topP, json: o.json,
+        role, promptVersion: version, maxTokens: o.maxTokens, temperature: o.temperature, topP: o.topP, json: o.json, reasoningEffort: o.reasoning,
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
         sessionId: getMeta(this.sql, "hf_session_id") ?? undefined,
       },
@@ -855,7 +867,7 @@ export class MatchDO extends DurableObject<Env> {
   private runningTurn(): TurnRow | undefined {
     const t = this.sql.exec<TurnRow>("SELECT * FROM turns WHERE status = 'running' ORDER BY id DESC LIMIT 1").toArray()[0];
     // 10.1: a turn running for more than 5 minutes (a stuck LLM call) fails at the next request.
-    if (t && Date.now() - Date.parse(t.started_at) > TURN_STALE_MS) {
+    if (t && Date.now() - Date.parse(t.started_at) > (t.mode === "opening" ? 3 * TURN_STALE_MS : TURN_STALE_MS)) {
       this.failTurn(t.id, "Il turno è rimasto bloccato più di 5 minuti");
       return undefined;
     }
@@ -916,6 +928,13 @@ export class MatchDO extends DurableObject<Env> {
       const trigger = turn.trigger_message_id
         ? this.sql.exec<MessageRow>("SELECT * FROM messages WHERE id = ?", turn.trigger_message_id).toArray()[0]
         : undefined;
+      // The opening needs a preparation: the Master reads the scenario ahead before the first scene.
+      if (turn.mode === "opening" && !this.latestPrep()) {
+        this.sql.exec("UPDATE turns SET step = 'prepare' WHERE id = ?", turnId);
+        const ok = await this.prepareSession("inizio", turnId);
+        if (!ok) throw new Error(`Preparazione della sessione non riuscita: ${getMeta(this.sql, "prep_error") ?? "errore"}`);
+        if (this.turnRow(turnId)?.status !== "running") return;
+      }
       const action =
         turn.mode === "opening" ? OPENING_ACTION
         : turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}`
@@ -1027,9 +1046,11 @@ export class MatchDO extends DurableObject<Env> {
     const combat = world["scena.combattimento"] === true;
     const query = [action, world["scena.luogo"], ...present].filter(Boolean).join(" ").slice(0, 1500);
     const rulesQuery = combat ? `${query} ${COMBAT_QUERY}` : query;
-    const game = (await this.campaign().gameContext(scenarioId, { purpose: o.purpose, query: rulesQuery, chapterOrd: Number(getMeta(this.sql, "chapter_ord") ?? 0) })) as unknown as {
-      stable: Block[]; variable: Block[]; warnings: string[];
-    };
+    // Session preparation: the current scene decides which chapter and which sections the Master rereads.
+    const prepNow = this.prepNow();
+    const game = (await this.campaign().gameContext(scenarioId, {
+      purpose: o.purpose, query: rulesQuery, chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0],
+    })) as unknown as { stable: Block[]; variable: Block[]; warnings: string[] };
     const warnings = [...game.warnings];
     const truncated: string[] = [];
 
@@ -1085,6 +1106,7 @@ export class MatchDO extends DurableObject<Env> {
     const blocks: Block[] = [
       ...game.stable,
       block("master_plan", plan),
+      block("preparazione", o.purpose === "master" && prepNow ? fitLines(renderPrepForTurn(prepNow.prep, prepNow.scene).split("\n"), PREP_BUDGET.perTurn).text : ""),
       block("scheda_pg_attivo", actorHead + sheet),
       block("profilo_pg_attivo", profile),
       block("altri_pg", others.join("\n\n")),
@@ -1161,6 +1183,10 @@ export class MatchDO extends DurableObject<Env> {
       block("entita_note", known.map((e) => `${e.id}: ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}`).join("\n")),
       block("memoria", recentFacts.map(factLine).join("\n")),
       block("pg_coinvolti", pcLines.join("\n")),
+      block("scene_preparate", (() => {
+        const pn = this.prepNow();
+        return pn ? renderScenesForArchivist(pn.prep, pn.scene) : "";
+      })()),
       block("dadi", dice),
       block("azione", trigger ? `${trigger.display_name ?? ""}: ${trigger.content}` : ""),
       block("narrazione", master.content),
@@ -1168,6 +1194,8 @@ export class MatchDO extends DurableObject<Env> {
 
     let parsed: Archive | null = null;
     let error = "";
+    let lastRaw: unknown = null;
+    let lenientNote = "";
     for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
       const text = await this.llm("archivist", ARCHIVIST_V1.version, ARCHIVIST_V1.text, attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`, {
         maxTokens: 500, temperature: 0.2, json: true, turnId,
@@ -1183,16 +1211,26 @@ export class MatchDO extends DurableObject<Env> {
           continue;
         }
       }
+      lastRaw = raw;
       const r = parseArchive(raw);
       if (r.ok) parsed = r.value;
       else error = r.error;
+    }
+    if (!parsed && lastRaw) {
+      const r = parseArchiveLenient(lastRaw);
+      const kept = r.ok ? r.value.fatti.length + r.value.operazioni_stato.length + r.value.schede_entita.length + r.value.operazioni_personaggio.length : 0;
+      if (r.ok && kept > 0) {
+        parsed = r.value;
+        lenientNote = `scartati: ${r.dropped.join(", ")}`;
+      }
     }
     if (!parsed) {
       this.sql.exec("UPDATE turns SET archive_status = 'failed', archive_error = ? WHERE id = ?", error.slice(0, 500), turnId);
       return;
     }
     const applied = await this.applyArchive(turnId, parsed, pcs);
-    this.sql.exec("UPDATE turns SET archive_status = 'done', archive_error = ? WHERE id = ?", applied.skipped.length ? applied.skipped.join("; ").slice(0, 500) : null, turnId);
+    const notes = [lenientNote, ...applied.skipped].filter(Boolean);
+    this.sql.exec("UPDATE turns SET archive_status = 'done', archive_error = ? WHERE id = ?", notes.length ? notes.join("; ").slice(0, 500) : null, turnId);
     await this.embedFacts();
     await this.afterArchive(turnId, parsed);
   }
@@ -1206,6 +1244,15 @@ export class MatchDO extends DurableObject<Env> {
         insertFact(this.sql, { turn_id: turnId, text: f.testo, entities: f.entita, keywords: f.parole_chiave, importance: f.importanza, visibility: f.visibilita }, "it");
       }
       for (const op of a.operazioni_stato) setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
+      // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).
+      const pn = this.prepNow();
+      if (pn && a.scena_preparata) {
+        if (a.scena_preparata === "fuori") setWorld(this.sql, "scena.fuori_piano", Number(loadWorld(this.sql)["scena.fuori_piano"] ?? 0) + 1, turnId, "archivist");
+        else if (pn.prep.scene.some((x) => x.id === a.scena_preparata)) {
+          setWorld(this.sql, "scena.preparata", a.scena_preparata, turnId, "archivist");
+          setWorld(this.sql, "scena.fuori_piano", null, turnId, "archivist");
+        } else skipped.push(`scena preparata sconosciuta: ${a.scena_preparata}`);
+      }
       for (const e of a.schede_entita) upsertEntity(this.sql, e, turnId, "archivist");
       for (const op of a.operazioni_personaggio) {
         const c = byRef(op.chi);
@@ -1275,6 +1322,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** Chapter every 15 narrative turns (9.2), Master plan every 5 and on an importance-5 fact (16.6). */
   private async afterArchive(turnId: number, a: Archive) {
+    await this.checkPrepExhausted();
     const lastChapterEnd = this.sql.exec<{ n: number }>("SELECT coalesce(max(to_turn), 0) AS n FROM summaries WHERE kind = 'chapter'").one().n;
     const since = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", lastChapterEnd).one().n;
     if (since >= this.setting("chapter_every_turns", 15)) await this.jobs.enqueue("summarize_chapter", {});
@@ -1393,7 +1441,7 @@ export class MatchDO extends DurableObject<Env> {
     const prev = this.latestPlan();
     const basedOn = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
     const scenarioId = getMeta(this.sql, "scenario_id");
-    const game = (await this.campaign().gameContext(scenarioId, { purpose: "plan", query: "", chapterOrd: Number(getMeta(this.sql, "chapter_ord") ?? 0) })) as unknown as { stable: Block[] };
+    const game = (await this.campaign().gameContext(scenarioId, { purpose: "plan", query: "", chapterOrd: this.currentChapterOrd(this.prepNow()) })) as unknown as { stable: Block[] };
     const sinceTurn = prev?.based_on_turn ?? 0;
     const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 AND coalesce(turn_id, 0) > ? ORDER BY id", sinceTurn).toArray();
     const touched = this.sql.exec<EntityRow>("SELECT * FROM entities WHERE coalesce(updated_turn_id, 0) > ? ORDER BY name", sinceTurn).toArray();
@@ -1463,6 +1511,173 @@ export class MatchDO extends DurableObject<Env> {
       versions,
       pending: !!getMeta(this.sql, "plan_trigger"),
       markdown: p ? planMarkdown(JSON.parse(p.plan_json), p.evaluation_json ? JSON.parse(p.evaluation_json) : null, p) : "",
+    };
+  }
+
+  // ======================= session preparation (Riccardo, 20/12/2026) =======================
+
+  private latestPrep(): PrepRow | undefined {
+    return this.sql.exec<PrepRow>("SELECT * FROM session_preps ORDER BY version DESC LIMIT 1").toArray()[0];
+  }
+
+  /** The preparation in use and the scene the party is in. */
+  private prepNow(): { row: PrepRow; prep: Prep; scene: Scene } | null {
+    const row = this.latestPrep();
+    if (!row) return null;
+    const prep = JSON.parse(row.prep_json) as Prep;
+    return { row, prep, scene: currentScene(prep, loadWorld(this.sql)["scena.preparata"]) };
+  }
+
+  private currentChapterOrd(pn: { row: PrepRow; scene: Scene } | null): number {
+    return pn?.scene.capitolo ?? pn?.row.chapter_ord ?? Number(getMeta(this.sql, "chapter_ord") ?? 0);
+  }
+
+  /** Queues a preparation. Automatic ones wait PREP_MIN_TURNS turns after the last; "force" skips that. */
+  private async queuePrep(trigger: PrepTrigger, force = false): Promise<boolean> {
+    if (!getMeta(this.sql, "scenario_id") || getMeta(this.sql, "prep_pending")) return false;
+    const last = this.latestPrep();
+    if (last && !force) {
+      const after = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", last.based_on_turn).one().n;
+      if (after < PREP_MIN_TURNS) return false;
+    }
+    setMeta(this.sql, "prep_pending", trigger);
+    await this.jobs.enqueue("prepare_session", { trigger, at: now() });
+    return true;
+  }
+
+  /** After each archived turn: the party at the last prepared scene, or off the plan twice → prepare again. */
+  private async checkPrepExhausted() {
+    const pn = this.prepNow();
+    if (!pn) return;
+    const world = loadWorld(this.sql);
+    if (Number(world["scena.fuori_piano"] ?? 0) >= 2) {
+      await this.queuePrep("fuori_piano");
+      return;
+    }
+    const isLast = pn.prep.scene.at(-1)!.id === pn.scene.id || pn.scene.uscite.every((u) => u.verso === "capitolo_successivo" || u.verso === "fine");
+    if (isLast) await this.queuePrep("scene_finite");
+  }
+
+  /** Admin: "Prepara la sessione", with notes for the Master (where to get tonight, what to stress). */
+  async requestSessionPrep(notes: string | null) {
+    if (!getMeta(this.sql, "scenario_id")) throw new Error("bad_request: la partita non ha uno scenario");
+    if (getMeta(this.sql, "prep_pending")) throw new Error("bad_request: una preparazione è già in corso");
+    if (notes?.trim()) setMeta(this.sql, "prep_notes", notes.trim().slice(0, 2000));
+    else this.sql.exec("DELETE FROM meta WHERE key = 'prep_notes'");
+    await this.queuePrep("admin", true);
+    return this.sessionPrepView();
+  }
+
+  /**
+   * The rare, wide call: the scenario read ahead (up to PREP_BUDGET.scenario tokens), what happened, the
+   * PCs, the Master plan and the previous preparation; reasoning on. One retry with the validation error.
+   * Never throws: a failure is recorded for the admin (a job retry would pay the whole call again).
+   */
+  private async prepareSession(trigger: PrepTrigger, turnId: number | null): Promise<boolean> {
+    try {
+      const scenarioId = getMeta(this.sql, "scenario_id");
+      if (!scenarioId) return false;
+      const prev = this.prepNow();
+      const chapterOrd = this.currentChapterOrd(prev);
+      const sc = (await this.campaign().prepScenario(scenarioId, { chapterOrd, budget: PREP_BUDGET.scenario })) as unknown as {
+        mode: string; title: string; blocks: Block[]; chapters: { ord: number; title: string }[]; sections: number[]; tokens: number;
+      };
+      const world = loadWorld(this.sql);
+      const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+      const chaptersPlayed = this.sql.exec<{ text: string; from_turn: number; to_turn: number }>("SELECT text, from_turn, to_turn FROM summaries WHERE kind = 'chapter' ORDER BY from_turn").toArray()
+        .map((c) => `Turni ${c.from_turn}–${c.to_turn}: ${c.text}`);
+      const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY importance DESC, id DESC LIMIT 200").toArray();
+      const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY kind, name").toArray()
+        .map((e) => `[${e.kind}] ${e.name}: ${e.card}${e.visibility === "gm" ? " [segreto]" : ""}`);
+      const pcs: string[] = [];
+      for (const s of this.sql.exec<SeatRow>("SELECT * FROM seats ORDER BY claimed_at").toArray()) {
+        try {
+          const c = await this.playable(s.character_id);
+          this.ensureState(c);
+          const profile = this.latestProfile(c.id)?.text;
+          pcs.push(`${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}${profile ? `\nProfilo: ${profile}` : ""}`);
+        } catch {
+          /* skip */
+        }
+      }
+      const previous = prev
+        ? `${prepMarkdown(prev.prep, prev.row)}\n\nScena dove è arrivato il gruppo: ${prev.scene.id}. ${prev.scene.titolo}${world["scena.fuori_piano"] ? ` (fuori dal piano da ${String(world["scena.fuori_piano"])} turni)` : ""}`
+        : "";
+      const user = render([
+        ...sc.blocks,
+        block("sinossi", synopsis),
+        block("capitoli_giocati", fitLines(chaptersPlayed, 4000).text),
+        block("fatti", fitLines(facts.map(factLine), PREP_BUDGET.memory).text),
+        block("stato", renderWorld(world)),
+        block("entita", fitLines(ents, 2500).text),
+        block("pg", pcs.join("\n\n")),
+        block("master_plan", this.renderPlanForPrompt()),
+        block("preparazione_precedente", fitLines(previous.split("\n"), 3000).text),
+        block("recenti", this.recentLines(null, 2500)),
+        block("note_admin", getMeta(this.sql, "prep_notes") ?? ""),
+        block("compito", trigger === "inizio" ? "La partita non è ancora cominciata: la prima scena è l'apertura dello scenario." : `Motivo della preparazione: ${trigger}.`),
+      ]);
+      let parsed: Prep | null = null;
+      let error = "";
+      for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
+        const text = await this.llm("session_prep", SESSION_PREP_V1.version, SESSION_PREP_V1.text,
+          attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Restituiscilo corretto e completo.\n</errore>`,
+          { maxTokens: 16_000, temperature: 0.6, json: true, turnId, reasoning: "medium" });
+        let raw: unknown;
+        try {
+          raw = extractJson(text);
+        } catch {
+          try {
+            raw = repairTruncatedJson(text);
+          } catch {
+            error = "non è JSON";
+            continue;
+          }
+        }
+        const r = PrepSchema.safeParse(raw);
+        if (r.success) parsed = r.data;
+        else error = r.error.issues.slice(0, 6).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      }
+      if (!parsed) throw new Error(error || "nessuna risposta valida");
+      // Section numbers and chapters the model invented are dropped, not trusted.
+      const known = new Set(sc.sections);
+      for (const scene of parsed.scene) {
+        scene.sezioni = scene.sezioni.filter((n) => known.has(n));
+        if (scene.capitolo !== null && !sc.chapters.some((c) => c.ord === scene.capitolo)) scene.capitolo = sc.chapters.length ? chapterOrd : null;
+      }
+      const json = JSON.stringify(parsed);
+      const basedOn = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec(
+          "INSERT INTO session_preps (version, based_on_turn, trigger, chapter_ord, prep_json, notes, tokens, context_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          (this.latestPrep()?.version ?? 0) + 1, basedOn, trigger, currentScene(parsed!, parsed!.scena_corrente).capitolo ?? chapterOrd, json,
+          getMeta(this.sql, "prep_notes"), estimateTokens(json), estimateTokens(user), now(),
+        );
+        // The party starts from the scene the preparation says it is in (not tied to a turn: undo keeps it).
+        setWorld(this.sql, "scena.preparata", parsed!.scena_corrente, null, "prep");
+        setWorld(this.sql, "scena.fuori_piano", null, null, "prep");
+        this.sql.exec("DELETE FROM meta WHERE key IN ('prep_pending', 'prep_error', 'prep_notes')");
+      });
+      return true;
+    } catch (err) {
+      setMeta(this.sql, "prep_error", String(err instanceof Error ? err.message : err).slice(0, 500));
+      this.sql.exec("DELETE FROM meta WHERE key = 'prep_pending'");
+      return false;
+    }
+  }
+
+  sessionPrepView() {
+    const pn = this.prepNow();
+    const versions = this.sql.exec<{ version: number; trigger: string; based_on_turn: number; tokens: number; context_tokens: number; created_at: string }>(
+      "SELECT version, trigger, based_on_turn, tokens, context_tokens, created_at FROM session_preps ORDER BY version DESC LIMIT 30",
+    ).toArray();
+    return {
+      prep: pn ? { version: pn.row.version, trigger: pn.row.trigger, based_on_turn: pn.row.based_on_turn, tokens: pn.row.tokens, context_tokens: pn.row.context_tokens, created_at: pn.row.created_at, notes: pn.row.notes, plan: pn.prep, current_scene: pn.scene.id } : null,
+      versions,
+      pending: getMeta(this.sql, "prep_pending"),
+      error: getMeta(this.sql, "prep_error"),
+      off_plan: Number(loadWorld(this.sql)["scena.fuori_piano"] ?? 0),
+      markdown: pn ? prepMarkdown(pn.prep, pn.row) : "",
     };
   }
 

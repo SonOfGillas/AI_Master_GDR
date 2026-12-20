@@ -122,6 +122,14 @@ const getMatch: Handler = async ({ env, caller, params }) => {
   return json({ match, campaign, scenario });
 };
 
+/** Admin: the session preparation (scenes planned ahead) and "Prepara la sessione" with notes → 202. */
+const adminSessionPrep: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  if (request.method === "GET") return json(await stub.sessionPrepView());
+  const body = await parseBody(request, z.object({ notes: z.string().max(2000).nullable().optional() }));
+  return json(await stub.requestSessionPrep(body.notes ?? null), 202);
+};
+
 /** Admin: "Inizia la partita", the Master's opening scene → 202 with the turn. */
 const adminStartMatch: Handler = async ({ env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
@@ -402,6 +410,8 @@ const routes: [string, RegExp, Handler][] = [
   ["PUT", new RegExp(`^/admin/matches/${SEG}/characters/${SEG}/state$`), adminSetState],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/scenario$`), adminSetMatchScenario],
   ["POST", new RegExp(`^/admin/matches/${SEG}/start$`), adminStartMatch],
+  ["GET", new RegExp(`^/admin/matches/${SEG}/session-prep$`), adminSessionPrep],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/session-prep$`), adminSessionPrep],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}$`), adminDeleteMatch],
   ["POST", /^\/admin\/campaigns$/, adminCreateCampaign],
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/matches$`), adminCreateMatch],

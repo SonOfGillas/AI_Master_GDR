@@ -563,6 +563,76 @@ export class CampaignDO extends DurableObject<Env> {
     return version ? { scenario, version } : null;
   }
 
+  /**
+   * Session preparation (Riccardo, 20/12/2026): the scenario read ahead from the current chapter, in the
+   * original text with every section marked [§ord], up to `budget` tokens. Short scenarios go whole.
+   */
+  prepScenario(scenarioId: string, opts: { chapterOrd: number; budget: number }): {
+    mode: "full" | "long"; title: string; blocks: Block[]; chapters: { ord: number; title: string }[]; sections: number[]; tokens: number;
+  } {
+    const { scenario, version } = this.requireScenario(scenarioId);
+    if (!version.complete_at) throw new Error("bad_request: scenario non ancora caricato per intero");
+    const lang = scenario.lang;
+    const playLang = this.playLang();
+    const marked = (rows: SectionRow[]) => {
+      let last = "";
+      const out: string[] = [];
+      for (const r of rows) {
+        if (r.heading_path !== last) {
+          out.push(`### ${r.heading_path}${r.page_from ? ` [p. ${r.page_from}]` : ""}`);
+          last = r.heading_path;
+        }
+        out.push(`[§${r.ord}] ${r.text}`);
+      }
+      return out.join("\n\n");
+    };
+    const chapters = this.chaptersOf(scenarioId, version.version);
+    const heads = chapters.map((c) => ({ ord: c.ord, title: c.title }));
+    if (!this.isLong(version)) {
+      const rows = this.sections(scenarioId, version.version);
+      const text = marked(rows);
+      return { mode: "full", title: String(scenario.title), blocks: [block("scenario", text, lang)], chapters: heads, sections: rows.map((r) => r.ord), tokens: estimateTokens(text, lang) };
+    }
+    const current = Math.min(Math.max(opts.chapterOrd, 0), chapters.length - 1);
+    const index = chapters
+      .map((c) => `${c.ord === current ? "▶ " : ""}${c.ord}. ${c.title}${c.page_from ? ` (pp. ${c.page_from}–${c.page_to ?? c.page_from})` : ""}${c.index_text ? `\n${c.index_text}` : ""}`)
+      .join("\n");
+    let used = estimateTokens(index, playLang);
+    const parts: string[] = [];
+    const included: number[] = [];
+    const refs: string[] = [];
+    // The current chapter (cut if alone over budget), then the next ones while they fit: reading ahead.
+    for (let ord = current; ord < chapters.length; ord++) {
+      let rows = this.chapterSections(scenarioId, version.version, ord);
+      const cost = rows.reduce((n, r) => n + r.tokens + 8, 0);
+      if (used + cost > opts.budget) {
+        if (ord !== current) break;
+        const kept: SectionRow[] = [];
+        for (const r of rows) {
+          if (used + r.tokens + 8 > opts.budget) break;
+          used += r.tokens + 8;
+          kept.push(r);
+        }
+        rows = kept;
+      } else used += cost;
+      parts.push(`## Capitolo ${ord}: ${chapters[ord]!.title}\n\n${marked(rows)}`);
+      included.push(...rows.map((r) => r.ord));
+      for (const r of this.sql.exec<ReferenceRow>(
+        "SELECT id, chapter_ord, kind, name, page, text, tokens FROM scenario_reference WHERE scenario_id = ? AND version = ? AND chapter_ord = ? ORDER BY id",
+        scenarioId, version.version, ord,
+      ).toArray()) {
+        if (used + r.tokens > opts.budget) break;
+        used += r.tokens;
+        refs.push(`[capitolo ${ord}] [${r.kind}] ${r.name}${r.page ? ` (p. ${r.page})` : ""}: ${r.text}`);
+      }
+    }
+    return {
+      mode: "long", title: String(scenario.title),
+      blocks: [block("indice_campagna", index, playLang), block("scenario", parts.join("\n\n"), lang), block("schede_scenario", refs.join("\n"), lang)],
+      chapters: heads, sections: included, tokens: used,
+    };
+  }
+
   /** What the match page shows: which scenario this match plays, and whether it is ready. */
   scenarioBrief(scenarioId: string): { id: string; title: string; mode: "long" | "full" | "incomplete"; archived: boolean } | null {
     const latest = this.latestScenarioVersion(scenarioId);
@@ -1541,7 +1611,7 @@ export class CampaignDO extends DurableObject<Env> {
    * - oog: no scenario text, only the approved narrator excerpt (no secrets), plus the rules.
    * - plan: the scenario only (the Master plan's canon), no rules.
    */
-  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; chapterOrd?: number }): Promise<{
+  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; chapterOrd?: number; focusSectionOrd?: number }): Promise<{
     stable: Block[];
     variable: Block[];
     warnings: string[];
@@ -1561,7 +1631,7 @@ export class CampaignDO extends DurableObject<Env> {
       stable.push(block("scenario_pubblico", excerpt, playLang));
     } else {
       sourceLang = latest.scenario.lang;
-      const sc = await this.scenarioContext(scenarioId!, { chapterOrd: opts.chapterOrd, query: opts.purpose === "master" ? opts.query : undefined });
+      const sc = await this.scenarioContext(scenarioId!, { chapterOrd: opts.chapterOrd, focusSectionOrd: opts.focusSectionOrd, query: opts.purpose === "master" ? opts.query : undefined });
       sourceText = sc.sourceText;
       for (const b of sc.blocks) (b.name === "passi_scenario" ? variable : stable).push(b);
       if (opts.purpose === "master") {
