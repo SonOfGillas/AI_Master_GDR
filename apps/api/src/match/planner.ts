@@ -90,6 +90,8 @@ export const TurnPlanSchema = z.object({
     pot: z.coerce.number().int().min(0).max(100).catch(0),
     /** A spell that works on a percentage (Call Deity: the magic points spent): the server rolls 1D100. */
     probabilita: z.coerce.number().int().min(0).max(100).catch(0),
+    /** A casting time longer than a round (minutes, an hour, a day): not cast in a fight (p. 177). */
+    tempo_lungo: z.boolean().catch(false),
     san: S(20).default(""),
     primo_lancio: z.boolean().catch(false),
     bersaglio: S(60).default(""),

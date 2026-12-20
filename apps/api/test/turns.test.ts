@@ -3,6 +3,8 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { scriptedRng } from "../src/dice/rng";
+import { setWorld } from "../src/match/memory";
+import { startCombat } from "../src/match/combat";
 import type { MatchDO } from "../src/do/match";
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
 import { drainJobs } from "./helpers/jobs";
@@ -1301,6 +1303,21 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(d.messages.map((x: { content: string }) => x.content)).toContain("Bruno Neri stabilizza Ada Ferri con il Pronto Soccorso: 1 PF temporaneo. È ancora privo di sensi e serve la Medicina.");
     expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.hp"]).toBe(1);
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.world[`condizioni.${ada}`]).toMatchObject({ stato: "stabilizzato" });
+  });
+
+  it("a spell with a long casting time is not cast in a fight, and costs nothing", async () => {
+    const { m, ada, stub } = await setup("always");
+    const blind = { chi: "Ada Ferri", incantesimo: "Cause Blindness", pm: 8, san: "2d6", primo_lancio: false, tempo_lungo: true, bersaglio: "Il guardiano", danno: "", effetto: "" };
+    mockLlm({ planner: { ...PLAN, richieste_tiro: [], incantesimi: [blind] }, archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] } });
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      setWorld((i as unknown as { sql: SqlStorage }).sql, "combattimento.stato", startCombat([{ nome: "Ada Ferri", des: 60, tipo: "pg", id: ada }, { nome: "Il guardiano", des: 10, tipo: "nemico" }]), null, "admin");
+    });
+    await say(m, "Lancio Cause Blindness sul guardiano");
+    await drainJobs(stub);
+    const lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Ada Ferri non può lanciare Cause Blindness durante lo scontro: il tempo di lancio è più lungo di un round. Nessun costo pagato.");
+    expect(lines.some((l: string) => /^Ada Ferri: SAN/.test(l))).toBe(false);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world[`punti_magia.${ada}`]).toBeUndefined();
   });
 
   it("a spell with a percentage chance (Call Deity: the magic points spent) is rolled by the server", async () => {

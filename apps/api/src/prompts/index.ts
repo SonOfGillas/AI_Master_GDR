@@ -93,7 +93,7 @@ export const PLANNER_TAIL_V2: Prompt = {
  "ricariche": ["chi ricarica la sua arma da fuoco in questo turno"],
  "spegne": ["chi non brucia più"],
  "cure": [{"chi": "chi cura", "paziente": "chi viene curato", "abilita": "First Aid"}],
- "incantesimi": [{"chi": "chi lancia", "incantesimo": "nome", "pm": 0, "pot": 0, "probabilita": 0, "san": "1d6", "primo_lancio": false, "bersaglio": "", "danno": "", "effetto": "string"}],
+ "incantesimi": [{"chi": "chi lancia", "incantesimo": "nome", "pm": 0, "pot": 0, "probabilita": 0, "tempo_lungo": false, "san": "1d6", "primo_lancio": false, "bersaglio": "", "danno": "", "effetto": "string"}],
  "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"}],
  "png": [{"nome": "string", "obiettivo": "string", "tono": "string"}],
  "battute": [{"testo": "string", "condizione": "sempre|successo:n1|fallimento:n1"}],
@@ -132,7 +132,7 @@ export const PLANNER_TAIL_V2: Prompt = {
      · FERITI E MORENTI: <fase> e <stato> dicono chi è privo di sensi, morente o stabilizzato. Un morente tira COS alla fine di ogni round (lo fa il sistema) e muore al primo fallimento. Solo un Pronto Soccorso riuscito lo stabilizza; poi serve la Medicina. Per curare scrivi in "cure" chi cura, il paziente e l'abilità come nella scheda ("First Aid" o "Medicine"): il sistema chiede il tiro e applica i PF. Le cure non vanno negli "effetti". Il Pronto Soccorso si tenta una volta per ferita; la Medicina richiede almeno un'ora, quindi di solito dopo lo scontro.
      · INCANTESIMI: un PG lancia solo un incantesimo che conosce (dalla sua scheda). Va in "incantesimi" con:
        - il costo in punti magia ("pm"), in POT permanente ("pot", per esempio 5 per Bless Blade) e in Sanità ("san", per esempio "1d6"), come nella descrizione: copia ogni costo, anche la Sanità;
-       - il tempo di lancio: se è più lungo di un round (minuti, un'ora, un giorno), durante uno scontro l'incantesimo non si lancia: metti "esito": "rifiuta" e nel "messaggio" spiega quanto tempo serve. Fuori dallo scontro il tempo passa: aggiorna il momento in <presenze> e raccontalo;
+       - "tempo_lungo": true se il tempo di lancio è più lungo di un round (minuti, un'ora, un giorno). Durante uno scontro il sistema non lo lancia e non fa pagare niente; fuori dallo scontro il tempo passa: aggiorna il momento in <presenze> e raccontalo;
        - "primo_lancio": true se il PG non l'ha mai lanciato con successo;
        - "probabilita": se il manuale dà all'incantesimo una probabilità di riuscita in percentuale (per esempio Call Deity: pari ai punti magia spesi da tutti), quella percentuale; il sistema tira 1D100. Altrimenti 0;
        - "bersaglio" e "danno" se ferisce, "pow_bersaglio" se il manuale chiede un POW contrapposto, "effetto" in breve. Il "danno" è un'espressione di dadi o un numero già calcolato, mai una frase (per esempio "6" se il danno è 1 PF per punto magia e ne investe 6);

@@ -2071,6 +2071,13 @@ export class MatchDO extends DurableObject<Env> {
       if (pc && !this.saidInTurn(turn).has(pc.id)) continue;
       if (pc || npc) {
         const c = await this.playable((pc ?? npc)!.id);
+        // A long casting in a fight (spell test, 20/12/2026: Cause Blindness, a day, was paid in a fight).
+        if (sp.tempo_lungo && loadWorld(this.sql)[COMBAT_KEY]) {
+          const t = `${c.name} non può lanciare ${sp.incantesimo} durante lo scontro: il tempo di lancio è più lungo di un round. Nessun costo pagato.`;
+          this.systemEvent(t, c.id, { kind: "spell", who: c.name, spell: sp.incantesimo, success: false, too_long: true }, turnId);
+          diceLines.push(t);
+          continue;
+        }
         diceLines.push(...await this.payMagic(c, sp, 1, turnId, party));
         // An opposed POW written only in the effect (spell test, 20/12/2026): the target's POW from its
         // record or card, else 50.
@@ -2151,7 +2158,7 @@ export class MatchDO extends DurableObject<Env> {
       }
     }
     const san = sanField(c.template);
-    if (sp.san && san) {
+    if (sp.san && san && !/^[-+]?0+$/.test(sp.san.trim())) {
       for (let i = 0; i < times; i++) lines.push(await this.applyEffect({ chi: c.id, campo: san.path, op: "delta", valore: `-${sp.san.replace(/^-/, "")}`, condizione: "sempre", motivo: sp.incantesimo } as TurnPlan["effetti"][number], party, turnId));
     }
     return lines;
