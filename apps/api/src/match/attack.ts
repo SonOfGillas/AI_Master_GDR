@@ -5,7 +5,7 @@
 
 import { RANK_OF, type D100Result, type Difficulty, type Level } from "../dice/d100";
 
-export type AttackKind = "mischia" | "fuoco" | "manovra" | "ambiente";
+export type AttackKind = "mischia" | "fuoco" | "manovra" | "ambiente" | "magia";
 export type Range = "bruciapelo" | "base" | "lunga" | "molto_lunga";
 export type Condition =
   | "riparo_parziale" | "bersaglio_al_riparo" | "bersaglio_veloce" | "bersaglio_piccolo" | "bersaglio_grande"
@@ -20,7 +20,7 @@ export const CONDITIONS: Condition[] = [
 
 const FIRE = /\b(spar|pistol|revolver|rivoltell|fucil|carabin|mitra|mitragliett|thompson|shotgun|rifle|handgun|gun|firearm|fuoco|colt\b|luger|derringer|winchester)/i;
 const HANDGUN = /\b(pistol|revolver|rivoltell|handgun|colt\b|luger|derringer|\.38|\.45|\.32|9 ?mm)/i;
-const IMPALING = /\b(coltell|pugnal|spad|sciabol|lancia|baionett|frecci|dard|ascia|accett|machete|stiletto|rasoio|forcon|piccon|tridente|knife|sword|spear|axe|bayonet|arrow)/i;
+export const IMPALING = /\b(coltell|pugnal|spad|sciabol|lancia|baionett|frecci|dard|ascia|accett|machete|stiletto|rasoio|forcon|piccon|tridente|knife|sword|spear|axe|bayonet|arrow)/i;
 
 /** The kind of an attack: the planner's word, else the weapon's. */
 export function attackKind(tipo: string | undefined, arma: string, manovra: string): AttackKind {
@@ -167,7 +167,7 @@ export function rollArgs(skill: string, p: Pick<PendingAttack, "difficulty" | "b
  * An enemy's weapon from its notes, when it attacks before the planner ever named one (live test 15:
  * Silas, «Rivoltella .38… Firearms 50, danno 1d10» in his notes, "attacked" for 1d4 and could be dodged).
  */
-export function weaponFromNote(note: string): { arma: string; danno: string; tipo: AttackKind; valore: number } | undefined {
+export function weaponFromNote(note: string): { arma: string; danno: string; tipo: "mischia" | "fuoco"; valore: number } | undefined {
   const danno = /\b(\d*d\d+(?:\s*[+-]\s*(?:\d*d\d+|\d+|db))*)/i.exec(note)?.[1]?.replace(/\s+/g, "");
   if (!danno) return undefined;
   const fire = FIRE.exec(note);

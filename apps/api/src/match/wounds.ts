@@ -87,6 +87,64 @@ export interface Enemy {
   penalita?: boolean;
   /** The weapon of its last attack: an enemy who must act and got no attack uses it. */
   arma?: { arma: string; danno: string; tipo: "mischia" | "fuoco" | "manovra"; valore: number };
+  /** Points taken off every blow (rulebook p. 108; "Armor: 2 points of fur and tough hide"). */
+  armatura?: number;
+  /** Immunities, reductions and weaknesses: bullets do 1 point, fire does double, and so on. */
+  speciali?: Special[];
+}
+
+export type Special = { contro: string; effetto: "immune" | "dimezzato" | "minimo" | "uno" | "doppio" };
+export const SPECIAL_EFFECTS = ["immune", "dimezzato", "minimo", "uno", "doppio"] as const;
+
+const SPECIAL_IT: Record<Special["effetto"], string> = {
+  immune: "immune a", dimezzato: "danno dimezzato da", minimo: "danno minimo da", uno: "un solo punto da", doppio: "danno doppio da",
+};
+
+/** What a blow is made of, for armour and specials: bullets, pellets, blades, blunt, fire, magic. */
+export function damageTags(kind: string, weapon: string, impaling: boolean): string[] {
+  const w = weapon.toLowerCase();
+  const tags = ["tutto"];
+  if (kind === "magia") return [...tags, "magia"];
+  tags.push("fisico");
+  if (kind === "fuoco") tags.push("proiettili");
+  if (kind === "fuoco" && /pallettoni|doppietta|shotgun|a pompa|canne mozze|calibro 12/.test(w)) tags.push("pallettoni");
+  if (/fuoco|fiamm|olio|incendi|benzina|torcia|brucia|molotov|dinamite|esplos/.test(w)) tags.push("fuoco");
+  if (kind !== "fuoco") tags.push(impaling ? "lame" : "contundenti");
+  return tags;
+}
+
+const TAG_WORDS: [RegExp, string][] = [
+  [/pallettoni|shotgun|pellet/, "pallettoni"],
+  [/proiettil|pallottol|arm[ie] da fuoco|bullet|firearm/, "proiettili"],
+  [/lam[ae]|taglio|perforant|tagliente|impal|blade/, "lame"],
+  [/contundent|botte|colpi a mani nude|blunt/, "contundenti"],
+  [/fuoco|fiamm|calore|fire/, "fuoco"],
+  [/magi|incantesim|spell/, "magia"],
+  [/fisic|armi normali|armi materiali|physical|material/, "fisico"],
+  [/tutto|ogni danno|all/, "tutto"],
+];
+
+/**
+ * An enemy's specials, then its armour, on a blow's total (`min`: the lowest the dice could give).
+ * Fire and magic go through armour made of hide; a weakness doubles before armour.
+ */
+export function applyDefenses(total: number, min: number, tags: string[], e: Pick<Enemy, "armatura" | "speciali">): { total: number; notes: string[] } {
+  const notes: string[] = [];
+  let t = total;
+  for (const sp of e.speciali ?? []) {
+    const word = TAG_WORDS.find(([re]) => re.test(sp.contro.toLowerCase()))?.[1];
+    if (!word || !tags.includes(word)) continue;
+    const before = t;
+    t = sp.effetto === "immune" ? 0 : sp.effetto === "uno" ? Math.min(t, 1) : sp.effetto === "minimo" ? Math.min(t, min) : sp.effetto === "dimezzato" ? Math.floor(t / 2) : t * 2;
+    notes.push(`${SPECIAL_IT[sp.effetto]} ${sp.contro} (${before} → ${t})`);
+    if (sp.effetto === "immune") return { total: 0, notes };
+  }
+  const armour = e.armatura ?? 0;
+  if (armour > 0 && t > 0 && !tags.includes("magia")) {
+    notes.push(`armatura ${armour} (${t} → ${Math.max(0, t - armour)})`);
+    t = Math.max(0, t - armour);
+  }
+  return { total: t, notes };
 }
 
 export const enemyKey = (name: string) =>
@@ -105,7 +163,8 @@ export function renderEnemies(world: Record<string, unknown>): string {
     .filter(([k, v]) => k.startsWith("nemici.") && v && typeof v === "object")
     .map(([, v]) => {
       const e = v as Enemy;
-      return `${e.nome}: ${e.pf}/${e.pf_max} PF, ${e.stato}${e.condizione ? `, ${e.condizione}${e.penalita ? " (un dado penalità alle sue azioni)" : ""}` : ""}${e.note ? ` (${e.note})` : ""}`;
+      const def = [...(e.armatura ? [`armatura ${e.armatura}`] : []), ...(e.speciali ?? []).map((s) => `${SPECIAL_IT[s.effetto]} ${s.contro}`)];
+      return `${e.nome}: ${e.pf}/${e.pf_max} PF, ${e.stato}${e.condizione ? `, ${e.condizione}${e.penalita ? " (un dado penalità alle sue azioni)" : ""}` : ""}${def.length ? `; ${def.join(", ")} (lo applica il sistema)` : ""}${e.note ? ` (${e.note})` : ""}`;
     })
     .join("\n");
 }

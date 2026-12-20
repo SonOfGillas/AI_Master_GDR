@@ -185,3 +185,19 @@ describe("rounds in a firearm (rulebook p. 113; Riccardo, 20/12/2026)", () => {
     expect(reloaded({ arma: "pistola", colpi: 0, capienza: 8, caricatore: true }).colpi).toBe(8);
   });
 });
+
+describe("enemy armour, immunities and weaknesses (rulebook p. 108; Riccardo, 20/12/2026)", () => {
+  it("applies the specials, then the armour", async () => {
+    const { applyDefenses, damageTags } = await import("../src/match/wounds");
+    const bullets = damageTags("fuoco", "rivoltella .38", true);
+    // A crawling one: bullets do a single point.
+    expect(applyDefenses(8, 1, bullets, { speciali: [{ contro: "proiettili", effetto: "uno" }] })).toMatchObject({ total: 1 });
+    // 2 points of hide.
+    expect(applyDefenses(6, 1, damageTags("mischia", "piede di porco", false), { armatura: 2 }).total).toBe(4);
+    // Immune to physical weapons, not to fire; fire doubles, then the armour.
+    const fireVampire = { armatura: 1, speciali: [{ contro: "armi materiali", effetto: "immune" as const }] };
+    expect(applyDefenses(9, 1, bullets, fireVampire).total).toBe(0);
+    expect(applyDefenses(5, 1, damageTags("magia", "Fiamma nera", false), fireVampire).total).toBe(5);
+    expect(applyDefenses(4, 1, damageTags("ambiente", "lampada a olio", false), { armatura: 1, speciali: [{ contro: "fuoco", effetto: "doppio" }] }).total).toBe(7);
+  });
+});

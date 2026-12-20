@@ -711,4 +711,11 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
     - gestisce il POW contrapposto contro il bersaglio e il danno dell'incantesimo;
     - un nemico lancia senza costi né tiro di lancio;
   - l'archivista non ripete un cambiamento che il server ha già fatto nello stesso turno: nel test, la Sanità persa con l'incantesimo veniva tolta due volte.
-- In tutto 129 test Worker verdi.
+- **Armature, immunità e debolezze dei nemici** (Riccardo: «alcuni nemici in CoC hanno anche armature e riduzioni al danno speciali, o debolezze speciali a cose specifiche»):
+  - il pianificatore legge le statistiche della creatura e scrive in `nemici` l'`armatura` (i punti tolti a ogni colpo) e gli `speciali`;
+  - gli speciali dicono contro cosa valgono (proiettili, pallettoni, lame, contundenti, fuoco, magia, fisico) e con quale effetto: immune, dimezzato, minimo, uno (un solo punto) o doppio;
+  - il server riconosce di cosa è fatto il colpo (un proiettile, una lama, una botta, il fuoco, un incantesimo), applica prima gli speciali e poi l'armatura;
+  - la riduzione si legge nella scheda del danno in chat, per esempio «2d6 (3, 4) = 7; armatura 2 (7 → 5): 5 a segno»;
+  - l'armatura non ferma la magia; un nemico immune alle armi materiali si ferisce solo con il fuoco o con un incantesimo;
+  - armatura e speciali compaiono in <nemici>, così il Master li tiene presenti nel racconto.
+- In tutto 130 test Worker verdi.

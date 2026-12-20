@@ -1106,7 +1106,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     const { m, stub } = await setup("always");
     const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
     let plan: Record<string, unknown> = {
-      ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 12, des: 300 }], combattimento: { azione: "inizia", combattenti: [] },
+      ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 14, des: 300, armatura: 2 }], combattimento: { azione: "inizia", combattenti: [] },
       azioni_nemici: [{ chi: "Il guardiano", cosa: "avanza" }],
       attacchi: [{ attaccante: "Ada Ferri", bersaglio: "la pila di casse sopra il guardiano", arma: "pila di casse", tipo: "ambiente", abilita: "STR", danno: "2d6" }],
     };
@@ -1128,7 +1128,9 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     d = await log(m);
     const lines = d.messages.map((x: { content: string }) => x.content);
     expect(lines.some((l: string) => /schiva|contrattacca/.test(l))).toBe(false);
-    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["nemici.il_guardiano"]).toMatchObject({ pf: 5 });
+    // 7 on the dice, 2 points of armour: 14 → 9.
+    expect(lines).toContain("Danno di Ada Ferri a Il guardiano (pila di casse): 2d6 (3, 4) = 7; armatura 2 (7 → 5): 5 a segno");
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["nemici.il_guardiano"]).toMatchObject({ pf: 9 });
     // The target written as the object above him is the guardian, not a new enemy (live test 16).
     expect(Object.keys((await call("GET", `/admin/matches/${m}/memory`)).data.world).filter((k) => k.startsWith("nemici."))).toEqual(["nemici.il_guardiano"]);
     // Bruno runs out of the door: he leaves the turns.

@@ -3,6 +3,7 @@
 // scene, and plays the party's NPCs. PCs' rolls stay buttons for their players (Luck and pushing).
 
 import { z } from "zod";
+import { SPECIAL_EFFECTS } from "./wounds";
 import { CONDITIONS, type Condition } from "./attack";
 
 import type { Rng } from "../dice/rng";
@@ -95,7 +96,12 @@ export const TurnPlanSchema = z.object({
     escono: List(S(60), 8),
   }).default({ azione: "nessuna", combattenti: [], escono: [] }),
   // Enemies entering a fight, with their HP from the scenario's stats: the server keeps the count.
-  nemici: List(z.object({ nome: S(60), pf_max: z.coerce.number().int().min(1).max(500), des: z.coerce.number().int().min(1).max(300).optional().catch(undefined), note: S(120).default("") }), 6),
+  nemici: List(z.object({
+    nome: S(60), pf_max: z.coerce.number().int().min(1).max(500), des: z.coerce.number().int().min(1).max(300).optional().catch(undefined), note: S(120).default(""),
+    // Armour and specials from the creature's stats (rulebook p. 108): the server applies them to the damage.
+    armatura: z.coerce.number().int().min(0).max(50).catch(0).default(0),
+    speciali: List(z.object({ contro: S(40), effetto: z.enum(SPECIAL_EFFECTS) }), 6),
+  }), 6),
   azioni_png_party: List(z.object({ chi: S(60), cosa_fa: S(300) }), 4),
   png: List(z.object({ nome: S(60), obiettivo: S(200).default(""), tono: S(120).default("") }), 5),
   battute: z.array(z.object({ testo: S(400), condizione: Cond })).min(1, "almeno una battuta").transform((xs) => xs.slice(0, 10)),

@@ -41,7 +41,7 @@ import {
   type AttackKind, type Defense, type FireMode, type PendingAttack,
 } from "../match/attack";
 import type { Level } from "../dice/d100";
-import { enemyKey, enemyState, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
+import { applyDefenses, damageTags, enemyKey, enemyState, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
 import type { CampaignInfo, PlayCharacter } from "./campaign";
@@ -1422,8 +1422,14 @@ export class MatchDO extends DurableObject<Env> {
     const worldNow = loadWorld(this.sql);
     for (const en of plan.nemici) {
       const k = enemyKey(en.nome);
-      if (worldNow[k]) continue;
-      setWorld(this.sql, k, { nome: en.nome, pf: en.pf_max, pf_max: en.pf_max, stato: "illeso", ...(en.note ? { note: en.note } : {}) } satisfies Enemy, turnId, "archivist");
+      const def = { ...(en.armatura ? { armatura: en.armatura } : {}), ...(en.speciali.length ? { speciali: en.speciali } : {}) };
+      if (worldNow[k]) {
+        // Armour learnt later (the planner read the stats in a later turn) completes the record.
+        const old = worldNow[k] as Enemy;
+        if (typeof old === "object" && Object.keys(def).length && old.armatura === undefined && !old.speciali) setWorld(this.sql, k, { ...old, ...def } satisfies Enemy, turnId, "archivist");
+        continue;
+      }
+      setWorld(this.sql, k, { nome: en.nome, pf: en.pf_max, pf_max: en.pf_max, stato: "illeso", ...(en.note ? { note: en.note } : {}), ...def } satisfies Enemy, turnId, "archivist");
       diceLines.push(`${en.nome} entra nello scontro: ${en.pf_max} PF`);
     }
     this.reloads(plan.ricariche, turnId, diceLines);
@@ -1792,7 +1798,7 @@ export class MatchDO extends DurableObject<Env> {
       const t = `${sp.chi} lancia ${sp.incantesimo}${sp.effetto ? `: ${sp.effetto}` : ""}.`;
       this.systemEvent(t, null, { kind: "spell", who: sp.chi, spell: sp.incantesimo, success: true }, turnId);
       diceLines.push(t);
-      if (sp.danno && sp.bersaglio) diceLines.push(await this.dealDamage(null, sp.chi, sp.bersaglio, sp.danno, sp.incantesimo, "ambiente", "normal", turnId, party));
+      if (sp.danno && sp.bersaglio) diceLines.push(await this.dealDamage(null, sp.chi, sp.bersaglio, sp.danno, sp.incantesimo, "magia", "normal", turnId, party));
     }
   }
 
@@ -1856,7 +1862,7 @@ export class MatchDO extends DurableObject<Env> {
       if (!wins) return lines;
     }
     event(`${c.name} lancia ${sp.incantesimo}${sp.effetto ? `: ${sp.effetto}` : ""}.`, { success: true });
-    if (sp.danno && sp.bersaglio) lines.push(await this.dealDamage(c.id, c.name, sp.bersaglio, sp.danno, sp.incantesimo, "ambiente", "normal", turnId, party));
+    if (sp.danno && sp.bersaglio) lines.push(await this.dealDamage(c.id, c.name, sp.bersaglio, sp.danno, sp.incantesimo, "magia", "normal", turnId, party));
     return lines;
   }
 
@@ -2362,9 +2368,19 @@ export class MatchDO extends DurableObject<Env> {
       resolved = `${r.resolved} (massimo) + ${extra.resolved}`;
     }
     const note = mode === "impale" ? " — colpo perforante" : mode === "max" ? " — danno massimo" : "";
-    const head = `Danno di ${attacker} a ${target} (${weapon}): ${resolved} = ${total}${note}`;
-    this.systemEvent(head, attackerId, { kind: "damage", attacker, target, weapon, resolved, total, mode }, turnId);
     const who = findByName(party, target);
+    // An enemy's armour, immunities and weaknesses (rulebook p. 108; Riccardo, 20/12/2026).
+    const rolledTotal = total;
+    let reduced: string[] = [];
+    const foe = !who ? (loadWorld(this.sql)[enemyKey(target)] as Enemy | undefined) : undefined;
+    if (foe && typeof foe === "object" && (foe.armatura || foe.speciali?.length)) {
+      const min = Math.max(0, rollDice(exp, { die: () => 1 }).total);
+      const d = applyDefenses(total, Math.min(total, min), damageTags(kind, weapon, impales(kind, weapon)), foe);
+      reduced = d.notes;
+      total = d.total;
+    }
+    const head = `Danno di ${attacker} a ${target} (${weapon}): ${resolved} = ${rolledTotal}${note}${reduced.length ? `; ${reduced.join("; ")}: ${total} a segno` : ""}`;
+    this.systemEvent(head, attackerId, { kind: "damage", attacker, target, weapon, resolved, total, mode, ...(reduced.length ? { rolled: rolledTotal, reduced } : {}) }, turnId);
     let applied = "";
     if (who) {
       const tc = await this.playable(who.id);
