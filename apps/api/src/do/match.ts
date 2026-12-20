@@ -33,7 +33,7 @@ import {
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
-import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
+import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { damageBonusOf, damageExpression } from "../sheets/options";
 import {
   attackKind, burstHits, extremeDamage, firearmDice, impales, isHandgun, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize,
@@ -1470,7 +1470,7 @@ export class MatchDO extends DurableObject<Env> {
       .map((x) => `- ${x}`);
     const narratorPlanText = [narratorPlan(plan, outcomes), transition].filter(Boolean).join("\n");
     // Riccardo, 20/12/2026: "TROPPI DIALOGHI durante il combattimento": in a fight the narration is short.
-    const narratorUser = (combat.text ? "⚔ SCENA DI COMBATTIMENTO: SII MOLTO CONCISO. Al massimo 90 parole in tutto: una o due frasi brevi per ogni combattente che agisce, nell'ordine di <combattimento>. Niente dialoghi, al massimo una battuta di poche parole in tutto il turno. Niente descrizioni d'ambiente. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>, senza inventare numeri né esiti dei tiri non ancora fatti. Chiudi con una frase che chiede al PG di turno cosa fa.\n\n" : "") + render([
+    const narratorUser = (combat.text ? "⚔ SCENA DI COMBATTIMENTO: SII MOLTO CONCISO. Al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Niente dialoghi, al massimo una battuta di poche parole in tutto il turno. Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Chiudi con una frase che chiede al PG di turno cosa fa.\n\n" : "") + render([
       block("combattimento", combat.text),
       block("presenze", pick("presenze")),
       block("nemici", pick("nemici")),
@@ -1483,8 +1483,8 @@ export class MatchDO extends DurableObject<Env> {
       block("dadi", diceLines.join("\n")),
       block("azione", action),
     ]);
-    const raw = await this.llm("narrator", `${MASTER_V1.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V1.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}`, {
-      maxTokens: combat.text ? 320 : NARRATOR.maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
+    const raw = await this.llm("narrator", `${MASTER_V1.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V1.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, al massimo 70 parole, una sola battuta di dialogo, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
+      maxTokens: combat.text ? 260 : NARRATOR.maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
     });
 
     // 5. Rolls and reactions come from the plan (the narrator's stray TIRO lines leave the text).
@@ -1512,7 +1512,7 @@ export class MatchDO extends DurableObject<Env> {
     const fromText = parseRollRequests(raw, ctx.seated);
     this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(retried.length ? { retried } : {}) }), turnId);
     return {
-      text: fromText.text,
+      text: combat.text ? tightenCombat(fromText.text) : fromText.text,
       requests: fromPlan.requests.length ? fromPlan.requests : fromText.requests,
       reactions: fromPlan.reactions.length ? fromPlan.reactions : fromText.reactions,
       meta: { ...(hard ? { difficult: plan.valutazione.motivo || true } : {}), ...(combat.meta ? { combat: combat.meta } : {}) },
@@ -1757,6 +1757,17 @@ export class MatchDO extends DurableObject<Env> {
       if (findByName(party, n) || world[enemyKey(n)] || plan.nemici.some((e) => sameName(e.nome, n))) continue;
       setWorld(this.sql, enemyKey(n), { nome: n, pf: 10, pf_max: 10, stato: "illeso", note: "PF stimati" } satisfies Enemy, turnId, "archivist");
       world[enemyKey(n)] = true;
+    }
+    // Nobody attacks or is attacked once out of the fight (live test 14: Melissa, at 0 HP after a
+    // counter-attack in the same turn, was still asked to dodge Silas).
+    if (cs) {
+      const outNow = this.combatOut(loadWorld(this.sql));
+      const isOut = (n: string) => { const c = cs.ordine.find((o) => sameName(o.nome, n)); return !!c && outNow(c); };
+      for (const a of plan.attacchi.filter((x) => isOut(x.attaccante) || isOut(x.bersaglio))) {
+        diceLines.push(`(attacco di ${a.attaccante} a ${a.bersaglio} scartato: ${isOut(a.attaccante) ? a.attaccante : a.bersaglio} è fuori combattimento)`);
+      }
+      plan.attacchi = plan.attacchi.filter((x) => !isOut(x.attaccante) && !isOut(x.bersaglio));
+      plan.reazioni = plan.reazioni.filter((r) => !isOut(r.chi) && !isOut(r.attaccante));
     }
     const reactions: { pcId: string; attacker: string; extra: Partial<ReactionRequest> }[] = [];
     const modes: { pcId: string; modes: FireMode[] }[] = [];
@@ -2661,6 +2672,10 @@ export class MatchDO extends DurableObject<Env> {
   private async applyArchive(turnId: number, a: Archive, pcs: PlayCharacter[]): Promise<{ skipped: string[] }> {
     const skipped: string[] = [];
     const byRef = (ref: string) => pcs.find((p) => p.id === ref || normName(p.name) === normName(ref) || normName(p.name).split(" ").includes(normName(ref)));
+    // In a fight the server rolls every wound: the archivist reads the narration of those same blows, and
+    // took them off a second time (live test 14: Jacob 7 → 1 after Silas's 6, already applied).
+    const fightTurn = !!loadWorld(this.sql)[COMBAT_KEY] || this.sql
+      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE turn_id = ? AND meta_json LIKE '%\"combat\"%'", turnId).one().n > 0;
     this.ctx.storage.transactionSync(() => {
       for (const f of a.fatti) {
         insertFact(this.sql, { turn_id: turnId, text: f.testo, entities: f.entita, keywords: f.parole_chiave, importance: f.importanza, visibility: f.visibilita }, "it");
@@ -2684,6 +2699,10 @@ export class MatchDO extends DurableObject<Env> {
         const c = byRef(op.chi);
         if (!c) {
           skipped.push(`personaggio sconosciuto: ${op.chi}`);
+          continue;
+        }
+        if (fightTurn && /(^|\.)(hp|pf|punti_ferita|hit_points)$/i.test(op.campo)) {
+          skipped.push(`${c.name} ${op.campo}: in combattimento i PF li tiene il sistema`);
           continue;
         }
         const state = this.loadState(c.id);

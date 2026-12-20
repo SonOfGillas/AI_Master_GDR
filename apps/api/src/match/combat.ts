@@ -105,3 +105,50 @@ export function renderCombat(s: CombatState, actor: string | null, out: (c: Comb
     "Il combattimento finisce con la fuga, la resa o la sconfitta di una parte: allora metti combattimento.azione = \"finisce\".",
   ].filter(Boolean).join("\n");
 }
+
+/**
+ * The narration of a combat turn, held short by the server (Riccardo, 20/12/2026: "il master deve essere
+ * MOLTO più conciso"; live test 14: the prompt alone gave 115-135 words and up to five lines of dialogue).
+ * Keeps the first quoted line only, drops the sentences past the word limit, and always keeps the last
+ * sentence, the one that asks the PC what they do.
+ */
+export function tightenCombat(text: string, maxWords = 100): string {
+  const paragraphs = text.trim().split(/\n\s*\n/).map(sentences);
+  // Cut by the token limit in the middle of a sentence: that piece goes.
+  const tail = paragraphs[paragraphs.length - 1]!;
+  if (paragraphs.flat().length > 1 && tail.length && !/[.!?…»]$/.test(tail[tail.length - 1]!)) tail.pop();
+  const all = paragraphs.flat();
+  if (!all.length) return text;
+  const last = all[all.length - 1]!;
+  let quotes = 0;
+  let words = last.split(/\s+/).length;
+  const kept = paragraphs.map((ss) => ss.filter((s) => {
+    if (s === last) return true;
+    if (/«/.test(s) && ++quotes > 1) return false;
+    const w = s.split(/\s+/).length;
+    if (words + w > maxWords) return false;
+    words += w;
+    return true;
+  }));
+  return kept.filter((ss) => ss.length).map((ss) => ss.join(" ")).join("\n\n");
+}
+
+/** Sentences, never cut inside «…», and only where the next one starts with a capital or a quote. */
+function sentences(p: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < p.length; i++) {
+    const ch = p[i]!;
+    if (ch === "«") depth++;
+    else if (ch === "»") depth = Math.max(0, depth - 1);
+    if (depth || !/[.!?…»]/.test(ch) || (ch === "»" && !/[.!?…]/.test(p[i - 1] ?? ""))) continue;
+    const next = /^\s+(\S)/.exec(p.slice(i + 1));
+    if (next && /[A-ZÀ-Ý«"]/.test(next[1]!)) {
+      out.push(p.slice(start, i + 1).trim());
+      start = i + 1;
+    }
+  }
+  if (p.slice(start).trim()) out.push(p.slice(start).trim());
+  return out;
+}

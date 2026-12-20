@@ -1081,6 +1081,27 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(world["rinuncia_attacco.ada"]).toBeUndefined();
   });
 
+  it("in a fight the archivist takes no HP and nobody attacks a PC who is down (live test 14)", async () => {
+    const { m, bruno, stub } = await setup("always");
+    const blow = [{ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: -20, condizione: "sempre", motivo: "esplosione" }];
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 12, des: 10 }], combattimento: { azione: "inizia", combattenti: [] }, effetti: blow };
+    let archive: Record<string, unknown> = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    mockLlm({ planner: () => plan, archivist: () => archive });
+    await say(m, "Resto ferma dietro la porta");
+    await drainJobs(stub);
+    expect((await log(m)).combat.waiting).toBe("Bruno Neri");
+    const hp0 = (await call("GET", `/matches/${m}/characters/${bruno}`, undefined, as(KEY_B))).data.state["derivati.hp"];
+    // The guardian goes for Ada, who is down; the archivist reads a wound to Bruno in the narration.
+    plan = { ...PLAN, richieste_tiro: [], attacchi: [{ attaccante: "Il guardiano", bersaglio: "Ada Ferri", arma: "bastone", tipo: "mischia", valore: 50, danno: "1d6" }] };
+    archive = { ...archive, operazioni_personaggio: [{ chi: "Bruno Neri", campo: "derivati.hp", op: "delta", valore: -3, motivo: "colpo del guardiano" }] };
+    await say(m, "Mi chino su Ada", KEY_B);
+    await drainJobs(stub);
+    const d = await log(m);
+    const master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.meta.reaction_requests).toBeUndefined();
+    expect((await call("GET", `/matches/${m}/characters/${bruno}`, undefined, as(KEY_B))).data.state["derivati.hp"]).toBe(hp0);
+  });
+
   it("ends the fight when nobody of the party can act (Riccardo, 20/12/2026)", async () => {
     const { m, stub } = await setup("always");
     const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };

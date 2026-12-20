@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cryptoRng } from "../src/dice/rng";
-import { resolveSlots, startCombat } from "../src/match/combat";
+import { resolveSlots, startCombat, tightenCombat } from "../src/match/combat";
 import { attackKind, burstHits, extremeDamage, firearmDice, impales, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize } from "../src/match/attack";
 import { CLOSINGS, OPENINGS, narratorPlan, parseTurnPlan, pickConstraints, renderPresence, type Constraints } from "../src/match/planner";
 
@@ -144,5 +144,16 @@ describe("attacks by the rulebook (Riccardo, 20/12/2026; match/attack.ts)", () =
     expect(opposed(r("regular"), r("hard"), "contrattacca")).toEqual({ attackerWins: false, defenderHits: true });
     expect(opposed(r("failure"), r("failure"), "contrattacca")).toEqual({ attackerWins: false, defenderHits: false });
     expect(opposed(r("regular"), null, "nessuna")).toEqual({ attackerWins: true, defenderHits: false });
+  });
+});
+
+describe("combat narration held short (live test 14)", () => {
+  it("keeps one line of dialogue, the word limit and the closing question", () => {
+    const t = "Moe cala il ferro. «Giù!» ringhia, e manca Bruno. Silas ride: «Finiscila, Moe.» La lampada oscilla sopra le casse, gettando ombre lunghe sul cemento bagnato del capannone.\n\nCosa fa Bruno?";
+    const r = tightenCombat(t, 14);
+    expect(r).toBe("Moe cala il ferro. «Giù!» ringhia, e manca Bruno.\n\nCosa fa Bruno?");
+  });
+  it("drops a sentence cut by the token limit", () => {
+    expect(tightenCombat("Silas spara. Cosa fa Ada? Il fumo si alza tra le cas")).toBe("Silas spara. Cosa fa Ada?");
   });
 });

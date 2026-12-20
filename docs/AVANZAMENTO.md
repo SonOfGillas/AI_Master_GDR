@@ -642,4 +642,18 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - in uno scontro i danni del pianificatore a chi è coinvolto in un attacco del turno (attaccante, bersaglio o chi si difende) vengono scartati: nella prova 13 Moe aveva vinto il contrattacco e perdeva lo stesso 3 PF. Il danno dell'ambiente (un crollo, il fuoco) resta;
   - **un critico conta**: al narratore si chiede un effetto in più per un successo critico rispetto a uno normale, e una complicazione in più per un fallimento disastroso;
   - **combattimento conciso**: in uno scontro il narratore scrive al massimo 90 parole, senza dialoghi oltre una battuta breve e senza descrizioni d'ambiente. Nelle prove 12 e 13 scriveva 200-390 parole a messaggio.
-- In tutto 118 test Worker verdi.
+- **Prova 14** («Prova combattimento 14», Jacob e Melissa contro Silas e Moe, fino alla fine dello scontro):
+  - è andato bene:
+    - Jacob ha preso la mira e poi ha sparato con il dado bonus;
+    - il riparo riuscito ha dato il dado penalità a Silas;
+    - Melissa è uscita dai turni a 0 PF;
+    - lo scontro è finito quando anche Jacob è caduto;
+  - i messaggi del Master nello scontro erano già più corti (60-135 parole, contro 200-390), ma con 3-5 battute di dialogo.
+- Correzioni dalla prova 14:
+  - **l'archivista non toglie più PF durante uno scontro**: rileggeva nel racconto le ferite già tirate dal server e le toglieva di nuovo (Jacob 7 → 1 dopo i 6 danni di Silas);
+  - nessuno attacca chi è già fuori combattimento, né lo attacca chi è fuori: a Melissa, appena andata a 0 PF, veniva ancora chiesto di schivare;
+  - **combattimento più conciso**:
+    - al massimo 70 parole, con la regola ripetuta anche in fondo alla richiesta e 260 token al posto di 320;
+    - poi il server accorcia il testo: tiene una sola battuta di dialogo, si ferma a 100 parole e conserva sempre l'ultima frase, quella che chiede al PG cosa fa;
+  - il narratore non deve raccontare l'esito di un attacco che aspetta ancora il tiro o la reazione del giocatore: nella prova Jacob «mancava» Moe prima di tirare.
+- In tutto 121 test Worker verdi.
