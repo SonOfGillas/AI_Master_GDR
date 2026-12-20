@@ -677,4 +677,10 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - dialoghi da evitare il più possibile, non vietati: una battuta solo per una resa, una trattativa o la risposta a un PG che parla;
   - la frase «spingo» non diventa più una manovra quando il Master ha chiesto un altro tiro;
   - il danno dell'ambiente a un nemico che attacca nello stesso turno non viene più scartato.
+- **Prova 16** (stessa scena, con le correzioni):
+  - Intimidate riuscito con Moe: Moe arretra e poi fugge, ed esce dai turni («Moe Brody esce dallo scontro»);
+  - casse, chiave inglese e cassa di bulloni sono diventati attacchi «ambiente», con il tiro chiesto dal server. I tiri sono falliti, quindi niente danno;
+  - Climb fallito: Jacob resta appeso alla scala, e il Master ha chiesto DEX per tirarsi su;
+  - messaggi di 40-70 parole, quasi sempre con una sola battuta o nessuna;
+  - una correzione: con l'attacco «ambiente» il bersaglio è la persona nominata («lampada a olio sopra Silas Crane» → Silas Crane). Prima l'oggetto veniva registrato come un nemico con 10 PF; se non c'è una persona, resta solo il tiro.
 - In tutto 123 test Worker verdi.

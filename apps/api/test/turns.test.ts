@@ -1108,7 +1108,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     let plan: Record<string, unknown> = {
       ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 12, des: 300 }], combattimento: { azione: "inizia", combattenti: [] },
       azioni_nemici: [{ chi: "Il guardiano", cosa: "avanza" }],
-      attacchi: [{ attaccante: "Ada Ferri", bersaglio: "Il guardiano", arma: "pila di casse", tipo: "ambiente", abilita: "STR", danno: "2d6" }],
+      attacchi: [{ attaccante: "Ada Ferri", bersaglio: "la pila di casse sopra il guardiano", arma: "pila di casse", tipo: "ambiente", abilita: "STR", danno: "2d6" }],
     };
     mockLlm({ planner: () => plan, archivist: noArchive });
     await say(m, "Spingo giù la pila di casse addosso al guardiano");
@@ -1129,6 +1129,8 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     const lines = d.messages.map((x: { content: string }) => x.content);
     expect(lines.some((l: string) => /schiva|contrattacca/.test(l))).toBe(false);
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["nemici.il_guardiano"]).toMatchObject({ pf: 5 });
+    // The target written as the object above him is the guardian, not a new enemy (live test 16).
+    expect(Object.keys((await call("GET", `/admin/matches/${m}/memory`)).data.world).filter((k) => k.startsWith("nemici."))).toEqual(["nemici.il_guardiano"]);
     // Bruno runs out of the door: he leaves the turns.
     expect(d.combat.waiting).toBe("Bruno Neri");
     plan = { ...PLAN, richieste_tiro: [], combattimento: { azione: "nessuna", combattenti: [], escono: ["Bruno Neri"] } };

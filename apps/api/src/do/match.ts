@@ -1759,6 +1759,18 @@ export class MatchDO extends DurableObject<Env> {
         diceLines.push(`(${c.nome} doveva agire e il piano non gli dava un'azione: attacca ${target})`);
       }
     }
+    // The scene as a weapon hits a person, not the object (live test 16: «lampada a olio sopra Silas Crane»
+    // became an enemy with 10 HP). The person named in the target, else no attack: only the roll.
+    const people = [...party.map((p) => p.name), ...(cs?.ordine.map((c) => c.nome) ?? []), ...aliveEnemies];
+    plan.attacchi = plan.attacchi.filter((a) => {
+      if (attackKind(a.tipo, a.arma, a.manovra) !== "ambiente" || people.some((n) => sameName(n, a.bersaglio))) return true;
+      const named = people.find((n) => a.bersaglio.toLowerCase().includes(n.toLowerCase()));
+      if (named) return (a.bersaglio = named), true;
+      const pc = findByName(ctx.seated, a.attaccante);
+      if (pc && !plan.richieste_tiro.some((r) => sameName(r.chi, pc.name))) plan.richieste_tiro.push({ chi: pc.name, prova: parseCheckWords(a.abilita).query.trim() || "Throw" });
+      diceLines.push(`(${a.attaccante} agisce su ${a.bersaglio}: è un oggetto, non un combattente; solo il tiro)`);
+      return false;
+    });
     // Every attacker or target outside the party is an enemy with hit points (estimated when unknown).
     for (const n of plan.attacchi.flatMap((a) => [a.attaccante, a.bersaglio])) {
       if (findByName(party, n) || world[enemyKey(n)] || plan.nemici.some((e) => sameName(e.nome, n))) continue;
