@@ -1,11 +1,27 @@
 import { DurableObject } from "cloudflare:workers";
 
+import { block, render, type Block } from "../context/budget";
+import { JobQueue, type Slice } from "../jobs/queue";
+import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord } from "../llm/client";
+import {
+  entitiesFor, factLine, findEntity, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
+  setFactEmbedding, setWorld, undoTurnRows, upsertEntity, type Archive, type EntityRow, type FactRow,
+} from "../match/memory";
+import {
+  applyLocks, BUDGET_P4, COMBAT_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
+  type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type TurnInfo, type TurnRow,
+} from "../match/turn";
+import {
+  ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, SYNOPSIS_V1,
+} from "../prompts";
+import { estimateTokens, indexText } from "../text/normalize";
+
 import { d100Check, DIFFICULTY_IT, LEVEL_IT, luckOptions, type Difficulty } from "../dice/d100";
 import { DiceError, isDiceExpression, rollDice } from "../dice/expr";
 import { cryptoRng, type Rng } from "../dice/rng";
 import { getMeta, migrate, setMeta } from "../db/migrate";
 import { MATCH_MIGRATIONS } from "../db/migrations";
-import { campaignStub, type Env } from "../env";
+import { campaignStub, embedderFor, llmConfig, type Env } from "../env";
 import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
@@ -225,28 +241,54 @@ export class MatchDO extends DurableObject<Env> {
    * A player's message. Without a seat: 403 character_required. The author is always the seat's
    * character, never a field of the request. Narrative turns (the Master's reply) arrive in Phase 4.
    */
-  postMessage(keyHash: string, content: string): Promise<{ messages: MessageRow[] }> {
+  postMessage(keyHash: string, content: string, mode: "narrative" | "oog" = "narrative"): Promise<{ messages: MessageRow[]; turn?: TurnInfo | null }> {
     // Checks synchronously: an async method that throws before its first await is reported by
     // workerd as an unhandled rejection.
     const seat = this.seatOf(keyHash);
     if (!seat) throw new Error("character_required: scegli un personaggio prima di scrivere");
-    return this.postSeated(seat, content);
+    // Synchronous 409 before any await (an async throw before the first await is an unhandled rejection).
+    if (!/^\/(?:roll|tira)\b/i.test(content.trim()) && mode === "narrative" && this.runningTurn()) {
+      throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
+    }
+    return this.postSeated(seat, content, mode);
   }
 
-  private async postSeated(seat: SeatRow, content: string): Promise<{ messages: MessageRow[] }> {
+  private async postSeated(seat: SeatRow, content: string, mode: "narrative" | "oog"): Promise<{ messages: MessageRow[]; turn?: TurnInfo | null }> {
     this.sql.exec("UPDATE seats SET last_seen_at = ? WHERE character_id = ?", now(), seat.character_id);
     const text = content.trim();
     const roll = /^\/(?:roll|tira)\b\s*(.*)$/is.exec(text);
-    if (roll) return { messages: [await this.roll(seat, roll[1]!.trim())] };
+    if (roll) return { messages: [await this.roll(seat, roll[1]!.trim())], turn: this.turnStatus() };
     const c = await this.playable(seat.character_id);
+    // From here on synchronous: lock check, message and turn in one block (10.1, 10.2 point 2).
     const created = now();
-    const id = this.sql
-      .exec<{ id: number }>(
-        "INSERT INTO messages (role, character_id, display_name, content, created_at) VALUES ('player', ?, ?, ?, ?) RETURNING id",
-        c.id, c.name, text, created,
-      )
-      .one().id;
-    return { messages: [{ id, turn_id: null, role: "player", character_id: c.id, display_name: c.name, content: text, created_at: created }] };
+    setMeta(this.sql, `name:${c.id}`, c.name);
+    if (mode === "oog") {
+      // 10.3: out of game takes no lock and writes no memory; the answer arrives from a job.
+      const id = this.sql
+        .exec<{ id: number }>(
+          "INSERT INTO messages (role, character_id, display_name, content, created_at) VALUES ('oog_question', ?, ?, ?, ?) RETURNING id",
+          c.id, c.name, text, created,
+        )
+        .one().id;
+      void this.jobs.enqueue("oog_answer", { message_id: id });
+      return { messages: [{ id, turn_id: null, role: "oog_question", character_id: c.id, display_name: c.name, content: text, created_at: created }] };
+    }
+    let turn: TurnRow | null = null;
+    let id = 0;
+    this.ctx.storage.transactionSync(() => {
+      if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
+      id = this.sql
+        .exec<{ id: number }>(
+          "INSERT INTO messages (role, character_id, display_name, content, created_at) VALUES ('player', ?, ?, ?, ?) RETURNING id",
+          c.id, c.name, text, created,
+        )
+        .one().id;
+      turn = this.startTurn("narrative", c.id, id);
+    });
+    return {
+      messages: [{ id, turn_id: turn!.id, role: "player", character_id: c.id, display_name: c.name, content: text, created_at: created }],
+      turn: this.turnStatus(),
+    };
   }
 
   private loadState(characterId: string): StateMap {
@@ -380,7 +422,9 @@ export class MatchDO extends DurableObject<Env> {
         msg.id, msg.created_at, check?.pending ? "pending" : "final", check?.kind ?? (tableName ? "table" : "dice"), check ? JSON.stringify(check.options) : null, this.nextRev(),
       )
       .one().id;
-    return { ...msg, roll: this.rollInfo(this.rollRow(rollId)!) };
+    const info = this.rollInfo(this.rollRow(rollId)!);
+    if (info.status === "final") this.afterFinalRoll(c.id, msg.id, c.name);
+    return { ...msg, roll: info };
   }
 
   /**
@@ -404,10 +448,12 @@ export class MatchDO extends DurableObject<Env> {
    * Messages after `after`, each with its roll if it has one, and the rolls whose state changed after
    * `rollsRev` (a choice made on an older message: polling only fetches new messages).
    */
-  messages(after: number, limit = 100, rollsRev = 0): { messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number } {
+  messages(after: number, limit = 100, rollsRev = 0): {
+    messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number; turn: TurnInfo | null; hidden: number[];
+  } {
     const rows = this.sql
-      .exec<MessageRow>(
-        "SELECT id, turn_id, role, character_id, display_name, content, created_at FROM messages WHERE id > ? AND hidden = 0 ORDER BY id LIMIT ?",
+      .exec<MessageRow & { meta_json: string | null }>(
+        "SELECT id, turn_id, role, character_id, display_name, content, created_at, meta_json FROM messages WHERE id > ? AND hidden = 0 ORDER BY id LIMIT ?",
         after, Math.min(Math.max(limit, 1), 500),
       )
       .toArray();
@@ -418,10 +464,20 @@ export class MatchDO extends DurableObject<Env> {
       }
     }
     const changed = this.sql.exec<RollRow>("SELECT * FROM rolls WHERE rev > ? ORDER BY rev", rollsRev).toArray();
+    // Messages hidden by an undo after the page read them: the page drops them (ids of undone turns).
+    const hidden = this.sql
+      .exec<{ id: number }>("SELECT m.id FROM messages m JOIN turns t ON t.id = m.turn_id WHERE m.hidden = 1 AND t.status = 'undone' ORDER BY m.id DESC LIMIT 200")
+      .toArray()
+      .map((r) => r.id);
     return {
-      messages: rows.map((m) => (byMessage.has(m.id) ? { ...m, roll: byMessage.get(m.id)! } : m)),
+      messages: rows.map(({ meta_json, ...m }) => {
+        const meta = meta_json ? (JSON.parse(meta_json) as Record<string, unknown>) : null;
+        return { ...m, ...(meta ? { meta } : {}), ...(byMessage.has(m.id) ? { roll: byMessage.get(m.id)! } : {}) };
+      }),
       rolls: changed.map((r) => this.rollInfo(r)),
       rolls_rev: this.sql.exec<{ v: number }>("SELECT coalesce(max(rev), 0) AS v FROM rolls").one().v,
+      turn: this.turnStatus(),
+      hidden,
     };
   }
 
@@ -487,6 +543,7 @@ export class MatchDO extends DurableObject<Env> {
     const out: (MessageRow & { roll?: RollInfo })[] = [];
     if (d.choice === "accept") {
       this.sql.exec("UPDATE rolls SET status = 'final', rev = ? WHERE id = ?", this.nextRev(), r.id);
+      this.afterFinalRoll(c.id, r.message_id!, c.name);
     } else if (d.choice === "luck") {
       const option = opts.luck.find((o) => o.level === d.level)!;
       const luckKey = luckStateKey(c.template);
@@ -510,9 +567,11 @@ export class MatchDO extends DurableObject<Env> {
           c.id, seat.display_name,
         ));
       });
+      this.afterFinalRoll(c.id, r.message_id!, c.name);
     } else if (d.choice === "push") {
-      // Phase 4: the Master writes the warning (what failing will cost). Until then a general one.
-      const warning = "Se il tiro forzato fallisce, il Master ha mano libera: ferite, perdita di Sanità, oggetti perduti, cattura, o l'obiettivo raggiunto a caro prezzo. Non potrai spendere Fortuna su questo tiro.";
+      // The Master writes the warning for this scene (what failing will cost); generic if the call fails.
+      const warning = await this.pushWarning(r.label, r.total, r.target, d.reason!.trim().slice(0, 300));
+      if (this.rollRow(r.id)?.status !== "pending") throw new Error("bad_request: su questo tiro non c'è più niente da scegliere");
       this.sql.exec("UPDATE rolls SET status = 'push_requested', push_reason = ?, push_warning = ?, rev = ? WHERE id = ?", d.reason!.trim().slice(0, 300), warning, this.nextRev(), r.id);
       out.push(this.systemMessage(`${c.name} vuole forzare il tiro di ${r.label}: «${d.reason!.trim().slice(0, 300)}»`, c.id, seat.display_name));
     } else if (d.choice === "push_cancel") {
@@ -537,6 +596,7 @@ export class MatchDO extends DurableObject<Env> {
           .one().id;
         out.push({ ...msg, roll: this.rollInfo(this.rollRow(id)!) });
       });
+      this.afterFinalRoll(c.id, out.at(-1)!.id, c.name);
     }
     return { roll: this.rollInfo(this.rollRow(r.id)!), messages: out };
   }
@@ -573,6 +633,8 @@ export class MatchDO extends DurableObject<Env> {
       check_modifiers: c.template.dice_system === "d100_levels" ? CHECK_MODIFIERS : [],
       // Where the Luck points are, for the choice after a failed check (rulebook p. 99).
       luck_key: c.template.dice_system === "d100_levels" ? luckStateKey(c.template) : null,
+      // 7.5: what the character has played, regenerated at each chapter (Phase 4).
+      profile: this.latestProfile(c.id) ?? null,
       state,
       history,
     };
@@ -599,4 +661,899 @@ export class MatchDO extends DurableObject<Env> {
     });
     return this.characterView(characterId, null);
   }
+
+  // ======================= Phase 4: jobs, LLM, usage =======================
+
+  private jobQueue?: JobQueue;
+  private get jobs(): JobQueue {
+    this.jobQueue ??= new JobQueue(
+      this.ctx.storage,
+      {
+        run_turn: (p) => this.runTurn(Number(p.turn_id)),
+        archive_turn: (p) => this.archiveTurn(Number(p.turn_id)),
+        embed_facts: () => this.embedFacts(),
+        summarize_chapter: () => this.summarizeChapter(),
+        update_profiles: (p) => this.updateProfiles(p.character_ids as string[]),
+        update_master_plan: () => this.updateMasterPlan(),
+        oog_answer: (p) => this.answerOog(Number(p.message_id)),
+        rebuild_memory: (_p, _job, slice) => this.rebuildMemory(slice),
+      },
+      this.env.JOB_SLICE_MS !== undefined ? Number(this.env.JOB_SLICE_MS) : undefined,
+    );
+    return this.jobQueue;
+  }
+
+  async alarm(): Promise<void> {
+    await this.jobs.runDue();
+  }
+
+  private logUsage(u: UsageRecord, turnId: number | null) {
+    this.sql.exec(
+      `INSERT INTO usage_log (turn_id, role, prompt_version, model, provider, prompt_tokens, completion_tokens, cached_tokens,
+        reasoning_tokens, estimated_prompt_tokens, cost_usd, latency_ms, ok, error, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      turnId, u.role, u.prompt_version, u.model, u.provider, u.prompt_tokens, u.completion_tokens, u.cached_tokens,
+      u.reasoning_tokens, u.estimated_prompt_tokens, u.cost_usd, u.latency_ms, u.ok ? 1 : 0, u.error, now(),
+    );
+  }
+
+  /** One LLM call, logged in this match's usage_log (plan 10.6: failed calls too). */
+  private async llm(
+    role: string,
+    version: string,
+    system: string,
+    user: string,
+    o: { maxTokens: number; temperature: number; topP?: number; json?: boolean; turnId?: number | null },
+  ): Promise<string> {
+    const res = await chat(
+      llmConfig(this.env),
+      {
+        role, promptVersion: version, maxTokens: o.maxTokens, temperature: o.temperature, topP: o.topP, json: o.json,
+        messages: [{ role: "system", content: system }, { role: "user", content: user }],
+        sessionId: getMeta(this.sql, "hf_session_id") ?? undefined,
+      },
+      (u) => this.logUsage(u, o.turnId ?? null),
+    );
+    return res.text;
+  }
+
+  private setting(key: string, fallback: number): number {
+    const v = Number(getMeta(this.sql, key));
+    return Number.isFinite(v) && v > 0 ? v : fallback;
+  }
+
+  // ======================= the turn (10.1, 10.2) =======================
+
+  private runningTurn(): TurnRow | undefined {
+    const t = this.sql.exec<TurnRow>("SELECT * FROM turns WHERE status = 'running' ORDER BY id DESC LIMIT 1").toArray()[0];
+    // 10.1: a turn running for more than 5 minutes (a stuck LLM call) fails at the next request.
+    if (t && Date.now() - Date.parse(t.started_at) > TURN_STALE_MS) {
+      this.failTurn(t.id, "Il turno è rimasto bloccato più di 5 minuti");
+      return undefined;
+    }
+    return t;
+  }
+
+  private failTurn(turnId: number, error: string) {
+    this.sql.exec("UPDATE turns SET status = 'failed', error = ?, finished_at = ? WHERE id = ? AND status = 'running'", error.slice(0, 500), now(), turnId);
+  }
+
+  /**
+   * Creates a turn and queues it. Synchronous: callers check the lock and insert in one block after
+   * their last await, so two players cannot both start a turn (409 turn_in_progress for the second).
+   */
+  private startTurn(mode: "narrative" | "roll", actor: string, triggerMessageId: number | null): TurnRow {
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
+    const id = this.sql
+      .exec<{ id: number }>(
+        "INSERT INTO turns (status, mode, actor_character_id, trigger_message_id, step, started_at) VALUES ('running', ?, ?, ?, 'queued', ?) RETURNING id",
+        mode, actor, triggerMessageId, now(),
+      )
+      .one().id;
+    if (mode === "narrative" && triggerMessageId) this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", id, triggerMessageId);
+    void this.jobs.enqueue("run_turn", { turn_id: id });
+    return this.turnRow(id)!;
+  }
+
+  private turnRow(id: number): TurnRow | undefined {
+    return this.sql.exec<TurnRow>("SELECT * FROM turns WHERE id = ?", id).toArray()[0];
+  }
+
+  /** The turn the page shows: the one running, or the last one if it failed. */
+  turnStatus(): TurnInfo | null {
+    const t = this.runningTurn() ?? this.sql.exec<TurnRow>("SELECT * FROM turns WHERE status <> 'undone' ORDER BY id DESC LIMIT 1").toArray()[0];
+    if (!t) return null;
+    const name = this.sql.exec<{ display_name: string | null }>("SELECT display_name FROM messages WHERE character_id = ? AND role = 'player' ORDER BY id DESC LIMIT 1", t.actor_character_id).toArray()[0];
+    return { id: t.id, status: t.status, mode: t.mode, actor_character_id: t.actor_character_id, actor_name: this.characterName(t.actor_character_id) ?? name?.display_name ?? null, error: t.error, started_at: t.started_at };
+  }
+
+  private characterName(id: string): string | null {
+    return this.sql.exec<{ display_name: string | null }>(
+      "SELECT display_name FROM messages WHERE character_id = ? AND role = 'player' AND display_name IS NOT NULL ORDER BY id DESC LIMIT 1", id,
+    ).toArray()[0]?.display_name ?? getMeta(this.sql, `name:${id}`);
+  }
+
+  /** A roll that is final starts a Master turn, unless one is running: the result is in its <recenti>. */
+  private afterFinalRoll(characterId: string, messageId: number, name: string) {
+    setMeta(this.sql, `name:${characterId}`, name);
+    if (this.runningTurn()) return;
+    this.startTurn("roll", characterId, messageId);
+  }
+
+  private async runTurn(turnId: number): Promise<void> {
+    const turn = this.turnRow(turnId);
+    if (!turn || turn.status !== "running") return;
+    try {
+      const actor = await this.playable(turn.actor_character_id);
+      const trigger = turn.trigger_message_id
+        ? this.sql.exec<MessageRow>("SELECT * FROM messages WHERE id = ?", turn.trigger_message_id).toArray()[0]
+        : undefined;
+      const action = turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}` : `${actor.name}: ${trigger?.content ?? ""}`;
+      const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId });
+      this.sql.exec("UPDATE turns SET step = 'narrate', context_json = ? WHERE id = ?", JSON.stringify(ctx.meta), turnId);
+      const raw = await this.llm("master", `${MASTER_V1.version}+${SINGLE_TAIL_V1.version}`, MASTER_V1.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}`, {
+        maxTokens: 700, temperature: 0.95, topP: 0.95, turnId,
+      });
+      if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return; // undone or failed meanwhile
+      const { text, requests } = parseRollRequests(raw, ctx.seated);
+      if (!text.trim()) throw new Error("Il Master ha risposto senza testo");
+      const created = now();
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec(
+          "INSERT INTO messages (turn_id, role, character_id, display_name, content, created_at, meta_json) VALUES (?, 'master', NULL, 'Master', ?, ?, ?)",
+          turnId, text, created, requests.length ? JSON.stringify({ roll_requests: requests }) : null,
+        );
+        const sentences = text.replace(/\s+/g, " ").match(/[^.!?…»]+[.!?…»]+/g) ?? [text];
+        this.sql.exec(
+          "INSERT OR REPLACE INTO style_memory (turn_id, first_sentence, last_sentence) VALUES (?, ?, ?)",
+          turnId, sentences[0]!.trim().slice(0, 300), sentences.at(-1)!.trim().slice(0, 300),
+        );
+        this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ?, archive_status = 'queued' WHERE id = ?", now(), turnId);
+      });
+      await this.jobs.enqueue("archive_turn", { turn_id: turnId });
+      if (!this.sql.exec("SELECT 1 FROM master_plans LIMIT 1").toArray().length) await this.queuePlan("start");
+    } catch (err) {
+      // 10.6: the lock is released, the player's message stays, "Riprova" for its author or the admin.
+      this.failTurn(turnId, err instanceof LlmError && err.code === "credits_exhausted" ? "Crediti del provider LLM esauriti" : String(err instanceof Error ? err.message : err));
+    }
+  }
+
+  /** "Riprova" on a failed turn: the same message again, if it is still the last turn. */
+  retryTurn(turnId: number, keyHash: string | null) {
+    const t = this.turnRow(turnId);
+    if (!t) throw new Error("not_found: turno");
+    this.checkTurnOwner(t, keyHash);
+    const last = this.lastTurn();
+    if (t.status !== "failed" || last?.id !== t.id) throw new Error("bad_request: si può riprovare solo l'ultimo turno fallito");
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
+    this.sql.exec("UPDATE turns SET status = 'running', step = 'queued', error = NULL, started_at = ?, finished_at = NULL WHERE id = ?", now(), t.id);
+    void this.jobs.enqueue("run_turn", { turn_id: t.id, retry: now() });
+    return { turn: this.turnStatus() };
+  }
+
+  private lastTurn(): TurnRow | undefined {
+    return this.sql.exec<TurnRow>("SELECT * FROM turns WHERE status <> 'undone' ORDER BY id DESC LIMIT 1").toArray()[0];
+  }
+
+  private checkTurnOwner(t: TurnRow, keyHash: string | null) {
+    if (keyHash === null) return; // admin
+    const seat = this.seatOf(keyHash);
+    if (!seat || seat.character_id !== t.actor_character_id) throw new Error("forbidden: solo chi ha giocato il turno o l'admin");
+  }
+
+  // ======================= context of a Master call (8.1, 7.4) =======================
+
+  private recentLines(beforeOrAt: number | null, budget: number): string {
+    const rows = this.sql
+      .exec<MessageRow & { meta_json: string | null }>(
+        `SELECT id, role, character_id, display_name, content FROM messages WHERE hidden = 0 AND role IN ('player','master','system') ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT 60`,
+        ...(beforeOrAt ? [beforeOrAt] : []),
+      )
+      .toArray();
+    const waiting = new Set(
+      this.sql.exec<{ message_id: number }>("SELECT message_id FROM rolls WHERE status IN ('pending','push_requested')").toArray().map((r) => r.message_id),
+    );
+    const lines: string[] = [];
+    let used = 0;
+    for (const m of rows) {
+      const who = m.role === "master" ? "Master" : m.role === "system" ? "Sistema" : this.characterLabel(m);
+      const line = `[${who}] ${m.content}${waiting.has(m.id) ? " (tiro in attesa della scelta del giocatore: non ancora definitivo)" : ""}`;
+      const t = estimateTokens(line) + 1;
+      if (used + t > budget) break;
+      used += t;
+      lines.unshift(line);
+    }
+    return lines.join("\n");
+  }
+
+  private characterLabel(m: { character_id: string | null; display_name: string | null; content: string }): string {
+    return m.display_name ?? "Giocatore";
+  }
+
+  /**
+   * The prompt of a Master call (planner order of 8.1, stable prefix first): game context, Master plan,
+   * active PC sheet and profile, other PCs, state, synopsis, memory, passages and rules, recent messages,
+   * action. `meta` lists the blocks with their tokens and what was cut, for "Dietro le quinte".
+   */
+  private async masterContext(
+    actor: PlayCharacter,
+    action: string,
+    triggerId: number | null,
+    o: { purpose: "master" | "oog"; turnId: number | null },
+  ): Promise<{ prompt: string; meta: Record<string, unknown>; seated: { id: string; name: string }[]; blocks: Block[] }> {
+    const scenarioId = getMeta(this.sql, "scenario_id");
+    const world = loadWorld(this.sql);
+    const present = Array.isArray(world["scena.presenti"]) ? (world["scena.presenti"] as string[]).map(String) : [];
+    // Narration or combat (Riccardo, 20/12/2026): in combat the rules searched are the combat ones.
+    const combat = world["scena.combattimento"] === true;
+    const query = [action, world["scena.luogo"], ...present].filter(Boolean).join(" ").slice(0, 1500);
+    const rulesQuery = combat ? `${query} ${COMBAT_QUERY}` : query;
+    const game = (await this.campaign().gameContext(scenarioId, { purpose: o.purpose, query: rulesQuery, chapterOrd: Number(getMeta(this.sql, "chapter_ord") ?? 0) })) as unknown as {
+      stable: Block[]; variable: Block[]; warnings: string[];
+    };
+    const warnings = [...game.warnings];
+    const truncated: string[] = [];
+
+    // Characters: the active one in full, the others seated in short (7.4).
+    this.ensureState(actor);
+    const actorState = this.loadState(actor.id);
+    const sheet = renderSheet(actor.template, actor.data, actorState, { mode: "full", name: actor.name, concept: actor.concept, verified: actor.verified });
+    const actorHead = `ID ${actor.id}\n`;
+    if (estimateTokens(sheet) > BUDGET_P4.sheet) warnings.push(`La scheda di ${actor.name} supera ${BUDGET_P4.sheet} token: sposta dei campi su «retrieval»`);
+    const seated: { id: string; name: string }[] = [{ id: actor.id, name: actor.name }];
+    const others: string[] = [];
+    for (const s of this.sql.exec<SeatRow>("SELECT * FROM seats WHERE character_id <> ? ORDER BY claimed_at", actor.id).toArray()) {
+      try {
+        const c = await this.playable(s.character_id);
+        this.ensureState(c);
+        seated.push({ id: c.id, name: c.name });
+        const short = `ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}`;
+        others.push(fitLines(short.split("\n"), BUDGET_P4.otherPc).text);
+      } catch {
+        /* a character no longer playable is left out */
+      }
+    }
+    const profile = this.latestProfile(actor.id)?.text ?? "";
+
+    // Memory: entity cards first (named or present), then facts by score (8.4).
+    const includeGm = o.purpose === "master";
+    let queryVec: number[] | null = null;
+    const embedder = embedderFor(this.env);
+    if (embedder) {
+      try {
+        queryVec = (await embedder.embed([query]))[0] ?? null;
+      } catch {
+        warnings.push("Ricerca nella memoria solo per parole chiave: embedding non disponibile");
+      }
+    }
+    const recent = this.recentLines(triggerId, BUDGET_P4.recent);
+    const currentTurn = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns").one().n;
+    const ents = entitiesFor(this.sql, `${action}\n${recent}`, present, includeGm);
+    const facts = searchFacts(this.sql, {
+      query, queryVec, model: embedder?.model ?? null, lang: "it", currentTurn,
+      entities: [...ents.map((e) => e.name), ...seated.map((s) => s.name)], includeGm,
+    });
+    const memLines = [
+      ...ents.map((e) => `[${e.kind}] ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}: ${e.card}${e.visibility === "gm" ? " [segreto del Master]" : ""}`),
+      ...facts.map(factLine),
+    ];
+    const lastChapter = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text;
+    const memory = fitLines(memLines, BUDGET_P4.memory - (lastChapter ? Math.min(400, estimateTokens(lastChapter)) : 0));
+    if (memory.dropped) truncated.push(`memoria: ${memory.dropped} righe escluse`);
+    const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+
+    const plan = o.purpose === "master" ? this.renderPlanForPrompt() : "";
+    const blocks: Block[] = [
+      ...game.stable,
+      block("master_plan", plan),
+      block("scheda_pg_attivo", actorHead + sheet),
+      block("profilo_pg_attivo", profile),
+      block("altri_pg", others.join("\n\n")),
+      block("fase", o.purpose === "master" ? phaseText(world) : ""),
+      block("stato", fitLines(renderWorld(world).split("\n"), BUDGET_P4.state).text),
+      block("sinossi", synopsis),
+      block("memoria", [lastChapter ? `Ultimo capitolo: ${lastChapter}` : "", memory.text].filter(Boolean).join("\n")),
+      ...game.variable,
+      block("recenti", recent),
+      block(o.purpose === "oog" ? "domanda" : "azione", action),
+    ];
+    const prompt = render(blocks);
+    return {
+      prompt,
+      seated,
+      blocks,
+      meta: {
+        blocks: blocks.filter((b) => b.text.trim()).map((b) => ({ name: b.name, tokens: b.tokens })),
+        tokens: blocks.reduce((n, b) => n + (b.text.trim() ? b.tokens : 0), 0),
+        warnings,
+        truncated,
+        facts: facts.slice(0, 20).map((f) => ({ id: f.id, score: f.score })),
+        prompt,
+      },
+    };
+  }
+
+  // ======================= archivist (9.1, 11.4) =======================
+
+  private async archiveTurn(turnId: number): Promise<void> {
+    const turn = this.turnRow(turnId);
+    if (!turn || turn.status !== "done") return; // undone meanwhile: nothing to archive
+    const master = this.sql.exec<MessageRow>("SELECT * FROM messages WHERE turn_id = ? AND role = 'master' ORDER BY id DESC LIMIT 1", turnId).toArray()[0];
+    if (!master) return;
+    const prevEnd = this.sql.exec<{ id: number | null }>(
+      "SELECT max(m.id) AS id FROM messages m JOIN turns t ON t.id = m.turn_id WHERE t.status = 'done' AND t.id < ? AND m.role = 'master'", turnId,
+    ).one().id ?? 0;
+    const dice = this.sql
+      .exec<{ content: string }>(
+        "SELECT m.content FROM rolls r JOIN messages m ON m.id = r.message_id WHERE r.status IN ('final','pushed') AND m.hidden = 0 AND r.message_id > ? AND r.message_id < ? ORDER BY r.id",
+        prevEnd, master.id,
+      )
+      .toArray()
+      .map((r) => `- ${r.content}`)
+      .join("\n");
+    const trigger = turn.trigger_message_id ? this.sql.exec<MessageRow>("SELECT * FROM messages WHERE id = ?", turn.trigger_message_id).toArray()[0] : undefined;
+
+    // <pg_coinvolti>: the seated PCs with id, name and their dynamic values.
+    const pcs: PlayCharacter[] = [];
+    for (const s of this.sql.exec<SeatRow>("SELECT * FROM seats").toArray()) {
+      try {
+        pcs.push(await this.playable(s.character_id));
+      } catch {
+        /* skip */
+      }
+    }
+    if (!pcs.some((p) => p.id === turn.actor_character_id)) {
+      try {
+        pcs.push(await this.playable(turn.actor_character_id));
+      } catch {
+        /* skip */
+      }
+    }
+    const pcLines = pcs.map((c) => {
+      this.ensureState(c);
+      const st = this.loadState(c.id);
+      return `${c.id} = ${c.name}: ${Object.entries(st).map(([k, v]) => `${k} ${String(v)}`).join(", ")}`;
+    });
+    const world = loadWorld(this.sql);
+    const known = this.sql.exec<{ id: string; name: string; aliases_json: string }>("SELECT id, name, aliases_json FROM entities ORDER BY name").toArray();
+    const recentFacts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id DESC LIMIT 15").toArray().reverse();
+    const user = render([
+      block("stato", renderWorld(world)),
+      block("entita_note", known.map((e) => `${e.id}: ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}`).join("\n")),
+      block("memoria", recentFacts.map(factLine).join("\n")),
+      block("pg_coinvolti", pcLines.join("\n")),
+      block("dadi", dice),
+      block("azione", trigger ? `${trigger.display_name ?? ""}: ${trigger.content}` : ""),
+      block("narrazione", master.content),
+    ]);
+
+    let parsed: Archive | null = null;
+    let error = "";
+    for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
+      const text = await this.llm("archivist", ARCHIVIST_V1.version, ARCHIVIST_V1.text, attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`, {
+        maxTokens: 500, temperature: 0.2, json: true, turnId,
+      });
+      let raw: unknown;
+      try {
+        raw = extractJson(text);
+      } catch {
+        try {
+          raw = repairTruncatedJson(text);
+        } catch {
+          error = "non è JSON";
+          continue;
+        }
+      }
+      const r = parseArchive(raw);
+      if (r.ok) parsed = r.value;
+      else error = r.error;
+    }
+    if (!parsed) {
+      this.sql.exec("UPDATE turns SET archive_status = 'failed', archive_error = ? WHERE id = ?", error.slice(0, 500), turnId);
+      return;
+    }
+    const applied = await this.applyArchive(turnId, parsed, pcs);
+    this.sql.exec("UPDATE turns SET archive_status = 'done', archive_error = ? WHERE id = ?", applied.skipped.length ? applied.skipped.join("; ").slice(0, 500) : null, turnId);
+    await this.embedFacts();
+    await this.afterArchive(turnId, parsed);
+  }
+
+  /** Validated output applied in one transaction, every change with its history row (9.1 point 3). */
+  private async applyArchive(turnId: number, a: Archive, pcs: PlayCharacter[]): Promise<{ skipped: string[] }> {
+    const skipped: string[] = [];
+    const byRef = (ref: string) => pcs.find((p) => p.id === ref || normName(p.name) === normName(ref) || normName(p.name).split(" ").includes(normName(ref)));
+    this.ctx.storage.transactionSync(() => {
+      for (const f of a.fatti) {
+        insertFact(this.sql, { turn_id: turnId, text: f.testo, entities: f.entita, keywords: f.parole_chiave, importance: f.importanza, visibility: f.visibilita }, "it");
+      }
+      for (const op of a.operazioni_stato) setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
+      for (const e of a.schede_entita) upsertEntity(this.sql, e, turnId, "archivist");
+      for (const op of a.operazioni_personaggio) {
+        const c = byRef(op.chi);
+        if (!c) {
+          skipped.push(`personaggio sconosciuto: ${op.chi}`);
+          continue;
+        }
+        const state = this.loadState(c.id);
+        const prev = state[op.campo];
+        let value: unknown = op.valore;
+        if (op.op === "delta") {
+          const d = Number(op.valore);
+          if (!Number.isFinite(d) || typeof prev !== "number") {
+            skipped.push(`${c.name} ${op.campo}: delta non numerico`);
+            continue;
+          }
+          value = prev + d;
+        }
+        try {
+          const next = validateStateValue(c.template, c.data, state, op.campo, value);
+          if (JSON.stringify(next) === JSON.stringify(prev ?? null)) continue;
+          this.sql.exec(
+            "INSERT INTO character_state (character_id, key, value_json, updated_turn_id) VALUES (?, ?, ?, ?) ON CONFLICT(character_id, key) DO UPDATE SET value_json = excluded.value_json, updated_turn_id = excluded.updated_turn_id",
+            c.id, op.campo, JSON.stringify(next), turnId,
+          );
+          this.sql.exec(
+            "INSERT INTO character_state_history (turn_id, character_id, key, old_json, new_json, source, reason, created_at) VALUES (?, ?, ?, ?, ?, 'archivist', ?, ?)",
+            turnId, c.id, op.campo, JSON.stringify(prev ?? null), JSON.stringify(next), op.motivo, now(),
+          );
+          const label = fieldByPath(c.template, op.campo)?.label ?? op.campo;
+          const msg = this.systemMessage(`${c.name}: ${label} ${String(prev)} → ${String(next)} (${op.motivo})`, c.id);
+          this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+        } catch (err) {
+          skipped.push(`${c.name} ${op.campo}: ${String(err instanceof Error ? err.message : err).replace(/^\w+: /, "")}`);
+        }
+      }
+      for (const p of a.proposte_scheda) {
+        const c = byRef(p.chi);
+        if (!c) {
+          skipped.push(`proposta per un personaggio sconosciuto: ${p.chi}`);
+          continue;
+        }
+        const [gk, fk] = p.campo.split(".");
+        const old = (c.data[gk!] as Record<string, unknown> | undefined)?.[fk!];
+        this.sql.exec(
+          "INSERT INTO sheet_proposals (turn_id, character_id, field_key, old_json, new_json, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          turnId, c.id, p.campo, JSON.stringify(old ?? null), JSON.stringify(p.valore), p.motivo, now(),
+        );
+      }
+    });
+    return { skipped };
+  }
+
+  /** Facts without a vector get one; on failure the job retries later, keywords still find them (9.1 point 4). */
+  private async embedFacts(): Promise<void> {
+    const embedder = embedderFor(this.env);
+    if (!embedder) return;
+    const rows = this.sql.exec<{ id: number; text: string }>("SELECT id, text FROM facts WHERE emb IS NULL AND retracted = 0 ORDER BY id LIMIT 50").toArray();
+    if (!rows.length) return;
+    try {
+      const vecs = await embedder.embed(rows.map((r) => r.text));
+      rows.forEach((r, i) => vecs[i] && setFactEmbedding(this.sql, r.id, vecs[i]!, embedder.model));
+    } catch {
+      await this.jobs.enqueue("embed_facts", {}, 60_000);
+    }
+  }
+
+  /** Chapter every 15 narrative turns (9.2), Master plan every 5 and on an importance-5 fact (16.6). */
+  private async afterArchive(turnId: number, a: Archive) {
+    const lastChapterEnd = this.sql.exec<{ n: number }>("SELECT coalesce(max(to_turn), 0) AS n FROM summaries WHERE kind = 'chapter'").one().n;
+    const since = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", lastChapterEnd).one().n;
+    if (since >= this.setting("chapter_every_turns", 15)) await this.jobs.enqueue("summarize_chapter", {});
+    if (a.fatti.some((f) => f.importanza === 5)) await this.queuePlan("twist");
+    else {
+      const lastPlan = this.sql.exec<{ n: number }>("SELECT coalesce(max(based_on_turn), 0) AS n FROM master_plans").one().n;
+      const after = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", lastPlan).one().n;
+      if (after >= this.setting("master_plan_every_turns", 5)) await this.queuePlan("periodic");
+    }
+    void turnId;
+  }
+
+  // ======================= chapters, synopsis, profiles (9.2, 7.5) =======================
+
+  /** "Chiudi capitolo" (admin) or every 15 turns: summary from the facts, then synopsis and profiles. */
+  async closeChapter() {
+    await this.jobs.enqueue("summarize_chapter", {});
+    return { queued: true };
+  }
+
+  private async summarizeChapter(): Promise<void> {
+    const from = this.sql.exec<{ n: number }>("SELECT coalesce(max(to_turn), 0) AS n FROM summaries WHERE kind = 'chapter'").one().n + 1;
+    const to = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
+    if (to < from) return;
+    const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 AND turn_id BETWEEN ? AND ? ORDER BY id", from, to).toArray();
+    if (!facts.length) return;
+    const summary = (await this.llm("summary", CHAPTER_SUMMARY_V1.version, CHAPTER_SUMMARY_V1.text,
+      `<fatti turni="${from}-${to}">\n${facts.map(factLine).join("\n")}\n</fatti>`, { maxTokens: 600, temperature: 0.2 })).trim();
+    if (!summary) throw new Error("riassunto vuoto");
+    const prevSynopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+    const synopsis = (await this.llm("synopsis", SYNOPSIS_V1.version, SYNOPSIS_V1.text,
+      `<sinossi_precedente>\n${prevSynopsis}\n</sinossi_precedente>\n\n<nuovo_riassunto>\n${summary}\n</nuovo_riassunto>`, { maxTokens: 600, temperature: 0.2 })).trim();
+    // The turns may have been undone while the calls ran.
+    if (this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n < to) return;
+    const ids: number[] = [];
+    this.ctx.storage.transactionSync(() => {
+      for (const [kind, text, f] of [["chapter", summary, from], ["synopsis", synopsis || summary, 1]] as const) {
+        const id = this.sql
+          .exec<{ id: number }>("INSERT INTO summaries (kind, from_turn, to_turn, text, tokens, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id", kind, f, to, text, estimateTokens(text), now())
+          .one().id;
+        this.sql.exec("INSERT INTO summaries_fts (rowid, stems) VALUES (?, ?)", id, indexText(text, "it"));
+        ids.push(id);
+      }
+    });
+    const pcs = this.sql.exec<{ character_id: string }>("SELECT DISTINCT actor_character_id AS character_id FROM turns WHERE status = 'done' AND id BETWEEN ? AND ?", from, to).toArray();
+    if (pcs.length) await this.jobs.enqueue("update_profiles", { character_ids: pcs.map((p) => p.character_id) });
+    await this.queuePlan("chapter");
+  }
+
+  private latestProfile(characterId: string) {
+    return this.sql.exec<{ id: number; text: string; based_on_turn: number; source: string; created_at: string }>(
+      "SELECT id, text, based_on_turn, source, created_at FROM character_profiles WHERE character_id = ? ORDER BY id DESC LIMIT 1", characterId,
+    ).toArray()[0];
+  }
+
+  private async updateProfiles(ids: string[]): Promise<void> {
+    const turn = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
+    for (const id of ids) {
+      let c: PlayCharacter;
+      try {
+        c = await this.playable(id);
+      } catch {
+        continue;
+      }
+      // Background: the long texts of the sheet (story, traits, people); no numbers (11.8).
+      const background = c.template.groups
+        .filter((g) => g.type !== "list")
+        .flatMap((g) => g.fields!.filter((f) => f.type === "longtext").map((f) => [f.label, (c.data[g.key] as Record<string, unknown> | undefined)?.[f.key]] as const))
+        .filter(([, v]) => typeof v === "string" && v.trim())
+        .map(([l, v]) => `${l}: ${String(v)}`)
+        .join("\n");
+      const n = normName(c.name);
+      const first = n.split(" ")[0]!;
+      const facts = this.sql
+        .exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 AND visibility = 'party' ORDER BY id")
+        .toArray()
+        .filter((f) => normName(`${f.text} ${f.entities_json}`).includes(first))
+        .slice(-60);
+      const text = (await this.llm("profile", PROFILE_V1.version, PROFILE_V1.text,
+        render([block("pg", c.name), block("background", background), block("fatti", facts.map(factLine).join("\n"))]), { maxTokens: 800, temperature: 0.2 })).trim();
+      if (!text) continue;
+      this.sql.exec(
+        "INSERT INTO character_profiles (character_id, based_on_turn, text, tokens, source, created_at) VALUES (?, ?, ?, ?, 'llm', ?)",
+        c.id, turn, text, estimateTokens(text), now(),
+      );
+    }
+  }
+
+  // ======================= Master plan (16.6) =======================
+
+  /** Two updates never run in parallel: one queued job absorbs later triggers (kept: the first). */
+  private async queuePlan(trigger: PlanTrigger) {
+    if (!getMeta(this.sql, "plan_trigger")) setMeta(this.sql, "plan_trigger", trigger);
+    await this.jobs.enqueue("update_master_plan", {});
+  }
+
+  async requestPlanUpdate() {
+    await this.queuePlan("admin");
+    return { queued: true };
+  }
+
+  private latestPlan(): PlanRow | undefined {
+    return this.sql.exec<PlanRow>("SELECT * FROM master_plans ORDER BY version DESC LIMIT 1").toArray()[0];
+  }
+
+  private renderPlanForPrompt(): string {
+    const p = this.latestPlan();
+    if (!p) return "";
+    const plan = JSON.parse(p.plan_json) as Record<string, unknown>;
+    const text = JSON.stringify(plan);
+    return estimateTokens(text) > BUDGET_P4.masterPlan ? text.slice(0, BUDGET_P4.masterPlan * 3) : text;
+  }
+
+  private async updateMasterPlan(): Promise<void> {
+    const trigger = (getMeta(this.sql, "plan_trigger") as PlanTrigger | null) ?? "periodic";
+    const prev = this.latestPlan();
+    const basedOn = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
+    const scenarioId = getMeta(this.sql, "scenario_id");
+    const game = (await this.campaign().gameContext(scenarioId, { purpose: "plan", query: "", chapterOrd: Number(getMeta(this.sql, "chapter_ord") ?? 0) })) as unknown as { stable: Block[] };
+    const sinceTurn = prev?.based_on_turn ?? 0;
+    const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 AND coalesce(turn_id, 0) > ? ORDER BY id", sinceTurn).toArray();
+    const touched = this.sql.exec<EntityRow>("SELECT * FROM entities WHERE coalesce(updated_turn_id, 0) > ? ORDER BY name", sinceTurn).toArray();
+    const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+    const chapter = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+    const locked = prev?.locked_json ? (JSON.parse(prev.locked_json) as LockedPlan) : { fields: [], items: [] };
+    const profiles = this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => {
+      const p = this.latestProfile(s.character_id);
+      return `${this.characterName(s.character_id) ?? s.character_id}: ${(p?.text ?? "").slice(0, 600)}`;
+    });
+    const user = render([
+      block("canone", render(game.stable)),
+      block("master_plan_precedente", prev ? prev.plan_json : ""),
+      block("bloccate", locked.fields.length || locked.items.length ? JSON.stringify(locked) : ""),
+      block("sinossi", synopsis),
+      block("ultimo_capitolo", chapter),
+      block("fatti_recenti", facts.map((f) => `#${f.id} (turno ${f.turn_id ?? "-"}) ${f.text}${f.visibility === "gm" ? " [gm]" : ""}`).join("\n")),
+      block("memoria", touched.map((e) => `[${e.kind}] ${e.name}: ${e.card}`).join("\n")),
+      block("stato", renderWorld(loadWorld(this.sql))),
+      block("pg", profiles.join("\n")),
+    ]);
+    let plan: MasterPlan | null = null;
+    let error = "";
+    for (let attempt = 0; attempt < 2 && !plan; attempt++) {
+      const text = await this.llm("master_plan", MASTER_PLAN_V1.version, MASTER_PLAN_V1.text, attempt ? `${user}\n\n<errore>\n${error}\n</errore>` : user, {
+        maxTokens: 900, temperature: 0.4, json: true,
+      });
+      try {
+        const r = MasterPlanSchema.safeParse(extractJson(text));
+        if (r.success) plan = r.data;
+        else error = `JSON non valido: ${r.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
+      } catch {
+        error = "non è JSON";
+      }
+    }
+    if (!plan) throw new Error(`Master plan non valido: ${error}`);
+    const { valutazione, ...body } = plan;
+    const merged = applyLocks(body, prev ? (JSON.parse(prev.plan_json) as Record<string, unknown>) : {}, locked);
+    const json = JSON.stringify(merged);
+    // Undone meanwhile: a plan based on turns that no longer exist is dropped.
+    if (this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n < basedOn) return;
+    this.sql.exec(
+      "INSERT INTO master_plans (version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      (prev?.version ?? 0) + 1, basedOn, trigger, json, valutazione ? JSON.stringify(valutazione) : null, estimateTokens(json), prev?.locked_json ?? null, now(),
+    );
+    this.sql.exec("DELETE FROM meta WHERE key = 'plan_trigger'");
+  }
+
+  /** Admin: edit the plan (a new version) and lock fields or items the LLM must keep. */
+  saveMasterPlan(plan: Record<string, unknown>, locked: LockedPlan) {
+    const prev = this.latestPlan();
+    const json = JSON.stringify(plan);
+    this.sql.exec(
+      "INSERT INTO master_plans (version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?)",
+      (prev?.version ?? 0) + 1, prev?.based_on_turn ?? 0, json, prev?.evaluation_json ?? null, estimateTokens(json), JSON.stringify(locked), now(),
+    );
+    return this.masterPlanView();
+  }
+
+  masterPlanView() {
+    const p = this.latestPlan();
+    const versions = this.sql.exec<{ version: number; trigger: string; based_on_turn: number; tokens: number; created_at: string }>(
+      "SELECT version, trigger, based_on_turn, tokens, created_at FROM master_plans ORDER BY version DESC LIMIT 30",
+    ).toArray();
+    return {
+      plan: p ? { ...p, plan: JSON.parse(p.plan_json), evaluation: p.evaluation_json ? JSON.parse(p.evaluation_json) : null, locked: p.locked_json ? JSON.parse(p.locked_json) : { fields: [], items: [] } } : null,
+      versions,
+      pending: !!getMeta(this.sql, "plan_trigger"),
+      markdown: p ? planMarkdown(JSON.parse(p.plan_json), p.evaluation_json ? JSON.parse(p.evaluation_json) : null, p) : "",
+    };
+  }
+
+  // ======================= undo, regenerate, rebuild (9.3, 9.4) =======================
+
+  /** "Annulla ultimo turno": a stack, the last turn not undone; its author or the admin. */
+  undoLast(keyHash: string | null) {
+    const t = this.lastTurn();
+    if (!t) throw new Error("bad_request: nessun turno da annullare");
+    if (t.status === "running") throw new Error("turn_in_progress: aspetta che il Master finisca");
+    this.checkTurnOwner(t, keyHash);
+    this.ctx.storage.transactionSync(() => {
+      undoTurnRows(this.sql, t.id);
+      this.systemMessage("Ultimo turno annullato.", null);
+    });
+    return { undone: t.id, turn: this.turnStatus() };
+  }
+
+  /** "Rigenera": undo, then the same player message again in a new turn. */
+  regenerateLast(keyHash: string | null) {
+    const t = this.lastTurn();
+    if (!t) throw new Error("bad_request: nessun turno da rigenerare");
+    if (t.status === "running") throw new Error("turn_in_progress: aspetta che il Master finisca");
+    this.checkTurnOwner(t, keyHash);
+    let next: TurnRow | null = null;
+    this.ctx.storage.transactionSync(() => {
+      undoTurnRows(this.sql, t.id);
+      if (t.trigger_message_id) this.sql.exec("UPDATE messages SET hidden = 0, turn_id = NULL WHERE id = ?", t.trigger_message_id);
+      next = this.startTurn(t.mode as "narrative" | "roll", t.actor_character_id, t.trigger_message_id);
+    });
+    return { undone: t.id, turn: next ? this.turnStatus() : null };
+  }
+
+  /** Estimate first (it costs one archivist call per turn), then the job. */
+  rebuildEstimate() {
+    const turns = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done'").one().n;
+    return { turns, calls: turns, estimated_tokens: turns * 3500 };
+  }
+
+  async startRebuild() {
+    if (this.runningTurn()) throw new Error("turn_in_progress: aspetta che il Master finisca");
+    setMeta(this.sql, "rebuild_next", "0");
+    await this.jobs.enqueue("rebuild_memory", {});
+    return { queued: true, ...this.rebuildEstimate() };
+  }
+
+  /**
+   * 9.4: derived memory is cleared, character state restarts from the sheets (then the Luck and admin
+   * changes are replayed), and the archivist runs again on every done turn, in order, in slices.
+   */
+  private async rebuildMemory(slice: Slice): Promise<void | "continue"> {
+    let next = Number(getMeta(this.sql, "rebuild_next") ?? "0");
+    if (next === 0) {
+      this.ctx.storage.transactionSync(() => {
+        for (const t of ["facts", "facts_fts", "entities", "entity_history", "world_state", "world_state_history", "summaries", "summaries_fts", "style_memory", "sheet_proposals"]) this.sql.exec(`DELETE FROM ${t}`);
+        this.sql.exec("DELETE FROM character_profiles WHERE source = 'llm'");
+        this.sql.exec("DELETE FROM master_plans WHERE trigger <> 'admin'");
+        const kept = this.sql.exec<{ character_id: string; key: string; new_json: string }>(
+          "SELECT character_id, key, new_json FROM character_state_history WHERE source IN ('luck','admin') ORDER BY id",
+        ).toArray();
+        this.sql.exec("DELETE FROM character_state");
+        this.sql.exec("DELETE FROM character_state_history WHERE source = 'archivist' OR (source = 'dice' AND turn_id IS NOT NULL)");
+        this.sql.exec("UPDATE messages SET hidden = 1 WHERE role = 'system' AND turn_id IS NOT NULL");
+        setMeta(this.sql, "rebuild_replay", JSON.stringify(kept));
+        setMeta(this.sql, "rebuild_next", "1");
+      });
+      next = 1;
+    }
+    const pending = getMeta(this.sql, "rebuild_replay");
+    if (pending) {
+      // State restarts from the sheets (ensureState on each character), then Luck and admin changes again.
+      const kept = JSON.parse(pending) as { character_id: string; key: string; new_json: string }[];
+      for (const id of [...new Set(kept.map((k) => k.character_id))]) {
+        try {
+          this.ensureState(await this.playable(id));
+        } catch {
+          /* skip */
+        }
+      }
+      for (const k of kept) {
+        this.sql.exec(
+          "INSERT INTO character_state (character_id, key, value_json) VALUES (?, ?, ?) ON CONFLICT(character_id, key) DO UPDATE SET value_json = excluded.value_json",
+          k.character_id, k.key, k.new_json,
+        );
+      }
+      this.sql.exec("DELETE FROM meta WHERE key = 'rebuild_replay'");
+    }
+    for (;;) {
+      const t = this.sql.exec<{ id: number }>("SELECT id FROM turns WHERE status = 'done' AND id >= ? ORDER BY id LIMIT 1", next).toArray()[0];
+      if (!t) break;
+      await this.archiveTurn(t.id);
+      next = t.id + 1;
+      setMeta(this.sql, "rebuild_next", String(next));
+      if (slice.timeUp()) return "continue";
+    }
+    this.sql.exec("DELETE FROM meta WHERE key IN ('rebuild_next')");
+    await this.queuePlan("rebuild");
+  }
+
+  // ======================= out of game (10.3, 11.5) =======================
+
+  private async answerOog(messageId: number): Promise<void> {
+    const q = this.sql.exec<MessageRow>("SELECT * FROM messages WHERE id = ? AND role = 'oog_question'", messageId).toArray()[0];
+    if (!q || !q.character_id) return;
+    const c = await this.playable(q.character_id);
+    const ctx = await this.masterContext(c, q.content, messageId, { purpose: "oog", turnId: null });
+    // No Master plan, no secrets: the scenario is only the approved excerpt (test: oog prompt).
+    const answer = (await this.llm("oog", `${MASTER_V1.version}+${OOG_TAIL_V1.version}`, MASTER_V1.text, `${ctx.prompt}\n\n${OOG_TAIL_V1.text}`, {
+      maxTokens: 500, temperature: 0.4,
+    })).trim();
+    this.sql.exec(
+      "INSERT INTO messages (role, character_id, display_name, content, created_at, meta_json) VALUES ('oog_answer', ?, 'Master (fuori gioco)', ?, ?, ?)",
+      q.character_id, answer || "Non riesco a rispondere ora: riprova.", now(), JSON.stringify({ reply_to: messageId }),
+    );
+  }
+
+  /** The warning before a pushed roll, written for the scene; the generic one if the call fails. */
+  private async pushWarning(label: string, total: number, target: number | null, reason: string): Promise<string> {
+    try {
+      const recent = this.recentLines(null, 1200);
+      const text = (await this.llm("push_warning", `${MASTER_V1.version}+${PUSH_WARNING_V1.version}`, MASTER_V1.text,
+        render([block("recenti", recent), block("tiro", `${label} ${target ?? ""}: uscito ${total}, fallito`), block("forzatura", reason)]) + `\n\n${PUSH_WARNING_V1.text}`,
+        { maxTokens: 120, temperature: 0.7 })).trim();
+      if (text) return text.slice(0, 400);
+    } catch {
+      /* fall back */
+    }
+    return GENERIC_PUSH_WARNING;
+  }
+
+  // ======================= diary, story log, memory editor, backstage (9.5) =======================
+
+  diary() {
+    return {
+      synopsis: this.sql.exec<{ text: string; to_turn: number }>("SELECT text, to_turn FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0] ?? null,
+      chapters: this.sql.exec("SELECT id, from_turn, to_turn, text, created_at FROM summaries WHERE kind = 'chapter' ORDER BY from_turn").toArray(),
+      facts: this.sql.exec("SELECT id, turn_id, text, importance, created_at FROM facts WHERE retracted = 0 AND visibility = 'party' ORDER BY id DESC LIMIT 60").toArray(),
+      entities: this.sql.exec<EntityRow>("SELECT * FROM entities WHERE visibility = 'party' ORDER BY kind, name").toArray()
+        .map((e) => ({ id: e.id, kind: e.kind, name: e.name, card: e.card, aliases: JSON.parse(e.aliases_json) as string[] })),
+    };
+  }
+
+  storyLog(): string {
+    const d = this.diary();
+    const title = getMeta(this.sql, "title") ?? "Partita";
+    const parts = [`# ${title}`, ""];
+    if (d.synopsis) parts.push("## Sinossi", "", d.synopsis.text, "");
+    if (d.chapters.length) {
+      parts.push("## Capitoli", "");
+      for (const c of d.chapters) parts.push(`### Turni ${c.from_turn}–${c.to_turn}`, "", String(c.text), "");
+    }
+    const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 AND visibility = 'party' ORDER BY id").toArray();
+    if (facts.length) parts.push("## Fatti", "", ...facts.map((f) => `- (turno ${f.turn_id ?? "-"}) ${f.text}`), "");
+    if (d.entities.length) parts.push("## Personaggi, luoghi e oggetti", "", ...d.entities.map((e) => `- **${e.name}**: ${e.card}`), "");
+    return parts.join("\n");
+  }
+
+  memoryView() {
+    return {
+      facts: this.sql.exec("SELECT id, turn_id, text, entities_json, keywords, importance, visibility, retracted, source, created_at, emb IS NOT NULL AS embedded FROM facts ORDER BY id DESC LIMIT 300").toArray(),
+      entities: this.sql.exec("SELECT * FROM entities ORDER BY kind, name").toArray(),
+      world: loadWorld(this.sql),
+      proposals: this.sql.exec("SELECT * FROM sheet_proposals ORDER BY id DESC LIMIT 100").toArray(),
+      profiles: this.sql.exec("SELECT p.* FROM character_profiles p WHERE p.id IN (SELECT max(id) FROM character_profiles GROUP BY character_id)").toArray(),
+      turns: this.sql.exec("SELECT id, status, mode, actor_character_id, step, error, archive_status, archive_error, started_at, finished_at FROM turns ORDER BY id DESC LIMIT 50").toArray(),
+      jobs: this.jobs.list(30),
+      summaries: this.sql.exec("SELECT id, kind, from_turn, to_turn, text, tokens, created_at FROM summaries ORDER BY id DESC LIMIT 20").toArray(),
+      settings: { chapter_every_turns: this.setting("chapter_every_turns", 15), master_plan_every_turns: this.setting("master_plan_every_turns", 5) },
+    };
+  }
+
+  /** Editor (9.5): every change has a history row with turn_id NULL and source 'admin'. */
+  editMemory(op: MemoryEdit) {
+    this.ctx.storage.transactionSync(() => {
+      if (op.kind === "fact_add") insertFact(this.sql, { turn_id: null, text: op.text, entities: op.entities ?? [], keywords: [], importance: op.importance ?? 3, visibility: op.visibility ?? "party", source: "admin" }, "it");
+      else if (op.kind === "fact_edit") {
+        const f = this.sql.exec<FactRow>("SELECT * FROM facts WHERE id = ?", op.id).toArray()[0];
+        if (!f) throw new Error("not_found: fatto");
+        this.sql.exec(
+          "UPDATE facts SET text = ?, importance = ?, visibility = ?, retracted = ?, emb = CASE WHEN text = ? THEN emb ELSE NULL END, source = 'admin' WHERE id = ?",
+          op.text ?? f.text, op.importance ?? f.importance, op.visibility ?? f.visibility, op.retracted === undefined ? f.retracted : op.retracted ? 1 : 0, op.text ?? f.text, op.id,
+        );
+        this.sql.exec("UPDATE facts_fts SET stems = ? WHERE rowid = ?", indexText(`${op.text ?? f.text} ${(JSON.parse(f.entities_json) as string[]).join(" ")}`, "it"), op.id);
+      } else if (op.kind === "entity") upsertEntity(this.sql, { id: op.id, tipo: op.tipo, nome: op.nome, alias: op.alias ?? [], scheda: op.scheda, visibilita: op.visibilita ?? "party" }, null, "admin");
+      else if (op.kind === "entity_delete") {
+        const e = findEntity(this.sql, op.id);
+        if (!e) throw new Error("not_found: entità");
+        this.sql.exec("INSERT INTO entity_history (turn_id, entity_id, old_json, new_json, source, created_at) VALUES (NULL, ?, ?, NULL, 'admin', ?)", e.id, JSON.stringify(e), now());
+        this.sql.exec("DELETE FROM entities WHERE id = ?", e.id);
+      } else if (op.kind === "world") setWorld(this.sql, op.key, op.value ?? null, null, "admin");
+      else if (op.kind === "profile") {
+        this.sql.exec(
+          "INSERT INTO character_profiles (character_id, based_on_turn, text, tokens, source, created_at) VALUES (?, ?, ?, ?, 'admin', ?)",
+          op.character_id, this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns").one().n, op.text, estimateTokens(op.text), now(),
+        );
+      } else if (op.kind === "settings") {
+        for (const [k, v] of Object.entries(op.values)) if (Number.isInteger(v) && v > 0 && v <= 100) setMeta(this.sql, k, String(v));
+      }
+    });
+    void this.embedFacts();
+    return this.memoryView();
+  }
+
+  /** A sheet proposal approved changes the campaign's sheet; rejected, nothing changes. */
+  async decideProposal(id: number, approve: boolean) {
+    const p = this.sql.exec<{ id: number; character_id: string; field_key: string; new_json: string; status: string }>("SELECT * FROM sheet_proposals WHERE id = ?", id).toArray()[0];
+    if (!p) throw new Error("not_found: proposta");
+    if (p.status !== "pending") throw new Error("bad_request: proposta già decisa");
+    if (approve) await this.campaign().setSheetField(p.character_id, p.field_key, JSON.parse(p.new_json));
+    this.sql.exec("UPDATE sheet_proposals SET status = ?, decided_at = ? WHERE id = ?", approve ? "approved" : "rejected", now(), id);
+    return this.memoryView();
+  }
+
+  async retryArchive(turnId: number) {
+    const t = this.turnRow(turnId);
+    if (!t || t.status !== "done") throw new Error("bad_request: turno non archiviabile");
+    this.sql.exec("UPDATE turns SET archive_status = 'queued', archive_error = NULL WHERE id = ?", turnId);
+    await this.jobs.enqueue("archive_turn", { turn_id: turnId, retry: now() });
+    return { queued: true };
+  }
+
+  backstage(turnId: number) {
+    const t = this.turnRow(turnId);
+    if (!t) throw new Error("not_found: turno");
+    return {
+      turn: { ...t, context: t.context_json ? JSON.parse(t.context_json) : null, context_json: undefined },
+      usage: this.sql.exec("SELECT role, prompt_version, model, prompt_tokens, completion_tokens, cached_tokens, estimated_prompt_tokens, cost_usd, latency_ms, ok, error, created_at FROM usage_log WHERE turn_id = ? ORDER BY id", turnId).toArray(),
+      facts: this.sql.exec("SELECT id, text, importance, visibility, retracted FROM facts WHERE turn_id = ?", turnId).toArray(),
+      messages: this.sql.exec("SELECT id, role, content, hidden FROM messages WHERE turn_id = ? ORDER BY id", turnId).toArray(),
+    };
+  }
+
 }

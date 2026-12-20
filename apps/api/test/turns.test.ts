@@ -1,0 +1,366 @@
+import { env, runInDurableObject } from "cloudflare:test";
+import { exports } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { scriptedRng } from "../src/dice/rng";
+import type { MatchDO } from "../src/do/match";
+import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
+import { drainJobs } from "./helpers/jobs";
+
+// Phase 4: the single-call turn, live memory, undo, out of game, Master plan. The LLM is mocked by
+// role (recognised from the prompt); the story is invented (Ada Ferri, Bruno Neri, a lighthouse).
+
+const ADMIN = "test-admin-key";
+const KEY_A = "a".repeat(32);
+const KEY_B = "b".repeat(32);
+
+async function call(method: string, path: string, body?: unknown, who: { admin?: boolean; player?: string } = { admin: true }) {
+  const headers: Record<string, string> = {};
+  if (who.admin) headers["x-admin-key"] = ADMIN;
+  if (who.player) headers["x-player-key"] = who.player;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const res = await exports.default.fetch(new Request("https://api.test" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  return { status: res.status, data };
+}
+const as = (player: string) => ({ player });
+
+type Role = "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract";
+type Call = { role: Role; system: string; user: string; body: Record<string, unknown> };
+
+/** Answers each LLM call by role; `answers` overrides the defaults (a function gets the call). */
+function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>> = {}) {
+  const calls: Call[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!url.endsWith("/chat/completions")) throw new Error(`unexpected fetch ${url}`);
+    const body = JSON.parse(String(init?.body));
+    const system = body.messages[0].content as string;
+    const user = body.messages[1].content as string;
+    const role: Role = system.includes("scheda personaggio di esempio") ? "template"
+      : system.includes("<modello>") || user.includes("<modello>") ? "extract"
+      : system.startsWith("Sei l'archivista") ? "archivist"
+      : system.startsWith("RIASSUNTO") ? "summary"
+      : system.startsWith("SINOSSI") ? "synopsis"
+      : system.startsWith("Scrivi il profilo") ? "profile"
+      : system.startsWith("Sei il Master che prepara") ? "master_plan"
+      : user.includes("rispondi fuori gioco") ? "oog"
+      : user.includes("vuole forzare un tiro") ? "push_warning"
+      : "master";
+    const c: Call = { role, system, user, body };
+    calls.push(c);
+    const def: Record<Role, unknown> = {
+      template: TEMPLATE,
+      extract: EXTRACTED,
+      master: "Il faro è buio. La porta cigola sotto la mano di Ada, e dall'alto arriva un tonfo sordo.\nTIRO: Ada Ferri | Stealth difficile",
+      archivist: {
+        fatti: [{ testo: "Ada Ferri entrò nel faro di Punta Nera e sentì un tonfo dall'alto.", entita: ["Ada Ferri", "Faro di Punta Nera"], parole_chiave: ["faro"], importanza: 3, visibilita: "party" }],
+        operazioni_stato: [{ op: "set", chiave: "scena.luogo", valore: "Faro di Punta Nera" }, { op: "set", chiave: "scena.presenti", valore: ["Ada Ferri"] }],
+        schede_entita: [{ id: "faro_punta_nera", tipo: "place", nome: "Faro di Punta Nera", alias: ["il faro"], scheda: "Faro spento sulla scogliera.", visibilita: "party" }],
+        operazioni_personaggio: [{ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: -2, motivo: "scheggia della porta" }],
+        proposte_scheda: [],
+      },
+      summary: "Ada Ferri entrò nel faro di Punta Nera e ne esplorò il piano terra.",
+      synopsis: "Ada Ferri indaga sul faro di Punta Nera.",
+      profile: "Chi è: Ada Ferri, giornalista curiosa. Momenti chiave: è entrata nel faro.",
+      master_plan: {
+        punto_della_storia: "Ingresso nel faro", semi: [], colpi_di_scena: [{ descrizione: "Il guardiano è vivo", innesco: "salire in cima", prerequisiti: [], segreti_coinvolti: [] }],
+        agende_png: [], divergenze: [], orologi: [], ritmo: "alzare la tensione",
+        valutazione: { contraddizioni: [], semi_trascurati: [], colpi_maturi: [], rischio_binari: "basso", equita_pg: "ok", voti: { tensione: 3, sorpresa: 3, uso_del_passato: 2 } },
+      },
+      oog: "Per una prova difficile serve la metà del valore.",
+      push_warning: "Se fallisci, il pavimento marcio cede e Ada precipita al piano di sotto.",
+    };
+    const a = role in answers ? answers[role] : def[role];
+    const value = await (typeof a === "function" ? (a as (c: Call) => unknown)(c) : a);
+    const content = typeof value === "string" ? value : JSON.stringify(value);
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 120 } }),
+      { headers: { "content-type": "application/json" } },
+    );
+  });
+  return calls;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+async function setup() {
+  const created = await call("POST", "/admin/campaigns", { title: "Faro" });
+  const c = created.data.campaign.id as string;
+  const m = created.data.match.id as string;
+  const invite = await call("POST", `/admin/campaigns/${c}/invites`);
+  for (const key of [KEY_A, KEY_B]) await call("POST", "/join", { campaign_id: c, invite_token: invite.data.token }, as(key));
+  expect((await call("PUT", `/admin/campaigns/${c}/sheet-template`, TEMPLATE)).status).toBe(200);
+  mockLlm();
+  const ada = (await call("POST", `/admin/campaigns/${c}/characters`, { source_text: SOURCE })).data.character.id as string;
+  vi.restoreAllMocks();
+  const other = structuredClone(EXTRACTED);
+  other.identita.nome = "Bruno Neri";
+  mockLlm({ extract: other });
+  const bruno = (await call("POST", `/admin/campaigns/${c}/characters`, { source_text: SOURCE.replace("ADA FERRI", "BRUNO NERI") })).data.character.id as string;
+  vi.restoreAllMocks();
+  await call("POST", `/matches/${m}/seats/${ada}/claim`, { display_name: "Riccardo" }, as(KEY_A));
+  await call("POST", `/matches/${m}/seats/${bruno}/claim`, { display_name: "Luca" }, as(KEY_B));
+  return { c, m, ada, bruno, stub: env.MATCH.get(env.MATCH.idFromName(m)) };
+}
+
+const say = (m: string, content: string, key = KEY_A, mode?: string) => call("POST", `/matches/${m}/messages`, { content, ...(mode ? { mode } : {}) }, as(key));
+const log = async (m: string) => (await call("GET", `/matches/${m}/messages?after=0&limit=500`, undefined, as(KEY_B))).data;
+
+/** Everything a turn can change, to compare before and after an undo (9.3). */
+async function dump(stub: DurableObjectStub) {
+  return runInDurableObject(stub, async (_i: unknown, state: DurableObjectState) => {
+    const q = (s: string) => state.storage.sql.exec(s).toArray();
+    return {
+      state: q("SELECT character_id, key, value_json FROM character_state ORDER BY character_id, key"),
+      world: q("SELECT key, value_json FROM world_state ORDER BY key"),
+      entities: q("SELECT id, kind, name, aliases_json, card, visibility FROM entities ORDER BY id"),
+      facts: q("SELECT id, text FROM facts WHERE retracted = 0 ORDER BY id"),
+      messages: q("SELECT id, role, content FROM messages WHERE hidden = 0 ORDER BY id"),
+      summaries: q("SELECT id FROM summaries ORDER BY id"),
+      plans: q("SELECT version FROM master_plans ORDER BY version"),
+    };
+  });
+}
+
+describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
+  it("locks the match during a turn, narrates, asks for rolls and archives facts, state and damage", async () => {
+    const { m, ada, stub } = await setup();
+    // The Master answers only when the test lets it: the turn stays running while we knock.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const calls = mockLlm({
+      master: async () => {
+        await gate;
+        return "Il faro è buio. La porta cigola sotto la mano di Ada, e dall'alto arriva un tonfo sordo.\nTIRO: Ada Ferri | Stealth difficile";
+      },
+    });
+    const first = await say(m, "Entro nel faro e ascolto");
+    expect(first.status).toBe(202);
+    expect(first.data.turn).toMatchObject({ status: "running", actor_character_id: ada });
+    // 10.1: a second narrative message during the turn gets 409 and nothing starts.
+    const busy = await say(m, "Anch'io entro", KEY_B);
+    expect(busy.status).toBe(409);
+    expect(busy.data.error).toBe("turn_in_progress");
+    expect((await say(m, "Che regole valgono per le porte?", KEY_B, "oog")).status).toBe(201); // out of game takes no lock
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    await drainJobs(stub);
+    const data = await log(m);
+    const master = data.messages.find((x: { role: string }) => x.role === "master");
+    expect(master.content).toBe("Il faro è buio. La porta cigola sotto la mano di Ada, e dall'alto arriva un tonfo sordo.");
+    expect(master.meta.roll_requests).toEqual([{ character_id: ada, character_name: "Ada Ferri", args: "Stealth difficile" }]);
+    expect(data.messages.some((x: { role: string }) => x.role === "oog_answer")).toBe(true);
+    expect(data.messages.map((x: { content: string }) => x.content)).not.toContain("Anch'io entro");
+    expect(data.turn).toMatchObject({ status: "done" });
+
+    // The Master's prompt: stable game parts first, the active sheet with its id, the action last.
+    const prompt = calls.find((x) => x.role === "master")!.user;
+    expect(prompt.indexOf("<scheda_pg_attivo>")).toBeLessThan(prompt.indexOf("<recenti>"));
+    expect(prompt).toContain(`ID ${ada}`);
+    expect(prompt.trim().endsWith("righe TIRO.")).toBe(true);
+    // 9.1 point 6: the archivist is capped at 500 output tokens.
+    expect(calls.find((x) => x.role === "archivist")!.body.max_tokens).toBe(500);
+
+    const view = (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data;
+    expect(view.state["derivati.hp"]).toBe(9);
+    expect(view.history[0]).toMatchObject({ key: "derivati.hp", source: "archivist", reason: "scheggia della porta" });
+    const mem = (await call("GET", `/admin/matches/${m}/memory`)).data;
+    expect(mem.facts).toHaveLength(1);
+    expect(mem.world).toMatchObject({ "scena.luogo": "Faro di Punta Nera" });
+    expect(mem.entities[0]).toMatchObject({ id: "faro_punta_nera", name: "Faro di Punta Nera" });
+    expect(mem.turns[0]).toMatchObject({ status: "done", archive_status: "done" });
+    const back = (await call("GET", `/admin/matches/${m}/turns/${first.data.turn.id}/backstage`)).data;
+    expect(back.turn.context.blocks.map((b: { name: string }) => b.name)).toContain("scheda_pg_attivo");
+    expect(back.usage.map((u: { role: string }) => u.role)).toEqual(["master", "archivist"]);
+  });
+
+  it("starts a Master turn when a roll is final, with the result in <recenti>", async () => {
+    const { m, stub } = await setup();
+    const calls = mockLlm();
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3]); // 20: a regular success, final at once
+    });
+    const roll = await say(m, "/roll Stealth");
+    expect(roll.data.messages[0].roll.status).toBe("final");
+    expect(roll.data.turn).toMatchObject({ status: "running", mode: "roll" });
+    await drainJobs(stub);
+    const prompt = calls.find((x) => x.role === "master")!.user;
+    expect(prompt).toMatch(/<recenti>[\s\S]*Tiro di Ada Ferri, Stealth 40/);
+    expect(prompt).toMatch(/<azione>\nAda Ferri ha appena tirato\./);
+  });
+
+  it("tells the Master whether the scene is narration or combat (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup();
+    const calls = mockLlm();
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    expect(calls.find((x) => x.role === "master")!.user).toContain("<fase>\nNarrazione:");
+    for (const [key, value] of [["scena.combattimento", true], ["scena.round", 2], ["scena.ordine_iniziativa", ["Il guardiano", "Ada Ferri"]]] as const) {
+      await call("POST", `/admin/matches/${m}/memory`, { kind: "world", key, value });
+    }
+    await say(m, "Colpisco il guardiano con la lanterna");
+    await drainJobs(stub);
+    const prompt = calls.filter((x) => x.role === "master").at(-1)!.user;
+    expect(prompt).toContain("<fase>\nCombattimento in corso, round 2.\nOrdine di iniziativa: Il guardiano, Ada Ferri.");
+    expect(calls.find((x) => x.role === "archivist")!.system).toContain("scena.ordine_iniziativa");
+  });
+
+  it("writes the push warning for the scene", async () => {
+    const { m, stub } = await setup();
+    const calls = mockLlm();
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([6, 7]); // 65 against 40: waits for the choice
+    });
+    const roll = (await say(m, "/roll Stealth")).data.messages[0].roll;
+    expect(roll.status).toBe("pending");
+    const pushed = await call("POST", `/matches/${m}/rolls/${roll.id}`, { choice: "push", reason: "Salgo di corsa le scale marce" }, as(KEY_A));
+    expect(pushed.data.roll.push_warning).toBe("Se fallisci, il pavimento marcio cede e Ada precipita al piano di sotto.");
+    expect(calls.find((x) => x.role === "push_warning")!.user).toContain("Salgo di corsa le scale marce");
+  });
+
+  it("undo puts state, memory and sheets back exactly; regenerate replays the message", async () => {
+    const { m, stub } = await setup();
+    mockLlm();
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    const before = await dump(stub);
+    await say(m, "Salgo le scale");
+    await drainJobs(stub);
+    const changed = await dump(stub);
+    expect(changed.state).not.toEqual(before.state); // the second turn hurt Ada again
+    // Only the author or the admin.
+    expect((await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_B))).status).toBe(403);
+    const undone = await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect(undone.status).toBe(200);
+    const after = await dump(stub);
+    const { messages: mb, ...restBefore } = before;
+    const { messages: ma, ...restAfter } = after;
+    expect(restAfter).toEqual(restBefore);
+    expect(ma.slice(0, -1)).toEqual(mb); // plus the system line "Ultimo turno annullato."
+    expect(ma.at(-1)!.content).toBe("Ultimo turno annullato.");
+    expect((await log(m)).hidden.length).toBeGreaterThan(0);
+
+    const regen = await call("POST", `/matches/${m}/turns/last/regenerate`);
+    expect(regen.status).toBe(202);
+    await drainJobs(stub);
+    const masters = (await log(m)).messages.filter((x: { role: string }) => x.role === "master");
+    expect(masters).toHaveLength(1); // the first turn was undone by the regenerate
+    expect((await log(m)).messages.filter((x: { content: string }) => x.content === "Entro nel faro")).toHaveLength(1);
+  });
+
+  it("keeps the turn done when the archivist fails twice, with a retry for the admin", async () => {
+    const { m, stub } = await setup();
+    const calls = mockLlm({ archivist: { fatti: [{ testo: "x".repeat(10), importanza: 9 }] } });
+    const t = (await say(m, "Entro nel faro")).data.turn.id;
+    await drainJobs(stub);
+    expect(calls.filter((x) => x.role === "archivist")).toHaveLength(2);
+    expect(calls.filter((x) => x.role === "archivist")[1]!.user).toContain("<errore>");
+    const mem = (await call("GET", `/admin/matches/${m}/memory`)).data;
+    expect(mem.turns[0]).toMatchObject({ status: "done", archive_status: "failed" });
+    vi.restoreAllMocks();
+    mockLlm();
+    expect((await call("POST", `/admin/matches/${m}/turns/${t}/archive`)).status).toBe(202);
+    await drainJobs(stub);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.turns[0].archive_status).toBe("done");
+  });
+
+  it("unlocks a turn stuck for more than 5 minutes, and lets its author retry a failed one", async () => {
+    const { m, stub } = await setup();
+    mockLlm({ master: "" });
+    const t = (await say(m, "Entro nel faro")).data.turn.id;
+    await runInDurableObject(stub, async (_i: unknown, state: DurableObjectState) => {
+      state.storage.sql.exec("UPDATE turns SET started_at = ? WHERE id = ?", new Date(Date.now() - 6 * 60_000).toISOString(), t);
+      state.storage.sql.exec("DELETE FROM jobs");
+    });
+    const next = await say(m, "Riprovo a entrare");
+    expect(next.status).toBe(202); // the stuck turn failed, the lock is free
+    vi.restoreAllMocks();
+    mockLlm({ master: "" }); // an empty answer: the turn fails at once
+    await drainJobs(stub);
+    expect((await log(m)).turn.status).toBe("failed");
+    vi.restoreAllMocks();
+    mockLlm();
+    expect((await call("POST", `/matches/${m}/turns/${next.data.turn.id}/retry`, undefined, as(KEY_B))).status).toBe(403);
+    expect((await call("POST", `/matches/${m}/turns/${next.data.turn.id}/retry`, undefined, as(KEY_A))).status).toBe(202);
+    await drainJobs(stub);
+    expect((await log(m)).turn.status).toBe("done");
+  });
+});
+
+describe("chapters, profiles, out of game and the Master plan (9.2, 7.5, 10.3, 16.6)", () => {
+  it("closes a chapter from the facts, rewrites the synopsis and the profiles, updates the plan", async () => {
+    const { m, ada, stub } = await setup();
+    const calls = mockLlm();
+    await call("POST", `/admin/matches/${m}/memory`, { kind: "settings", values: { chapter_every_turns: 2, master_plan_every_turns: 50 } });
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    await say(m, "Salgo le scale");
+    await drainJobs(stub);
+    expect(calls.find((x) => x.role === "summary")!.user).toContain("Ada Ferri entrò nel faro");
+    const diary = (await call("GET", `/matches/${m}/diary`, undefined, as(KEY_B))).data;
+    expect(diary.synopsis.text).toBe("Ada Ferri indaga sul faro di Punta Nera.");
+    expect(diary.chapters).toHaveLength(1);
+    const view = (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data;
+    expect(view.profile.text).toContain("giornalista curiosa");
+    const plan = (await call("GET", `/admin/matches/${m}/master-plan`)).data;
+    expect(plan.versions.map((v: { trigger: string }) => v.trigger)).toEqual(["chapter", "start"]);
+    const md = await call("GET", `/admin/matches/${m}/master-plan.md`);
+    expect(md.data).toContain("## Colpi di scena");
+    const story = await call("GET", `/matches/${m}/story-log.md`, undefined, as(KEY_B));
+    expect(story.data).toContain("## Sinossi");
+  });
+
+  it("never shows the Master plan or secrets to out of game and the diary; locked items survive", async () => {
+    const { m, stub } = await setup();
+    const calls = mockLlm({
+      archivist: {
+        fatti: [
+          { testo: "Ada Ferri trovò una chiave arrugginita.", entita: ["Ada Ferri"], parole_chiave: [], importanza: 2, visibilita: "party" },
+          { testo: "Il guardiano del faro spiava Ada dalla lanterna.", entita: ["guardiano"], parole_chiave: [], importanza: 4, visibilita: "gm" },
+        ],
+        operazioni_stato: [], schede_entita: [{ tipo: "npc", nome: "Il guardiano", alias: [], scheda: "Vive nascosto in cima.", visibilita: "gm" }],
+        operazioni_personaggio: [], proposte_scheda: [],
+      },
+    });
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    // The admin locks one twist; the next update keeps it word for word.
+    const plan = (await call("GET", `/admin/matches/${m}/master-plan`)).data.plan;
+    const twist = { descrizione: "Il faro si riaccende da solo", innesco: "a mezzanotte", prerequisiti: [], segreti_coinvolti: [] };
+    await call("PUT", `/admin/matches/${m}/master-plan`, { plan: { ...plan.plan, colpi_di_scena: [twist] }, locked: { fields: ["ritmo"], items: [{ field: "colpi_di_scena", item: twist }] } });
+    vi.restoreAllMocks();
+    const calls2 = mockLlm({
+      master_plan: { punto_della_storia: "Scale", colpi_di_scena: [{ descrizione: "Un altro colpo", innesco: "x", prerequisiti: [], segreti_coinvolti: [] }], ritmo: "rallentare" },
+    });
+    expect((await call("POST", `/admin/matches/${m}/master-plan/update`)).status).toBe(202);
+    await drainJobs(stub);
+    const updated = (await call("GET", `/admin/matches/${m}/master-plan`)).data.plan;
+    expect(updated.plan.colpi_di_scena[0]).toEqual(twist);
+    expect(updated.plan.colpi_di_scena[1].descrizione).toBe("Un altro colpo");
+    expect(updated.plan.ritmo).toBe("alzare la tensione"); // locked field
+    expect(calls2.find((x) => x.role === "master_plan")!.user).toContain("<bloccate>");
+
+    await say(m, "Che cosa so del guardiano?", KEY_A, "oog");
+    await say(m, "Guardo la chiave");
+    await drainJobs(stub);
+    const oog = calls2.find((x) => x.role === "oog")!.user;
+    expect(oog).not.toContain("<master_plan>");
+    expect(oog).not.toContain("spiava Ada");
+    expect(oog).not.toContain("Vive nascosto in cima");
+    const master = calls2.find((x) => x.role === "master")!.user;
+    expect(master).toContain("<master_plan>");
+    expect(master).toContain("spiava Ada");
+    const diary = JSON.stringify((await call("GET", `/matches/${m}/diary`, undefined, as(KEY_B))).data);
+    expect(diary).toContain("chiave arrugginita");
+    expect(diary).not.toContain("spiava Ada");
+    expect(diary).not.toContain("guardiano");
+    void calls;
+  });
+});

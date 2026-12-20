@@ -1,0 +1,317 @@
+// Live memory of a match (plan 9, 8.4): facts, entities, world state, and the undo of a turn.
+// Functions take the MatchDO's SqlStorage; the caller wraps writes in transactionSync.
+
+import { z } from "zod";
+
+import { cosineInt8, quantize, toBlob } from "../retrieval/vectors";
+import { rrf } from "../retrieval/search";
+import { slug } from "../sheets/template";
+import { estimateTokens, ftsQuery, indexText, type Lang } from "../text/normalize";
+
+const now = () => new Date().toISOString();
+
+// ======================= archivist output (11.4) =======================
+
+const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
+const StateKey = z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/, "chiave di stato: minuscole con punti, per esempio scena.luogo").max(80);
+const Scalar = z.union([z.number(), z.string().max(300), z.boolean()]);
+
+export const ArchiveSchema = z.object({
+  fatti: z
+    .array(
+      z.object({
+        testo: z.string().trim().min(3).max(400).refine((s) => wordCount(s) <= 40, "un fatto ha al massimo 35 parole"),
+        entita: z.array(z.string().trim().min(1).max(80)).max(8).default([]),
+        parole_chiave: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
+        importanza: z.coerce.number().int().min(1).max(5),
+        visibilita: z.enum(["party", "gm"]).default("party"),
+      }),
+    )
+    .max(3, "al massimo 3 fatti")
+    .default([]),
+  operazioni_stato: z
+    .array(z.object({ op: z.enum(["set", "unset"]), chiave: StateKey, valore: z.union([Scalar, z.array(Scalar).max(12)]).optional() }))
+    .max(10)
+    .default([]),
+  schede_entita: z
+    .array(
+      z.object({
+        id: z.string().trim().max(60).optional(),
+        tipo: z.enum(["npc", "place", "item", "faction", "other"]),
+        nome: z.string().trim().min(1).max(80),
+        alias: z.array(z.string().trim().min(1).max(80)).max(6).default([]),
+        scheda: z.string().trim().min(1).max(900).refine((s) => wordCount(s) <= 130, "una scheda ha al massimo 120 parole"),
+        visibilita: z.enum(["party", "gm"]).default("party"),
+      }),
+    )
+    .max(6)
+    .default([]),
+  operazioni_personaggio: z
+    .array(z.object({ chi: z.string().trim().min(1).max(80), campo: z.string().trim().min(3).max(100), op: z.enum(["delta", "set"]), valore: Scalar, motivo: z.string().trim().min(1).max(200) }))
+    .max(6)
+    .default([]),
+  proposte_scheda: z
+    .array(z.object({ chi: z.string().trim().min(1).max(80), campo: z.string().trim().min(3).max(100), valore: Scalar, motivo: z.string().trim().min(1).max(200) }))
+    .max(4)
+    .default([]),
+});
+export type Archive = z.infer<typeof ArchiveSchema>;
+
+/** The archivist's JSON, or a short Italian error to send back for the one retry (9.1 point 5). */
+export function parseArchive(raw: unknown): { ok: true; value: Archive } | { ok: false; error: string } {
+  const r = ArchiveSchema.safeParse(raw);
+  if (r.success) return { ok: true, value: r.data };
+  return { ok: false, error: r.error.issues.slice(0, 6).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+}
+
+// ======================= facts =======================
+
+export type FactRow = {
+  id: number;
+  turn_id: number | null;
+  text: string;
+  entities_json: string;
+  keywords: string | null;
+  importance: number;
+  visibility: "party" | "gm";
+  retracted: number;
+  source: string;
+  created_at: string;
+};
+
+export function insertFact(
+  sql: SqlStorage,
+  f: { turn_id: number | null; text: string; entities: string[]; keywords: string[]; importance: number; visibility: "party" | "gm"; source?: string },
+  lang: Lang,
+): number {
+  const id = sql
+    .exec<{ id: number }>(
+      "INSERT INTO facts (turn_id, text, entities_json, keywords, importance, visibility, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      f.turn_id, f.text, JSON.stringify(f.entities), f.keywords.join(", "), f.importance, f.visibility, f.source ?? "archivist", now(),
+    )
+    .one().id;
+  sql.exec("INSERT INTO facts_fts (rowid, stems) VALUES (?, ?)", id, indexText(`${f.text} ${f.entities.join(" ")} ${f.keywords.join(" ")}`, lang));
+  return id;
+}
+
+export function setFactEmbedding(sql: SqlStorage, id: number, vec: number[], model: string) {
+  const q = quantize(vec);
+  sql.exec("UPDATE facts SET emb = ?, emb_scale = ?, emb_model = ? WHERE id = ?", toBlob(q.q), q.scale, model, id);
+}
+
+/** Plan 8.4 point 5: starting weights, to be tuned on the test bench (they live in settings later). */
+export const FACT_WEIGHTS = { rrf: 0.55, recency: 0.2, importance: 0.15, entities: 0.1, recencyTurns: 40 };
+
+export type ScoredFact = FactRow & { score: number };
+
+/**
+ * Hybrid search over the facts (8.4): FTS5 bm25 and the int8 cosine scan, fused with RRF, then
+ * weighted with recency, importance and entity overlap. The last 20 facts are always candidates.
+ * Retracted facts never; "gm" facts only when `includeGm` (never for the narrator or the diary).
+ */
+export function searchFacts(
+  sql: SqlStorage,
+  opts: { query: string; queryVec: number[] | null; model: string | null; lang: Lang; currentTurn: number; entities: string[]; includeGm: boolean; limit?: number },
+): ScoredFact[] {
+  const vis = opts.includeGm ? "" : "AND f.visibility = 'party'";
+  const lexical: number[] = [];
+  const match = ftsQuery(opts.query, opts.lang);
+  if (match) {
+    for (const r of sql.exec<{ id: number }>(
+      `SELECT f.id FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid WHERE facts_fts MATCH ? AND f.retracted = 0 ${vis} ORDER BY bm25(facts_fts) LIMIT 50`,
+      match,
+    )) lexical.push(r.id);
+  }
+  let vector: { id: number; score: number }[] = [];
+  if (opts.queryVec && opts.model) {
+    const { q } = quantize(opts.queryVec);
+    for (const r of sql.exec<{ id: number; emb: ArrayBuffer }>(
+      `SELECT f.id, f.emb FROM facts f WHERE f.retracted = 0 AND f.emb IS NOT NULL AND f.emb_model = ? ${vis}`,
+      opts.model,
+    )) vector.push({ id: r.id, score: cosineInt8(q, new Int8Array(r.emb)) });
+    vector = vector.sort((a, b) => b.score - a.score).slice(0, 50);
+  }
+  const fused = new Map(rrf(vector, lexical).map((h) => [h.id, h.score]));
+  for (const r of sql.exec<{ id: number }>(`SELECT f.id FROM facts f WHERE f.retracted = 0 ${vis} ORDER BY f.id DESC LIMIT 20`)) {
+    if (!fused.has(r.id)) fused.set(r.id, 0);
+  }
+  if (!fused.size) return [];
+  const maxRrf = Math.max(...fused.values()) || 1;
+  const wanted = new Set(opts.entities.map(normName));
+  const ids = [...fused.keys()];
+  const rows = sql.exec<FactRow>(`SELECT * FROM facts WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids).toArray();
+  const turnOf = (r: FactRow) => r.turn_id ?? opts.currentTurn;
+  return rows
+    .map((r) => {
+      const ents = (JSON.parse(r.entities_json) as string[]).map(normName);
+      const overlap = wanted.size ? ents.filter((e) => wanted.has(e)).length / wanted.size : 0;
+      const score =
+        FACT_WEIGHTS.rrf * ((fused.get(r.id) ?? 0) / maxRrf) +
+        FACT_WEIGHTS.recency * Math.exp(-Math.max(0, opts.currentTurn - turnOf(r)) / FACT_WEIGHTS.recencyTurns) +
+        FACT_WEIGHTS.importance * ((r.importance - 1) / 4) +
+        FACT_WEIGHTS.entities * Math.min(1, overlap);
+      return { ...r, score: Math.round(score * 1000) / 1000 };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, opts.limit ?? 30);
+}
+
+// ======================= entities =======================
+
+export type EntityRow = {
+  id: string;
+  kind: string;
+  name: string;
+  aliases_json: string;
+  card: string;
+  visibility: "party" | "gm";
+  updated_turn_id: number | null;
+};
+
+export const normName = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** The entity an archivist card refers to: by id, else by name or alias. */
+export function findEntity(sql: SqlStorage, idOrName: string): EntityRow | undefined {
+  const byId = sql.exec<EntityRow>("SELECT * FROM entities WHERE id = ?", idOrName).toArray()[0];
+  if (byId) return byId;
+  const n = normName(idOrName);
+  return sql
+    .exec<EntityRow>("SELECT * FROM entities")
+    .toArray()
+    .find((e) => normName(e.name) === n || (JSON.parse(e.aliases_json) as string[]).some((a) => normName(a) === n));
+}
+
+/** Creates or replaces an entity card, recording the old one for undo. */
+export function upsertEntity(
+  sql: SqlStorage,
+  e: { id?: string; tipo: string; nome: string; alias: string[]; scheda: string; visibilita: "party" | "gm" },
+  turnId: number | null,
+  source: "archivist" | "admin",
+): string {
+  const existing = (e.id ? findEntity(sql, e.id) : undefined) ?? findEntity(sql, e.nome);
+  const id = existing?.id ?? uniqueEntityId(sql, slug(e.id || e.nome) || "entita");
+  // A secret card stays secret until the archivist says it is known (a "party" card replaces it).
+  const next = { id, kind: e.tipo, name: e.nome, aliases_json: JSON.stringify(e.alias), card: e.scheda, visibility: e.visibilita };
+  sql.exec(
+    "INSERT INTO entity_history (turn_id, entity_id, old_json, new_json, source, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    turnId, id, existing ? JSON.stringify(existing) : null, JSON.stringify(next), source, now(),
+  );
+  sql.exec(
+    `INSERT INTO entities (id, kind, name, aliases_json, card, visibility, updated_turn_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, name = excluded.name, aliases_json = excluded.aliases_json,
+       card = excluded.card, visibility = excluded.visibility, updated_turn_id = excluded.updated_turn_id`,
+    id, next.kind, next.name, next.aliases_json, next.card, next.visibility, turnId,
+  );
+  return id;
+}
+
+function uniqueEntityId(sql: SqlStorage, base: string): string {
+  let id = base.slice(0, 50);
+  for (let i = 2; sql.exec("SELECT 1 FROM entities WHERE id = ?", id).toArray().length; i++) id = `${base.slice(0, 46)}_${i}`;
+  return id;
+}
+
+/**
+ * Entity cards for the prompt (8.4 point 2): exact match of name or alias in `text` (the action and
+ * the recent messages), plus the ones listed as present in the scene.
+ */
+export function entitiesFor(sql: SqlStorage, text: string, present: string[], includeGm: boolean): EntityRow[] {
+  const hay = ` ${normName(text)} `;
+  const here = new Set(present.map(normName));
+  return sql
+    .exec<EntityRow>(`SELECT * FROM entities ${includeGm ? "" : "WHERE visibility = 'party'"} ORDER BY updated_turn_id DESC`)
+    .toArray()
+    .filter((e) => {
+      const names = [e.name, ...(JSON.parse(e.aliases_json) as string[])].map(normName).filter((n) => n.length > 1);
+      return here.has(e.id) || names.some((n) => here.has(n) || hay.includes(` ${n} `));
+    });
+}
+
+// ======================= world state =======================
+
+export function loadWorld(sql: SqlStorage): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const r of sql.exec<{ key: string; value_json: string }>("SELECT key, value_json FROM world_state ORDER BY key")) out[r.key] = JSON.parse(r.value_json);
+  return out;
+}
+
+export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: number | null, source: "archivist" | "admin") {
+  const old = sql.exec<{ value_json: string }>("SELECT value_json FROM world_state WHERE key = ?", key).toArray()[0]?.value_json ?? null;
+  const next = value === undefined || value === null ? null : JSON.stringify(value);
+  if (old === next) return;
+  sql.exec(
+    "INSERT INTO world_state_history (turn_id, key, old_json, new_json, source, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    turnId, key, old, next, source, now(),
+  );
+  if (next === null) sql.exec("DELETE FROM world_state WHERE key = ?", key);
+  else {
+    sql.exec(
+      "INSERT INTO world_state (key, value_json, updated_turn_id) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_turn_id = excluded.updated_turn_id",
+      key, next, turnId,
+    );
+  }
+}
+
+/** "scena.luogo: Biblioteca · scena.presenti: Ada, Bruno": compact and in a stable order. */
+export function renderWorld(world: Record<string, unknown>): string {
+  return Object.entries(world)
+    .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : String(v)}`)
+    .join("\n");
+}
+
+// ======================= undo (9.3) =======================
+
+/**
+ * Walks back everything a turn wrote, in reverse order: world state, entities, character state.
+ * Facts are retracted, its messages hidden, pending sheet proposals rejected; summaries, style memory,
+ * profiles and Master plan versions born at or after the turn are deleted. One transaction (caller).
+ */
+export function undoTurnRows(sql: SqlStorage, turnId: number) {
+  sql.exec("UPDATE turns SET status = 'undone', finished_at = coalesce(finished_at, ?) WHERE id = ?", now(), turnId);
+  sql.exec("UPDATE messages SET hidden = 1 WHERE turn_id = ?", turnId);
+  sql.exec("UPDATE facts SET retracted = 1 WHERE turn_id = ?", turnId);
+  for (const h of sql.exec<{ key: string; old_json: string | null }>("SELECT key, old_json FROM world_state_history WHERE turn_id = ? ORDER BY id DESC", turnId).toArray()) {
+    if (h.old_json === null) sql.exec("DELETE FROM world_state WHERE key = ?", h.key);
+    else sql.exec("INSERT INTO world_state (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json", h.key, h.old_json);
+  }
+  for (const h of sql.exec<{ entity_id: string; old_json: string | null }>("SELECT entity_id, old_json FROM entity_history WHERE turn_id = ? ORDER BY id DESC", turnId).toArray()) {
+    if (h.old_json === null) sql.exec("DELETE FROM entities WHERE id = ?", h.entity_id);
+    else {
+      const e = JSON.parse(h.old_json) as EntityRow;
+      sql.exec(
+        "INSERT OR REPLACE INTO entities (id, kind, name, aliases_json, card, visibility, updated_turn_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        e.id, e.kind, e.name, e.aliases_json, e.card, e.visibility, e.updated_turn_id ?? null,
+      );
+    }
+  }
+  for (const h of sql.exec<{ character_id: string; key: string; old_json: string | null }>(
+    "SELECT character_id, key, old_json FROM character_state_history WHERE turn_id = ? ORDER BY id DESC", turnId,
+  ).toArray()) {
+    if (h.old_json === null) sql.exec("DELETE FROM character_state WHERE character_id = ? AND key = ?", h.character_id, h.key);
+    else sql.exec("UPDATE character_state SET value_json = ? WHERE character_id = ? AND key = ?", h.old_json, h.character_id, h.key);
+  }
+  sql.exec("UPDATE sheet_proposals SET status = 'rejected', decided_at = ? WHERE turn_id = ? AND status = 'pending'", now(), turnId);
+  for (const r of sql.exec<{ id: number }>("SELECT id FROM summaries WHERE to_turn >= ?", turnId).toArray()) sql.exec("DELETE FROM summaries_fts WHERE rowid = ?", r.id);
+  sql.exec("DELETE FROM summaries WHERE to_turn >= ?", turnId);
+  sql.exec("DELETE FROM style_memory WHERE turn_id >= ?", turnId);
+  sql.exec("DELETE FROM character_profiles WHERE based_on_turn >= ? AND source = 'llm'", turnId);
+  sql.exec("DELETE FROM master_plans WHERE based_on_turn >= ? AND trigger <> 'start'", turnId);
+}
+
+// ======================= prompt helpers =======================
+
+export const factLine = (f: FactRow) => `- ${f.text}${f.visibility === "gm" ? " [segreto del Master]" : ""}`;
+
+/** Fills up to `budget` tokens in the given order, never cutting a line. */
+export function fitLines(lines: string[], budget: number): { text: string; dropped: number } {
+  const out: string[] = [];
+  let used = 0;
+  for (const l of lines) {
+    const t = estimateTokens(l) + 1;
+    if (used + t > budget) continue;
+    used += t;
+    out.push(l);
+  }
+  return { text: out.join("\n"), dropped: lines.length - out.length };
+}

@@ -212,3 +212,99 @@ export const ROLLABLES_V3: Prompt = {
 - "nome_it": il nome italiano; se c'è in <glossario> usa quello. "uso": a cosa serve, al massimo 10 parole in italiano.
 - Copia i valori esattamente. Non inventare voci che non sono nel testo.`,
 };
+
+// ======================= Phase 4: single-call turn and live memory =======================
+
+/**
+ * 10.2 point 5: the single call (plan_mode off). The Master does not resolve uncertain outcomes: it
+ * stops and asks for the roll on a "TIRO:" line, which the server turns into a button for the player.
+ */
+export const SINGLE_TAIL_V1: Prompt = {
+  version: "SINGLE_TAIL_V1",
+  text: `COMPITO: scrivi la narrazione di questo turno in risposta a <azione>.
+- Se l'esito dell'azione è incerto e conta, non deciderlo: racconta fino al momento decisivo e chiedi il tiro. Il giocatore lo tira con il sistema e tu racconterai l'esito al turno dopo.
+- Per chiedere un tiro aggiungi in fondo una riga per tiro, esattamente così: TIRO: <nome del PG> | <prova>
+  - <prova> è una voce di <prove_possibili> o della scheda (per esempio «Spot Hidden», «Destrezza», «Fortuna»), con «difficile» o «estrema» se serve, e «bonus» o «penalità» per i dadi bonus o penalità; oppure dei dadi, per esempio «1d6» per un danno.
+  - Al massimo 2 righe TIRO, e solo per PG presenti nella scena.
+- Se in <recenti> c'è il risultato di un tiro, raccontane l'esito e le conseguenze, rispettandolo esattamente. Un tiro forzato fallito porta conseguenze serie, come era stato annunciato.
+- Non chiedere un tiro se l'azione riesce o fallisce senza dubbio, né per azioni banali.
+- <fase> dice se si è in narrazione o in combattimento. Se nasce uno scontro, il combattimento comincia: stabilisci l'ordine di iniziativa come dicono <regole> e <digest_regole> e annuncialo. In combattimento procedi per round, nell'ordine di iniziativa in <stato>: chi agisce dichiara, i tiri decidono (attacco, schivata, reazione), poi tocca al prossimo. Il combattimento finisce quando una delle due parti fugge, si arrende o è sconfitta: dillo chiaramente.
+- Restituisci solo la narrazione e, se servono, le righe TIRO.`,
+};
+
+/** 11.4, with the ids of the PCs in <pg_coinvolti>. */
+export const ARCHIVIST_V1: Prompt = {
+  version: "ARCHIVIST_V1",
+  text: `Sei l'archivista di una partita di gioco di ruolo. COMPITO: aggiorna la memoria della partita dopo questo turno. Restituisci SOLO un oggetto JSON valido secondo lo schema.
+{"fatti": [{"testo": "string", "entita": ["id o nome"], "parole_chiave": ["string"], "importanza": 3, "visibilita": "party|gm"}],
+ "operazioni_stato": [{"op": "set|unset", "chiave": "scena.luogo", "valore": "any"}],
+ "schede_entita": [{"id": "slug", "tipo": "npc|place|item|faction|other", "nome": "string", "alias": ["string"], "scheda": "string ≤ 120 parole", "visibilita": "party|gm"}],
+ "operazioni_personaggio": [{"chi": "pg_id", "campo": "gruppo.campo", "op": "delta|set", "valore": 0, "motivo": "string"}],
+ "proposte_scheda": [{"chi": "pg_id", "campo": "gruppo.campo", "valore": "any", "motivo": "string"}]}
+- Registra solo ciò che è accaduto nella narrazione in <narrazione> e nei risultati in <dadi>, non le intenzioni.
+- Al massimo 3 fatti, ognuno di al massimo 35 parole, al passato, con nomi propri. Importanza da 1 (dettaglio) a 5 (svolta della storia).
+- Non ripetere fatti già presenti in <memoria>: se qualcosa cambia, aggiorna la scheda dell'entità o lo stato.
+- Visibilità "gm" per ciò che i PG non sanno; un segreto scoperto dai PG diventa un fatto nuovo con visibilità "party".
+- operazioni_stato: tieni aggiornati almeno scena.luogo, scena.presenti (elenco di nomi) e scena.combattimento (true o false). Chiavi minuscole con i punti.
+- Fasi: quando nella narrazione comincia uno scontro, scena.combattimento diventa true, scena.ordine_iniziativa è l'elenco dei combattenti nell'ordine annunciato dal Master e scena.round parte da 1; a ogni nuovo round aumenta scena.round. Quando lo scontro finisce (fuga, resa, sconfitta), scena.combattimento diventa false e togli (unset) scena.ordine_iniziativa e scena.round.
+- operazioni_personaggio solo sui campi dinamici elencati in <pg_coinvolti>, e solo per cambiamenti narrati che il sistema non ha già applicato (per esempio i danni di un tiro in <dadi>: applicali tu).
+- Cambiamenti permanenti di una scheda (statistiche, nuove capacità) vanno in proposte_scheda, mai in operazioni_personaggio.
+- Liste vuote se non c'è niente. Non inventare nulla.`,
+};
+
+/** 11.5 */
+export const OOG_TAIL_V1: Prompt = {
+  version: "OOG_TAIL_V1",
+  text: `COMPITO: rispondi fuori gioco, come esperto delle regole e dell'ambientazione, alla domanda in <domanda>.
+- Non far avanzare la storia e non descrivere scene.
+- Basati su <regole>, <digest_regole>, <estensioni_attive> e sulla parte pubblica dello scenario; se una regola non c'è, dillo e proponi una decisione.
+- Non rivelare segreti dello scenario né informazioni che i PG non conoscono.
+- Risposta breve e chiara; cita il percorso della sezione del manuale quando aiuta.`,
+};
+
+/** The warning before a pushed roll (rulebook p. 85): what failing would cost, written for the scene. */
+export const PUSH_WARNING_V1: Prompt = {
+  version: "PUSH_WARNING_V1",
+  text: `COMPITO: un giocatore vuole forzare un tiro fallito (regole del tiro forzato: secondo e ultimo tentativo; se fallisce, il Master ha mano libera). In <tiro> c'è la prova, in <forzatura> cosa fa il PG per forzare, in <recenti> la scena.
+Scrivi in italiano, in 1-2 frasi e al massimo 50 parole, cosa rischia concretamente il PG se il tiro forzato fallisce, in questa scena. Una conseguenza seria e credibile, legata a ciò che il PG fa per forzare. Non rivelare segreti. Solo il testo dell'avviso.`,
+};
+
+/** 11.8 */
+export const PROFILE_V1: Prompt = {
+  version: "PROFILE_V1",
+  text: `Scrivi il profilo narrativo del PG in <pg>, in 400-600 token, usando solo <background> e i fatti in <fatti>. Sezioni in prosa compatta: Chi è, Aspetto e modi, Relazioni (con nomi), Obiettivi e conflitti aperti, Momenti chiave giocati (in ordine). Nessun numero della scheda. Non inventare.`,
+};
+
+/** 11.10, first half. */
+export const CHAPTER_SUMMARY_V1: Prompt = {
+  version: "CHAPTER_SUMMARY_V1",
+  text: `RIASSUNTO: dai fatti in <fatti> (turni da A a B) scrivi un riassunto di circa 200 parole, al passato, con nomi propri, in ordine cronologico. Solo ciò che è nei fatti. Solo il testo.`,
+};
+
+/** 11.10, second half. */
+export const SYNOPSIS_V1: Prompt = {
+  version: "SYNOPSIS_V1",
+  text: `SINOSSI: unisci <sinossi_precedente> e <nuovo_riassunto> in una sinossi di al massimo 400 token. Mantieni le svolte e le missioni aperte, comprimi i dettagli vecchi. Solo il testo.`,
+};
+
+/** 16.6, prompt 11.12. */
+export const MASTER_PLAN_V1: Prompt = {
+  version: "MASTER_PLAN_V1",
+  text: `Sei il Master che prepara le prossime sessioni. In <canone> c'è lo scenario (anche i segreti), in <memoria>, <sinossi> e <fatti_recenti> c'è ciò che è davvero accaduto, in <master_plan_precedente> il tuo piano attuale (le voci in <bloccate> non si cambiano).
+Aggiorna il piano e restituisci SOLO un JSON secondo lo schema:
+{"punto_della_storia": "string",
+ "semi": [{"fatto_id": 0, "cosa": "string", "ritorno_previsto": "string", "maturo_dopo_turno": 0}],
+ "colpi_di_scena": [{"descrizione": "string", "innesco": "string", "prerequisiti": ["string"], "segreti_coinvolti": ["string"]}],
+ "agende_png": [{"nome": "string", "agenda": "string"}],
+ "divergenze": [{"cosa": "string", "strade": ["string", "string"]}],
+ "orologi": [{"nome": "string", "passi_fatti": 0, "passi_totali": 4, "cosa_succede_alla_fine": "string"}],
+ "ritmo": "string",
+ "valutazione": {"contraddizioni": ["string"], "semi_trascurati": ["string"], "colpi_maturi": ["string"], "rischio_binari": "string", "equita_pg": "string", "voti": {"tensione": 3, "sorpresa": 3, "uso_del_passato": 3}}}
+- Collega il passato al futuro: ogni azione significativa dei PG può diventare un seme che ritorna più avanti come conseguenza, alleato, nemico o rivelazione.
+- Prepara colpi di scena credibili: devono poggiare su fatti già accaduti e su segreti del canone, mai su elementi inventati dal nulla.
+- Dove la partita si è allontanata dallo scenario, proponi 2-3 strade per ricollegarla senza costringere i PG; se la deviazione è più interessante dell'originale, adatta lo scenario.
+- Fai avanzare le agende dei PNG e gli orologi delle minacce in base al tempo passato e alle azioni dei PG.
+- Niente numeri delle schede, niente esiti decisi: inneschi e possibilità.
+- Poi valuta il piano in "valutazione": contraddizioni con canone o memoria, semi trascurati, colpi di scena maturi, rischio di binari, equità tra i PG, e un voto 1-5 per tensione, sorpresa e uso del passato.
+- Frasi brevi: tutto il JSON sta sotto i 900 token.`,
+};

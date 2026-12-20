@@ -191,4 +191,66 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   CREATE INDEX rolls_by_rev ON rolls (rev);
   CREATE INDEX rolls_by_message ON rolls (message_id);
   `,
+  // v4 — Phase 4: live memory and the single-call turn (plan 6.3, 9, 10.1–10.2, 16.6). Every change
+  // made by a turn keeps its turn_id in a *_history table, so "undo" can walk it back.
+  `
+  CREATE TABLE turns (
+    id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('running','done','failed','undone')),
+    mode TEXT NOT NULL, actor_character_id TEXT NOT NULL, trigger_message_id INTEGER,
+    step TEXT NOT NULL DEFAULT 'queued', context_json TEXT, plan_json TEXT, constraints_json TEXT,
+    error TEXT, started_at TEXT NOT NULL, finished_at TEXT,
+    archive_status TEXT CHECK (archive_status IN ('queued','done','failed')), archive_error TEXT);
+  CREATE TABLE facts (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, text TEXT NOT NULL, entities_json TEXT NOT NULL DEFAULT '[]',
+    keywords TEXT, importance INTEGER NOT NULL CHECK (importance BETWEEN 1 AND 5),
+    visibility TEXT NOT NULL CHECK (visibility IN ('party','gm')),
+    retracted INTEGER NOT NULL DEFAULT 0, emb BLOB, emb_scale REAL, emb_model TEXT, source TEXT NOT NULL DEFAULT 'archivist',
+    created_at TEXT NOT NULL);
+  CREATE INDEX facts_by_turn ON facts (turn_id);
+  CREATE VIRTUAL TABLE facts_fts USING fts5(stems, tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TABLE entities (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('npc','place','item','faction','other')),
+    name TEXT NOT NULL, aliases_json TEXT NOT NULL DEFAULT '[]', card TEXT NOT NULL,
+    visibility TEXT NOT NULL CHECK (visibility IN ('party','gm')), updated_turn_id INTEGER);
+  CREATE TABLE entity_history (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, entity_id TEXT NOT NULL, old_json TEXT, new_json TEXT,
+    source TEXT NOT NULL DEFAULT 'archivist', created_at TEXT NOT NULL DEFAULT '');
+  CREATE TABLE world_state (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_turn_id INTEGER);
+  CREATE TABLE world_state_history (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, key TEXT NOT NULL, old_json TEXT, new_json TEXT,
+    source TEXT NOT NULL DEFAULT 'archivist', created_at TEXT NOT NULL DEFAULT '');
+  CREATE TABLE sheet_proposals (
+    id INTEGER PRIMARY KEY, turn_id INTEGER NOT NULL, character_id TEXT NOT NULL, field_key TEXT NOT NULL,
+    old_json TEXT, new_json TEXT NOT NULL, reason TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')) DEFAULT 'pending',
+    created_at TEXT NOT NULL, decided_at TEXT);
+  CREATE TABLE summaries (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('chapter','synopsis')),
+    from_turn INTEGER NOT NULL, to_turn INTEGER NOT NULL, text TEXT NOT NULL, tokens INTEGER NOT NULL,
+    emb BLOB, emb_scale REAL, emb_model TEXT, created_at TEXT NOT NULL);
+  CREATE VIRTUAL TABLE summaries_fts USING fts5(stems, tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TABLE character_profiles (
+    id INTEGER PRIMARY KEY, character_id TEXT NOT NULL, based_on_turn INTEGER NOT NULL, text TEXT NOT NULL,
+    tokens INTEGER NOT NULL, source TEXT NOT NULL CHECK (source IN ('llm','admin')), created_at TEXT NOT NULL);
+  CREATE INDEX profiles_by_character ON character_profiles (character_id, id);
+  CREATE TABLE style_memory (turn_id INTEGER PRIMARY KEY, opening TEXT, closing TEXT, first_sentence TEXT, last_sentence TEXT);
+  CREATE TABLE master_plans (
+    version INTEGER PRIMARY KEY, based_on_turn INTEGER NOT NULL,
+    trigger TEXT NOT NULL CHECK (trigger IN ('start','periodic','chapter','twist','admin','rebuild')),
+    plan_json TEXT NOT NULL, evaluation_json TEXT, tokens INTEGER NOT NULL, locked_json TEXT, created_at TEXT NOT NULL);
+  CREATE TABLE jobs (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued','running','done','failed')) DEFAULT 'queued',
+    attempts INTEGER NOT NULL DEFAULT 0, run_after TEXT NOT NULL, last_error TEXT,
+    created_at TEXT NOT NULL, finished_at TEXT);
+  CREATE TABLE usage_log (
+    id INTEGER PRIMARY KEY, turn_id INTEGER, role TEXT NOT NULL, prompt_version TEXT, model TEXT NOT NULL,
+    provider TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cached_tokens INTEGER,
+    reasoning_tokens INTEGER, estimated_prompt_tokens INTEGER, cost_usd REAL, est_cost_usd REAL,
+    latency_ms INTEGER, ok INTEGER NOT NULL, error TEXT, created_at TEXT NOT NULL);
+  CREATE INDEX messages_by_turn ON messages (turn_id);
+  -- The Master's roll requests ("TIRO:" lines) and other per-message data.
+  ALTER TABLE messages ADD COLUMN meta_json TEXT;
+  `,
 ];

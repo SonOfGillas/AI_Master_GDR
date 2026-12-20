@@ -157,7 +157,7 @@ describe("seats, messages and rolls (7.6, 10.4)", () => {
     const { ada, bruno } = await importTwo(c);
     await call("POST", `/matches/${m}/seats/${ada}/claim`, { display_name: "Riccardo" }, as(KEY_A));
     const res = await call("POST", `/matches/${m}/messages`, { content: "Apro la porta", character_id: bruno }, as(KEY_A));
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(202);
     expect(res.data.messages[0]).toMatchObject({ role: "player", character_id: ada, display_name: "Ada Ferri" });
   });
 

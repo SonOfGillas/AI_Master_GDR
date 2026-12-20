@@ -1523,6 +1523,55 @@ export class CampaignDO extends DurableObject<Env> {
   }
 
   /**
+   * Phase 4: the game's part of a match prompt (8.1, 16.7). `stable` is the cache prefix, identical
+   * turn after turn within a chapter (scenario, images, digest, conversion, possible checks); `variable`
+   * depends on the query (passages, glossary, retrieved rules).
+   * - master: the scenario as for the planner, secrets included.
+   * - oog: no scenario text, only the approved narrator excerpt (no secrets), plus the rules.
+   * - plan: the scenario only (the Master plan's canon), no rules.
+   */
+  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; chapterOrd?: number }): Promise<{
+    stable: Block[];
+    variable: Block[];
+    warnings: string[];
+  }> {
+    const warnings: string[] = [];
+    const playLang = this.playLang();
+    const stable: Block[] = [];
+    const variable: Block[] = [];
+    let sourceText = "";
+    let sourceLang: Lang = playLang;
+    const latest = scenarioId ? this.latestScenarioVersion(scenarioId) : null;
+    if (!latest) warnings.push("Partita senza scenario: il Master improvvisa sulle regole");
+    else if (!latest.version.complete_at) warnings.push("Scenario non ancora caricato per intero: escluso dal prompt");
+    else if (opts.purpose === "oog") {
+      const excerpt = latest.version.excerpt_approved_at ? latest.version.narrator_excerpt ?? "" : "";
+      if (!excerpt) warnings.push("Estratto per il narratore non approvato: Fuori gioco senza ambientazione");
+      stable.push(block("scenario_pubblico", excerpt, playLang));
+    } else {
+      sourceLang = latest.scenario.lang;
+      const sc = await this.scenarioContext(scenarioId!, { chapterOrd: opts.chapterOrd, query: opts.purpose === "master" ? opts.query : undefined });
+      sourceText = sc.sourceText;
+      for (const b of sc.blocks) (b.name === "passi_scenario" ? variable : stable).push(b);
+      if (opts.purpose === "master") {
+        const chapters = this.isLong(latest.version) ? this.chaptersOf(scenarioId!, latest.version.version) : [];
+        const current = chapters.length ? Math.min(Math.max(opts.chapterOrd ?? 0, 0), chapters.length - 1) : null;
+        stable.push(...this.imageBlocks(scenarioId!, current));
+      }
+    }
+    if (opts.purpose !== "plan") {
+      const rules = await this.rulesContext(opts.query, sourceText, sourceLang);
+      const digest = rules.find((b) => b.name === "digest_regole")!;
+      if (!digest.text) warnings.push("Digest delle regole non approvato");
+      stable.push(digest);
+      if (scenarioId) stable.push(block("conversione", this.approvedConversion(scenarioId) ?? "", playLang));
+      stable.push(this.rollablesBlock());
+      variable.push(...rules.filter((b) => b !== digest));
+    }
+    return { stable, variable, warnings };
+  }
+
+  /**
    * Phase 2 measurement: the planner prompt without character, state, memory and Master plan (they
    * arrive in Phases 3–5). Order follows 16.7 point 5: stable prefix first.
    */
@@ -2006,6 +2055,22 @@ export class CampaignDO extends DurableObject<Env> {
       );
     });
     return this.getCharacter(id);
+  }
+
+  /**
+   * A sheet proposal approved by the admin (9.1, 11.4 proposte_scheda): one field "group.field" of the
+   * sheet gets a new value, as a new sheet version. The verification stays: the admin approved it.
+   */
+  setSheetField(id: string, path: string, value: unknown) {
+    const prev = this.latestSheet(id);
+    const template = this.templateVersion(prev.template_version);
+    const [gk, fk] = path.split(".");
+    const g = template.groups.find((x) => x.key === gk);
+    const f = g?.type !== "list" ? g?.fields?.find((x) => x.key === fk) : undefined;
+    if (!g || !f) throw new Error(`bad_request: campo inesistente nella scheda: ${path}`);
+    const data = structuredClone(prev.data) as Record<string, Record<string, unknown>>;
+    data[gk!] = { ...(data[gk!] ?? {}), [fk!]: value };
+    return this.updateCharacterSheet(id, data, !!prev.verified_at);
   }
 
   updateCharacterMeta(id: string, patch: { color?: string; scenario_id?: string | null; archived?: boolean }) {

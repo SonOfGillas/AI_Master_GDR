@@ -1,0 +1,206 @@
+// Phase 4 support for the MatchDO: roll requests in the Master's text, budgets, Master plan schema.
+
+import { z } from "zod";
+
+import { normName } from "./memory";
+
+/** Plan 8.1 and 7.4, the parts the match builds (the game's parts are in context/budget.ts). */
+export const BUDGET_P4 = {
+  sheet: 1500,
+  profile: 600,
+  otherPc: 250,
+  state: 600,
+  synopsis: 500,
+  memory: 1200,
+  recent: 2000,
+  masterPlan: 700,
+} as const;
+
+/**
+ * Narration and combat (Riccardo, 20/12/2026). In combat the rules search adds these words, in Italian
+ * and as the English rulebooks write them (capitalized words cross languages in bridgeQuery).
+ */
+export const COMBAT_QUERY = "combattimento round ordine di iniziativa attacco schivare reagire danno Combat Round DEX Order Initiative Fighting Dodge Fight Back";
+
+/** The <fase> block: which phase the scene is in, and in combat the round and the order. */
+export function phaseText(world: Record<string, unknown>): string {
+  if (world["scena.combattimento"] !== true) return "Narrazione: esplorazione, dialoghi e indagine. Nessun combattimento in corso.";
+  const order = Array.isArray(world["scena.ordine_iniziativa"]) ? (world["scena.ordine_iniziativa"] as unknown[]).map(String).join(", ") : "";
+  const round = world["scena.round"];
+  return [
+    `Combattimento in corso${round !== undefined ? `, round ${String(round)}` : ""}.`,
+    order ? `Ordine di iniziativa: ${order}.` : "Ordine di iniziativa non ancora stabilito: stabiliscilo con le regole.",
+    "Si procede per round nell'ordine di iniziativa; il combattimento finisce con la fuga, la resa o la sconfitta di una delle parti.",
+  ].join("\n");
+}
+
+/** 10.1: a turn running longer than this is stuck (an LLM call that never returned). */
+export const TURN_STALE_MS = 5 * 60_000;
+
+export const GENERIC_PUSH_WARNING =
+  "Se il tiro forzato fallisce, il Master ha mano libera: ferite, perdita di Sanità, oggetti perduti, cattura, o l'obiettivo raggiunto a caro prezzo. Non potrai spendere Fortuna su questo tiro.";
+
+export type TurnRow = {
+  id: number;
+  status: "running" | "done" | "failed" | "undone";
+  mode: string;
+  actor_character_id: string;
+  trigger_message_id: number | null;
+  step: string;
+  context_json: string | null;
+  plan_json: string | null;
+  constraints_json: string | null;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  archive_status: string | null;
+  archive_error: string | null;
+};
+
+export interface TurnInfo {
+  id: number;
+  status: string;
+  mode: string;
+  actor_character_id: string;
+  actor_name: string | null;
+  error: string | null;
+  started_at: string;
+}
+
+export interface RollRequest {
+  character_id: string;
+  character_name: string;
+  args: string;
+}
+
+/**
+ * "TIRO: Ada Ferri | Stealth difficile" lines at the end of the Master's text (SINGLE_TAIL_V1) become
+ * buttons for that PC's player; the lines leave the narration. Unknown PCs are dropped, at most 2.
+ */
+export function parseRollRequests(raw: string, seated: { id: string; name: string }[]): { text: string; requests: RollRequest[] } {
+  const requests: RollRequest[] = [];
+  const kept: string[] = [];
+  for (const line of raw.split("\n")) {
+    const m = /^\s*[*_]*TIRO[*_]*\s*:\s*(.+?)\s*\|\s*(.+?)\s*$/i.exec(line);
+    if (!m) {
+      kept.push(line);
+      continue;
+    }
+    const who = normName(m[1]!);
+    const pc =
+      seated.find((s) => normName(s.name) === who) ??
+      seated.find((s) => normName(s.name).split(" ").includes(who.split(" ")[0]!)) ??
+      (seated.length === 1 ? seated[0] : undefined);
+    const args = m[2]!.replace(/^\/(roll|tira)\s+/i, "").replace(/[*_`]/g, "").trim().slice(0, 100);
+    if (pc && args && requests.length < 2) requests.push({ character_id: pc.id, character_name: pc.name, args });
+  }
+  return { text: kept.join("\n").trim(), requests };
+}
+
+// ======================= Master plan (16.6) =======================
+
+export type PlanTrigger = "start" | "periodic" | "chapter" | "twist" | "admin" | "rebuild";
+
+export type PlanRow = {
+  version: number;
+  based_on_turn: number;
+  trigger: PlanTrigger;
+  plan_json: string;
+  evaluation_json: string | null;
+  tokens: number;
+  locked_json: string | null;
+  created_at: string;
+};
+
+const S = z.string().max(600);
+const Arr = <T extends z.ZodTypeAny>(t: T, max = 10) => z.array(t).max(max).default([]);
+
+export const MasterPlanSchema = z.object({
+  punto_della_storia: S.default(""),
+  semi: Arr(z.object({ fatto_id: z.coerce.number().int().nullable().optional(), cosa: S, ritorno_previsto: S, maturo_dopo_turno: z.coerce.number().int().nullable().optional() }).passthrough()),
+  colpi_di_scena: Arr(z.object({ descrizione: S, innesco: S, prerequisiti: Arr(S, 6), segreti_coinvolti: Arr(S, 6) }).passthrough()),
+  agende_png: Arr(z.object({ nome: z.string().max(80), agenda: S }).passthrough()),
+  divergenze: Arr(z.object({ cosa: S, strade: Arr(S, 4) }).passthrough()),
+  orologi: Arr(z.object({ nome: z.string().max(80), passi_fatti: z.coerce.number().int().min(0), passi_totali: z.coerce.number().int().min(1), cosa_succede_alla_fine: S }).passthrough()),
+  ritmo: S.default(""),
+  valutazione: z
+    .object({
+      contraddizioni: Arr(S),
+      semi_trascurati: Arr(S),
+      colpi_maturi: Arr(S),
+      rischio_binari: S.default(""),
+      equita_pg: S.default(""),
+      voti: z.object({ tensione: z.coerce.number().min(1).max(5), sorpresa: z.coerce.number().min(1).max(5), uso_del_passato: z.coerce.number().min(1).max(5) }).partial().default({}),
+    })
+    .partial()
+    .optional(),
+});
+export type MasterPlan = z.infer<typeof MasterPlanSchema>;
+
+/** What the admin locked: whole fields ("ritmo"), or single items of a list field. */
+export interface LockedPlan {
+  fields: string[];
+  items: { field: string; item: unknown }[];
+}
+
+/** A locked field keeps its previous value; locked items stay first, LLM items that repeat them go. */
+export function applyLocks(next: Record<string, unknown>, prev: Record<string, unknown>, locked: LockedPlan): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...next };
+  for (const f of locked.fields) if (f in prev) out[f] = prev[f];
+  const byField = new Map<string, unknown[]>();
+  for (const { field, item } of locked.items) byField.set(field, [...(byField.get(field) ?? []), item]);
+  for (const [field, items] of byField) {
+    if (locked.fields.includes(field)) continue;
+    const key = (x: unknown) => JSON.stringify(x);
+    const lockedKeys = new Set(items.map(key));
+    const firstText = (x: unknown) => normName(String(Object.values((x ?? {}) as Record<string, unknown>)[0] ?? ""));
+    const lockedFirst = new Set(items.map(firstText));
+    const rest = (Array.isArray(out[field]) ? (out[field] as unknown[]) : []).filter((x) => !lockedKeys.has(key(x)) && !lockedFirst.has(firstText(x)));
+    out[field] = [...items, ...rest];
+  }
+  return out;
+}
+
+/** GET /admin/matches/:id/master-plan.md (16.6): the plan and its evaluation, readable. */
+export function planMarkdown(plan: Record<string, unknown>, evaluation: Record<string, unknown> | null, row: { version: number; trigger: string; based_on_turn: number; created_at: string }): string {
+  const lines = [`# Master plan, versione ${row.version}`, "", `Aggiornato dopo il turno ${row.based_on_turn} (${row.trigger}), ${row.created_at.slice(0, 16).replace("T", " ")}.`, ""];
+  const section = (title: string, value: unknown) => {
+    if (value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length)) return;
+    lines.push(`## ${title}`, "");
+    if (typeof value === "string") lines.push(value, "");
+    else if (Array.isArray(value)) {
+      for (const v of value) lines.push(`- ${typeof v === "object" ? Object.entries(v as Record<string, unknown>).map(([k, x]) => `**${k}**: ${Array.isArray(x) ? x.join("; ") : String(x)}`).join(" · ") : String(v)}`);
+      lines.push("");
+    } else lines.push("```json", JSON.stringify(value, null, 2), "```", "");
+  };
+  section("Punto della storia", plan.punto_della_storia);
+  section("Semi", plan.semi);
+  section("Colpi di scena", plan.colpi_di_scena);
+  section("Agende dei PNG", plan.agende_png);
+  section("Divergenze", plan.divergenze);
+  section("Orologi", plan.orologi);
+  section("Ritmo", plan.ritmo);
+  if (evaluation) {
+    lines.push("# Valutazione", "");
+    section("Contraddizioni", evaluation.contraddizioni);
+    section("Semi trascurati", evaluation.semi_trascurati);
+    section("Colpi di scena maturi", evaluation.colpi_maturi);
+    section("Rischio di binari", evaluation.rischio_binari);
+    section("Equità tra i PG", evaluation.equita_pg);
+    section("Voti", evaluation.voti);
+  }
+  return lines.join("\n");
+}
+
+// ======================= memory editor (9.5) =======================
+
+export const MemoryEditSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("fact_add"), text: z.string().trim().min(3).max(400), entities: z.array(z.string().max(80)).max(8).optional(), importance: z.number().int().min(1).max(5).optional(), visibility: z.enum(["party", "gm"]).optional() }),
+  z.object({ kind: z.literal("fact_edit"), id: z.number().int(), text: z.string().trim().min(3).max(400).optional(), importance: z.number().int().min(1).max(5).optional(), visibility: z.enum(["party", "gm"]).optional(), retracted: z.boolean().optional() }),
+  z.object({ kind: z.literal("entity"), id: z.string().max(60).optional(), tipo: z.enum(["npc", "place", "item", "faction", "other"]), nome: z.string().trim().min(1).max(80), alias: z.array(z.string().max(80)).max(6).optional(), scheda: z.string().trim().min(1).max(900), visibilita: z.enum(["party", "gm"]).optional() }),
+  z.object({ kind: z.literal("entity_delete"), id: z.string().max(60) }),
+  z.object({ kind: z.literal("world"), key: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/).max(80), value: z.unknown().optional() }),
+  z.object({ kind: z.literal("profile"), character_id: z.string().max(40), text: z.string().trim().min(10).max(5000) }),
+  z.object({ kind: z.literal("settings"), values: z.record(z.enum(["chapter_every_turns", "master_plan_every_turns"]), z.number().int()) }),
+]);
+export type MemoryEdit = z.infer<typeof MemoryEditSchema>;

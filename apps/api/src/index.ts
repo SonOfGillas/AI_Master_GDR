@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { identify, randomToken, sha256Hex, type Caller } from "./auth";
 import { campaignStub, directory, matchStub, type Env } from "./env";
+import { MemoryEditSchema, type LockedPlan } from "./match/turn";
 import { characterRoutes } from "./routes/characters";
 import { contentRoutes } from "./routes/content";
 import {
@@ -30,7 +31,7 @@ const NewCampaignBody = z.object({ title: Title, first_match_title: Title.option
 const NewMatchBody = z.object({ title: Title, scenario_id: z.string().regex(ID).optional() });
 const ClaimBody = z.object({ display_name: z.string().trim().min(1).max(40), switch: z.boolean().default(false) });
 // Unknown fields (a "character_id" in the body, say) are dropped: the author is the seat's character.
-const MessageBody = z.object({ content: z.string().trim().min(1).max(4_000) });
+const MessageBody = z.object({ content: z.string().trim().min(1).max(4_000), mode: z.enum(["narrative", "oog"]).default("narrative") });
 // Luck and pushed rolls (rulebook pp. 84–86, 99): what the player does with a roll that waits.
 const RollDecisionBody = z.object({
   choice: z.enum(["accept", "luck", "push", "push_confirm", "push_cancel"]),
@@ -151,7 +152,86 @@ const postMessage: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
   const keyHash = requirePlayer(caller);
   const body = await parseBody(request, MessageBody);
-  return json(await stub.postMessage(keyHash, body.content), 201);
+  const res = await stub.postMessage(keyHash, body.content, body.mode);
+  // 10.2 point 3: a narrative message starts a turn and answers 202 with it.
+  const started = res.turn && res.turn.status === "running" && res.messages.some((m) => m.turn_id === res.turn!.id);
+  return json(res, started ? 202 : 201);
+};
+
+/** Undo and regenerate (9.3): the author of the turn or the admin (the admin key wins). */
+const turnAction: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = caller.kind === "admin" ? null : requirePlayer(caller);
+  const action = params[1]!;
+  if (action === "undo") return json(await stub.undoLast(keyHash));
+  if (action === "regenerate") return json(await stub.regenerateLast(keyHash), 202);
+  throw notFound("Azione sconosciuta");
+};
+
+const retryTurn: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = caller.kind === "admin" ? null : requirePlayer(caller);
+  return json(await stub.retryTurn(Number(params[1]), keyHash), 202);
+};
+
+const diary: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.diary());
+};
+
+const storyLog: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return new Response(await stub.storyLog(), { headers: { "content-type": "text/markdown; charset=utf-8" } });
+};
+
+// ---------- admin: memory, Master plan, backstage (9.5, 16.6, 12.2) ----------
+
+const adminMemory: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  if (request.method === "GET") return json(await stub.memoryView());
+  return json(await stub.editMemory(await parseBody(request, MemoryEditSchema)));
+};
+
+const adminProposal: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, z.object({ approve: z.boolean() }));
+  return json(await stub.decideProposal(Number(params[1]), body.approve));
+};
+
+const adminTurn: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const turnId = Number(params[1]);
+  if (params[2] === "backstage") return json(await stub.backstage(turnId));
+  if (params[2] === "archive") return json(await stub.retryArchive(turnId), 202);
+  throw notFound("Azione sconosciuta");
+};
+
+const PlanBody = z.object({
+  plan: z.record(z.string(), z.unknown()),
+  locked: z.object({ fields: z.array(z.string().max(40)).max(10).default([]), items: z.array(z.object({ field: z.string().max(40), item: z.unknown() })).max(30).default([]) }).default({ fields: [], items: [] }),
+});
+
+const adminMasterPlan: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const view = params[1];
+  if (view === ".md") return new Response((await stub.masterPlanView()).markdown, { headers: { "content-type": "text/markdown; charset=utf-8" } });
+  if (view === "/update") return json(await stub.requestPlanUpdate(), 202);
+  if (request.method === "PUT") {
+    const body = await parseBody(request, PlanBody);
+    return json(await stub.saveMasterPlan(body.plan, body.locked as LockedPlan));
+  }
+  return json(await stub.masterPlanView());
+};
+
+const adminChapter: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.closeChapter(), 202);
+};
+
+const adminRebuild: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  if (request.method === "GET") return json(await stub.rebuildEstimate());
+  return json(await stub.startRebuild(), 202);
 };
 
 const listMessages: Handler = async ({ request, env, caller, params }) => {
@@ -244,6 +324,21 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/matches/${SEG}/messages$`), postMessage],
   ["GET", new RegExp(`^/matches/${SEG}/messages$`), listMessages],
   ["POST", new RegExp(`^/matches/${SEG}/rolls/(\\d+)$`), decideRoll],
+  ["POST", new RegExp(`^/matches/${SEG}/turns/last/(undo|regenerate)$`), turnAction],
+  ["POST", new RegExp(`^/matches/${SEG}/turns/(\\d+)/retry$`), retryTurn],
+  ["GET", new RegExp(`^/matches/${SEG}/diary$`), diary],
+  ["GET", new RegExp(`^/matches/${SEG}/story-log\\.md$`), storyLog],
+  ["GET", new RegExp(`^/admin/matches/${SEG}/memory$`), adminMemory],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/memory$`), adminMemory],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/proposals/(\\d+)$`), adminProposal],
+  ["GET", new RegExp(`^/admin/matches/${SEG}/turns/(\\d+)/(backstage)$`), adminTurn],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/turns/(\\d+)/(archive)$`), adminTurn],
+  ["GET", new RegExp(`^/admin/matches/${SEG}/master-plan(\\.md)?$`), adminMasterPlan],
+  ["PUT", new RegExp(`^/admin/matches/${SEG}/master-plan()$`), adminMasterPlan],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/master-plan(/update)$`), adminMasterPlan],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/chapter$`), adminChapter],
+  ["GET", new RegExp(`^/admin/matches/${SEG}/rebuild$`), adminRebuild],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/rebuild$`), adminRebuild],
   ["GET", new RegExp(`^/matches/${SEG}/characters/${SEG}$`), characterView],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/characters/${SEG}/state$`), adminSetState],
   ["POST", /^\/admin\/campaigns$/, adminCreateCampaign],
