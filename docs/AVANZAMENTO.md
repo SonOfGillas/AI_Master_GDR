@@ -739,4 +739,32 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - se il giocatore dice «a bruciapelo», «a due passi», «addosso» o simili, il colpo è a bruciapelo;
   - un nemico prende l'armatura dalla sua scheda («Armatura: 2») quando il pianificatore non la scrive;
   - nello scontro il server toglie tutte le battute di dialogo, salvo quando il PG di turno ha parlato: allora ne resta una.
-- In tutto 133 test Worker verdi.
+- Il Master parte dalla scena già scritta in memoria quando c'è (nella prova 17 l'aveva ignorata).
+- **Prova 18** (stessa cripta):
+  - la scena è rimasta la cripta, e la Cosa del pozzo aveva armatura 2, metà danno dai proiettili e danno doppio dal fuoco;
+  - un colpo di rivoltella da 4 è sceso a 2 per i proiettili e a 0 per l'armatura;
+  - la torcia lanciata da Melissa (Throw) ha fatto 4, raddoppiato a 8, meno 2 di armatura: 6; poi la Cosa ha preso fuoco;
+  - le fiamme l'hanno ferita a ogni round (0, 4, 8) fino a portarla a 0 PF;
+  - Melissa, colpita per 10 (danno massimo su un successo estremo), ha avuto una ferita grave, ha fallito la prova di COS ed è svenuta;
+  - Jacob ha tentato il Pronto Soccorso su di lei (fallito), poi l'ha trascinata fuori: entrambi sono usciti dallo scontro;
+  - corretta la riga del danno del fuoco («Danno del fuoco a …»).
+
+## God mode (Riccardo, 20/12/2026)
+
+- Accanto a «In gioco» e «Fuori gioco» l'admin ha «God mode»: scrive a parole cosa cambiare, e il server lo applica. Serve a correggere qualsiasi errore del Master.
+- Una chiamata LLM trasforma il testo in operazioni; il server controlla e applica ognuna, e scarta solo quelle sbagliate. Può:
+  - cambiare i valori dinamici di un PG o di un PNG del party (PF, Sanità, Fortuna, punti magia);
+  - cambiare un campo della scheda, o riscrivere una sua lista (armi, equipaggiamento, abilità);
+  - cambiare qualsiasi chiave del mondo: nemici, munizioni, chi brucia, condizioni, scena, posizioni;
+  - modificare lo scontro (chi combatte, l'ordine, il round, a chi tocca), farlo ripartire o fermarlo;
+  - aggiungere o ritirare fatti, creare, riscrivere o togliere entità, cambiare o togliere legami;
+  - riportare in vita o far morire un personaggio;
+  - togliere dalla chat e dalla memoria un messaggio sbagliato del Master.
+- La correzione è un turno a sé, con una carta «God mode» in chat che dice cosa è stato fatto e cosa no. «Annulla» la toglie tutta, schede comprese; non si rigenera. Una ricostruzione della memoria la riapplica al suo posto.
+- Solo con la chiave admin (`POST /admin/matches/:id/god`), anche senza un posto e anche quando tocca a un altro.
+- Prova dal vivo sulla partita di prova 18:
+  - la Cosa è stata riportata a 6 PF, e i messaggi e i fatti sbagliati sono stati tolti;
+  - lo scontro è ripartito dal round 6 con il turno a Jacob; poi Melissa è stata aggiunta dopo di lui, e la Cosa portata a 10 PF;
+  - lo scontro è stato fermato;
+  - il fucile è stato aggiunto alle armi di Jacob, e i PF di Melissa portati a 4.
+- In tutto 135 test Worker verdi.

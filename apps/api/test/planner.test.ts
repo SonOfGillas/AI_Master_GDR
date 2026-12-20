@@ -216,3 +216,20 @@ describe("no dialogue in a fight unless the PC spoke (live test 17)", () => {
     expect(tightenCombat("La Cosa scatta. «Sempre le mani, Jacob.» Gli artigli scendono. Cosa fa Jacob?", 100, 0)).toBe("La Cosa scatta. Gli artigli scendono. Cosa fa Jacob?");
   });
 });
+
+describe("god mode replies (Riccardo, 20/12/2026)", () => {
+  it("reads the fight written as a world key, keys with a character id, and drops only the bad operations", async () => {
+    const { parseGod } = await import("../src/match/god");
+    const r = parseGod(JSON.stringify({
+      risposta: "ok",
+      operazioni: [
+        { tipo: "mondo", chiave: "combattimento", valore: { round: 6, ordine: [{ nome: "Jacob" }, { nome: "La Cosa", des: 50 }], indice: 1 } },
+        { tipo: "mondo", chiave: "condizioni.30phsjEh10He" },
+        { tipo: "volare" },
+      ],
+    }));
+    expect(r.ops[0]).toEqual({ tipo: "scontro", round: 6, ordine: [{ nome: "Jacob" }, { nome: "La Cosa", des: 50 }], tocca_a: "La Cosa" });
+    expect(r.ops[1]).toMatchObject({ tipo: "mondo", chiave: "condizioni.30phsjEh10He" });
+    expect(r.invalid).toHaveLength(1);
+  });
+});

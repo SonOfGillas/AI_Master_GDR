@@ -628,3 +628,10 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .fire-mode-list button small { font-size: 11px; opacity: .75; font-weight: 400; }
 .fire-mode-list .fm-icon { font-size: 18px; }
 @media (max-width: 600px) { .combat-event { font-size: 13px; } .combat-event .ce-total { font-size: 18px; } }
+
+/* God mode (Riccardo, 20/12/2026): the admin corrects anything with words. */
+.segmented button.god.active { background: #7a4b00; color: #fff; }
+.composer.god-mode textarea { border-color: #c9851c; box-shadow: 0 0 0 2px rgba(201, 133, 28, 0.25); }
+.god-event { border: 1px solid #c9851c; border-left-width: 4px; border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0.4rem 0; background: rgba(201, 133, 28, 0.08); }
+.god-event .god-head { display: flex; gap: 0.4rem; align-items: baseline; flex-wrap: wrap; }
+.god-event .god-body { white-space: pre-wrap; margin-top: 0.3rem; font-size: 0.92rem; }

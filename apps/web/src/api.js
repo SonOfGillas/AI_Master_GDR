@@ -138,6 +138,7 @@ export const api = {
   // Admin: the scenario of a match (before its first turn), the opening, and deletion with the key typed again.
   setMatchScenario: (matchId, scenarioId) => request("PUT", `/admin/matches/${matchId}/scenario`, { body: { scenario_id: scenarioId || null } }),
   startMatch: (matchId) => request("POST", `/admin/matches/${matchId}/start`),
+  god: (matchId, text) => request("POST", `/admin/matches/${matchId}/god`, { body: { text } }),
   deleteMatch: (matchId, adminKey) => request("DELETE", `/admin/matches/${matchId}`, { body: { admin_key: adminKey } }),
   createInvite: (campaignId) => request("POST", `/admin/campaigns/${campaignId}/invites`),
   listInvites: (campaignId) => request("GET", `/admin/campaigns/${campaignId}/invites`),

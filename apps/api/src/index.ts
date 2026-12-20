@@ -259,6 +259,13 @@ const adminRevive: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.revive(params[1]!));
 };
 
+/** God mode (Riccardo, 20/12/2026): the admin says in words what to change; everything can change. */
+const adminGod: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, z.object({ text: z.string().trim().min(3).max(4000) }));
+  return json(await stub.god(body.text), 202);
+};
+
 /** Undo and regenerate (9.3): the author of the turn or the admin (the admin key wins). */
 const turnAction: Handler = async ({ env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
@@ -438,6 +445,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/matches/${SEG}/turns/(\\d+)/retry$`), retryTurn],
   ["GET", new RegExp(`^/matches/${SEG}/diary$`), diary],
   ["GET", new RegExp(`^/matches/${SEG}/story-log\\.md$`), storyLog],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/god$`), adminGod],
   ["GET", new RegExp(`^/admin/matches/${SEG}/memory$`), adminMemory],
   ["POST", new RegExp(`^/admin/matches/${SEG}/memory$`), adminMemory],
   ["POST", new RegExp(`^/admin/matches/${SEG}/proposals/(\\d+)$`), adminProposal],

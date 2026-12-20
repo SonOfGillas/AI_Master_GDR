@@ -31,7 +31,7 @@ async function call(method: string, path: string, body?: unknown, who: { admin?:
 }
 const as = (player: string) => ({ player });
 
-type Role = "entry" | "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract";
+type Role = "entry" | "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract" | "god";
 type Call = { role: Role; system: string; user: string; body: Record<string, unknown> };
 
 /** Answers each LLM call by role; `answers` overrides the defaults (a function gets the call). */
@@ -43,7 +43,8 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
     const body = JSON.parse(String(init?.body));
     const system = body.messages[0].content as string;
     const user = body.messages[1].content as string;
-    const role: Role = system.includes("scheda personaggio di esempio") ? "template"
+    const role: Role = system.startsWith("Sei lo strumento di correzione") ? "god"
+      : system.includes("scheda personaggio di esempio") ? "template"
       : system.includes("<modello>") || user.includes("<modello>") ? "extract"
       : system.startsWith("Sei l'archivista") ? "archivist"
       : system.startsWith("Sei il Master e prepari") ? "session_prep"
@@ -61,6 +62,7 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
     const c: Call = { role, system, user, body };
     calls.push(c);
     const def: Record<Role, unknown> = {
+      god: JSON.stringify({ risposta: "Nessuna modifica.", operazioni: [] }),
       template: TEMPLATE,
       extract: EXTRACTED,
       master: "Il faro è buio. La porta cigola sotto la mano di Ada, e dall'alto arriva un tonfo sordo.\nTIRO: Ada Ferri | Stealth difficile",
@@ -1391,5 +1393,80 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     lines = (await log(m)).messages.map((x: { content: string }) => x.content);
     expect(lines).toContain("Danno di Il guardiano a Ada Ferri (coltello): 1d6 (4) = 4");
     expect(lines.some((l: string) => l.startsWith("Ada Ferri:") && l.includes("11 → 7"))).toBe(true);
+  });
+});
+
+describe("god mode (Riccardo, 20/12/2026): the admin changes anything with words", () => {
+  it("applies state, sheet, world, facts, deaths and the fight; undo takes it all back", async () => {
+    const { m, ada, bruno, stub } = await setup();
+    mockLlm();
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    const before = await dump(stub);
+    const sheetOf = (id: string): Promise<any> => runInDurableObject(stub as DurableObjectStub, async (i: unknown) => JSON.parse(JSON.stringify((await (i as { playable(x: string): Promise<{ data: unknown }> }).playable(id)).data)));
+    const adaBefore = await sheetOf(ada);
+    let seen = "";
+    mockLlm({
+      god: (c: Call) => {
+        seen = c.user;
+        return JSON.stringify({
+          risposta: "Correggo i PF di Ada, le do il fucile, metto la Cosa del pozzo e uccido Bruno.",
+          operazioni: [
+            { tipo: "stato_pg", chi: "Ada Ferri", campo: "derivati.hp", valore: 5, motivo: "errore del Master" },
+            { tipo: "scheda_lista", chi: "Ada", gruppo: "abilita", voci: [...adaBefore.abilita, { name: "Firearms (Rifle)", value: 45 }] },
+            { tipo: "mondo", chiave: "nemici.la_cosa_del_pozzo", valore: { nome: "La Cosa del pozzo", pf: 14, pf_max: 14, armatura: 2 } },
+            { tipo: "mondo", chiave: "combattimento.stato", valore: { round: 3, ordine: [{ nome: "Ada Ferri", des: 60, tipo: "pg" }, { nome: "La Cosa del pozzo", des: 50, tipo: "nemico" }], indice: 1 } },
+            { tipo: "fatto", testo: "Ada Ferri ha trovato un fucile nella cripta.", importanza: 4 },
+            { tipo: "uccidi", chi: "Bruno Neri", causa: "caduto dalla scogliera" },
+            { tipo: "rianima", chi: "Ada Ferri" },
+            { tipo: "volare" },
+          ],
+        });
+      },
+    });
+    // Only the admin.
+    expect((await call("POST", `/admin/matches/${m}/god`, { text: "Ada ha 5 PF" }, as(KEY_A))).status).toBe(401);
+    const res = await call("POST", `/admin/matches/${m}/god`, { text: "Ada ha 5 PF, aggiungile il fucile, metti la Cosa del pozzo, Bruno è morto" });
+    expect(res.status).toBe(202);
+    expect(res.data.turn).toMatchObject({ status: "running", mode: "god" });
+    await drainJobs(stub);
+    expect(seen).toContain("<istruzione>");
+    expect(seen).toContain("Ada Ferri (id");
+    const after = await dump(stub);
+    expect(after.state).toContainEqual({ character_id: ada, key: "derivati.hp", value_json: "5" });
+    expect((await sheetOf(ada)).abilita.some((x: { name: string }) => x.name === "Firearms (Rifle)")).toBe(true);
+    const world = Object.fromEntries(after.world.map((w: any) => [w.key, JSON.parse(w.value_json)]));
+    expect(world["nemici.la_cosa_del_pozzo"]).toMatchObject({ armatura: 2 });
+    expect(world["combattimento.stato"]).toMatchObject({ round: 3, indice: 1 });
+    expect(world["scena.combattimento"]).toBe(true);
+    expect(after.facts.map((f: any) => f.text)).toContain("Ada Ferri ha trovato un fucile nella cripta.");
+    const seats = await call("GET", `/matches/${m}/seats`, undefined, as(KEY_A));
+    expect(seats.data.characters.find((c: any) => c.id === bruno).fallen).toBeTruthy();
+    const card = (await log(m)).messages.findLast((x: any) => x.meta?.event?.kind === "god");
+    expect(card.content).toContain("Fatto:");
+    expect(card.content).toContain("Non applicato:"); // Ada is not dead, and "volare" does not exist
+    expect(card.meta.event.instruction).toContain("Bruno è morto");
+
+    // A second correction: stop the fight.
+    mockLlm({ god: JSON.stringify({ risposta: "Fermo lo scontro.", operazioni: [{ tipo: "fine_combattimento", motivo: "lo ha deciso l'admin" }] }) });
+    await call("POST", `/admin/matches/${m}/god`, { text: "ferma lo scontro" });
+    await drainJobs(stub);
+    const stopped = Object.fromEntries((await dump(stub)).world.map((w: any) => [w.key, JSON.parse(w.value_json)]));
+    expect(stopped["combattimento.stato"]).toBeUndefined();
+    expect((await log(m)).messages.some((x: any) => x.content === "Fine del combattimento: lo ha deciso l'admin.")).toBe(true);
+
+    // A player cannot undo it; the admin undoes both, sheet included.
+    expect((await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A))).status).toBe(403);
+    expect((await call("POST", `/matches/${m}/turns/last/regenerate`)).status).toBe(400);
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBe(200);
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBe(200);
+    await drainJobs(stub);
+    const undone = await dump(stub);
+    expect(undone.state).toEqual(before.state);
+    expect(undone.world).toEqual(before.world);
+    expect(undone.facts).toEqual(before.facts);
+    expect(await sheetOf(ada)).toEqual(adaBefore);
+    const seats2 = await call("GET", `/matches/${m}/seats`, undefined, as(KEY_A));
+    expect(seats2.data.characters.find((c: any) => c.id === bruno).fallen).toBeFalsy();
   });
 });

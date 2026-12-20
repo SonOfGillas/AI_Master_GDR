@@ -164,8 +164,9 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         {!spectator && myChar?.entry === "pending" && <p className="turn-bar"><span className="dots"><i /><i /><i /></span> Il Master prepara l'arrivo di {myChar.name} nella storia…</p>}
         <Composer
           matchId={matchId}
+          isAdmin={isAdmin}
           disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? "Il Master prepara il tuo ingresso." : null}
-          busyReason={running ? (turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
+          busyReason={running ? (turn.mode === "god" ? "Il God mode applica la correzione…" : turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
             if (res.turn !== undefined) setTurn(res.turn);
@@ -353,6 +354,14 @@ const EVENT_LEVEL = { critical: "critico", extreme: "estremo", hard: "difficile"
  * the start, the rounds and the end of a fight. The raw text stays as the card's title, for reading back.
  */
 function CombatEvent({ event: e, text }) {
+  if (e.kind === "god") {
+    return (
+      <div className="god-event">
+        <div className="god-head"><span className="ce-icon">⚡</span> <strong>God mode</strong> <small className="muted">{e.instruction}</small></div>
+        <div className="god-body">{text}</div>
+      </div>
+    );
+  }
   if (e.kind === "combat") {
     return (
       <div className={`combat-event phase ${e.phase ?? ""}`} title={text}>
@@ -417,7 +426,7 @@ function CombatEvent({ event: e, text }) {
       </div>
     );
   }
-  const ICON = { miss: "💨", maneuver: "🤼", malfunction: "⚙", aim: "🔭", burst: "💥", attack_roll: "🎲", ammo: "🔫", dying: "💀", cure: "🩹", spell: "✨" };
+  const ICON = { miss: "💨", maneuver: "🤼", malfunction: "⚙", aim: "🔭", burst: "💥", attack_roll: "🎲", ammo: "🔫", dying: "💀", cure: "🩹", spell: "✨", fire: "🔥" };
   return (
     <div className={`combat-event small ${e.kind}`} title={text}>
       <span className="ce-icon">{ICON[e.kind] ?? "⚔"}</span>
@@ -521,19 +530,21 @@ function TurnBar({ turn, mine, isAdmin, spectator, matchId, fail, onDone }) {
 
 const KIND_LABEL = { abilita: "abilità", caratteristica: "caratteristica", attacco: "attacco", danno: "danno", tabella: "tabella", dadi: "dadi" };
 
-function Composer({ matchId, disabledReason, busyReason, onSent, fail, options = [], modifiers = [], rollAllowed = true }) {
+function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason, onSent, fail, options = [], modifiers = [], rollAllowed = true }) {
   const [text, setText] = useState("");
-  const [mode, setMode] = useState("narrative"); // narrative, or oog: a question to the Master out of game
+  const [mode, setMode] = useState("narrative"); // narrative; oog: a question to the Master out of game; god: the admin changes anything
+  // God mode (Riccardo, 20/12/2026) is for the admin, with or without a seat, even when it is someone else's turn.
+  const disabledReason = mode === "god" ? null : playerDisabled;
   const [busy, setBusy] = useState(false);
   const [category, setCategory] = useState(null);
   const [active, setActive] = useState(null); // null: the menu's default
   const [closed, setClosed] = useState(false);
   const input = useRef(null);
   // The Master asks for the rolls (Riccardo, 20/12/2026): /roll is suggested only when one is asked of me.
-  const menu = closed || disabledReason || mode === "oog" || !rollAllowed ? { items: [], title: null } : suggest(text, options, modifiers, category);
+  const menu = closed || disabledReason || mode !== "narrative" || !rollAllowed ? { items: [], title: null } : suggest(text, options, modifiers, category);
   const isRoll = /^\/(roll|tira)\b/i.test(text.trim());
   // 10.1: while the Master answers, actions wait; rolls and out of game questions do not.
-  const blocked = mode === "narrative" && !isRoll && !!busyReason;
+  const blocked = (mode === "narrative" && !isRoll || mode === "god") && !!busyReason;
   // Modifiers are optional: after a space nothing is highlighted, so Enter sends the roll.
   const start = menu.defaultIndex ?? 0;
   const current = Math.min(active ?? start, menu.items.length - 1);
@@ -559,7 +570,7 @@ function Composer({ matchId, disabledReason, busyReason, onSent, fail, options =
     if (!text.trim() || busy || blocked) return;
     setBusy(true);
     try {
-      const res = await api.postMessage(matchId, text.trim(), isRoll ? "narrative" : mode);
+      const res = mode === "god" ? await api.god(matchId, text.trim()) : await api.postMessage(matchId, text.trim(), isRoll ? "narrative" : mode);
       setText("");
       setCategory(null);
       onSent(res);
@@ -592,7 +603,7 @@ function Composer({ matchId, disabledReason, busyReason, onSent, fail, options =
   };
 
   return (
-    <div className="composer">
+    <div className={`composer ${mode === "god" ? "god-mode" : ""}`}>
       {(menu.title || menu.items.length > 0) && (
         <div className="roll-menu" role="listbox">
           <div className="roll-menu-head">
@@ -620,14 +631,17 @@ function Composer({ matchId, disabledReason, busyReason, onSent, fail, options =
         </div>
       )}
       <div className="mode-switch">
-        {!disabledReason && (
+        {(!disabledReason || isAdmin) && (
           <div className="segmented" role="radiogroup">
-            <button className={mode === "narrative" ? "active" : ""} onClick={() => setMode("narrative")}>In gioco</button>
-            <button className={mode === "oog" ? "active" : ""} onClick={() => setMode("oog")}>Fuori gioco</button>
+            {!playerDisabled && <button className={mode === "narrative" ? "active" : ""} onClick={() => setMode("narrative")}>In gioco</button>}
+            {!playerDisabled && <button className={mode === "oog" ? "active" : ""} onClick={() => setMode("oog")}>Fuori gioco</button>}
+            {isAdmin && <button className={`god ${mode === "god" ? "active" : ""}`} onClick={() => setMode(mode === "god" ? "narrative" : "god")}>God mode</button>}
           </div>
         )}
         <span className="mode-hint">
-          {disabledReason ?? (mode === "oog"
+          {disabledReason ?? (mode === "god"
+            ? "Scrivi cosa correggere: schede, PF, armi, scene, legami, nemici, scontro, morti… Tutto si annulla con «Annulla»."
+            : mode === "oog"
             ? "Una domanda al Master su regole o situazione: non cambia la storia."
             : busyReason ?? "Scrivi cosa fa il tuo personaggio. Per tirare i dadi scrivi / e scegli dal menu.")}
         </span>
@@ -638,7 +652,7 @@ function Composer({ matchId, disabledReason, busyReason, onSent, fail, options =
           rows={2}
           value={text}
           disabled={!!disabledReason || busy}
-          placeholder={disabledReason ?? (mode === "oog" ? "Chiedi al Master fuori gioco…" : busyReason ?? "Cosa fa il tuo personaggio? (/ per i tiri)")}
+          placeholder={disabledReason ?? (mode === "god" ? "Es.: Jacob ha 11 PF, non 7; la Cosa del pozzo ha armatura 2; ferma lo scontro…" : mode === "oog" ? "Chiedi al Master fuori gioco…" : busyReason ?? "Cosa fa il tuo personaggio? (/ per i tiri)")}
           onChange={(e) => change(e.target.value)}
           onKeyDown={onKeyDown}
         />

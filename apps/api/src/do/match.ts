@@ -12,7 +12,7 @@ import {
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, PLANNER_TAIL_V2, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
+  GOD_V1, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, PLANNER_TAIL_V2, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
@@ -41,6 +41,7 @@ import {
   type AttackKind, type Defense, type FireMode, type PendingAttack,
 } from "../match/attack";
 import type { Level } from "../dice/d100";
+import { parseGod, type GodOp } from "../match/god";
 import { applyDefenses, damageTags, enemyKey, enemyState, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
@@ -93,8 +94,17 @@ const OPENING_ACTION =
   "La partita comincia ora. Apri con la scena iniziale dello scenario, come la descrive il primo capitolo in <scenario>: dove si trovano i PG, perché sono lì, cosa vedono e sentono. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
 
 // Free play, without a scenario: an opening situation that fits the game and the PCs.
+/** What a god turn changed that undoTurnRows cannot take back by itself. */
+type GodUndo = {
+  sheets: { id: string; data: unknown; verified: boolean }[];
+  fallen: { character_id: string; turn_id: number | null; cause: string; created_at: string }[];
+  hidden: number[];
+  facts: number[];
+  relations: Record<string, SqlStorageValue>[];
+};
+
 const OPENING_FREE =
-  "La partita comincia ora, senza uno scenario scritto: improvvisa tu una scena iniziale adatta al gioco e ai PG, con un luogo concreto, un'ora del giorno e un motivo per cui i PG sono lì insieme. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
+  "La partita comincia ora, senza uno scenario scritto. Se <memoria> descrive già la situazione di partenza (dove sono i PG, chi c'è, cosa sta accadendo), parti esattamente da quella, con quei luoghi, quei nomi e quegli oggetti (live test 17: il Master l'aveva ignorata). Altrimenti improvvisa tu una scena iniziale adatta al gioco e ai PG, con un luogo concreto, un'ora del giorno e un motivo per cui i PG sono lì insieme. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
 
 /**
  * "-1d6" is a loss of 1d6; "-1d3-1d4" a loss of 1d3+1d4 (the planner writes every term with the minus);
@@ -419,6 +429,7 @@ export class MatchDO extends DurableObject<Env> {
   private undoExtras(turnId: number) {
     undoRelations(this.sql, turnId);
     this.sql.exec("DELETE FROM fallen WHERE turn_id = ?", turnId);
+    this.undoGod(turnId);
   }
 
   /**
@@ -1156,6 +1167,8 @@ export class MatchDO extends DurableObject<Env> {
         update_profiles: (p) => this.updateProfiles(p.character_ids as string[]),
         update_master_plan: () => this.updateMasterPlan(),
         oog_answer: (p) => this.answerOog(Number(p.message_id)),
+        god_turn: (p) => this.runGod(Number(p.turn_id)),
+        god_undo: (p) => this.undoGodSheets(Number(p.turn_id)),
         rebuild_memory: (_p, _job, slice) => this.rebuildMemory(slice),
         prepare_session: async (p) => void (await this.prepareSession(p.trigger as PrepTrigger, null)),
         character_entry: (p) => this.runEntry(String(p.character_id)),
@@ -2426,7 +2439,7 @@ export class MatchDO extends DurableObject<Env> {
       reduced = d.notes;
       total = d.total;
     }
-    const head = `Danno di ${attacker} a ${target} (${weapon}): ${resolved} = ${rolledTotal}${note}${reduced.length ? `; ${reduced.join("; ")}: ${total} a segno` : ""}`;
+    const head = `${attacker === "il fuoco" ? "Danno del fuoco" : `Danno di ${attacker}`} a ${target} (${weapon}): ${resolved} = ${rolledTotal}${note}${reduced.length ? `; ${reduced.join("; ")}: ${total} a segno` : ""}`;
     this.systemEvent(head, attackerId, { kind: "damage", attacker, target, weapon, resolved, total, mode, ...(reduced.length ? { rolled: rolledTotal, reduced } : {}) }, turnId);
     let applied = "";
     if (who) {
@@ -2645,7 +2658,7 @@ export class MatchDO extends DurableObject<Env> {
    */
   private advanceCombat(
     turnId: number, actor: string, mode: string,
-    o: { start?: Combatant[]; end?: boolean; actorRollPending: boolean },
+    o: { start?: Combatant[]; end?: boolean; endWhy?: string; actorRollPending: boolean },
   ): { text: string; line: string; meta?: Record<string, unknown> } {
     let world = loadWorld(this.sql);
     let cs = world[COMBAT_KEY] as CombatState | undefined;
@@ -2660,7 +2673,7 @@ export class MatchDO extends DurableObject<Env> {
       say(`Fine del combattimento: ${why}.`, { kind: "combat", phase: "end", why });
       return { text: `Il combattimento è finito (${why}): si torna alla narrazione.`, line: `Fine del combattimento: ${why}` , meta: { ended: true } };
     };
-    if (cs && o.end) return finish("lo ha deciso il Master");
+    if (cs && o.end) return finish(o.endWhy ?? "lo ha deciso il Master");
     if (!cs && o.start?.length) {
       cs = startCombat(o.start);
       setWorld(this.sql, COMBAT_KEY, cs, turnId, "archivist");
@@ -2777,7 +2790,7 @@ export class MatchDO extends DurableObject<Env> {
     if (t.status !== "failed" || last?.id !== t.id) throw new Error("bad_request: si può riprovare solo l'ultimo turno fallito");
     if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
     this.sql.exec("UPDATE turns SET status = 'running', step = 'queued', error = NULL, started_at = ?, finished_at = NULL WHERE id = ?", now(), t.id);
-    void this.jobs.enqueue("run_turn", { turn_id: t.id, retry: now() });
+    void this.jobs.enqueue(t.mode === "god" ? "god_turn" : "run_turn", { turn_id: t.id, retry: now() });
     return { turn: this.turnStatus() };
   }
 
@@ -3576,6 +3589,7 @@ export class MatchDO extends DurableObject<Env> {
   regenerateLast(keyHash: string | null) {
     const t = this.lastTurn();
     if (!t) throw new Error("bad_request: nessun turno da rigenerare");
+    if (t.mode === "god") throw new Error("bad_request: una correzione del God mode si annulla, non si rigenera");
     if (t.status === "running") throw new Error("turn_in_progress: aspetta che il Master finisca");
     this.checkTurnOwner(t, keyHash);
     let next: TurnRow | null = null;
@@ -3616,7 +3630,7 @@ export class MatchDO extends DurableObject<Env> {
         this.sql.exec("DELETE FROM relation_history WHERE turn_id IS NOT NULL");
         this.sql.exec("DELETE FROM master_plans WHERE trigger <> 'admin'");
         const kept = this.sql.exec<{ character_id: string; key: string; new_json: string }>(
-          "SELECT character_id, key, new_json FROM character_state_history WHERE source IN ('luck','admin') ORDER BY id",
+          "SELECT character_id, key, new_json FROM character_state_history WHERE source IN ('luck','admin') AND (turn_id IS NULL OR turn_id NOT IN (SELECT id FROM turns WHERE status = 'undone')) ORDER BY id",
         ).toArray();
         this.sql.exec("DELETE FROM character_state");
         this.sql.exec("DELETE FROM character_state_history WHERE source = 'archivist' OR (source = 'dice' AND turn_id IS NOT NULL)");
@@ -3646,15 +3660,334 @@ export class MatchDO extends DurableObject<Env> {
       this.sql.exec("DELETE FROM meta WHERE key = 'rebuild_replay'");
     }
     for (;;) {
-      const t = this.sql.exec<{ id: number }>("SELECT id FROM turns WHERE status = 'done' AND id >= ? ORDER BY id LIMIT 1", next).toArray()[0];
+      const t = this.sql.exec<{ id: number; mode: string }>("SELECT id, mode FROM turns WHERE status = 'done' AND id >= ? ORDER BY id LIMIT 1", next).toArray()[0];
       if (!t) break;
-      await this.archiveTurn(t.id);
+      if (t.mode === "god") await this.replayGod(t.id);
+      else await this.archiveTurn(t.id);
       next = t.id + 1;
       setMeta(this.sql, "rebuild_next", String(next));
       if (slice.timeUp()) return "continue";
     }
     this.sql.exec("DELETE FROM meta WHERE key IN ('rebuild_next')");
     await this.queuePlan("rebuild");
+  }
+
+  // ======================= god mode (Riccardo, 20/12/2026) =======================
+  // "serve per modificare qualsiasi errore LLM abbia mai commesso": the admin writes what to change, one
+  // LLM call turns it into operations (match/god.ts), the server checks and applies each in a turn of
+  // its own. "Annulla" takes the whole correction back, sheets included.
+
+  /** Admin only. Sync checks, then the job: a god turn holds the lock like a Master turn. */
+  god(instruction: string) {
+    const text = instruction.trim();
+    if (text.length < 3) throw new Error("bad_request: scrivi cosa cambiare");
+    if (this.runningTurn()) throw new Error("turn_in_progress: aspetta che il Master finisca");
+    const id = this.sql
+      .exec<{ id: number }>(
+        "INSERT INTO turns (status, mode, actor_character_id, trigger_message_id, step, started_at, constraints_json) VALUES ('running', 'god', '', NULL, 'queued', ?, ?) RETURNING id",
+        now(), JSON.stringify({ instruction: text.slice(0, 4000) }),
+      )
+      .one().id;
+    void this.jobs.enqueue("god_turn", { turn_id: id });
+    return { turn: this.turnStatus() };
+  }
+
+  /** The characters of this match: seated, party NPCs, dead ones; name and id. */
+  private async godRoster(): Promise<{ id: string; name: string }[]> {
+    const ids = new Set([
+      ...this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats").toArray().map((r) => r.character_id),
+      ...this.partyNpcIds(),
+      ...this.fallenIds(),
+    ]);
+    const all = (await this.campaign().listCharacters({ scenario_id: getMeta(this.sql, "scenario_id") })) as { id: string; name: string }[];
+    return all.filter((c) => ids.has(c.id)).map((c) => ({ id: c.id, name: c.name }));
+  }
+
+  private async godContext(instruction: string): Promise<string> {
+    const roster = await this.godRoster();
+    const fallen = new Set(this.fallenIds());
+    const npcs = new Set(this.partyNpcIds());
+    const pcs: string[] = [];
+    const templates = new Map<string, string>();
+    for (const r of roster) {
+      const c = await this.playable(r.id).catch(() => null);
+      if (!c) continue;
+      this.ensureState(c);
+      const state = this.loadState(c.id);
+      pcs.push([
+        `## ${c.name} (id ${c.id}${npcs.has(c.id) ? ", PNG del party" : ""}${fallen.has(c.id) ? ", MORTO" : ""})`,
+        renderSheet(c.template, c.data, state, { mode: "full", name: c.name, concept: c.concept, verified: c.verified }),
+        `<stato> ${JSON.stringify(state)}`,
+        `<scheda> ${JSON.stringify(c.data)}`,
+      ].join("\n"));
+      templates.set(JSON.stringify(c.template.groups.map((g) => g.key)), c.template.groups.map((g) => g.type === "list"
+        ? `${g.key} (lista): campi ${(g.item_fields ?? []).map((f) => f.key).join(", ")}`
+        : `${g.key}: ${(g.fields ?? []).map((f) => f.key).join(", ")}`).join("\n"));
+    }
+    const world = JSON.stringify(loadWorld(this.sql));
+    const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id DESC LIMIT 80").toArray().reverse();
+    const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY kind, name").toArray();
+    const rels = this.sql.exec<{ from_name: string; to_name: string; livello: string; impressione: string }>("SELECT from_name, to_name, livello, impressione FROM relations ORDER BY from_name").toArray();
+    const msgs = this.sql.exec<MessageRow>("SELECT * FROM messages WHERE hidden = 0 ORDER BY id DESC LIMIT 25").toArray().reverse();
+    return render([
+      block("personaggi", pcs.join("\n\n")),
+      block("modello_scheda", [...templates.values()].join("\n\n")),
+      block("mondo", world.length > 14000 ? `${world.slice(0, 14000)}…` : world),
+      block("entita", ents.map((e) => `${e.id} [${e.kind}${e.visibility === "gm" ? ", gm" : ""}] ${e.name}: ${e.card}`).join("\n")),
+      block("fatti", facts.map((f) => `#${f.id} ${f.text}`).join("\n")),
+      block("relazioni", rels.map((r) => `${r.from_name} → ${r.to_name}: ${r.livello}. ${r.impressione}`).join("\n")),
+      block("messaggi", msgs.map((m) => `[${m.id}] ${m.role} ${m.display_name ?? ""}: ${m.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")),
+      block("istruzione", instruction),
+    ]);
+  }
+
+  private async runGod(turnId: number): Promise<void> {
+    const t = this.turnRow(turnId);
+    if (!t || t.status !== "running" || t.mode !== "god") return;
+    try {
+      const instruction = (JSON.parse(t.constraints_json ?? "{}") as { instruction?: string }).instruction ?? "";
+      this.sql.exec("UPDATE turns SET step = 'god' WHERE id = ?", turnId);
+      const raw = await this.llm("god", GOD_V1.version, GOD_V1.text, await this.godContext(instruction), { maxTokens: 4000, temperature: 0.1, json: true, turnId });
+      const parsed = parseGod(raw);
+      if (!parsed.ops.length && !parsed.risposta) throw new Error(`Il God mode non ha capito: ${parsed.invalid.join("; ") || "risposta vuota"}`);
+      const roster = await this.godRoster();
+      // Sheets live in the campaign: change them before the local transaction, and keep the old data for undo.
+      const undo: GodUndo = { sheets: [], fallen: [], hidden: [], facts: [], relations: [] };
+      const done: string[] = [];
+      const failed = [...parsed.invalid];
+      const who = (name: string) => {
+        const r = roster.find((c) => c.id === name || sameName(c.name, name)) ?? roster.find((c) => c.name.toLowerCase().includes(name.toLowerCase()));
+        if (!r) throw new Error(`personaggio non trovato: ${name}`);
+        return r;
+      };
+      for (const op of parsed.ops) {
+        if (op.tipo !== "scheda" && op.tipo !== "scheda_lista") continue;
+        try {
+          const r = who(op.chi);
+          const before = await this.playable(r.id);
+          if (!undo.sheets.some((x) => x.id === r.id)) undo.sheets.push({ id: r.id, data: before.data, verified: before.verified });
+          if (op.tipo === "scheda") await this.campaign().setSheetField(r.id, op.campo, op.valore);
+          else await this.campaign().setSheetList(r.id, op.gruppo, op.voci);
+          done.push(op.tipo === "scheda" ? `${r.name}: scheda ${op.campo} → ${JSON.stringify(op.valore)}` : `${r.name}: lista ${op.gruppo} riscritta (${op.voci.length} voci)`);
+        } catch (e) {
+          failed.push(`${op.tipo} ${"chi" in op ? op.chi : ""}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      // The fight is built here (sheets are async), then written as the world key.
+      for (const [i, op] of parsed.ops.entries()) {
+        if (op.tipo !== "scontro") continue;
+        try {
+          const cs = await this.godFight(op, roster);
+          parsed.ops[i] = { tipo: "mondo", chiave: COMBAT_KEY, valore: cs };
+        } catch (e) {
+          failed.push(`scontro: ${e instanceof Error ? e.message : String(e)}`);
+          parsed.ops[i] = { tipo: "fatto", testo: "", importanza: 1, visibilita: "gm" } as GodOp; // dropped below
+        }
+      }
+      parsed.ops = parsed.ops.filter((o) => o.tipo !== "fatto" || o.testo);
+      const players = new Map<string, PlayCharacter>();
+      for (const op of parsed.ops) {
+        if (op.tipo !== "stato_pg") continue;
+        try {
+          const r = who(op.chi);
+          players.set(r.id, await this.playable(r.id));
+        } catch { /* reported below */ }
+      }
+      this.ctx.storage.transactionSync(() => {
+        for (const op of parsed.ops) {
+          if (op.tipo === "scheda" || op.tipo === "scheda_lista") continue;
+          try {
+            done.push(this.applyGodOp(op, turnId, who, players, undo));
+          } catch (e) {
+            failed.push(`${op.tipo}: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        setMeta(this.sql, `god_undo:${turnId}`, JSON.stringify(undo));
+        const body = [
+          parsed.risposta,
+          done.length ? `Fatto:\n${done.map((d) => `• ${d}`).join("\n")}` : "",
+          failed.length ? `Non applicato:\n${failed.map((d) => `• ${d}`).join("\n")}` : "",
+        ].filter(Boolean).join("\n\n");
+        this.systemEvent(body || "Nessuna modifica.", null, { kind: "god", instruction, done, failed }, turnId);
+        this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ?, archive_status = 'done', plan_json = ? WHERE id = ?", now(), JSON.stringify(parsed.ops), turnId);
+      });
+    } catch (err) {
+      this.failTurn(turnId, err instanceof LlmError && err.code === "credits_exhausted" ? "Crediti del provider LLM esauriti" : String(err instanceof Error ? err.message : err));
+    }
+  }
+
+  /** God mode "scontro": the order, the round and whose turn, from the fight in course or a new one. */
+  private async godFight(op: Extract<GodOp, { tipo: "scontro" }>, roster: { id: string; name: string }[]): Promise<CombatState> {
+    const cur = loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined;
+    const base: CombatState = cur ? structuredClone(cur) : { round: 1, ordine: [], indice: 0 };
+    if (!cur && !op.ordine) throw new Error("non c'è uno scontro in corso: dimmi chi combatte");
+    const seated = new Set(this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats").toArray().map((r) => r.character_id));
+    if (op.ordine) {
+      const ordine: Combatant[] = [];
+      for (const e of op.ordine) {
+        const old = base.ordine.find((c) => sameName(c.nome, e.nome));
+        const pc = roster.find((c) => sameName(c.name, e.nome)) ?? roster.find((c) => c.name.toLowerCase().includes(e.nome.toLowerCase()));
+        if (old) ordine.push({ ...old, ...(e.des !== undefined ? { des: e.des } : {}) });
+        else if (pc) {
+          const c = await this.playable(pc.id);
+          const hp = hpField(c.template);
+          const max = hp ? hpMax(c.template, c.data, this.loadState(c.id), hp.path, hp.max) : null;
+          ordine.push({ nome: c.name, id: c.id, des: e.des ?? this.dexOf(c) ?? 50, tipo: seated.has(c.id) ? "pg" : "png", ...(hp ? { hp_key: hp.path } : {}), ...(max ? { hp_max: max } : {}) });
+        } else ordine.push({ nome: e.nome, des: e.des ?? 50, tipo: "nemico" });
+      }
+      base.ordine = ordine;
+      base.indice = 0;
+      base.agito = [];
+      delete base.attesa;
+    }
+    if (op.round) base.round = op.round;
+    if (op.tocca_a) {
+      const i = base.ordine.findIndex((c) => sameName(c.nome, op.tocca_a!) || c.nome.toLowerCase().includes(op.tocca_a!.toLowerCase()));
+      if (i < 0) throw new Error(`${op.tocca_a} non è nello scontro`);
+      base.indice = i;
+      base.agito = [];
+      delete base.attesa;
+    }
+    return base;
+  }
+
+  /** Rebuild (9.4): a god correction is applied again in its place in the story (state and sheets are kept). */
+  private async replayGod(turnId: number) {
+    const t = this.turnRow(turnId);
+    if (!t?.plan_json) return;
+    const ops = (JSON.parse(t.plan_json) as GodOp[]).filter((o) => o.tipo !== "stato_pg" && o.tipo !== "scheda" && o.tipo !== "scheda_lista");
+    const roster = await this.godRoster();
+    const who = (name: string) => {
+      const r = roster.find((c) => c.id === name || sameName(c.name, name));
+      if (!r) throw new Error(name);
+      return r;
+    };
+    const undo: GodUndo = { sheets: [], fallen: [], hidden: [], facts: [], relations: [] };
+    this.ctx.storage.transactionSync(() => {
+      for (const op of ops) try { this.applyGodOp(op, turnId, who, new Map(), undo); } catch { /* as the first time */ }
+      this.sql.exec("UPDATE messages SET hidden = 0 WHERE turn_id = ? AND role = 'system'", turnId);
+    });
+  }
+
+  /** One operation inside the transaction; returns the line for the card, throws what it cannot do. */
+  private applyGodOp(op: GodOp, turnId: number, who: (n: string) => { id: string; name: string }, players: Map<string, PlayCharacter>, undo: GodUndo): string {
+    switch (op.tipo) {
+      case "stato_pg": {
+        const r = who(op.chi);
+        const c = players.get(r.id);
+        if (!c) throw new Error(`scheda di ${r.name} non disponibile`);
+        this.ensureState(c);
+        const state = this.loadState(c.id);
+        const next = validateStateValue(c.template, c.data, state, op.campo, op.valore);
+        const prev = state[op.campo] ?? null;
+        this.sql.exec(
+          "INSERT INTO character_state (character_id, key, value_json) VALUES (?, ?, ?) ON CONFLICT(character_id, key) DO UPDATE SET value_json = excluded.value_json",
+          c.id, op.campo, JSON.stringify(next),
+        );
+        this.sql.exec(
+          "INSERT INTO character_state_history (turn_id, character_id, key, old_json, new_json, source, reason, created_at) VALUES (?, ?, ?, ?, ?, 'admin', ?, ?)",
+          turnId, c.id, op.campo, JSON.stringify(prev), JSON.stringify(next), op.motivo, now(),
+        );
+        return `${c.name}: ${fieldByPath(c.template, op.campo)?.label ?? op.campo} ${String(prev)} → ${String(next)}`;
+      }
+      case "mondo": {
+        if (op.chiave === COMBAT_KEY && op.valore !== undefined && op.valore !== null) {
+          const cs = op.valore as Partial<CombatState>;
+          if (!Array.isArray(cs.ordine) || !cs.ordine.length || typeof cs.round !== "number") throw new Error("lo scontro ha bisogno di round e ordine");
+          if (typeof cs.indice !== "number" || cs.indice < 0 || cs.indice >= cs.ordine.length) (cs as CombatState).indice = 0;
+          setWorld(this.sql, "scena.combattimento", true, turnId, "admin");
+        }
+        setWorld(this.sql, op.chiave, op.valore ?? null, turnId, "admin");
+        if (op.chiave === COMBAT_KEY && (op.valore === undefined || op.valore === null)) setWorld(this.sql, "scena.combattimento", false, turnId, "admin");
+        return op.valore === undefined || op.valore === null ? `tolto ${op.chiave}` : `${op.chiave} = ${JSON.stringify(op.valore).slice(0, 200)}`;
+      }
+      case "fine_combattimento": {
+        if (!loadWorld(this.sql)[COMBAT_KEY]) throw new Error("non c'è uno scontro in corso");
+        this.advanceCombat(turnId, "", "god", { end: true, endWhy: op.motivo, actorRollPending: false });
+        return `scontro finito (${op.motivo})`;
+      }
+      case "fatto":
+        insertFact(this.sql, { turn_id: turnId, text: op.testo, entities: [], keywords: [], importance: op.importanza, visibility: op.visibilita, source: "admin" }, "it");
+        return `fatto nuovo: ${op.testo}`;
+      case "ritratta_fatto": {
+        const f = this.sql.exec<FactRow>("SELECT * FROM facts WHERE id = ? AND retracted = 0", op.id).toArray()[0];
+        if (!f) throw new Error(`fatto #${op.id} non trovato`);
+        this.sql.exec("UPDATE facts SET retracted = 1 WHERE id = ?", op.id);
+        undo.facts.push(op.id);
+        return `fatto ritirato: ${f.text}`;
+      }
+      case "entita": {
+        upsertEntity(this.sql, { id: op.id, tipo: op.genere, nome: op.nome, alias: op.alias, scheda: op.scheda, visibilita: op.visibilita }, turnId, "admin");
+        return `scheda di ${op.nome} aggiornata`;
+      }
+      case "elimina_entita": {
+        const e = findEntity(this.sql, op.id);
+        if (!e) throw new Error(`entità ${op.id} non trovata`);
+        this.sql.exec("INSERT INTO entity_history (turn_id, entity_id, old_json, new_json, source, created_at) VALUES (?, ?, ?, NULL, 'admin', ?)", turnId, e.id, JSON.stringify(e), now());
+        this.sql.exec("DELETE FROM entities WHERE id = ?", e.id);
+        return `${e.name} tolto dalle entità`;
+      }
+      case "relazione": {
+        const r = applyRelation(this.sql, op, turnId, "admin");
+        return r.note ?? `relazione ${op.da} → ${op.verso}: ${op.livello}`;
+      }
+      case "elimina_relazione": {
+        const rows = this.sql.exec("SELECT * FROM relations").toArray() as Record<string, SqlStorageValue>[];
+        const row = rows.find((x) => sameName(String(x.from_name), op.da) && sameName(String(x.to_name), op.verso));
+        if (!row) throw new Error(`relazione ${op.da} → ${op.verso} non trovata`);
+        undo.relations.push(row);
+        this.sql.exec("DELETE FROM relations WHERE from_key = ? AND to_key = ?", row.from_key, row.to_key);
+        return `relazione ${op.da} → ${op.verso} tolta`;
+      }
+      case "rianima": {
+        const r = who(op.chi);
+        const row = this.sql.exec<{ character_id: string; turn_id: number | null; cause: string; created_at: string }>("SELECT * FROM fallen WHERE character_id = ?", r.id).toArray()[0];
+        if (!row) throw new Error(`${r.name} non è morto`);
+        undo.fallen.push(row);
+        this.sql.exec("DELETE FROM fallen WHERE character_id = ?", r.id);
+        for (const k of [`condizioni.${r.id}`, `ferita_grave.${r.id}`, `prova_cos.${r.id}`]) if (loadWorld(this.sql)[k] !== undefined) setWorld(this.sql, k, null, turnId, "admin");
+        return `${r.name} torna in vita`;
+      }
+      case "uccidi": {
+        const r = who(op.chi);
+        if (this.fallenIds().includes(r.id)) throw new Error(`${r.name} è già morto`);
+        this.sql.exec("INSERT INTO fallen (character_id, turn_id, cause, created_at) VALUES (?, ?, ?, ?)", r.id, turnId, op.causa, now());
+        setMeta(this.sql, `name:${r.id}`, r.name);
+        return `${r.name} è morto: ${op.causa}`;
+      }
+      case "nascondi_messaggio": {
+        const m = this.sql.exec<MessageRow>("SELECT * FROM messages WHERE id = ? AND hidden = 0", op.id).toArray()[0];
+        if (!m) throw new Error(`messaggio ${op.id} non trovato`);
+        this.sql.exec("UPDATE messages SET hidden = 1 WHERE id = ?", op.id);
+        undo.hidden.push(op.id);
+        return `messaggio ${op.id} tolto: «${m.content.replace(/\s+/g, " ").slice(0, 60)}…»`;
+      }
+      default:
+        throw new Error("operazione non gestita qui");
+    }
+  }
+
+  /** Undo of a god turn, for what undoTurnRows does not cover. Sheets go back in a job (campaign RPC). */
+  private undoGod(turnId: number) {
+    const raw = getMeta(this.sql, `god_undo:${turnId}`);
+    if (!raw) return;
+    const u = JSON.parse(raw) as GodUndo;
+    for (const id of u.hidden) this.sql.exec("UPDATE messages SET hidden = 0 WHERE id = ?", id);
+    for (const id of u.facts) this.sql.exec("UPDATE facts SET retracted = 0 WHERE id = ?", id);
+    for (const f of u.fallen) this.sql.exec("INSERT OR REPLACE INTO fallen (character_id, turn_id, cause, created_at) VALUES (?, ?, ?, ?)", f.character_id, f.turn_id, f.cause, f.created_at);
+    for (const r of u.relations) {
+      const cols = Object.keys(r);
+      this.sql.exec(`INSERT OR REPLACE INTO relations (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`, ...cols.map((c) => r[c]));
+    }
+    if (u.sheets.length) void this.jobs.enqueue("god_undo", { turn_id: turnId });
+    else this.sql.exec("DELETE FROM meta WHERE key = ?", `god_undo:${turnId}`);
+  }
+
+  private async undoGodSheets(turnId: number): Promise<void> {
+    const raw = getMeta(this.sql, `god_undo:${turnId}`);
+    if (!raw) return;
+    for (const s of (JSON.parse(raw) as GodUndo).sheets) await this.campaign().updateCharacterSheet(s.id, s.data, s.verified);
+    this.sql.exec("DELETE FROM meta WHERE key = ?", `god_undo:${turnId}`);
   }
 
   // ======================= out of game (10.3, 11.5) =======================

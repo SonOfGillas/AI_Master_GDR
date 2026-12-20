@@ -2154,6 +2154,18 @@ export class CampaignDO extends DurableObject<Env> {
     return this.updateCharacterSheet(id, data, !!prev.verified_at);
   }
 
+  /** God mode (Riccardo, 20/12/2026): a list group of the sheet (weapons, equipment) replaced whole. */
+  setSheetList(id: string, group: string, items: Record<string, unknown>[]) {
+    const prev = this.latestSheet(id);
+    const template = this.templateVersion(prev.template_version);
+    const g = template.groups.find((x) => x.key === group);
+    if (!g || g.type !== "list") throw new Error(`bad_request: la scheda non ha una lista ${group}`);
+    const keys = new Set((g.item_fields ?? []).map((f) => f.key));
+    const data = structuredClone(prev.data) as Record<string, unknown>;
+    data[group] = items.map((it) => Object.fromEntries(Object.entries(it).filter(([k]) => keys.has(k))));
+    return this.updateCharacterSheet(id, data, !!prev.verified_at);
+  }
+
   updateCharacterMeta(id: string, patch: { color?: string; scenario_id?: string | null; archived?: boolean }) {
     this.characterRow(id);
     if (patch.scenario_id) this.requireScenario(patch.scenario_id);
