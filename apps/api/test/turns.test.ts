@@ -1313,7 +1313,8 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
       partecipanti: [{ nome: "Ada Ferri", ruolo: "fugge" }, { nome: "Bruno Neri", ruolo: "fugge" }, { nome: "Il guardiano", ruolo: "insegue", des: 10, mov: 9 }],
       luoghi: [{ nome: "la scala" }, { nome: "il ballatoio", ostacolo: { tipo: "pericolo", descrizione: "gradini marci", prova: "Dodge" } }, { nome: "la porta" }, { nome: "il molo" }],
     };
-    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], inseguimento: start };
+    // The pursuer is declared among the enemies too: no fight starts from that (live test, 20/12/2026).
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], inseguimento: start, nemici: [{ nome: "Il guardiano", pf_max: 12, des: 10 }] };
     mockLlm({ planner: () => plan, archivist: quiet });
     await runInDurableObject(stub, async (i: MatchDO) => {
       i.rng = scriptedRng([1, 4]); // the keeper's speed roll: 30 on CON 50, a regular success → MOV 9
@@ -1326,6 +1327,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(lines).toContain("Tiro di velocità di Il guardiano (COS 50): 30, successo normale → MOV 9.");
     expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests.map((r: { args: string }) => r.args)).toEqual(["Costituzione", "Costituzione"]);
     expect(d.chase).toMatchObject({ phase: "velocita" });
+    expect(d.combat).toBeNull();
     // Both fail CON (90): MOV 7, slower than the keeper → the chase is played.
     plan = { ...PLAN, richieste_tiro: [] };
     for (const key of [KEY_A, KEY_B]) {

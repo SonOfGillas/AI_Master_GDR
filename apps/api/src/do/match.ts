@@ -3255,7 +3255,9 @@ export class MatchDO extends DurableObject<Env> {
     // (20/12/2026) had a dog with HP and a blow, and no turns, because "inizia" never came.
     const world0 = loadWorld(this.sql);
     const hitEnemies = plan.effetti.map((e) => world0[enemyKey(e.chi)] as Enemy | undefined).filter((e): e is Enemy => !!e && e.pf > 0);
-    const implied = plan.combattimento.azione === "nessuna" && !world0[CHASE_KEY] && (plan.nemici.length > 0 || hitEnemies.length > 0 || plan.attacchi.length > 0);
+    // Not when a chase is on or starts now: an enemy who pursues is declared too (live chase test, 20/12/2026).
+    const chasing = !!world0[CHASE_KEY] || plan.inseguimento.azione === "inizia";
+    const implied = plan.combattimento.azione === "nessuna" && !chasing && (plan.nemici.length > 0 || hitEnemies.length > 0 || plan.attacchi.length > 0);
     if ((plan.combattimento.azione === "inizia" || implied) && !world0[COMBAT_KEY]) {
       const party = [...ctx.seated.map((x) => ({ ...x, tipo: "pg" as const })), ...ctx.npcs.map((x) => ({ ...x, tipo: "png" as const }))];
       const listed = [
