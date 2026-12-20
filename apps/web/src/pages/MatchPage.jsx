@@ -468,6 +468,28 @@ function CombatEvent({ event: e, text }) {
       </div>
     );
   }
+  if (e.kind === "stat") {
+    // Sanity, magic points, Luck… as cards (Riccardo, 20/12/2026), like the hit points.
+    const icon = { san: "🧠", mp: "✦", luck: "🍀" }[e.what] ?? "◆";
+    const delta = e.to - e.from;
+    const max = Math.max(1, e.max ?? Math.max(e.from, e.to));
+    const pct = (v) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;
+    return (
+      <div className={`combat-event stat stat-${e.what} ${delta < 0 ? "loss" : "gain"}`} title={text}>
+        <span className="ce-icon">{icon}</span>
+        <div className="ce-main">
+          <span><strong>{e.who}</strong> · {e.label} <small className="muted">{e.why}</small></span>
+          <div className="ce-hp">
+            <div className="hp-bar"><i className="lost" style={{ width: pct(Math.max(e.from, e.to)) }} /><i style={{ width: pct(e.to) }} /></div>
+            <span>{e.from} → <strong>{e.to}</strong> <span className="stat-delta">({delta > 0 ? "+" : ""}{delta})</span></span>
+          </div>
+          {e.dice && <small className="muted">{e.dice}</small>}
+          {e.insanity === "check" && <small className="ce-down">5 o più punti di Sanità persi in una volta: tiro di INT per la follia temporanea</small>}
+          {e.insanity === "permanent" && <small className="ce-down">Sanità a zero: follia permanente</small>}
+        </div>
+      </div>
+    );
+  }
   if (e.kind === "hp") {
     const max = Math.max(1, e.max ?? e.from ?? 1);
     const pct = (v) => `${Math.max(0, Math.min(100, (v / max) * 100))}%`;

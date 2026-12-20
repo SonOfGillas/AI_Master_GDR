@@ -95,6 +95,9 @@ const OPENING_ACTION =
   "La partita comincia ora. Apri con la scena iniziale dello scenario, come la descrive il primo capitolo in <scenario>: dove si trovano i PG, perché sono lì, cosa vedono e sentono. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
 
 // Free play, without a scenario: an opening situation that fits the game and the PCs.
+/** Turns of story (not fight or chase rounds) between two periodic updates of the Master plan. */
+const PLAN_EVERY_TURNS = 15;
+
 /** A "Non faccio nulla" declaration (play by post, Riccardo 20/12/2026). */
 function isPass(metaJson: string | null): boolean {
   if (!metaJson) return false;
@@ -657,6 +660,26 @@ export class MatchDO extends DurableObject<Env> {
     return { id, turn_id: turnId, role: "system", character_id: characterId, display_name: "Master", content, created_at: created };
   }
 
+  /**
+   * A value of a PC that changes, as a card (Riccardo, 20/12/2026): Sanity, magic points, Luck and the
+   * other numbers. A loss of 5 or more Sanity at once, or Sanity at 0, is flagged for the page.
+   */
+  private statEvent(c: PlayCharacter, key: string, prev: unknown, next: unknown, why: string, text: string, turnId: number | null, dice?: string) {
+    const label = fieldByPath(c.template, key)?.label ?? key;
+    const k = `${key} ${label}`.toLowerCase();
+    const what = /\bsan\b|sanit/.test(k) ? "san" : /\bpm\b|\bmp\b|magia|magic/.test(k) ? "mp" : /fortuna|luck/.test(k) ? "luck" : "other";
+    if (typeof prev !== "number" || typeof next !== "number") {
+      const msg = this.systemMessage(text, c.id);
+      if (turnId !== null) this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+      return;
+    }
+    const lost = prev - next;
+    this.systemEvent(text, c.id, {
+      kind: "stat", what, who: c.name, label, from: prev, to: next, why, ...(dice ? { dice } : {}),
+      ...(what === "san" ? { max: 99, insanity: next <= 0 ? "permanent" : lost >= 5 ? "check" : null } : {}),
+    }, turnId);
+  }
+
   private systemMessage(content: string, characterId: string | null, displayName: string | null = null): MessageRow {
     const created = now();
     const id = this.sql
@@ -843,8 +866,18 @@ export class MatchDO extends DurableObject<Env> {
         };
       } else if (isDiceExpression(args, { allowSuccessCount: t.dice_system === "pool" })) {
         const r = rollDice(args, this.rng, resolve, { allowSuccessCount: t.dice_system === "pool" });
-        text = `Tiro di ${c.name}${note ? `, ${note}` : ""}: ${r.resolved} = ${r.total}`;
-        row = { label: note || args, expression: r.expression, resolved: r.resolved, dice: r.dice, total: r.total, comparison: null, target: null, outcome: "none", level: null };
+        // "/roll 1d10 # Attacco di follia (Tabella VII)": the table named in the note gives the meaning,
+        // as with "/roll tabella …" (Riccardo, 20/12/2026: the results of the madness rolls as cards).
+        const noted = note ? await this.tableInNote(note) : null;
+        const meaning = noted ? tableRow(noted, r.total)?.replace(/[.\s]+$/, "") ?? null : null;
+        const dur = noted?.durata ? rollDice(noted.durata.dadi, this.rng, resolve) : null;
+        text = `Tiro di ${c.name}${note ? `, ${note}` : ""}: ${r.resolved} = ${r.total}${meaning ? ` → ${meaning}` : ""}` +
+          (dur ? `. Durata: ${dur.resolved} = ${dur.total}${noted!.durata!.unita ? ` ${noted!.durata!.unita}` : ""}.` : "");
+        row = {
+          label: note || args, expression: r.expression, resolved: r.resolved,
+          dice: meaning ? { dice: r.dice, meaning, duration: dur ? { resolved: dur.resolved, total: dur.total, unit: noted!.durata!.unita } : null } : r.dice,
+          total: r.total, comparison: null, target: null, outcome: "none", level: null,
+        };
       } else if (t.dice_system === "d100_levels") {
         let difficulty: Difficulty = "regular";
         let bonus = 0;
@@ -977,6 +1010,17 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   /** A table of the approved catalogue, by Italian or rulebook name. */
+  /** A table named in a roll's note: "Tabella VII", or the table's own name ("Attacco di follia"). */
+  private async tableInNote(note: string): Promise<RollableTable | null> {
+    const cat = (await this.campaign().approvedRollables()) as unknown as RollableCatalog | null;
+    const n = note.toLowerCase();
+    const numeral = /tabella\s+([ivxlc]+|\d+)\b/i.exec(note)?.[1]?.toLowerCase();
+    return cat?.tabelle?.find((x) => [x.nome_it, x.nome].some((name) => {
+      const t = name?.toLowerCase();
+      return !!t && (n.includes(t) || (!!numeral && new RegExp(`\\b(tabella|table)\\s+${numeral}\\b`).test(t)));
+    })) ?? null;
+  }
+
   private async catalogTable(name: string): Promise<RollableTable | null> {
     const cat = (await this.campaign().approvedRollables()) as unknown as RollableCatalog | null;
     return cat?.tabelle?.find((x) => [x.nome_it, x.nome].some((n) => n?.toLowerCase() === name)) ?? null;
@@ -1273,7 +1317,7 @@ export class MatchDO extends DurableObject<Env> {
         c.id, key, JSON.stringify(prev), JSON.stringify(next), reason, now(),
       );
       const label = fieldByPath(c.template, key)?.label ?? key;
-      this.systemMessage(`${c.name}: ${label} ${String(prev)} → ${String(next)} (${reason})`, c.id);
+      this.statEvent(c, key, prev, next, reason, `${c.name}: ${label} ${String(prev)} → ${String(next)} (${reason})`, null);
     });
     return this.characterView(characterId, null);
   }
@@ -2016,8 +2060,7 @@ export class MatchDO extends DurableObject<Env> {
       if (hpf?.path === e.campo && typeof prev === "number" && typeof next === "number") {
         this.systemEvent(text, c.id, { kind: "hp", who: c.name, from: prev, to: next, max: hpMax(c.template, c.data, state, hpf.path, hpf.max), why: e.motivo, down: next <= 0 }, turnId);
       } else {
-        const msg = this.systemMessage(text, c.id);
-        this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+        this.statEvent(c, e.campo, prev, next, e.motivo || "effetto", text, turnId, rolled ? rolled.replace(/^ \(|\)$/g, "") : undefined);
       }
       this.afterHp(c, e.campo, prev, next, turnId, e.op === "delta" && typeof amount === "number" ? amount : undefined);
     });
@@ -3895,8 +3938,10 @@ export class MatchDO extends DurableObject<Env> {
             turnId, c.id, op.campo, JSON.stringify(prev ?? null), JSON.stringify(next), op.motivo, now(),
           );
           const label = fieldByPath(c.template, op.campo)?.label ?? op.campo;
-          const msg = this.systemMessage(`${c.name}: ${label} ${String(prev)} → ${String(next)} (${op.motivo})`, c.id);
-          this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+          const hpf = hpField(c.template);
+          if (hpf?.path === op.campo && typeof prev === "number" && typeof next === "number") {
+            this.systemEvent(`${c.name}: ${label} ${String(prev)} → ${String(next)} (${op.motivo})`, c.id, { kind: "hp", who: c.name, from: prev, to: next, max: hpMax(c.template, c.data, this.loadState(c.id), hpf.path, hpf.max), why: op.motivo, down: next <= 0 }, turnId);
+          } else this.statEvent(c, op.campo, prev, next, op.motivo, `${c.name}: ${label} ${String(prev)} → ${String(next)} (${op.motivo})`, turnId);
           this.afterHp(c, op.campo, prev, next, turnId, op.op === "delta" ? Number(op.valore) : undefined);
         } catch (err) {
           skipped.push(`${c.name} ${op.campo}: ${String(err instanceof Error ? err.message : err).replace(/^\w+: /, "")}`);
@@ -3962,7 +4007,11 @@ export class MatchDO extends DurableObject<Env> {
     }
   }
 
-  /** Chapter every 15 narrative turns (9.2), Master plan every 5 and on an importance-5 fact (16.6). */
+  /**
+   * Chapter every 15 narrative turns (9.2); the Master plan on an importance-5 fact (16.6) and every 15
+   * turns of story (Riccardo, 20/12/2026: "il piano nascosto potrebbe aggiornarsi molto più lentamente,
+   * specialmente non durante i combattimenti o gli inseguimenti"): fight and chase rounds do not count.
+   */
   private async afterArchive(turnId: number, a: Archive) {
     await this.checkPrepExhausted();
     const lastChapterEnd = this.sql.exec<{ n: number }>("SELECT coalesce(max(to_turn), 0) AS n FROM summaries WHERE kind = 'chapter'").one().n;
@@ -3970,9 +4019,19 @@ export class MatchDO extends DurableObject<Env> {
     if (since >= this.setting("chapter_every_turns", 15)) await this.jobs.enqueue("summarize_chapter", {});
     if (a.fatti.some((f) => f.importanza === 5)) await this.queuePlan("twist");
     else {
+      const w = loadWorld(this.sql);
+      const t = this.turnRow(turnId);
+      const calm = JSON.parse(getMeta(this.sql, "plan_calm_turns") ?? "[]") as number[];
+      if (t && (t.mode === "narrative" || t.mode === "roll") && !w[COMBAT_KEY] && !w[CHASE_KEY] && !calm.includes(turnId)) {
+        calm.push(turnId);
+        setMeta(this.sql, "plan_calm_turns", JSON.stringify(calm.slice(-200)));
+      }
       const lastPlan = this.sql.exec<{ n: number }>("SELECT coalesce(max(based_on_turn), 0) AS n FROM master_plans").one().n;
-      const after = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", lastPlan).one().n;
-      if (after >= this.setting("master_plan_every_turns", 5)) await this.queuePlan("periodic");
+      const ids = calm.filter((id) => id > lastPlan);
+      const after = ids.length
+        ? this.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM turns WHERE status = 'done' AND id IN (${ids.map(() => "?").join(",")})`, ...ids).one().n
+        : 0;
+      if (after >= this.setting("master_plan_every_turns", PLAN_EVERY_TURNS)) await this.queuePlan("periodic");
     }
     void turnId;
   }
@@ -4880,7 +4939,7 @@ export class MatchDO extends DurableObject<Env> {
       summaries: this.sql.exec("SELECT id, kind, from_turn, to_turn, text, tokens, created_at FROM summaries ORDER BY id DESC LIMIT 20").toArray(),
       relations: this.sql.exec("SELECT * FROM relations ORDER BY from_name, to_name").toArray(),
       relation_levels: LEVELS,
-      settings: { chapter_every_turns: this.setting("chapter_every_turns", 15), master_plan_every_turns: this.setting("master_plan_every_turns", 5) },
+      settings: { chapter_every_turns: this.setting("chapter_every_turns", 15), master_plan_every_turns: this.setting("master_plan_every_turns", PLAN_EVERY_TURNS) },
     };
   }
 

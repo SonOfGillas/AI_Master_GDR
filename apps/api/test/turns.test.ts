@@ -1719,6 +1719,9 @@ describe("rounds of declarations and the Master resuming after a god correction 
     const lines = (await log(m)).messages.map((x: { content: string }) => x.content);
     expect(lines.some((l: string) => l.startsWith("Ada Ferri lancia Elder Sign"))).toBe(true);
     expect(lines.some((l: string) => /^Ada Ferri: SAN \d+ → \d+ \(Elder Sign\)/.test(l))).toBe(true);
+    // As a card (Riccardo, 20/12/2026): who, which value, from and to.
+    const san = (await log(m)).messages.find((x: { content: string }) => /^Ada Ferri: SAN \d+ → \d+ \(Elder Sign\)/.test(x.content));
+    expect(san.meta.event).toMatchObject({ kind: "stat", what: "san", who: "Ada Ferri", why: "Elder Sign" });
     // Bruno spoke last, so he is the turn's actor: Ada, who declared too, is in full among the others.
     expect(others).toContain("Ada Ferri");
     expect(others).toMatch(/CON\D{0,4}60/);

@@ -260,7 +260,7 @@ describe("catalogue of possible checks (Riccardo, 19/12/2026)", () => {
     expect(await roll("Furtività")).toMatch(/^Tiro di Ada Ferri, Stealth 40: /); // on the sheet: its value wins
     expect(await roll("Destrezza")).toMatch(/^Tiro di Ada Ferri, DEX 70: /);
     expect((await call("POST", `/matches/${m}/messages`, { content: "/roll Volare" }, as(KEY_A))).status).toBe(400);
-    expect(await roll("1d10 # Attacco di follia in tempo reale (Tabella VII)")).toMatch(/^Tiro di Ada Ferri, Attacco di follia in tempo reale \(Tabella VII\): 1d10 \(\d+\) = \d+$/);
+    expect(await roll("1d10 # Attacco di follia in tempo reale (Tabella VII)")).toMatch(/^Tiro di Ada Ferri, Attacco di follia in tempo reale \(Tabella VII\): 1d10 \(\d+\) = \d+ → .+/); // the table named in the note gives the meaning (cards, 20/12/2026)
     // One roll for the table and its duration, with what the result means.
     await runInDurableObject(env.MATCH.get(env.MATCH.idFromName(m)), async (i: MatchDO) => {
       i.rng = scriptedRng([7, 4, 5, 5]);

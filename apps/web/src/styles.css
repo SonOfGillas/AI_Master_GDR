@@ -377,6 +377,9 @@ table.usage th { color: var(--muted); font-weight: 500; }
 .tick-labels span { position: absolute; top: 12px; transform: translateX(-50%); font-size: 10px; color: var(--muted); }
 .roll-card.table .roll-number { color: #c4b5fd; }
 .roll-meaning { font-size: 15px; line-height: 1.4; }
+.roll-card.madness { background: linear-gradient(90deg, rgba(155,123,224,.16), transparent 70%); }
+.roll-card.madness .roll-label::before { content: "🧠 "; }
+.roll-card.madness .roll-meaning { font-weight: 600; }
 .roll-duration { font-size: 14px; color: #d4d2e0; }
 .roll-duration small { color: var(--muted); }
 .roll-choices { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
@@ -621,6 +624,13 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .combat-event .ce-hp .hp-bar { position: relative; flex: 1; max-width: 160px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
 .combat-event .ce-hp .hp-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #5bbf7a; border-radius: 3px; transition: width .4s; }
 .combat-event .ce-hp .hp-bar i.lost { background: rgba(224,96,90,.55); }
+.combat-event.stat-san { border-left-color: #9b7be0; }
+.combat-event.stat-san .ce-hp .hp-bar i { background: #9b7be0; }
+.combat-event.stat-mp { border-left-color: #5a9be0; }
+.combat-event.stat-mp .ce-hp .hp-bar i { background: #5a9be0; }
+.combat-event.stat-luck { border-left-color: #d9b44a; }
+.combat-event.stat-luck .ce-hp .hp-bar i { background: #d9b44a; }
+.combat-event .stat-delta { opacity: .75; }
 .combat-event .ce-down { color: #e0605a; font-weight: 600; }
 .combat-event.defense { border-left-color: #d8b25b; }
 .combat-event .ce-verdict { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; flex: none; }

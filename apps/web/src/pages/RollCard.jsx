@@ -19,9 +19,11 @@ const DIFFICULTY = { regular: null, hard: "prova difficile", extreme: "prova est
 
 export default function RollCard({ message, color, mine, luck, matchId, onDecided, fail }) {
   const r = message.roll;
-  if (r.kind === "table") {
+  // A table, or a roll whose note names one ("1d10 # Attacco di follia (Tabella VII)"): what came out.
+  if (r.kind === "table" || r.meaning) {
+    const madness = /follia|madness|insan/i.test(`${r.label} ${message.content}`);
     return (
-      <div className="roll-card table" style={{ borderLeftColor: color }}>
+      <div className={`roll-card table ${madness ? "madness" : ""}`} style={{ borderLeftColor: color }}>
         <div className="roll-head">
           <strong style={{ color }}>{message.content.match(/^Tiro di ([^:,]+)/)?.[1] ?? "Tiro"}</strong>
           <span className="roll-label">{r.label}</span>

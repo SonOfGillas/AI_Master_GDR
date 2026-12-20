@@ -868,3 +868,12 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
 - **Rientrare**: dallo stesso browser si ritrova subito il proprio PG. Da un altro dispositivo: «Link per rientrare» sulla propria carta in «Al tavolo» copia un link personale che porta con sé la chiave del giocatore. Vale come una password e non va dato a nessuno.
 - Migrazione 8 della partita: tabella `party_pcs` (per le partite già cominciate la riempie con chi è seduto) e colonna `closed` dei messaggi, per i giri chiusi senza Master.
 - In tutto 159 test Worker verdi.
+
+## Card per Sanità, PM e follia; piano del Master più lento (Riccardo, 20/12/2026)
+
+- Le variazioni di Sanità, punti magia, Fortuna e degli altri valori dei PG non sono più righe di testo ma card, come quelle dei PF: chi, quale valore, da quanto a quanto, la differenza, i dadi e il motivo. La Sanità è viola, i PM blu, la Fortuna oro.
+- Una perdita di 5 o più punti di Sanità in una volta mostra il promemoria del tiro di INT per la follia temporanea; la Sanità a zero mostra «follia permanente». È un promemoria: il tiro lo chiede il Master.
+- Tiri di follia: «/roll 1d10 # Attacco di follia (Tabella VII)» trova la tabella nominata nella nota, come «/roll tabella …». La card mostra il risultato, cosa significa e la durata, con uno stile proprio per la follia.
+- Anche i cambi di PF fatti dall'archivista ora sono card.
+- Piano nascosto del Master: l'aggiornamento periodico conta solo i turni di storia, non i round di combattimento e di inseguimento, e arriva ogni 15 turni invece che ogni 5. Restano gli aggiornamenti a fine capitolo, sui colpi di scena (fatto di importanza 5) e con «Aggiorna ora». Una partita in cui il valore è stato cambiato a mano tiene il suo.
+- In tutto 159 test Worker verdi.
