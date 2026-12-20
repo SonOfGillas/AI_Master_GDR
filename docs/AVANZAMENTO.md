@@ -800,3 +800,57 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
     - nella prova 20 Mickey ha sparato col Thompson solo nell'apertura, che non passa dal pianificatore, e quindi senza raffiche; poi è fuggito. Il fuoco automatico dei nemici sui PG è verificato solo dal test Worker;
     - il narratore ha detto due volte cose sull'arma di Jacob che il server non aveva deciso (caricatore vuoto, inceppamento).
 - In tutto 141 test Worker verdi.
+
+## Giri di azioni, God mode che riprende, incantesimi, inseguimenti e regole per fase (Riccardo, 20/12/2026)
+
+### Giri di azioni
+- Il Master risponde solo quando tutti i PG presenti hanno detto cosa fanno; tutti vedono le dichiarazioni degli altri. Se il party è diviso, risponde al singolo giocatore.
+- In un giro ogni PG che ha dichiarato ha la scheda completa nel prompt, incantesimi e PM compresi. Le cure, gli attacchi e gli incantesimi di chi non ha parlato per ultimo non si perdono più.
+- I giri sono spenti durante uno scontro e durante un inseguimento, che hanno già il loro ordine.
+
+### God mode
+- Dopo ogni correzione il Master riprende la narrazione dal nuovo stato, con un turno «resume».
+- Nuove operazioni: «inseguimento» (chi fugge, chi insegue, i luoghi; il sistema tira la velocità di tutti) e «fine_inseguimento».
+
+### Schede
+- Il gruppo «Magia» c'è in ogni scheda, anche vuoto. È stato aggiunto anche al modello della campagna di Riccardo; il modello di prima è salvato fuori dal repository.
+- Le caratteristiche si trovano con il nome italiano o inglese (Costituzione/CON/COS, Destrezza/DES, Potere/POT, Fortuna/Luck, Guidare/Drive Auto, MOV…).
+
+### Incantesimi (prova di tutti quelli del manuale)
+- Ho preparato una campagna di prova, «Prova incantesimi (test, non usare)», con due PG inventati. Per ognuno dei 74 incantesimi del capitolo ho fatto una scena con il God mode, ho fatto lanciare l'incantesimo e ho confrontato costi ed effetti col manuale. Gli incantesimi che avevano dato errore li ho ripetuti dopo le correzioni.
+- Corretto:
+  - il costo in POT è una modifica della scheda da approvare, non si scala più dai PM; un costo variabile senza una cifra del giocatore vale 1 POT;
+  - l'archivista non paga più una seconda volta i costi, che paga il sistema;
+  - gli incantesimi con una probabilità (le Evocazioni di divinità) li tira il server con 1d100; prima riuscivano sempre;
+  - un incantesimo che richiede minuti, ore o giorni viene rifiutato in combattimento, e non costa niente;
+  - la regola di un incantesimo si cerca per titolo nel manuale. Se il titolo esatto non c'è, si prende la famiglia con più parole in comune (Contact Deity, Call Deity…);
+  - non compare più la riga «SAN 70 → 70» quando la perdita è zero.
+- Limiti:
+  - delle famiglie «Contact …» e «Call …» ho provato solo alcuni incantesimi;
+  - i rituali di più round non si possono lanciare in combattimento;
+  - Fast Talk non c'è sulla scheda di prova di Bruno.
+
+### Inseguimenti (capitolo 7)
+- Una nuova modalità, accanto a narrativa e combattimento:
+  - la apre il pianificatore («inseguimento»: chi fugge e chi insegue, da 4 a 8 luoghi con pericoli e barriere), oppure il God mode;
+  - si comincia con il tiro di velocità: COS a piedi, Guidare con un veicolo. Un successo estremo dà +1 MOV, un fallimento -1. I PG tirano, PNG e nemici li tira il server;
+  - chi fugge ed è più veloce di tutti gli inseguitori scappa subito. Altrimenti si gioca: gli inseguitori partono due luoghi indietro;
+  - si procede a turni per DES. Le azioni di movimento sono 1 + (MOV − il MOV più basso). Un pericolo o una barriera chiede una prova, e chi la fallisce perde azioni;
+  - chi passa l'ultimo luogo scappa. Quando tutti quelli che fuggono sono scappati o presi, l'inseguimento finisce;
+  - mentre c'è un inseguimento non parte uno scontro per il nemico che insegue; se comincia uno scontro, l'inseguimento finisce.
+- Nella pagina della partita c'è la barra dell'inseguimento: i luoghi, chi c'è, gli ostacoli, a chi tocca.
+- Prove dal vivo (Ada e Bruno inseguiti da Elia Moro sul molo):
+  - prova 1: l'inizio della fuga faceva partire uno scontro, corretto;
+  - prova 2: il God mode non sapeva avviare un inseguimento, aggiunto;
+  - prove 3 e 4: velocità, barriere, prove di Dodge e azioni perse come da manuale, ed entrambi i PG sono scappati;
+  - da migliorare:
+    - il Master a volte fa muovere di un solo luogo chi corre a tutta velocità; ho aggiunto una regola al prompt;
+    - una volta il narratore ha inventato un ostacolo (un lucchetto) che non era nel percorso;
+    - una volta, a fuga finita, il narratore ha chiesto «cosa fai?» come se l'inseguimento continuasse.
+
+### Regole per fase
+- Il prompt del pianificatore ha le regole complete solo della fase in corso: combattimento, inseguimento, magia. Le altre fasi hanno una riga di richiamo. Un turno narrativo passa da circa 4.000 a circa 2.100 token.
+- Il riassunto delle regole e i passi del manuale cercati per il turno escludono i capitoli delle fasi che non sono in corso: niente regole degli inseguimenti durante uno scontro, e viceversa.
+
+### Test
+- In tutto 158 test Worker verdi. Un test sulle armi da fuoco (le manovre) a volte fallisce nella suite completa e passa da solo: va guardato.
