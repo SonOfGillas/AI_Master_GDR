@@ -1368,6 +1368,32 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(d.chase).toBeNull();
   });
 
+  it("god mode starts a chase: every speed roll by the server, the pursuer two locations behind", async () => {
+    const { m, stub } = await setup("always");
+    const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    mockLlm({ archivist: quiet, god: JSON.stringify({ risposta: "Inseguimento.", operazioni: [{ tipo: "inseguimento",
+      fuggono: [{ nome: "Ada Ferri" }, { nome: "Bruno Neri" }], inseguono: [{ nome: "Il guardiano", mov: 9, des: 10 }],
+      luoghi: [{ nome: "la scala" }, { nome: "il ballatoio" }, { nome: "la porta" }, { nome: "il molo" }] }] }) });
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 10, 1, 10, 1, 4]); // Ada 90 and Bruno 90 on CON 60: MOV 7; the keeper 30 on 50: MOV 9
+    });
+    await call("POST", `/admin/matches/${m}/god`, { text: "Il guardiano li insegue giù per la scala" });
+    await drainJobs(stub);
+    const d = await log(m);
+    expect(d.chase).toMatchObject({ phase: "in_corso", waiting: "Ada Ferri" });
+    expect(d.chase.order.map((p: { nome: string; posizione: number; mov: number }) => [p.nome, p.posizione, p.mov])).toEqual([["Ada Ferri", 2, 7], ["Bruno Neri", 2, 7], ["Il guardiano", 0, 9]]);
+    expect(d.combat).toBeNull();
+    mockLlm({ archivist: quiet, god: JSON.stringify({ risposta: "Basta.", operazioni: [{ tipo: "fine_inseguimento", motivo: "lo ha deciso l'admin" }] }) });
+    await call("POST", `/admin/matches/${m}/god`, { text: "ferma l'inseguimento" });
+    await drainJobs(stub);
+    const e = await log(m);
+    expect(e.chase).toBeNull();
+    expect(e.messages.some((x: { content: string }) => x.content === "Fine dell'inseguimento: lo ha deciso l'admin.")).toBe(true);
+  });
+
   it("a spell with a long casting time is not cast in a fight, and costs nothing", async () => {
     const { m, ada, stub } = await setup("always");
     const blind = { chi: "Ada Ferri", incantesimo: "Cause Blindness", pm: 8, san: "2d6", primo_lancio: false, tempo_lungo: true, bersaglio: "Il guardiano", danno: "", effetto: "" };

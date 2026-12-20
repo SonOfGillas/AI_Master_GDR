@@ -31,6 +31,17 @@ export const GodOpSchema = z.discriminatedUnion("tipo", [
     tocca_a: Who.optional(),
   }),
   z.object({ tipo: z.literal("fine_combattimento"), motivo: z.string().max(200).default("lo ha deciso il God mode") }),
+  // A chase (chapter 7; chase.ts): who flees, who pursues, the locations. The server rolls every speed roll.
+  z.object({
+    tipo: z.literal("inseguimento"),
+    fuggono: z.array(z.object({ nome: Who, mov: z.coerce.number().int().min(1).max(30).optional(), des: z.coerce.number().int().min(1).max(200).optional(), veicolo: z.string().max(40).optional() })).min(1).max(8),
+    inseguono: z.array(z.object({ nome: Who, mov: z.coerce.number().int().min(1).max(30).optional(), des: z.coerce.number().int().min(1).max(200).optional(), veicolo: z.string().max(40).optional() })).min(1).max(8),
+    luoghi: z.array(z.object({
+      nome: z.string().trim().min(1).max(60),
+      ostacolo: z.object({ tipo: z.enum(["pericolo", "barriera"]).catch("pericolo"), descrizione: z.string().max(120), prova: z.string().max(40), pf: z.coerce.number().int().min(0).max(200).optional() }).optional().catch(undefined),
+    })).max(10).default([]),
+  }),
+  z.object({ tipo: z.literal("fine_inseguimento"), motivo: z.string().max(200).default("lo ha deciso il God mode") }),
   z.object({ tipo: z.literal("fatto"), testo: z.string().trim().min(3).max(400), importanza: z.coerce.number().int().min(1).max(5).catch(4), visibilita: z.enum(["party", "gm"]).catch("party") }),
   z.object({ tipo: z.literal("ritratta_fatto"), id: z.coerce.number().int() }),
   z.object({

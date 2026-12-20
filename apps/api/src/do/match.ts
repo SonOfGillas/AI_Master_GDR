@@ -4483,11 +4483,13 @@ export class MatchDO extends DurableObject<Env> {
       parsed.ops = parsed.ops.filter((o) => o.tipo !== "fatto" || o.testo);
       const players = new Map<string, PlayCharacter>();
       for (const op of parsed.ops) {
-        if (op.tipo !== "stato_pg") continue;
-        try {
-          const r = who(op.chi);
-          players.set(r.id, await this.playable(r.id));
-        } catch { /* reported below */ }
+        const names = op.tipo === "stato_pg" ? [op.chi] : op.tipo === "inseguimento" ? [...op.fuggono, ...op.inseguono].map((x) => x.nome) : [];
+        for (const n of names) {
+          try {
+            const r = who(n);
+            if (!players.has(r.id)) players.set(r.id, await this.playable(r.id));
+          } catch { /* reported below, or an enemy */ }
+        }
       }
       this.ctx.storage.transactionSync(() => {
         for (const op of parsed.ops) {
@@ -4613,6 +4615,47 @@ export class MatchDO extends DurableObject<Env> {
         if (op.chiave === COMBAT_KEY && empty) setWorld(this.sql, "scena.combattimento", false, turnId, "admin");
         op.valore = empty ? undefined : value;
         return op.valore === undefined || op.valore === null ? `tolto ${op.chiave}` : `${op.chiave} = ${JSON.stringify(op.valore).slice(0, 200)}`;
+      }
+      case "inseguimento": {
+        if (loadWorld(this.sql)[COMBAT_KEY]) this.advanceCombat(turnId, "", "god", { end: true, endWhy: "comincia un inseguimento", actorRollPending: false });
+        const party = (n: string) => { try { return who(n); } catch { return null; } };
+        const parts: Omit<ChaseParticipant, "posizione" | "mov">[] = [];
+        const con = new Map<string, number>();
+        for (const [ruolo, list] of [["fugge", op.fuggono], ["insegue", op.inseguono]] as const) {
+          for (const x of list) {
+            const r = party(x.nome);
+            const c = r ? players.get(r.id) : undefined;
+            if (c) {
+              const st = this.loadState(c.id);
+              const k = findRollable(c.template, c.data, st, x.veicolo ? "Drive Auto" : "CON");
+              if (k) con.set(c.name, k.value);
+            }
+            const seatedPc = r ? this.sql.exec("SELECT 1 FROM seats WHERE character_id = ?", r.id).toArray().length > 0 : false;
+            parts.push({
+              nome: r?.name ?? x.nome, ...(r ? { id: r.id } : {}), tipo: r ? (seatedPc ? "pg" : "png") : "nemico", ruolo,
+              des: (c ? this.dexOf(c) : null) ?? x.des ?? 50, mov_base: (c ? this.movOf(c) : null) ?? x.mov ?? 8, ...(x.veicolo ? { veicolo: x.veicolo } : {}),
+            });
+          }
+        }
+        let st = startChase(parts, op.luoghi.map((l) => ({ nome: l.nome, ...(l.ostacolo?.descrizione ? { ostacolo: { tipo: l.ostacolo.tipo, descrizione: l.ostacolo.descrizione, prova: l.ostacolo.prova, ...(l.ostacolo.pf ? { pf: l.ostacolo.pf } : {}) } } : {}) })));
+        const rolls: string[] = [];
+        for (const p of st.ordine) {
+          const target = con.get(p.nome) ?? 50;
+          const r = d100Check(this.rng, target);
+          st = applySpeed(st, p.nome, r.level);
+          rolls.push(`${p.nome} ${r.roll} su ${target} → MOV ${st.ordine.find((x) => x.nome === p.nome)!.mov}`);
+        }
+        const { state, escaped } = establish(st);
+        if (escaped) return `inseguimento: velocità ${rolls.join(", ")}; chi fugge è più veloce e scappa subito`;
+        setWorld(this.sql, CHASE_KEY, state, turnId, "admin");
+        this.systemEvent(`Inizia l'inseguimento. Velocità: ${rolls.join("; ")}. ${renderTrack(state)}`, null, { kind: "chase", phase: "established", track: renderTrack(state) }, turnId);
+        return `inseguimento: velocità ${rolls.join(", ")}; ${renderTrack(state)}`;
+      }
+      case "fine_inseguimento": {
+        if (!loadWorld(this.sql)[CHASE_KEY]) throw new Error("non c'è un inseguimento in corso");
+        setWorld(this.sql, CHASE_KEY, null, turnId, "admin");
+        this.systemEvent(`Fine dell'inseguimento: ${op.motivo}.`, null, { kind: "chase", phase: "end", why: op.motivo }, turnId);
+        return `inseguimento finito (${op.motivo})`;
       }
       case "fine_combattimento": {
         if (!loadWorld(this.sql)[COMBAT_KEY]) throw new Error("non c'è uno scontro in corso");
