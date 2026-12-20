@@ -143,6 +143,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
             )}
           </div>
         </div>
+        {combat && <CombatBar combat={combat} me={myChar} colors={colors} />}
         <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} matchId={matchId} fail={fail}
           luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null}
           onDecided={(res) => { merge(res.messages, [res.roll]); loadSheet(); poll(); }}
@@ -155,7 +156,6 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
               fail(err);
             }
           }} />
-        {combat && <CombatBar combat={combat} me={myChar} />}
         <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
         {!spectator && myChar?.fallen && <FallenChoice seats={seats} me={myChar} matchId={matchId} fail={fail} onDone={async () => { await loadSeats(); await poll(); }} />}
         {!spectator && myChar?.entry === "pending" && <p className="turn-bar"><span className="dots"><i /><i /><i /></span> Il Master prepara l'arrivo di {myChar.name} nella storia…</p>}
@@ -577,17 +577,42 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
  * A dead PC (Riccardo, 20/12/2026): watch, take one of the party NPCs the Master plays, or, once per
  * match, enter with a new character: the Master writes how they reach the scene and what they know.
  */
-/** Combat turns (Riccardo, 20/12/2026): the round, the DEX order and whose turn it is. */
-function CombatBar({ combat, me }) {
+/**
+ * Combat turns (Riccardo, 20/12/2026): a bar on top of the chat with the round and a horizontal
+ * carousel of the combatants in DEX order, their hit points and whose turn it is.
+ */
+function CombatBar({ combat, me, colors }) {
   const mine = me && combat.waiting === me.name;
+  const ref = useRef(null);
+  useEffect(() => {
+    // Keep whoever acts now in view.
+    ref.current?.querySelector(".combatant.now")?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  }, [combat.waiting, combat.round]);
   return (
     <div className={`combat-bar ${mine ? "mine" : ""}`}>
-      <div><strong>⚔ Combattimento · round {combat.round}</strong>{combat.waiting && <span> · {mine ? "tocca a te" : `tocca a ${combat.waiting}`}</span>}</div>
-      <ol className="combat-order">
-        {combat.order.map((c) => (
-          <li key={c.nome} className={`${c.tipo} ${c.out ? "out" : ""} ${c.nome === combat.waiting ? "now" : ""}`}>{c.nome}</li>
-        ))}
-      </ol>
+      <div className="combat-head">
+        <strong>⚔ Combattimento · round {combat.round}</strong>
+        {combat.waiting && <span className="combat-turn">{mine ? "Tocca a te" : `Tocca a ${combat.waiting}`}</span>}
+      </div>
+      <div className="combat-carousel" ref={ref}>
+        {combat.order.map((c, i) => {
+          const pct = c.pf !== null && c.pf_max ? Math.max(0, Math.min(100, (100 * c.pf) / c.pf_max)) : null;
+          return (
+            <div key={c.nome} className={`combatant ${c.tipo} ${c.out ? "out" : ""} ${c.nome === combat.waiting ? "now" : ""}`}
+              style={c.tipo !== "nemico" && colors?.[c.nome] ? { "--who": colors[c.nome] } : undefined}>
+              <span className="combatant-pos">{i + 1}</span>
+              <span className="combatant-name">{c.nome}</span>
+              <span className="combatant-kind">{c.tipo === "pg" ? "PG" : c.tipo === "png" ? "PNG del party" : c.stato ?? "nemico"}</span>
+              {pct !== null && (
+                <>
+                  <span className="hp-bar"><span style={{ width: `${pct}%`, background: pct > 50 ? "#22c55e" : pct > 25 ? "#f59e0b" : "#ef4444" }} /></span>
+                  <span className="hp-text">{c.pf}/{c.pf_max} PF</span>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

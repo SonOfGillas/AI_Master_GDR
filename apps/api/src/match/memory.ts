@@ -294,7 +294,7 @@ export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: n
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));
   return Object.entries(world)
-    .filter(([k]) => !o.skipPresence || !(k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.") || k.startsWith("combattimento.")))
+    .filter(([k]) => !o.skipPresence || !(k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.") || k.startsWith("combattimento.") || /^(attacchi|colpi_subiti|contrattacco)\./.test(k)))
     .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
     .join("\n");
 }

@@ -80,6 +80,9 @@ export interface ReactionRequest {
   weapon: "melee" | "firearm";
   /** The attacker's skill value, from the NPC's stats in the scenario: the server rolls for it. */
   attack_value: number;
+  /** The damage if the attack hits ("1d6", "1d10+db"), rolled by the server (Riccardo, 20/12/2026). */
+  damage?: string;
+  weapon_name?: string;
   done?: { choice: string; message_id: number };
 }
 

@@ -571,11 +571,20 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .memory-panel .kv td { padding: 5px 6px; border-bottom: 1px solid #262236; vertical-align: top; }
 .memory-panel h4 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #9d97b5; }
 
-.combat-bar { margin: 6px 12px; padding: 8px 12px; border-radius: 10px; background: #2a1518; border: 1px solid #7f1d1d; font-size: 14px; }
-.combat-bar.mine { border-color: #f59e0b; background: #2d2210; }
-.combat-order { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; padding: 0; }
-.combat-order li { padding: 2px 8px; border-radius: 999px; background: #1b1b25; font-size: 12px; }
-.combat-order li.nemico { color: #fca5a5; }
-.combat-order li.png { color: #c4b5fd; }
-.combat-order li.now { outline: 2px solid #f59e0b; }
-.combat-order li.out { text-decoration: line-through; opacity: .5; }
+.combat-bar { position: sticky; top: 0; z-index: 5; margin: 0 0 6px; padding: 8px 10px; background: #1f1013; border-bottom: 1px solid #7f1d1d; }
+.combat-bar.mine { background: #2a1d0b; border-bottom-color: #f59e0b; }
+.combat-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; margin-bottom: 6px; }
+.combat-turn { font-weight: 700; color: #fcd34d; }
+.combat-carousel { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; }
+.combatant { flex: 0 0 auto; min-width: 118px; scroll-snap-align: center; display: grid; grid-template-columns: auto 1fr; column-gap: 6px; row-gap: 2px; padding: 6px 8px; border-radius: 10px; background: #17171f; border: 1px solid #2c2840; border-top: 3px solid var(--who, #6d5bd0); }
+.combatant.nemico { border-top-color: #ef4444; }
+.combatant.png { border-top-color: #a78bfa; }
+.combatant.now { border-color: #f59e0b; box-shadow: 0 0 0 2px #f59e0b55; }
+.combatant.out { opacity: .45; }
+.combatant.out .combatant-name { text-decoration: line-through; }
+.combatant-pos { grid-row: span 2; font-size: 12px; color: #8b85a3; align-self: center; }
+.combatant-name { font-weight: 600; font-size: 13px; white-space: nowrap; }
+.combatant-kind { font-size: 11px; color: #9d97b5; }
+.hp-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: #2c2840; overflow: hidden; }
+.hp-bar > span { display: block; height: 100%; }
+.hp-text { grid-column: 1 / -1; font-size: 11px; color: #c8c3dc; }

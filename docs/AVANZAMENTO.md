@@ -542,7 +542,7 @@ Partita temporanea con The Darkness Beneath the Hill, Jacob seduto e Jessica Bro
   - a fine banco `scena.combattimento` era ancora vero dopo la fuga;
   - il cambio scena del pianificatore non è mai scattato, perché l'avanzamento l'ha fatto l'archivista (s1 → s4);
   - una richiesta «Lotta» non era sulla scheda (il nome inglese è Fighting).
-- In tutto 105 test Worker verdi.
+- In tutto 111 test Worker verdi.
 
 ### Differenze rispetto al piano
 
@@ -578,4 +578,21 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - lo scontro parte anche se il pianificatore registra un nemico o lo colpisce senza dire «inizia»;
   - sinonimi italiano/inglese delle abilità («Lotta» → Fighting (Brawl)).
 - Partite senza scenario: si possono avviare come gioco libero, e il Master improvvisa l'apertura.
-- Da fare: ripetere l'esempio dal vivo dopo le due correzioni. Nella prima prova lo scontro col cane non era partito e «Lotta» era stato rifiutato.
+- **Attacchi e danni tenuti dal server** (Riccardo: «non fa i tiri per colpire», «non fa mai i tiri ai danni», «non c'è aggiornamento dei danni»):
+  - il pianificatore dichiara solo `attacchi` (attaccante, bersaglio, arma, abilità, danno). Poi è il server a decidere i tiri:
+    - l'attacco di un PG diventa la richiesta del tiro per colpire;
+    - per i PNG del party il server tira subito;
+    - l'attacco di un nemico a un PG diventa la reazione del giocatore (schivare o contrattaccare).
+  - Se il colpo va a segno, il server tira il danno con il bonus al danno della scheda, al massimo con un successo estremo. Lo mostra in chat («Danno di Ada a Il guardiano (pugnale): 1d4 (3) = 3») e scala i PF. Le regole di ferita grave, morte e 0 PF valgono anche qui.
+  - In combattimento, se il giocatore scrive un attacco e il pianificatore non lo dichiara, lo aggiunge il server.
+- **Il Master sa di essere in combattimento**:
+  - pianificatore e narratore ricevono in cima un avviso con round, ordine e chi agisce, e le regole del combattimento;
+  - al narratore si chiede di raccontare un'azione per combattente e i danni solo come li riporta il sistema.
+- **Correzioni dalla prova dal vivo** (partita libera «Prova combattimento 8», due giocatori contro Clyde Prewitt):
+  - un PG attacca solo con un proprio messaggio: dopo un tiro il pianificatore ridichiarava l'attacco e Jacob tirava per colpire tre volte;
+  - chi apre lo scontro fuori ordine di DES salta il suo posto in quel round;
+  - il danno dichiarato dal pianificatore sullo stesso bersaglio colpito dal server viene scartato (prima contava due volte). Cadute e fuoco restano;
+  - «-1d3-1d4» negli effetti è una perdita di 1d3+1d4, mai una cura;
+  - nelle prove si tolgono solo le parentesi con numeri («Fighting (Brawl)» resta intero).
+- **Esito della prova**: scontro avviato da solo, ordine per DES, 409 a chi agisce fuori turno. Ogni attacco ha avuto un tiro per colpire e, se riuscito, il danno col bonus al danno («1d3 (3) + 1d4 (3) = 6»). I PF sono scesi fino a 0: Clyde è «a terra» e lo scontro è finito. Il colpo di un nemico a un PG ha tolto i PF al PG.
+- **Barra dei turni**: in cima alla chat, un carosello orizzontale con i combattenti in ordine di DES. Per ognuno ci sono i PF con una barra colorata e lo stato; chi agisce è evidenziato e resta al centro.

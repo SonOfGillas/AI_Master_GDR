@@ -35,6 +35,13 @@ const DAMAGE_BONUS = /^(damage_bonus|bonus_al_danno|bonus_danno|db)$|bonus al da
 const ATTACK_SKILL = /^(fighting|firearms|combattere|armi da fuoco)\b/i;
 const NO_BONUS = /^(0|\+0|none|nessuno|—|-)$/i;
 
+/** The sheet's damage bonus ("+1D4", "0", "-1"), or null. */
+export function damageBonusOf(t: SheetTemplate, data: SheetData): string | null {
+  const dbField = t.groups.filter((g) => g.type !== "list").flatMap((g) => g.fields!.map((f) => ({ g, f }))).find(({ f }) => DAMAGE_BONUS.test(f.key) || DAMAGE_BONUS.test(f.label));
+  const v = dbField ? (data[dbField.g.key] as Record<string, unknown> | undefined)?.[dbField.f.key] : null;
+  return v === null || v === undefined ? null : String(v);
+}
+
 /** "1D3+DB" with DB +1D4 becomes "1d3+1d4"; null when it is not a dice expression ("½DB", "stun"). */
 export function damageExpression(raw: string, damageBonus: string | null): string | null {
   let s = raw.trim().replace(/\s+/g, "");

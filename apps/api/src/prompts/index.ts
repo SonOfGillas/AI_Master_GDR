@@ -85,6 +85,7 @@ export const PLANNER_TAIL_V2: Prompt = {
  "effetti": [{"chi": "nome", "campo": "gruppo.campo", "op": "delta|set", "valore": "-1d6", "condizione": "sempre|successo:n1|fallimento:n1", "motivo": "string"}],
  "nemici": [{"nome": "string", "pf_max": 12, "des": 50, "note": "string"}],
  "combattimento": {"azione": "nessuna|inizia|finisce", "combattenti": [{"nome": "string", "des": 50}]},
+ "attacchi": [{"attaccante": "nome", "bersaglio": "nome", "arma": "string", "abilita": "abilità della scheda o delle statistiche", "valore": 45, "danno": "1d6+db"}],
  "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"}],
  "png": [{"nome": "string", "obiettivo": "string", "tono": "string"}],
  "battute": [{"testo": "string", "condizione": "sempre|successo:n1|fallimento:n1"}],
@@ -105,6 +106,7 @@ export const PLANNER_TAIL_V2: Prompt = {
    - Danni a un PG o PNG del party: "campo" è il campo dei PF della sua scheda, "valore" negativo (per esempio "-1d6", o il totale di un tiro di danno in <recenti>).
    - Nemici: quando entrano in uno scontro dichiarali in "nemici" con i PF dalle loro statistiche nello scenario o nelle regole (stimali se mancano). I loro danni vanno in "effetti" con "chi" = nome del nemico e "campo" = "pf". I PF attuali sono in <nemici>: un nemico «a terra» non combatte più.
    - Le prove si chiamano come nella scheda del PG (se la scheda è in inglese: "Fighting (Brawl)", "Dodge", "Firearms (Handgun)").
+   - ATTACCHI: ogni attacco, di un PG, di un PNG del party o di un nemico, va in "attacchi", mai solo nel testo. "danno" è il danno dell'arma come nelle regole ("1d3+db" a mani nude, "1d8+db" un piede di porco, "1d10" una pistola .38): "db" è il bonus al danno della scheda. "valore" è l'abilità di attacco del nemico, dalle sue statistiche. Il sistema chiede il tiro per colpire al giocatore, tira per PNG e nemici, poi tira il danno e scala i PF: tu non scrivere il danno negli effetti e non decidere se il colpo va a segno.
    - COMBATTIMENTO A TURNI: appena qualcuno attacca o viene attaccato, lo scontro comincia: quando nasce uno scontro metti combattimento.azione = "inizia" ed elenca in "combattenti" tutti quelli che combattono, nemici compresi, con la loro DES (dalle statistiche; stimala se manca). L'ordine e i turni li tiene il sistema e li trovi in <fase>: rispettali, risolvi solo chi ti indica e fermati al PG che deve agire. Metti "finisce" quando lo scontro termina (fuga, resa, sconfitta).
    - Il sistema applica le regole: ferita grave, colpo che uccide, PG a 0 PF. Racconta ciò che riporta in <recenti> e <caduti>.
 5. CAMBIO SCENA: guarda <preparazione>. Se la scena in corso ha esaurito il suo scopo o un'uscita è stata presa, metti "serve": true e in "verso" l'id della scena preparata dove si va (o "capitolo_successivo"). Il Master gestisce la partita: non aspettare che siano i giocatori a chiederlo, ma non tagliare una scena viva.

@@ -40,6 +40,17 @@ export const TurnPlanSchema = z.object({
   // Party NPCs: the server rolls for them before the narration.
   prove_png: List(z.object({ id: z.string().trim().regex(/^n\d$/), chi: S(40), prova: S(100) }), 3),
   effetti: List(z.object({ chi: S(40), campo: S(100), op: z.enum(["delta", "set"]), valore: z.union([z.string().trim().max(40), z.number()]), condizione: Cond, motivo: S(200) }), 6),
+  // Attacks (Riccardo, 20/12/2026: no to-hit or damage rolls): the server asks the PCs' to-hit roll,
+  // rolls for party NPCs and enemies, then rolls the damage and takes the HP off.
+  attacchi: List(z.object({
+    attaccante: S(60),
+    bersaglio: S(60),
+    arma: S(60).default("a mani nude"),
+    abilita: S(60).default(""),
+    /** The attacker's skill value, for enemies (from their stats). */
+    valore: z.coerce.number().int().min(1).max(100).optional().catch(undefined),
+    danno: S(40).default("1d3+db"),
+  }), 8),
   // Combat turns (combat.ts): the server orders by DEX and keeps the turns; the planner says when.
   combattimento: z.object({
     azione: z.enum(["nessuna", "inizia", "finisce"]).catch("nessuna"),

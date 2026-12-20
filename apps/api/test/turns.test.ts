@@ -861,7 +861,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(lines.some((l: string) => l.startsWith("Ada Ferri: ferita grave"))).toBe(true); // 6 of 11: at least half
     // The next turn the planner sees the enemy's points.
     plan = { ...PLAN, richieste_tiro: [], effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: -9, motivo: "spinta giù dalla scala" }] };
-    await say(m, "Lo spingo giù dalla scala");
+    await say(m, "Lo spingo giù dalla scala", KEY_B); // the enemy started a fight: now it is Bruno's turn
     await drainJobs(stub);
     expect(calls.filter((x) => x.role === "planner").at(-1)!.user).toContain("<nemici>\nIl guardiano: 7/12 PF, ferito (coltello)");
     world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
@@ -902,7 +902,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(r.status).toBe(409);
     expect(r.data.message).toContain("tocca a Bruno Neri");
     plan = { ...PLAN, richieste_tiro: [] };
-    await say(m, "Mi butto sul guardiano", KEY_B);
+    await say(m, "Mi riparo dietro il tavolo", KEY_B);
     await drainJobs(stub);
     d = await log(m);
     expect(d.combat.waiting).toBe("Ada Ferri");
@@ -925,5 +925,58 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     await drainJobs(stub);
     expect(calls.some((x) => x.user.includes("senza uno scenario scritto"))).toBe(true);
     expect((await log(m)).messages.some((x: { role: string }) => x.role === "master")).toBe(true);
+  });
+
+  it("rolls to hit and the damage: the PC's attack, an enemy's attack and the HP taken off (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let plan: Record<string, unknown> = {
+      ...PLAN, richieste_tiro: [],
+      nemici: [{ nome: "Il guardiano", pf_max: 12, des: 300 }],
+      attacchi: [{ attaccante: "Ada Ferri", bersaglio: "Il guardiano", arma: "pugnale", abilita: "Fighting (Brawl)", danno: "1d4" }],
+    };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Attacco il guardiano con il pugnale");
+    await drainJobs(stub);
+    let d = await log(m);
+    // The server asked the to-hit roll even though the planner wrote no richieste_tiro.
+    const asked = d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests;
+    expect(asked).toEqual([expect.objectContaining({ character_name: "Ada Ferri", args: "Fighting (Brawl)" })]);
+    expect(d.combat.waiting).toBe("Ada Ferri"); // her action waits for the roll
+    // A hit (20 against 25): the damage is rolled by the server and taken off the enemy.
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3, 3]);
+    });
+    plan = {
+      ...PLAN, richieste_tiro: [],
+      attacchi: [{ attaccante: "Il guardiano", bersaglio: "Ada Ferri", arma: "coltello", valore: 50, danno: "1d6" }],
+      // The planner also writes the blow the server already rolled: it must not count twice.
+      effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: "-1d3-1d4", condizione: "sempre", motivo: "pugnale di Ada" }],
+    };
+    const rolled = await say(m, "/roll Fighting (Brawl)");
+    expect(rolled.status).toBe(201);
+    // In combat a success may spend Luck for a better level: the player accepts the result.
+    if (rolled.data.messages[0].roll.status === "pending") {
+      expect((await call("POST", `/matches/${m}/rolls/${rolled.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_A))).status).toBeLessThan(300);
+    }
+    await drainJobs(stub);
+    d = await log(m);
+    let lines = d.messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Danno di Ada Ferri a Il guardiano (pugnale): 1d4 (3) = 3");
+    expect(lines).toContain("Il guardiano: PF 12 → 9 (colpo di Ada Ferri)");
+    expect(d.combat.order.find((x: { nome: string }) => x.nome === "Il guardiano")).toMatchObject({ pf: 9, pf_max: 12 });
+    // The guardian strikes back: Ada's dodge fails, the attack hits, the server rolls 1d6.
+    const master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.meta.reaction_requests[0]).toMatchObject({ character_name: "Ada Ferri", attacker: "Il guardiano", damage: "1d6", weapon_name: "coltello" });
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 10, 1, 3, 4]); // Dodge 90 against 35 fails; the attack 20 against 50 hits; 1d6 = 4
+    });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const reacted = await call("POST", `/matches/${m}/messages/${master.id}/reaction`, { index: 0, choice: "dodge" }, as(KEY_A));
+    expect(reacted.status).toBe(202);
+    await drainJobs(stub);
+    lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Danno di Il guardiano a Ada Ferri (coltello): 1d6 (4) = 4");
+    expect(lines.some((l: string) => l.startsWith("Ada Ferri:") && l.includes("11 → 7"))).toBe(true);
   });
 });

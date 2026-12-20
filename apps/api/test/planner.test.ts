@@ -90,6 +90,12 @@ describe("combat turns (Riccardo, 20/12/2026)", () => {
     expect(r2.next.round).toBe(2);
     expect(r2.waitingFor?.nome).toBe("Ada Ferri");
   });
+  it("skips once the slot of a PC who already acted out of order", () => {
+    const r = resolveSlots({ ...s, agito: ["Ada Ferri"] }, "Bruno Neri", none);
+    expect(r.resolved.map((x) => x.c.nome)).toEqual(["Il guardiano", "Carla Rossi", "Bruno Neri", "Il guardiano"]);
+    expect(r.waitingFor?.nome).toBe("Ada Ferri"); // round 2: her turn again
+    expect(r.next.agito).toEqual([]);
+  });
   it("holds an action that waits for a roll and skips who is out", () => {
     const r = resolveSlots(s, null, none);
     expect(r.resolved.map((x) => x.c.nome)).toEqual(["Il guardiano"]);

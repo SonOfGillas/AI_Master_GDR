@@ -12,6 +12,9 @@ export interface Combatant {
   tipo: "pg" | "png" | "nemico";
   /** The character's id, for PCs and party NPCs. */
   id?: string;
+  /** Where their HP are in the match state, and the maximum (PCs and party NPCs). */
+  hp_key?: string;
+  hp_max?: number;
 }
 
 export interface CombatState {
@@ -21,6 +24,8 @@ export interface CombatState {
   indice: number;
   /** A PC whose action waits for their roll: the turn after the roll resolves it and the slots after. */
   attesa?: string;
+  /** PCs who already acted this round out of order (who starts a fight): their slot is skipped once. */
+  agito?: string[];
 }
 
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -48,7 +53,9 @@ export function resolveSlots(s: CombatState, actor: string | null, out: (c: Comb
   let actorActed = false;
   for (let steps = 0; steps < 2 * n + 1 && n > 0; steps++) {
     const c = s.ordine[indice]!;
-    if (!out(c)) {
+    const already = c.tipo === "pg" && (s.agito ?? []).some((x) => sameName(x, c.nome));
+    if (already) s = { ...s, agito: (s.agito ?? []).filter((x) => !sameName(x, c.nome)) };
+    if (!out(c) && !already) {
       if (c.tipo === "pg") {
         if (actorActed || !actor || !sameName(c.nome, actor)) return { next: { ...s, indice, round }, resolved, waitingFor: c, actorActed };
         actorActed = true;
@@ -68,7 +75,7 @@ export function resolveSlots(s: CombatState, actor: string | null, out: (c: Comb
 export function waitingPc(s: CombatState, out: (c: Combatant) => boolean): Combatant | null {
   for (let i = 0; i < s.ordine.length; i++) {
     const c = s.ordine[(s.indice + i) % s.ordine.length]!;
-    if (!out(c) && c.tipo === "pg") return c;
+    if (!out(c) && c.tipo === "pg" && !(s.agito ?? []).some((x) => sameName(x, c.nome))) return c;
   }
   return null;
 }

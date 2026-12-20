@@ -474,7 +474,7 @@ export interface Rollable {
 const SKILL_SYNONYMS = [
   ["Fighting (Brawl)", "Brawl", "Fighting", "Combattere (Rissa)", "Rissa", "Lotta", "Combattere", "Corpo a corpo", "Pugno"],
   ["Dodge", "Schivare", "Schivata"],
-  ["Firearms (Handgun)", "Handgun", "Armi da fuoco (Pistola)", "Pistola", "Armi da fuoco"],
+  ["Firearms (Handgun)", "Handgun", "Firearms", "Armi da fuoco (Pistola)", "Pistola", "Armi da fuoco"],
   ["Firearms (Rifle/Shotgun)", "Rifle/Shotgun", "Armi da fuoco (Fucile)", "Fucile"],
   ["Listen", "Ascoltare"], ["Spot Hidden", "Individuare", "Osservare", "Notare"], ["Stealth", "Furtività", "Nascondersi"],
   ["Jump", "Saltare"], ["Climb", "Arrampicarsi", "Scalare"], ["Swim", "Nuotare"], ["Throw", "Lanciare"],
