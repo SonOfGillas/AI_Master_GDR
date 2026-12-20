@@ -111,6 +111,21 @@ export const TurnPlanSchema = z.object({
     /** Who leaves the fight in this turn: fled, out of reach, gone. */
     escono: List(S(60), 8),
   }).default({ azione: "nessuna", combattenti: [], escono: [] }),
+  // Chases (rulebook chapter 7; chase.ts): the planner starts and ends them, the server keeps the rest.
+  inseguimento: z.object({
+    azione: z.enum(["nessuna", "inizia", "finisce"]).catch("nessuna"),
+    partecipanti: List(z.object({
+      nome: S(60), ruolo: z.enum(["fugge", "insegue"]).catch("insegue"),
+      des: z.coerce.number().int().min(1).max(300).catch(50), mov: z.coerce.number().int().min(1).max(30).catch(8),
+      veicolo: S(40).default(""),
+    }), 10),
+    luoghi: List(z.object({
+      nome: S(60),
+      ostacolo: z.object({ tipo: z.enum(["pericolo", "barriera"]).catch("pericolo"), descrizione: S(120), prova: S(40), pf: z.coerce.number().int().min(0).max(200).catch(0) }).optional().catch(undefined),
+    }), 10),
+  }).default({ azione: "nessuna", partecipanti: [], luoghi: [] }),
+  /** In a chase, how many locations each one who acts moves, and the movement actions lost to a hazard. */
+  movimenti: List(z.object({ chi: S(60), luoghi: z.coerce.number().int().min(-3).max(10).catch(0), azioni_perse: z.coerce.number().int().min(0).max(3).catch(0) }), 10),
   // Enemies entering a fight, with their HP from the scenario's stats: the server keeps the count.
   nemici: List(z.object({
     nome: S(60), pf_max: z.coerce.number().int().min(1).max(500), des: z.coerce.number().int().min(1).max(300).optional().catch(undefined), note: S(120).default(""),

@@ -34,7 +34,7 @@ import {
 } from "../match/planner";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
-import { CHASE_KEY } from "../match/chase";
+import { applySpeed, CHASE_KEY, chaseOver, establish, moveParticipant, movementActions, renderChase, renderTrack, speedPending, startChase, type ChaseParticipant, type ChaseState } from "../match/chase";
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { damageBonusOf, damageExpression } from "../sheets/options";
 import {
@@ -674,6 +674,11 @@ export class MatchDO extends DurableObject<Env> {
         const w = waitingPc(cs, this.combatOut(world));
         if (w && !sameName(w.nome, c.name)) throw new Error(`not_your_turn: combattimento, round ${cs.round}: tocca a ${w.nome}. Puoi scrivere fuori gioco.`);
       }
+      const ch = world[CHASE_KEY] as ChaseState | undefined;
+      if (!cs && ch?.fase === "in_corso" && ch.ordine.some((x) => x.tipo === "pg" && sameName(x.nome, c.name))) {
+        const w = waitingPc(ch, this.chaseOut(world));
+        if (w && !sameName(w.nome, c.name)) throw new Error(`not_your_turn: inseguimento, round ${ch.round}: tocca a ${w.nome}. Puoi scrivere fuori gioco.`);
+      }
     }
     if (mode === "narrative" && this.sql.exec("SELECT 1 FROM entries WHERE character_id = ? AND status = 'pending'", c.id).toArray().length) {
       throw new Error("entry_pending: il Master sta preparando il tuo ingresso nella storia");
@@ -873,7 +878,7 @@ export class MatchDO extends DurableObject<Env> {
    * `rollsRev` (a choice made on an older message: polling only fetches new messages).
    */
   messages(after: number, limit = 100, rollsRev = 0): {
-    messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number; turn: TurnInfo | null; hidden: number[]; round: { declared: string[]; waiting: string[]; rolls: boolean }[] | null; combat: { round: number; order: { nome: string; tipo: string; out: boolean }[]; next: string | null; waiting: string | null } | null;
+    messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number; turn: TurnInfo | null; hidden: number[]; round: { declared: string[]; waiting: string[]; rolls: boolean }[] | null; combat: { round: number; order: { nome: string; tipo: string; out: boolean }[]; next: string | null; waiting: string | null } | null; chase: ReturnType<MatchDO["chaseInfo"]>;
   } {
     const rows = this.sql
       .exec<MessageRow & { meta_json: string | null }>(
@@ -901,6 +906,7 @@ export class MatchDO extends DurableObject<Env> {
       rolls: changed.map((r) => this.rollInfo(r)),
       rolls_rev: this.sql.exec<{ v: number }>("SELECT coalesce(max(rev), 0) AS v FROM rolls").one().v,
       combat: this.combatInfo(),
+      chase: this.chaseInfo(),
       round: this.roundInfo(),
       turn: this.turnStatus(),
       hidden,
@@ -1350,7 +1356,8 @@ export class MatchDO extends DurableObject<Env> {
 
   /** Rounds apply once the story has begun and while no fight is on. */
   private gathering(): boolean {
-    return this.storyBegun() && !loadWorld(this.sql)[COMBAT_KEY];
+    const w = loadWorld(this.sql);
+    return this.storyBegun() && !w[COMBAT_KEY] && !w[CHASE_KEY];
   }
 
   /** The PCs that play now: seated, alive, not waiting for their entry. */
@@ -1464,7 +1471,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** The actions of a round for the Master: every player's words, and the rolls just made. */
   private roundAction(turn: TurnRow): { text: string; actors: string[] } | null {
-    if (loadWorld(this.sql)[COMBAT_KEY]) return null;
+    if (loadWorld(this.sql)[COMBAT_KEY] || loadWorld(this.sql)[CHASE_KEY]) return null;
     const said = this.sql
       .exec<{ character_id: string; display_name: string | null; content: string }>("SELECT character_id, display_name, content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 ORDER BY id", turn.id)
       .toArray();
@@ -1493,7 +1500,8 @@ export class MatchDO extends DurableObject<Env> {
     if (!active.length) return null;
     const world = loadWorld(this.sql);
     const cs = world[COMBAT_KEY] as CombatState | undefined;
-    const w = cs ? waitingPc(cs, this.combatOut(world)) : undefined;
+    const ch = world[CHASE_KEY] as ChaseState | undefined;
+    const w = cs ? waitingPc(cs, this.combatOut(world)) : ch?.fase === "in_corso" ? waitingPc(ch, this.chaseOut(world)) : undefined;
     if (w?.id && active.includes(w.id)) return w.id;
     const last = this.sql.exec<{ a: string }>("SELECT actor_character_id AS a FROM turns WHERE mode IN ('narrative','roll') AND status = 'done' ORDER BY id DESC LIMIT 1").toArray()[0]?.a;
     return last && active.includes(last) ? last : active[0]!;
@@ -1771,8 +1779,13 @@ export class MatchDO extends DurableObject<Env> {
 
     // Combat turns: start, order, who acts in this turn, end (combat.ts).
     const actorName = (await this.playable(turn.actor_character_id)).name;
-    const combat = await this.combatFromPlan(turnId, plan, actorName, turn.mode, ctx);
-    if (combat.line) diceLines.push(combat.line);
+    const fight = await this.combatFromPlan(turnId, plan, actorName, turn.mode, ctx);
+    if (fight.line) diceLines.push(fight.line);
+    // Chases (chapter 7; chase.ts): speed rolls, the order, the moves. The narrator is held as short as in a fight.
+    const chase = await this.chaseFromPlan(turnId, turn, plan, actorName, ctx);
+    if (chase.line) diceLines.push(chase.line);
+    const combat = fight.text ? fight : chase;
+    const chaseScene = !fight.text && !!chase.text;
 
     // 3. Scene change: its own call, to reason on the passage and move to the next prepared scene.
     const transition = plan.cambio_scena.serve ? await this.sceneChange(turnId, plan, ctx.prompt) : "";
@@ -1789,8 +1802,8 @@ export class MatchDO extends DurableObject<Env> {
       .map((x) => `- ${x}`);
     const narratorPlanText = [narratorPlan(plan, outcomes), transition].filter(Boolean).join("\n");
     // Riccardo, 20/12/2026: "TROPPI DIALOGHI durante il combattimento": in a fight the narration is short.
-    const narratorUser = (combat.text ? `⚔ SCENA DI COMBATTIMENTO: SII MOLTO CONCISO. Al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
-      block("combattimento", combat.text),
+    const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII MOLTO CONCISO. Al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
+      block(chaseScene ? "inseguimento" : "combattimento", combat.text),
       block("presenze", pick("presenze")),
       block("nemici", pick("nemici")),
       block("stato", pick("stato")),
@@ -3020,6 +3033,173 @@ export class MatchDO extends DurableObject<Env> {
       : !!c.id && (fallen.has(c.id) || (c.tipo === "pg" && !seated.has(c.id)) || down(c) || ["privo di sensi", LEFT_FIGHT, DYING, STABILIZED].includes((world[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato ?? ""));
   }
 
+  // ======================= Chases (rulebook chapter 7; chase.ts) =======================
+
+  /** Out of a chase: escaped, caught, dead, unconscious or dying. */
+  private chaseOut(world: Record<string, unknown>): (c: Combatant) => boolean {
+    const fallen = new Set(this.fallenIds());
+    return (c) => !!(c as ChaseParticipant).fuori
+      || (!!c.id && (fallen.has(c.id) || ["privo di sensi", DYING, STABILIZED].includes((world[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato ?? "")));
+  }
+
+  /** A character's MOV from the sheet, or null. */
+  private movOf(c: PlayCharacter): number | null {
+    const st = this.loadState(c.id);
+    const r = findRollable(c.template, c.data, st, "MOV") ?? findRollable(c.template, c.data, st, "Movimento");
+    return r && r.value > 0 && r.value <= 30 ? r.value : null;
+  }
+
+  /** The <fase> block during a chase, or null outside one. */
+  private chasePhase(world: Record<string, unknown>, actor: string, mode: string): string | null {
+    const st = world[CHASE_KEY] as ChaseState | undefined;
+    if (!st) return null;
+    if (st.fase === "velocita") return renderChase(st, [], null);
+    const out = this.chaseOut(world);
+    if (mode === "roll" && !(st.attesa && sameName(st.attesa, actor))) {
+      return `${renderChase(st, [], null)}\nRisolvi solo l'esito del tiro appena fatto: nessun altro si muove ora.`;
+    }
+    const r = resolveSlots({ ...st, attesa: undefined }, mode === "opening" || mode === "resume" ? null : actor, out);
+    return renderChase(st, r.resolved.map((x) => x.c), r.waitingFor);
+  }
+
+  /** For the match page: the round, who flees and who pursues, where, and whose turn it is. */
+  private chaseInfo() {
+    const world = loadWorld(this.sql);
+    const st = world[CHASE_KEY] as ChaseState | undefined;
+    if (!st) return null;
+    const out = this.chaseOut(world);
+    return {
+      round: st.round, phase: st.fase,
+      locations: st.luoghi.map((l) => ({ nome: l.nome, ostacolo: l.ostacolo ? `${l.ostacolo.tipo}: ${l.ostacolo.descrizione}` : null })),
+      order: st.ordine.map((p) => ({ nome: p.nome, tipo: p.tipo, ruolo: p.ruolo, mov: p.mov, posizione: p.posizione, azioni: p.fuori ? 0 : movementActions(st, p.nome), out: out(p), fuori: p.fuori ?? null })),
+      waiting: st.fase === "velocita" ? null : st.attesa ?? waitingPc(st, out)?.nome ?? null,
+    };
+  }
+
+  /**
+   * The planner's start or end of a chase, the speed rolls, then this turn's moves in DEX order.
+   * Recorded with the turn: undo takes it back.
+   */
+  private async chaseFromPlan(
+    turnId: number, turn: TurnRow, plan: TurnPlan, actor: string,
+    ctx: { seated: { id: string; name: string }[]; npcs: { id: string; name: string }[] },
+  ): Promise<{ text: string; line: string; meta?: Record<string, unknown> }> {
+    const world = loadWorld(this.sql);
+    let st = world[CHASE_KEY] as ChaseState | undefined;
+    const say = (t: string, event: Record<string, unknown> = {}) => this.systemEvent(t, null, { kind: "chase", ...event }, turnId);
+    const finish = (why: string) => {
+      setWorld(this.sql, CHASE_KEY, null, turnId, "archivist");
+      say(`Fine dell'inseguimento: ${why}.`, { phase: "end", why });
+      return { text: `L'inseguimento è finito (${why}): si torna alla narrazione.`, line: `Fine dell'inseguimento: ${why}`, meta: { ended: true } };
+    };
+    if (st && (plan.inseguimento.azione === "finisce" || world[COMBAT_KEY])) return finish(world[COMBAT_KEY] ? "si combatte" : "lo ha deciso il Master");
+    const speedAsk = (p: ChaseParticipant) => {
+      plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, p.nome));
+      plan.richieste_tiro.push({ chi: p.nome, prova: p.veicolo ? "Drive Auto" : "Costituzione" });
+    };
+    if (!st && plan.inseguimento.azione === "inizia" && !world[COMBAT_KEY]) {
+      const list = plan.inseguimento.partecipanti;
+      if (!list.some((p) => p.ruolo === "fugge") || !list.some((p) => p.ruolo === "insegue")) return { text: "", line: "" };
+      const party = [...ctx.seated.map((x) => ({ ...x, tipo: "pg" as const })), ...ctx.npcs.map((x) => ({ ...x, tipo: "png" as const }))];
+      const parts: Omit<ChaseParticipant, "posizione" | "mov">[] = [];
+      const con = new Map<string, number>();
+      for (const l of list) {
+        const p = party.find((x) => sameName(x.name, l.nome));
+        if (!p) {
+          parts.push({ nome: l.nome, tipo: "nemico", ruolo: l.ruolo, des: l.des, mov_base: l.mov, ...(l.veicolo ? { veicolo: l.veicolo } : {}) });
+          continue;
+        }
+        const pc = await this.playable(p.id);
+        const c = findRollable(pc.template, pc.data, this.loadState(pc.id), l.veicolo ? "Drive Auto" : "CON");
+        if (c) con.set(p.name, c.value);
+        parts.push({ nome: p.name, id: p.id, tipo: p.tipo, ruolo: l.ruolo, des: this.dexOf(pc) ?? l.des, mov_base: this.movOf(pc) ?? l.mov, ...(l.veicolo ? { veicolo: l.veicolo } : {}) });
+      }
+      st = startChase(parts, plan.inseguimento.luoghi.map((l) => ({ nome: l.nome, ...(l.ostacolo?.descrizione ? { ostacolo: { tipo: l.ostacolo.tipo, descrizione: l.ostacolo.descrizione, prova: l.ostacolo.prova, ...(l.ostacolo.pf ? { pf: l.ostacolo.pf } : {}) } } : {}) })));
+      say(`Inizia l'inseguimento. Fuggono: ${st.ordine.filter((p) => p.ruolo === "fugge").map((p) => `${p.nome} (MOV ${p.mov_base})`).join(", ")}; inseguono: ${st.ordine.filter((p) => p.ruolo === "insegue").map((p) => `${p.nome} (MOV ${p.mov_base})`).join(", ")}. Tiro di velocità per tutti.`, { phase: "start" });
+      // The speed rolls: the PCs roll themselves, the others are rolled by the server.
+      for (const p of st.ordine) {
+        if (p.tipo === "pg") continue;
+        const target = con.get(p.nome) ?? 50;
+        const r = d100Check(this.rng, target);
+        st = applySpeed(st, p.nome, r.level);
+        const now = st.ordine.find((x) => x.nome === p.nome)!;
+        say(`Tiro di velocità di ${p.nome} (${p.veicolo ? "Drive Auto" : "COS"} ${target}): ${r.roll}, ${LEVEL_IT[r.level]} → MOV ${now.mov}.`, { phase: "speed", who: p.nome, mov: now.mov });
+      }
+      for (const p of st.ordine) if (p.tipo === "pg") speedAsk(p);
+      setWorld(this.sql, CHASE_KEY, st, turnId, "archivist");
+      if (!speedPending(st).length) return this.chaseEstablished(st, turnId, say, finish);
+      return { text: renderChase(st, [], null), line: `Inseguimento: tiri di velocità di ${speedPending(st).map((p) => p.nome).join(", ")}`, meta: { phase: "velocita" } };
+    }
+    if (!st) return { text: "", line: "" };
+
+    if (st.fase === "velocita") {
+      // The PC's speed roll that started this turn.
+      if (turn.mode === "roll" && turn.trigger_message_id) {
+        const roll = this.sql.exec<{ label: string; outcome_level: string | null }>("SELECT label, outcome_level FROM rolls WHERE message_id = ? ORDER BY id DESC LIMIT 1", turn.trigger_message_id).toArray()[0];
+        const p = speedPending(st).find((x) => sameName(x.nome, actor));
+        if (roll && p && /(con\b|costituz|constitution|drive|guid)/i.test(roll.label)) {
+          st = applySpeed(st, p.nome, (roll.outcome_level ?? "failure") as Level);
+          say(`Tiro di velocità di ${p.nome}: MOV ${st.ordine.find((x) => x.nome === p.nome)!.mov}.`, { phase: "speed", who: p.nome });
+          setWorld(this.sql, CHASE_KEY, st, turnId, "archivist");
+        }
+      }
+      const pending = speedPending(st);
+      if (pending.length) {
+        for (const p of pending) if (p.tipo === "pg" && !sameName(p.nome, actor)) speedAsk(p);
+        if (pending.some((p) => sameName(p.nome, actor))) speedAsk(pending.find((p) => sameName(p.nome, actor))!);
+        return { text: renderChase(st, [], null), line: `Inseguimento: aspettano il tiro di velocità ${pending.map((p) => p.nome).join(", ")}`, meta: { phase: "velocita" } };
+      }
+      return this.chaseEstablished(st, turnId, say, finish);
+    }
+
+    // The rounds: like a fight's slots (combat.ts), with each one's moves.
+    const out = this.chaseOut(world);
+    if (turn.mode === "roll" && !(st.attesa && sameName(st.attesa, actor))) return { text: renderChase(st, [], null), line: "" };
+    const base: ChaseState = { ...st, attesa: undefined };
+    const pendingRoll = plan.richieste_tiro.some((r) => sameName(r.chi, actor));
+    const r = resolveSlots(base, pendingRoll ? null : actor, out);
+    const movers = new Set([...r.resolved.map((x) => normName(x.c.nome)), ...(pendingRoll ? [normName(actor)] : [])]);
+    let next: ChaseState = { ...base, round: r.next.round, indice: r.next.indice, ...(r.next.agito ? { agito: r.next.agito } : {}) };
+    const moved: string[] = [];
+    for (const m of plan.movimenti) {
+      const p = next.ordine.find((x) => sameName(x.nome, m.chi));
+      if (!p || !movers.has(normName(p.nome))) continue;
+      const steps = Math.min(m.luoghi, movementActions(next, p.nome));
+      next = moveParticipant(next, p.nome, steps, m.azioni_perse);
+      const after = next.ordine.find((x) => x.nome === p.nome)!;
+      moved.push(`${p.nome} ${steps > 0 ? `avanza di ${steps}` : "resta"}${after.fuori === "scappato" ? " ed esce dall'ultimo luogo: scappa" : ` (${next.luoghi[after.posizione]?.nome})`}${m.azioni_perse ? `, perde ${m.azioni_perse} azioni` : ""}`);
+    }
+    // Whoever acted and lost nothing has paid their debt.
+    next = { ...next, ordine: next.ordine.map((p) => (movers.has(normName(p.nome)) && !plan.movimenti.some((m) => sameName(m.chi, p.nome) && m.azioni_perse) ? { ...p, debito: undefined } : p)) };
+    const attesa = pendingRoll && r.waitingFor && sameName(r.waitingFor.nome, actor) ? actor : undefined;
+    if (attesa) next = { ...next, attesa };
+    setWorld(this.sql, CHASE_KEY, next, turnId, "archivist");
+    if (moved.length) say(`Inseguimento: ${moved.join("; ")}.`, { phase: "move", track: renderTrack(next) });
+    const over = chaseOver(next);
+    if (over) return finish(over === "presi" ? "chi fuggiva è stato preso" : "chi fuggiva è scappato");
+    if (next.round > st.round) say(`Round ${next.round} dell'inseguimento.`, { phase: "round", round: next.round });
+    const waiting = attesa ?? r.waitingFor?.nome ?? null;
+    return {
+      text: renderChase(next, r.resolved.map((x) => x.c), r.waitingFor),
+      line: `Inseguimento, round ${st.round}: agiscono ${r.resolved.map((x) => x.c.nome).join(", ") || "nessuno"}${waiting ? `; poi tocca a ${waiting}` : ""}`,
+      meta: { round: next.round, waiting },
+    };
+  }
+
+  /** After the speed rolls: an escape at once, or the chase cut to two locations (p. 132-133). */
+  private chaseEstablished(
+    st: ChaseState, turnId: number, say: (t: string, e?: Record<string, unknown>) => void,
+    finish: (why: string) => { text: string; line: string; meta?: Record<string, unknown> },
+  ): { text: string; line: string; meta?: Record<string, unknown> } {
+    const { state, escaped } = establish(st);
+    if (escaped) return finish("chi fuggiva è più veloce e semina gli inseguitori");
+    setWorld(this.sql, CHASE_KEY, state, turnId, "archivist");
+    say(`L'inseguimento si gioca: gli inseguitori sono a due luoghi di distanza. ${renderTrack(state)}`, { phase: "established", track: renderTrack(state) });
+    const out = this.chaseOut(loadWorld(this.sql));
+    const r = resolveSlots(state, null, out);
+    return { text: renderChase(state, r.resolved.map((x) => x.c), r.waitingFor), line: "Inseguimento: si parte, inseguitori a due luoghi", meta: { round: state.round, waiting: r.waitingFor?.nome ?? null } };
+  }
+
   /** For the match page: the round, the order and whose turn it is. */
   private combatInfo() {
     const world = loadWorld(this.sql);
@@ -3074,7 +3254,7 @@ export class MatchDO extends DurableObject<Env> {
     // (20/12/2026) had a dog with HP and a blow, and no turns, because "inizia" never came.
     const world0 = loadWorld(this.sql);
     const hitEnemies = plan.effetti.map((e) => world0[enemyKey(e.chi)] as Enemy | undefined).filter((e): e is Enemy => !!e && e.pf > 0);
-    const implied = plan.combattimento.azione === "nessuna" && (plan.nemici.length > 0 || hitEnemies.length > 0 || plan.attacchi.length > 0);
+    const implied = plan.combattimento.azione === "nessuna" && !world0[CHASE_KEY] && (plan.nemici.length > 0 || hitEnemies.length > 0 || plan.attacchi.length > 0);
     if ((plan.combattimento.azione === "inizia" || implied) && !world0[COMBAT_KEY]) {
       const party = [...ctx.seated.map((x) => ({ ...x, tipo: "pg" as const })), ...ctx.npcs.map((x) => ({ ...x, tipo: "png" as const }))];
       const listed = [
@@ -3419,7 +3599,7 @@ export class MatchDO extends DurableObject<Env> {
       block("caduti", this.sql.exec<{ character_id: string; cause: string }>("SELECT character_id, cause FROM fallen ORDER BY created_at").toArray()
         .map((f) => `${getMeta(this.sql, `name:${f.character_id}`) ?? f.character_id}: morto (${f.cause}). Non agisce più.`).join("\n")),
       block("ingressi", o.purpose === "master" ? this.entryLines(seated.map((x) => x.id)) : ""),
-      block("fase", o.purpose === "master" ? this.combatPhase(world, actor.name, o.mode ?? "narrative") ?? phaseText(world) : ""),
+      block("fase", o.purpose === "master" ? this.combatPhase(world, actor.name, o.mode ?? "narrative") ?? this.chasePhase(world, actor.name, o.mode ?? "narrative") ?? phaseText(world) : ""),
       block("presenze", presence.text),
       block("nemici", renderEnemies(world)),
       block("stato", fitLines(renderWorld(world, { skipPresence: true }).split("\n"), BUDGET_P4.state).text),

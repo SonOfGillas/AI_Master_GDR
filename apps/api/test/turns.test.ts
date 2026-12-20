@@ -1305,6 +1305,67 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.world[`condizioni.${ada}`]).toMatchObject({ stato: "stabilizzato" });
   });
 
+  it("a chase (rulebook chapter 7): speed rolls, cut to two locations, DEX turns, moves, the escape", async () => {
+    const { m, stub } = await setup("always");
+    const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    const start = {
+      azione: "inizia",
+      partecipanti: [{ nome: "Ada Ferri", ruolo: "fugge" }, { nome: "Bruno Neri", ruolo: "fugge" }, { nome: "Il guardiano", ruolo: "insegue", des: 10, mov: 9 }],
+      luoghi: [{ nome: "la scala" }, { nome: "il ballatoio", ostacolo: { tipo: "pericolo", descrizione: "gradini marci", prova: "Dodge" } }, { nome: "la porta" }, { nome: "il molo" }],
+    };
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], inseguimento: start };
+    mockLlm({ planner: () => plan, archivist: quiet });
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 4]); // the keeper's speed roll: 30 on CON 50, a regular success → MOV 9
+    });
+    await say(m, "Scappiamo giù per la scala!");
+    await drainJobs(stub);
+    let d = await log(m);
+    let lines = d.messages.map((x: { content: string }) => x.content);
+    expect(lines.some((l: string) => l.startsWith("Inizia l'inseguimento."))).toBe(true);
+    expect(lines).toContain("Tiro di velocità di Il guardiano (COS 50): 30, successo normale → MOV 9.");
+    expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests.map((r: { args: string }) => r.args)).toEqual(["Costituzione", "Costituzione"]);
+    expect(d.chase).toMatchObject({ phase: "velocita" });
+    // Both fail CON (90): MOV 7, slower than the keeper → the chase is played.
+    plan = { ...PLAN, richieste_tiro: [] };
+    for (const key of [KEY_A, KEY_B]) {
+      await runInDurableObject(stub, async (i: MatchDO) => {
+        i.rng = scriptedRng([1, 10]);
+      });
+      const r = await say(m, "/roll Costituzione", key);
+      if (r.data.messages[0].roll?.status === "pending") await call("POST", `/matches/${m}/rolls/${r.data.messages[0].roll.id}`, { choice: "accept" }, as(key));
+      await drainJobs(stub);
+    }
+    d = await log(m);
+    lines = d.messages.map((x: { content: string }) => x.content);
+    expect(lines.some((l: string) => l.startsWith("L'inseguimento si gioca: gli inseguitori sono a due luoghi di distanza."))).toBe(true);
+    expect(d.chase).toMatchObject({ phase: "in_corso", waiting: "Ada Ferri" });
+    expect(d.chase.order.map((p: { nome: string; posizione: number; azioni: number }) => [p.nome, p.posizione, p.azioni])).toEqual([["Ada Ferri", 2, 1], ["Bruno Neri", 2, 1], ["Il guardiano", 0, 3]]);
+    // Not Bruno's turn.
+    expect((await say(m, "Corro anch'io", KEY_B)).data.message).toMatch(/tocca a Ada Ferri/);
+    // Ada and Bruno one location each; the keeper, after them, three.
+    plan = { ...PLAN, richieste_tiro: [], movimenti: [{ chi: "Ada Ferri", luoghi: 1 }] };
+    await say(m, "Corro verso il molo");
+    await drainJobs(stub);
+    plan = { ...PLAN, richieste_tiro: [], movimenti: [{ chi: "Bruno Neri", luoghi: 1 }, { chi: "Il guardiano", luoghi: 5 }] };
+    await say(m, "Le corro dietro", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.chase.order.map((p: { posizione: number }) => p.posizione)).toEqual([3, 3, 3]);
+    expect(d.chase).toMatchObject({ round: 2, waiting: "Ada Ferri" });
+    // Past the last location: escaped; both, and the chase is over.
+    plan = { ...PLAN, richieste_tiro: [], movimenti: [{ chi: "Ada Ferri", luoghi: 1 }] };
+    await say(m, "Salto sulla barca");
+    await drainJobs(stub);
+    plan = { ...PLAN, richieste_tiro: [], movimenti: [{ chi: "Bruno Neri", luoghi: 1 }] };
+    await say(m, "Salto anch'io", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    lines = d.messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Fine dell'inseguimento: chi fuggiva è scappato.");
+    expect(d.chase).toBeNull();
+  });
+
   it("a spell with a long casting time is not cast in a fight, and costs nothing", async () => {
     const { m, ada, stub } = await setup("always");
     const blind = { chi: "Ada Ferri", incantesimo: "Cause Blindness", pm: 8, san: "2d6", primo_lancio: false, tempo_lungo: true, bersaglio: "Il guardiano", danno: "", effetto: "" };
