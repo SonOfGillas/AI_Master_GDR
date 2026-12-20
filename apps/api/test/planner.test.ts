@@ -166,3 +166,9 @@ describe("the scene as a weapon and an enemy's weapon from its notes (live test 
     expect(attackKind("ambiente", "lampada a olio", "")).toBe("ambiente");
   });
 });
+
+describe("point-blank and three shots (rulebook p. 112, Harvey's example; Riccardo, 20/12/2026)", () => {
+  it("the bonus die of point-blank cancels the penalty die of three handgun shots", () => {
+    expect(firearmDice("bruciapelo", [], { shots: 3 })).toMatchObject({ difficulty: "regular", bonus: 1, penalty: 1 });
+  });
+});

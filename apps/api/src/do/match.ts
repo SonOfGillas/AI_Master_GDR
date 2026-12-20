@@ -2260,6 +2260,8 @@ export class MatchDO extends DurableObject<Env> {
         ...hitEnemies.map((e) => ({ nome: e.nome, des: 50 })),
         ...plan.attacchi.flatMap((a) => [a.attaccante, a.bersaglio]).map((n) => ({ nome: n, des: 50 })),
       ];
+      // A readied firearm goes at DEX +50 (rulebook p. 112; Riccardo, 20/12/2026).
+      const ready = (n: string) => (plan.combattimento.combattenti.some((c) => sameName(c.nome, n) && c.arma_pronta) ? 50 : 0);
       const named = party.filter((p) => listed.some((l) => sameName(l.nome, p.name)) || sameName(p.name, actor));
       // The party fights together unless the planner named only some of them.
       const members = named.length > 1 ? named : party;
@@ -2268,9 +2270,9 @@ export class MatchDO extends DurableObject<Env> {
         const pc = await this.playable(p.id);
         const hp = hpField(pc.template);
         const max = hp ? hpMax(pc.template, pc.data, this.loadState(pc.id), hp.path, hp.max) : null;
-        start.push({ nome: p.name, id: p.id, des: this.dexOf(pc) ?? listed.find((l) => sameName(l.nome, p.name))?.des ?? 50, tipo: p.tipo, ...(hp ? { hp_key: hp.path } : {}), ...(max ? { hp_max: max } : {}) });
+        start.push({ nome: p.name, id: p.id, des: (this.dexOf(pc) ?? listed.find((l) => sameName(l.nome, p.name))?.des ?? 50) + ready(p.name), tipo: p.tipo, ...(hp ? { hp_key: hp.path } : {}), ...(max ? { hp_max: max } : {}) });
       }
-      for (const l of listed) if (!party.some((p) => sameName(l.nome, p.name))) start.push({ nome: l.nome, des: l.des, tipo: "nemico" });
+      for (const l of listed) if (!party.some((p) => sameName(l.nome, p.name)) && !start.some((c) => sameName(c.nome, l.nome))) start.push({ nome: l.nome, des: l.des + ready(l.nome), tipo: "nemico" });
     }
     // Who flees or gets out of reach leaves the turns (live test 15: Melissa ran out of the door and kept her turn).
     const cs0 = loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined;

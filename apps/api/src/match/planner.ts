@@ -72,7 +72,8 @@ export const TurnPlanSchema = z.object({
   // Combat turns (combat.ts): the server orders by DEX and keeps the turns; the planner says when.
   combattimento: z.object({
     azione: z.enum(["nessuna", "inizia", "finisce"]).catch("nessuna"),
-    combattenti: List(z.object({ nome: S(60), des: z.coerce.number().int().min(1).max(300).catch(50) }), 12),
+    // A firearm already in hand when the fight starts shoots at DEX +50 (rulebook p. 112).
+    combattenti: List(z.object({ nome: S(60), des: z.coerce.number().int().min(1).max(300).catch(50), arma_pronta: z.boolean().catch(false).default(false) }), 12),
     /** Who leaves the fight in this turn: fled, out of reach, gone. */
     escono: List(S(60), 8),
   }).default({ azione: "nessuna", combattenti: [], escono: [] }),

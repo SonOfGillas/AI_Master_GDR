@@ -1141,6 +1141,19 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(d.messages.map((x: { content: string }) => x.content)).toContain("Bruno Neri esce dallo scontro.");
   });
 
+  it("a firearm in hand when the fight starts goes at DEX +50 (rulebook p. 112)", async () => {
+    const { m, stub } = await setup("always");
+    const plan: Record<string, unknown> = {
+      ...PLAN, richieste_tiro: [], azioni_nemici: [{ chi: "Il guardiano", cosa: "punta la pistola" }],
+      combattimento: { azione: "inizia", combattenti: [{ nome: "Il guardiano", des: 40, arma_pronta: true }] },
+    };
+    mockLlm({ planner: () => plan, archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] } });
+    await say(m, "Resto ferma");
+    await drainJobs(stub);
+    const lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines.find((l: string) => l.startsWith("Inizia il combattimento"))).toMatch(/^Inizia il combattimento\. Ordine per DES: Il guardiano \(90\) → Ada Ferri \(70\)/);
+  });
+
   it("ends the fight when nobody of the party can act (Riccardo, 20/12/2026)", async () => {
     const { m, stub } = await setup("always");
     const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
