@@ -789,4 +789,14 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
 - Le mitragliatrici a nastro hanno 250 colpi e cambiare il nastro richiede due round.
 - PF dei nemici: i giocatori non li vedono più. Vedono una barra in decimi e lo stato («ferito», «gravemente ferito», «a terra») sia nelle carte del danno sia nella barra dei turni. Il Master e il pannello Memoria dell'admin hanno ancora i numeri.
 - Corretto: un nemico atterrato perdeva il suo dado penalità quando attaccava un PG.
-- In tutto 140 test Worker verdi.
+- **Prove 19 e 20** (magazzino del porto, Jacob con un Thompson contro due contrabbandieri):
+  - il fuoco automatico ha funzionato come da manuale: 6 colpi dichiarati su due bersagli, 3 sprecati spostando il fuoco, la seconda raffica con un dado penalità in più, e il caricatore contato (20 → 11);
+  - Jacob non ha l'abilità Submachine Gun: ha tirato con la base 15, e le raffiche erano da 3;
+  - la raffica breve è stata un solo tiro da 3 colpi; il cambio di caricatore ha riportato il Thompson a 20/20;
+  - la barra dei turni mostrava ai giocatori solo «vita 100» e lo stato dei nemici, senza PF;
+  - da correggere:
+    - un 97 col Thompson non lo ha inceppato, perché il Master non aveva scritto il numero di malfunzionamento; ora le armi automatiche note (Thompson, Lewis, Bren, Browning…) hanno il loro numero dalla tabella delle armi;
+    - nella prova 19 il Master ha dato a Mickey una rivoltella invece del suo Thompson; ora il pianificatore deve usare l'arma scritta nella scheda del nemico;
+    - nella prova 20 Mickey ha sparato col Thompson solo nell'apertura, che non passa dal pianificatore, e quindi senza raffiche; poi è fuggito. Il fuoco automatico dei nemici sui PG è verificato solo dal test Worker;
+    - il narratore ha detto due volte cose sull'arma di Jacob che il server non aveva deciso (caricatore vuoto, inceppamento).
+- In tutto 141 test Worker verdi.

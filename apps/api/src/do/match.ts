@@ -37,7 +37,7 @@ import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, sh
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { damageBonusOf, damageExpression } from "../sheets/options";
 import {
-  attackKind, burstHits, canFireSeveral, extremeDamage, fireSkill, firearmDice, splitVolleys, volleyDice, impales, isHandgun, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize, weaponFromNote,
+  attackKind, burstHits, canFireSeveral, knownMalfunction, extremeDamage, fireSkill, firearmDice, splitVolleys, volleyDice, impales, isHandgun, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize, weaponFromNote,
   type AttackKind, type Defense, type FireMode, type PendingAttack,
 } from "../match/attack";
 import type { Level } from "../dice/d100";
@@ -2146,7 +2146,7 @@ export class MatchDO extends DurableObject<Env> {
       const skill = parseCheckWords(a.abilita).query.trim() || (kind === "ambiente" ? "Throw" : kind === "fuoco" ? (isHandgun(a.arma, "") || !/fucil|rifle|shotgun|carabin/i.test(a.arma) ? "Firearms (Handgun)" : "Firearms (Rifle/Shotgun)") : "Fighting (Brawl)");
       const base: PendingAttack = {
         bersaglio: a.bersaglio, arma: a.arma, danno: a.danno, abilita: skill, tipo: kind, distanza: a.distanza, condizioni: a.condizioni,
-        malf: a.malfunzionamento, manovra: a.manovra, automatica: a.automatica || a.raffica_fissa > 0, ...(a.incendia ? { incendia: a.incendia } : {}),
+        malf: knownMalfunction(a.arma, a.malfunzionamento), manovra: a.manovra, automatica: a.automatica || a.raffica_fissa > 0, ...(a.incendia ? { incendia: a.incendia } : {}),
         ...(a.raffica_fissa ? { raffica_fissa: a.raffica_fissa } : {}), ...(a.metri_tra_bersagli !== undefined ? { metri_tra_bersagli: a.metri_tra_bersagli } : {}),
         // The scene as a weapon: no defense unless the Master grants a dodge, never a counter-attack
         // (Riccardo, 20/12/2026: "se uno fa una bella azione è giusto che il nemico … subisca l'effetto e basta").

@@ -39,6 +39,19 @@ export const isHandgun = (arma: string, skill: string) => HANDGUN.test(arma) || 
 export const MACHINE_GUN = /\b(mitragliatric|machine ?gun|lewis|vickers|gatling|maxim|bren\b|m1917|m1919|browning (m1917|m1919|\.30|\.50)|\.30 browning|mg ?\d|hotchkiss)/i;
 const SEMI_AUTO = /\b(semiautomatic|semi-automatic|semiautomatico|garand|m1 carbine|carabina m1|sks|svt|fn fal|m14|ar-?15)/i;
 
+/**
+ * The malfunction number of well-known automatic weapons (weapons table, rulebook pp. 401–404), when the
+ * planner left 100 (live test 19: a Thompson fumbled on 97 and the narrator said it jammed; it had not).
+ */
+export function knownMalfunction(arma: string, planner: number): number {
+  if (planner < 100) return planner;
+  const a = arma.toLowerCase();
+  if (/\b(thompson|tommy|lewis|bren|gatling|vickers|maxim|m1917|m1919)\b|\.30 browning|browning (m1917|m1919)/.test(a)) return 96;
+  if (/\b(mp5|ak-?47|ak-?74|skorpion)\b/.test(a)) return /skorpion/.test(a) ? 96 : 97;
+  if (/\buzi\b/.test(a)) return 98;
+  return planner;
+}
+
 /** Several single shots in a round: a handgun, and any semi-automatic or automatic weapon (p. 113). */
 export const canFireSeveral = (arma: string, skill: string, automatic: boolean) => isHandgun(arma, skill) || automatic || SEMI_AUTO.test(arma);
 

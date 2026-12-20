@@ -273,3 +273,12 @@ describe("automatic fire (rulebook p. 113, Riccardo 20/12/2026)", () => {
     expect(reloaded(half)).toMatchObject({ colpi: 250, ricarica: 0 });
   });
 });
+
+describe("malfunction of well-known automatic weapons (live test 19)", () => {
+  it("a Thompson jams on 96+, the planner's number wins when it gave one", async () => {
+    const { knownMalfunction } = await import("../src/match/attack");
+    expect(knownMalfunction("Thompson SMG", 100)).toBe(96);
+    expect(knownMalfunction("Thompson SMG", 98)).toBe(98);
+    expect(knownMalfunction("rivoltella .38", 100)).toBe(100);
+  });
+});
