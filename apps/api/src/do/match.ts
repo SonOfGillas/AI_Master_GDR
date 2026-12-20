@@ -2134,6 +2134,22 @@ export class MatchDO extends DurableObject<Env> {
       const hp = hpField(c.template);
       if (cost > paid && hp) lines.push(await this.applyEffect({ chi: c.id, campo: hp.path, op: "delta", valore: -(cost - paid), condizione: "sempre", motivo: `${sp.incantesimo} senza punti magia` } as TurnPlan["effetti"][number], party, turnId));
     }
+    // Permanent POW (Bless Blade, Elder Sign): a sheet change, proposed to the admin like the
+    // archivist's; an undo takes the proposal back.
+    const pot = this.powOf(c);
+    if (sp.pot > 0 && pot && /^@?[a-z0-9_]+\.[a-z0-9_]+$/i.test(pot.ref)) {
+      for (let i = 0; i < times; i++) {
+        const field = pot.ref.replace(/^@/, "");
+        const from = pot.value - sp.pot * i;
+        this.sql.exec(
+          "INSERT INTO sheet_proposals (turn_id, character_id, field_key, old_json, new_json, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          turnId, c.id, field, JSON.stringify(from), JSON.stringify(Math.max(0, from - sp.pot)), `${sp.incantesimo}: costa ${sp.pot} POT permanenti`, now(),
+        );
+        const t = `${c.name}: ${pot.label} ${from} → ${Math.max(0, from - sp.pot)} per ${sp.incantesimo} (modifica della scheda da approvare)`;
+        this.systemEvent(t, c.id, { kind: "spell", who: c.name, spell: sp.incantesimo, pow_cost: sp.pot }, turnId);
+        lines.push(t);
+      }
+    }
     const san = sanField(c.template);
     if (sp.san && san) {
       for (let i = 0; i < times; i++) lines.push(await this.applyEffect({ chi: c.id, campo: san.path, op: "delta", valore: `-${sp.san.replace(/^-/, "")}`, condizione: "sempre", motivo: sp.incantesimo } as TurnPlan["effetti"][number], party, turnId));

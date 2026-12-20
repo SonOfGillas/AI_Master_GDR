@@ -1587,13 +1587,15 @@ describe("rounds of declarations and the Master resuming after a god correction 
     await call("POST", `/admin/matches/${m}/start`);
     await drainJobs(stub);
     mockLlm({ archivist: quiet, planner: { ...PLAN, richieste_tiro: [],
-      incantesimi: [{ chi: "Ada Ferri", incantesimo: "Elder Sign", pm: 3, san: "1", primo_lancio: false, bersaglio: "", danno: "", effetto: "Il segno protegge la porta" }] } });
+      incantesimi: [{ chi: "Ada Ferri", incantesimo: "Elder Sign", pm: 3, pot: 10, san: "1", primo_lancio: false, bersaglio: "", danno: "", effetto: "Il segno protegge la porta" }] } });
     await say(m, "Lancio Elder Sign sulla porta");
     await say(m, "Faccio la guardia", KEY_B);
     await drainJobs(stub);
     const lines = (await log(m)).messages.map((x: { content: string }) => x.content);
     expect(lines.some((l: string) => l.startsWith("Ada Ferri lancia Elder Sign"))).toBe(true);
     expect(lines.some((l: string) => /^Ada Ferri: SAN \d+ → \d+ \(Elder Sign\)/.test(l))).toBe(true);
+    // Its permanent POW: a sheet change for the admin to approve.
+    expect(lines.some((l: string) => /^Ada Ferri: \S+ \d+ → \d+ per Elder Sign \(modifica della scheda da approvare\)/.test(l))).toBe(true);
   });
 
   it("a divided party: a player alone in a place gets the Master at once; someone can say to go on without the others", async () => {
