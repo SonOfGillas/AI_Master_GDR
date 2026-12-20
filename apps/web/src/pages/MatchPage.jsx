@@ -604,12 +604,12 @@ function MatchStart({ info, matchId, seats, fail, onChanged }) {
         <option value="">Nessuno scenario</option>
         {(scenarios ?? []).map((sc) => <option key={sc.id} value={sc.id}>{sc.title}</option>)}
       </select>
-      {info.scenario && (
-        <button className="primary" disabled={busy || !seated} onClick={() => run(() => api.startMatch(matchId))}
-          title={seated ? "Il Master prepara la sessione leggendo lo scenario, poi apre con la scena iniziale (qualche minuto)" : "Serve almeno un giocatore seduto"}>
-          Inizia la partita
-        </button>
-      )}
+      {/* Without a scenario too (free play: the Master improvises the opening). Until it starts there
+          are no rounds and no fixed party (play by post, 20/12/2026). */}
+      <button className="primary" disabled={busy || !seated} onClick={() => run(() => api.startMatch(matchId))}
+        title={!seated ? "Serve almeno un giocatore seduto" : info.scenario ? "Il Master prepara la sessione leggendo lo scenario, poi apre con la scena iniziale (qualche minuto)" : "Gioco libero: il Master improvvisa la scena iniziale"}>
+        Inizia la partita
+      </button>
       {info.scenario && !seated && <span className="muted">Serve almeno un giocatore al tavolo.</span>}
     </div>
   );
