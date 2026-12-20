@@ -694,4 +694,21 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - i pulsanti di tiro offrono solo i modi che i colpi rimasti permettono;
   - **ricaricare** (`ricariche` nel piano) è un'azione: un caricatore nuovo in un round, oppure due colpi a round per rivoltelle e fucili (p. 113);
   - nella barra dei turni ogni combattente con un'arma da fuoco mostra i colpi, in rosso a zero; il pianificatore e il narratore li leggono in <fase>.
-- In tutto 127 test Worker verdi.
+- **Feriti, cure, incantesimi** (Riccardo: «trascinare fuori dal combattimento un altro personaggio… salvarlo dalla morte facendo first-aid… ci sono anche gli incantesimi»):
+  - **morente** (p. 120):
+    - un PG a 0 PF con una ferita grave, presa in quel colpo o prima, è «morente»;
+    - alla fine di ogni round il server tira la COS per lui e lo fa morire al primo fallimento;
+    - nella barra dei turni lo stato si vede;
+  - **Pronto Soccorso e Medicina** (`cure` nel piano):
+    - il server chiede il tiro a chi cura (o lo tira per un PNG del party) e applica i PF;
+    - il Pronto Soccorso dà 1 PF, oppure stabilizza un morente con 1 PF temporaneo: resta privo di sensi;
+    - la Medicina dà 1d3 PF; su un morente funziona solo dopo il Pronto Soccorso, e allora finisce lo stato di morente;
+  - **trascinare via un compagno**: chi trascina e chi è trascinato vanno in `combattimento.escono` ed escono dai turni;
+  - **incantesimi** (pp. 176-178, `incantesimi` nel piano):
+    - il server paga i costi in punti magia e Sanità; finiti i punti magia, li toglie dai PF. Se la scheda non ha i punti magia, parte da POW/5;
+    - al primo lancio chiede POW difficile. Se fallisce non succede nulla; se fallisce anche il tiro forzato, l'incantesimo funziona ma il prezzo si paga 1d6 volte;
+    - gli incantesimi riusciti si ricordano e non chiedono più il tiro di lancio;
+    - gestisce il POW contrapposto contro il bersaglio e il danno dell'incantesimo;
+    - un nemico lancia senza costi né tiro di lancio;
+  - l'archivista non ripete un cambiamento che il server ha già fatto nello stesso turno: nel test, la Sanità persa con l'incantesimo veniva tolta due volte.
+- In tutto 129 test Worker verdi.

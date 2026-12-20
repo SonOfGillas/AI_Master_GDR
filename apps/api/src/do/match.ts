@@ -20,7 +20,7 @@ import {
   type Prep, type PrepRow, type PrepTrigger, type Scene,
 } from "../match/prep";
 
-import { d100Check, DIFFICULTY_IT, LEVEL_IT, luckOptions, resolveReaction, type D100Result, type Difficulty, type Reaction } from "../dice/d100";
+import { d100Check, DIFFICULTY_IT, LEVEL_IT, luckOptions, RANK_OF, resolveReaction, type D100Result, type Difficulty, type Reaction } from "../dice/d100";
 import { DiceError, isDiceExpression, rollDice } from "../dice/expr";
 import { cryptoRng, type Rng } from "../dice/rng";
 import { getMeta, migrate, setMeta } from "../db/migrate";
@@ -41,7 +41,7 @@ import {
   type AttackKind, type Defense, type FireMode, type PendingAttack,
 } from "../match/attack";
 import type { Level } from "../dice/d100";
-import { enemyKey, enemyState, hpField, hpMax, renderEnemies, woundOutcome, type Enemy } from "../match/wounds";
+import { enemyKey, enemyState, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
 import type { CampaignInfo, PlayCharacter } from "./campaign";
@@ -167,7 +167,11 @@ export interface MatchInfo {
  * at init and only ever talks to that CampaignDO. No method accepts a campaign id from outside.
  */
 /** The condition of a PC or party NPC who left a fight (fled, out of reach): cleared when the fight ends. */
+type Spell = TurnPlan["incantesimi"][number];
 const LEFT_FIGHT = "fuori dallo scontro";
+/** 0 HP with a major wound (rulebook p. 120), and after a successful First Aid. */
+const DYING = "morente";
+const STABILIZED = "stabilizzato";
 
 export class MatchDO extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -1423,6 +1427,8 @@ export class MatchDO extends DurableObject<Env> {
       diceLines.push(`${en.nome} entra nello scontro: ${en.pf_max} PF`);
     }
     this.reloads(plan.ricariche, turnId, diceLines);
+    await this.planCures(turn, plan, ctx, turnId, diceLines);
+    await this.planSpells(turn, plan, ctx, turnId, diceLines);
     const attacks = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
     const applied: string[] = [];
     // In a fight the server rolls the damage of the attacks: a damage the planner also wrote on HP would
@@ -1661,6 +1667,199 @@ export class MatchDO extends DurableObject<Env> {
   // ======================= attacks and damage (Riccardo, 20/12/2026; match/attack.ts) =======================
 
   /** The combat state now, if a fight is on. */
+  // ======================= Dying, First Aid, Medicine (rulebook p. 120) =======================
+
+  /** At the end of every round each dying character rolls CON: a failure kills (the server rolls it). */
+  private async dyingRolls(turnId: number): Promise<string[]> {
+    const lines: string[] = [];
+    for (const [k, v] of Object.entries(loadWorld(this.sql))) {
+      if (!k.startsWith("condizioni.") || (v as { stato?: string } | null)?.stato !== DYING) continue;
+      const id = k.slice("condizioni.".length);
+      if (this.fallenIds().includes(id)) continue;
+      const c = await this.playable(id).catch(() => null);
+      const con = c ? this.conOf(c) : null;
+      if (!c || !con) continue;
+      const r = d100Check(this.rng, con.value, {});
+      if (r.success) {
+        const t = `${c.name} sta morendo: prova di ${con.label} ${con.value}: ${r.roll}, ${LEVEL_IT[r.level]}. Resiste ancora un round.`;
+        this.systemEvent(t, c.id, { kind: "dying", who: c.name, roll: r.roll, value: con.value, level: r.level, alive: true }, turnId);
+        lines.push(t);
+      } else {
+        const cause = "morto per le ferite, senza un Pronto Soccorso in tempo";
+        this.systemEvent(`${c.name} sta morendo: prova di ${con.label} ${con.value}: ${r.roll}, ${LEVEL_IT[r.level]}.`, c.id, { kind: "dying", who: c.name, roll: r.roll, value: con.value, level: r.level, alive: false }, turnId);
+        this.sql.exec("INSERT INTO fallen (character_id, turn_id, cause, created_at) VALUES (?, ?, ?, ?)", c.id, turnId, cause, now());
+        setMeta(this.sql, `name:${c.id}`, c.name);
+        setWorld(this.sql, k, null, turnId, "archivist");
+        const msg = this.systemMessage(`${c.name} è morto: ${cause}.`, c.id);
+        this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+        lines.push(`${c.name} fallisce la prova di ${con.label} ed è morto.`);
+      }
+    }
+    return lines;
+  }
+
+  /** First Aid or Medicine in the plan: a PC rolls when asked, a party NPC rolls now. */
+  private async planCures(turn: TurnRow, plan: TurnPlan, ctx: { seated: { id: string; name: string }[]; npcs: { id: string; name: string }[] }, turnId: number, diceLines: string[]) {
+    const party = [...ctx.seated, ...ctx.npcs];
+    for (const cu of plan.cure) {
+      const pc = findByName(ctx.seated, cu.chi);
+      const npc = findByName(ctx.npcs, cu.chi);
+      if (!findByName(party, cu.paziente)) {
+        diceLines.push(`(cura di ${cu.chi} su ${cu.paziente}: non è del party, il sistema non registra PF)`);
+        continue;
+      }
+      if (pc && turn.mode !== "roll" && pc.id === turn.actor_character_id) {
+        setWorld(this.sql, `cura.${pc.id}`, { paziente: cu.paziente, abilita: cu.abilita }, turnId, "archivist");
+        plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, pc.name));
+        plan.richieste_tiro.push({ chi: pc.name, prova: cu.abilita });
+        diceLines.push(`${pc.name} cura ${cu.paziente} (${cu.abilita}): tiro richiesto al giocatore. Non raccontare l'esito.`);
+      } else if (npc) {
+        const c = await this.playable(npc.id);
+        const sk = findRollable(c.template, c.data, this.loadState(c.id), cu.abilita);
+        const r = d100Check(this.rng, sk?.value ?? 30, {});
+        this.systemEvent(`Tiro di ${c.name} (PNG del party), ${sk?.label ?? cu.abilita} ${sk?.value ?? 30}: ${r.roll}, ${LEVEL_IT[r.level]}`, c.id, { kind: "attack_roll", attacker: c.name, target: cu.paziente, skill: sk?.label ?? cu.abilita, value: sk?.value ?? 30, roll: r.roll, level: r.level }, turnId);
+        diceLines.push(await this.applyCure(c.name, cu.paziente, cu.abilita, r.success, turnId, party));
+      }
+    }
+  }
+
+  /**
+   * First Aid: 1 HP, or a dying patient stabilized on 1 temporary HP. Medicine: 1D3 HP; on a dying
+   * patient only after First Aid, and then the dying ends (rulebook p. 120).
+   */
+  private async applyCure(healer: string, patientName: string, skill: string, success: boolean, turnId: number, party: { id: string; name: string }[]): Promise<string> {
+    const who = findByName(party, patientName);
+    const firstAid = !/medic/i.test(skill);
+    const say = (t: string, extra: Record<string, unknown> = {}) => (this.systemEvent(t, who?.id ?? null, { kind: "cure", healer, who: who?.name ?? patientName, skill, success, ...extra }, turnId), t);
+    if (!who) return say(`${healer} cura ${patientName}: nessun effetto registrato.`);
+    if (!success) return say(`${healer} tenta ${firstAid ? "il Pronto Soccorso" : "la Medicina"} su ${who.name}, senza riuscirci.`);
+    const c = await this.playable(who.id);
+    const hp = hpField(c.template);
+    if (!hp) return say(`${healer} cura ${who.name}.`);
+    const state = this.loadState(c.id);
+    const cur = Number(state[hp.path] ?? 0);
+    const max = hpMax(c.template, c.data, state, hp.path, hp.max) ?? cur + 3;
+    const cond = (loadWorld(this.sql)[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato;
+    const heal = async (n: number, why: string) => {
+      const amount = Math.min(n, Math.max(0, max - cur));
+      if (amount > 0) await this.applyEffect({ chi: c.id, campo: hp.path, op: "delta", valore: amount, condizione: "sempre", motivo: why } as TurnPlan["effetti"][number], party, turnId);
+      return amount;
+    };
+    if (firstAid) {
+      if (cond === DYING) {
+        await this.applyEffect({ chi: c.id, campo: hp.path, op: "set", valore: 1, condizione: "sempre", motivo: `Pronto Soccorso di ${healer}` } as TurnPlan["effetti"][number], party, turnId);
+        setWorld(this.sql, `condizioni.${c.id}`, { chi: c.name, stato: STABILIZED }, turnId, "archivist");
+        return say(`${healer} stabilizza ${c.name} con il Pronto Soccorso: 1 PF temporaneo. È ancora privo di sensi e serve la Medicina.`, { stabilized: true });
+      }
+      if (cond === STABILIZED) return say(`${c.name} è già stabilizzato: ora serve la Medicina.`);
+      const n = await heal(1, `Pronto Soccorso di ${healer}`);
+      return say(`${healer} presta il Pronto Soccorso a ${c.name}: ${n ? "+1 PF" : "nessun PF da recuperare"}.`, { hp: n });
+    }
+    if (cond === DYING) return say(`La Medicina non basta: ${c.name} sta morendo e prima serve un Pronto Soccorso riuscito.`);
+    const r = rollDice("1d3", this.rng);
+    if (cond === STABILIZED) setWorld(this.sql, `condizioni.${c.id}`, null, turnId, "archivist");
+    const n = await heal(r.total, `Medicina di ${healer}`);
+    return say(`${healer} cura ${c.name} con la Medicina: 1d3 (${r.total}) → +${n} PF${cond === STABILIZED ? "; non sta più morendo" : ""}.`, { hp: n });
+  }
+
+  // ======================= Spells (rulebook pp. 176–178) =======================
+
+  /** Who casts a spell in this turn: the costs are paid on casting; a first casting asks a Hard POW roll. */
+  private async planSpells(turn: TurnRow, plan: TurnPlan, ctx: { seated: { id: string; name: string }[]; npcs: { id: string; name: string }[] }, turnId: number, diceLines: string[]) {
+    const party = [...ctx.seated, ...ctx.npcs];
+    for (const sp of plan.incantesimi) {
+      const pc = findByName(ctx.seated, sp.chi);
+      const npc = findByName(ctx.npcs, sp.chi);
+      if (pc && (turn.mode === "roll" || pc.id !== turn.actor_character_id)) continue;
+      if (pc || npc) {
+        const c = await this.playable((pc ?? npc)!.id);
+        diceLines.push(...await this.payMagic(c, sp, 1, turnId, party));
+        const known = ((loadWorld(this.sql)[`incantesimi_noti.${c.id}`] as string[] | undefined) ?? []).includes(normName(sp.incantesimo));
+        // NPCs and monsters do not roll to cast (p. 177).
+        const lancio = !!pc && sp.primo_lancio && !known;
+        if (pc && (lancio || (sp.pow_bersaglio && sp.bersaglio))) {
+          setWorld(this.sql, `incantesimo.${c.id}`, { ...sp, lancio }, turnId, "archivist");
+          const pow = this.powOf(c)?.label ?? "POW";
+          plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, c.name));
+          plan.richieste_tiro.push({ chi: c.name, prova: lancio ? `${pow} difficile` : pow });
+          diceLines.push(`${c.name} lancia ${sp.incantesimo}: ${lancio ? "primo lancio, tiro di POW difficile" : "POW contrapposto"} richiesto al giocatore. Non raccontare l'esito.`);
+          continue;
+        }
+        diceLines.push(...await this.castResolved(c, { ...sp, lancio: false }, true, "regular", false, turnId, party));
+        continue;
+      }
+      // An enemy casts: no costs counted, no casting roll; the damage the spell deals.
+      const t = `${sp.chi} lancia ${sp.incantesimo}${sp.effetto ? `: ${sp.effetto}` : ""}.`;
+      this.systemEvent(t, null, { kind: "spell", who: sp.chi, spell: sp.incantesimo, success: true }, turnId);
+      diceLines.push(t);
+      if (sp.danno && sp.bersaglio) diceLines.push(await this.dealDamage(null, sp.chi, sp.bersaglio, sp.danno, sp.incantesimo, "ambiente", "normal", turnId, party));
+    }
+  }
+
+  private powOf(c: PlayCharacter) {
+    const st = this.loadState(c.id);
+    return findRollable(c.template, c.data, st, "POW") ?? findRollable(c.template, c.data, st, "POT") ?? findRollable(c.template, c.data, st, "Potere");
+  }
+
+  /** Magic points (from hit points once they run out) and Sanity, `times` times (p. 176, p. 178). */
+  private async payMagic(c: PlayCharacter, sp: Spell, times: number, turnId: number, party: { id: string; name: string }[]): Promise<string[]> {
+    const lines: string[] = [];
+    const cost = sp.pm * times;
+    if (cost > 0) {
+      const f = mpField(c.template);
+      const wkey = `punti_magia.${c.id}`;
+      const have = f ? Number(this.loadState(c.id)[f.path] ?? 0) : Number(loadWorld(this.sql)[wkey] ?? Math.floor((this.powOf(c)?.value ?? 50) / 5));
+      const paid = Math.min(have, cost);
+      if (f && paid > 0) lines.push(await this.applyEffect({ chi: c.id, campo: f.path, op: "delta", valore: -paid, condizione: "sempre", motivo: sp.incantesimo } as TurnPlan["effetti"][number], party, turnId));
+      if (!f) {
+        setWorld(this.sql, wkey, have - paid, turnId, "archivist");
+        lines.push(`${c.name}: punti magia ${have} → ${have - paid} (${sp.incantesimo})`);
+      }
+      const hp = hpField(c.template);
+      if (cost > paid && hp) lines.push(await this.applyEffect({ chi: c.id, campo: hp.path, op: "delta", valore: -(cost - paid), condizione: "sempre", motivo: `${sp.incantesimo} senza punti magia` } as TurnPlan["effetti"][number], party, turnId));
+    }
+    const san = sanField(c.template);
+    if (sp.san && san) {
+      for (let i = 0; i < times; i++) lines.push(await this.applyEffect({ chi: c.id, campo: san.path, op: "delta", valore: `-${sp.san.replace(/^-/, "")}`, condizione: "sempre", motivo: sp.incantesimo } as TurnPlan["effetti"][number], party, turnId));
+    }
+    return lines;
+  }
+
+  /**
+   * The casting roll, or the POW roll against the target. A failed first casting: nothing happens; a
+   * pushed one that fails still works, and the costs are paid again 1D6 times (p. 178).
+   */
+  private async castResolved(c: PlayCharacter, sp: Spell & { lancio: boolean }, success: boolean, level: Level, pushed: boolean, turnId: number, party: { id: string; name: string }[]): Promise<string[]> {
+    const lines: string[] = [];
+    const event = (t: string, extra: Record<string, unknown>) => (this.systemEvent(t, c.id, { kind: "spell", who: c.name, spell: sp.incantesimo, ...extra }, turnId), lines.push(t));
+    if (pushed) lines.push(...await this.payMagic(c, sp, 1, turnId, party)); // a second attempt pays again
+    if (sp.lancio && !success) {
+      if (!pushed) {
+        event(`${c.name} non riesce a lanciare ${sp.incantesimo}: non succede nulla. Può riprovare forzando il tiro e pagando di nuovo.`, { success: false });
+        return lines;
+      }
+      const times = rollDice("1d6", this.rng).total;
+      event(`Il lancio forzato di ${sp.incantesimo} fallisce: l'incantesimo funziona, ma ${c.name} ne paga il prezzo ${times} volte.`, { success: true, backlash: times });
+      lines.push(...await this.payMagic(c, sp, times, turnId, party));
+    }
+    if (sp.lancio && (success || pushed)) {
+      const key = `incantesimi_noti.${c.id}`;
+      const known = (loadWorld(this.sql)[key] as string[] | undefined) ?? [];
+      setWorld(this.sql, key, [...new Set([...known, normName(sp.incantesimo)])], turnId, "archivist");
+    }
+    // Against an unwilling target: an opposed POW roll, the target rolled by the server.
+    if (sp.pow_bersaglio && sp.bersaglio) {
+      const casterLevel: Level = sp.lancio && !success ? "regular" : level;
+      const t = d100Check(this.rng, sp.pow_bersaglio, {});
+      const wins = RANK_OF[casterLevel] > RANK_OF[t.level] || (RANK_OF[casterLevel] === RANK_OF[t.level] && casterLevel !== "failure" && (this.powOf(c)?.value ?? 0) >= sp.pow_bersaglio);
+      event(`POW contrapposto: ${c.name} ${LEVEL_IT[casterLevel]} contro ${sp.bersaglio} ${t.roll} (${LEVEL_IT[t.level]}) → ${wins ? `${sp.bersaglio} subisce l'incantesimo` : `${sp.bersaglio} resiste`}.`, { success: wins, opposed: true });
+      if (!wins) return lines;
+    }
+    event(`${c.name} lancia ${sp.incantesimo}${sp.effetto ? `: ${sp.effetto}` : ""}.`, { success: true });
+    if (sp.danno && sp.bersaglio) lines.push(await this.dealDamage(c.id, c.name, sp.bersaglio, sp.danno, sp.incantesimo, "ambiente", "normal", turnId, party));
+    return lines;
+  }
+
   /** The rounds in a combatant's firearm: full the first time it shoots (capacity from the planner or the weapon). */
   private ammoOf(who: string, arma: string, automatic: boolean, capacity: number | undefined, turnId: number | null): Ammo {
     const stored = loadWorld(this.sql)[ammoKey(who)] as Ammo | undefined;
@@ -2010,6 +2209,20 @@ export class MatchDO extends DurableObject<Env> {
         lines.push(...await this.strike({ id: actor.id, name: actor.name }, pend, { roll: roll.total, level, success: roll.outcome === "success" }, want?.value ?? roll.target ?? 50, turnId, party));
       }
     }
+    const cure = world[`cura.${actor.id}`] as { paziente: string; abilita: string } | undefined;
+    if (cure && roll && roll.check_id !== "reaction") {
+      const want = findRollable(actor.template, actor.data, this.loadState(actor.id), cure.abilita);
+      if (!want || roll.label.toLowerCase().includes(want.label.toLowerCase())) {
+        setWorld(this.sql, `cura.${actor.id}`, null, turnId, "archivist");
+        lines.push(await this.applyCure(actor.name, cure.paziente, cure.abilita, roll.outcome === "success", turnId, party));
+      }
+    }
+    const spell = world[`incantesimo.${actor.id}`] as (Spell & { lancio: boolean }) | undefined;
+    if (spell && roll && roll.check_id !== "reaction" && /pow|pot|potere/i.test(roll.label)) {
+      setWorld(this.sql, `incantesimo.${actor.id}`, null, turnId, "archivist");
+      const pushed = !!this.sql.exec<{ p: number | null }>("SELECT pushed_from AS p FROM rolls WHERE message_id = ? ORDER BY id DESC LIMIT 1", triggerId).toArray()[0]?.p;
+      lines.push(...await this.castResolved(actor, spell, roll.outcome === "success", (roll.outcome_level ?? "failure") as Level, pushed, turnId, party));
+    }
     const con = world[`prova_cos.${actor.id}`] as { chi: string } | undefined;
     const conSkill = con ? this.conOf(actor) : null;
     if (con && roll && conSkill && roll.label.toLowerCase().includes(conSkill.label.toLowerCase())) {
@@ -2263,7 +2476,7 @@ export class MatchDO extends DurableObject<Env> {
     };
     return (c) =>
       c.tipo === "nemico" ? (((world[enemyKey(c.nome)] as Enemy | undefined)?.pf ?? 1) <= 0 || (world[enemyKey(c.nome)] as Enemy | undefined)?.stato === "fuggito")
-      : !!c.id && (fallen.has(c.id) || (c.tipo === "pg" && !seated.has(c.id)) || down(c) || ["privo di sensi", LEFT_FIGHT].includes((world[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato ?? ""));
+      : !!c.id && (fallen.has(c.id) || (c.tipo === "pg" && !seated.has(c.id)) || down(c) || ["privo di sensi", LEFT_FIGHT, DYING, STABILIZED].includes((world[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato ?? ""));
   }
 
   /** For the match page: the round, the order and whose turn it is. */
@@ -2279,7 +2492,8 @@ export class MatchDO extends DurableObject<Env> {
         const pf = en ? en.pf : c.id && c.hp_key ? Number(this.loadState(c.id)[c.hp_key]) : NaN;
         const max = en ? en.pf_max : c.hp_max;
         const am = world[ammoKey(c.nome)] as Ammo | undefined;
-        return { nome: c.nome, tipo: c.tipo, out: out(c), pf: Number.isFinite(pf) ? pf : null, pf_max: max ?? null, stato: en?.stato ?? null, colpi: am && typeof am === "object" ? ammoText(am) : null };
+        const cond = c.id ? (world[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato : undefined;
+        return { nome: c.nome, tipo: c.tipo, out: out(c), pf: Number.isFinite(pf) ? pf : null, pf_max: max ?? null, stato: en?.stato ?? cond ?? null, colpi: am && typeof am === "object" ? ammoText(am) : null };
       }),
       next: cs.ordine[cs.indice]?.nome ?? null,
       waiting: cs.attesa ?? waitingPc(cs, out)?.nome ?? null,
@@ -2352,7 +2566,14 @@ export class MatchDO extends DurableObject<Env> {
       this.systemEvent(`${c.nome} esce dallo scontro.`, c.id ?? null, { kind: "combat", phase: "leave", who: c.nome }, turnId);
     }
     const end = plan.combattimento.azione === "finisce";
-    return this.advanceCombat(turnId, actor, mode, { start, end, actorRollPending: plan.richieste_tiro.some((r) => sameName(r.chi, actor)) });
+    const roundBefore = (loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined)?.round ?? 0;
+    const res = this.advanceCombat(turnId, actor, mode, { start, end, actorRollPending: plan.richieste_tiro.some((r) => sameName(r.chi, actor)) });
+    const roundAfter = (loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined)?.round ?? 0;
+    if (roundBefore && roundAfter > roundBefore) {
+      const dying = await this.dyingRolls(turnId);
+      if (dying.length) res.line = [res.line, ...dying].filter(Boolean).join("\n");
+    }
+    return res;
   }
 
   /**
@@ -2419,8 +2640,15 @@ export class MatchDO extends DurableObject<Env> {
     const hp = hpField(c.template);
     if (!hp || hp.path !== key || typeof prev !== "number" || typeof next !== "number") return;
     const state = this.loadState(c.id);
-    const w = woundOutcome(prev, next, hpMax(c.template, c.data, state, hp.path, hp.max), c.template.dice_system === "d100_levels", delta !== undefined && delta < 0 ? -delta : undefined);
+    const hadMajor = !!loadWorld(this.sql)[`ferita_grave.${c.id}`];
+    const w = woundOutcome(prev, next, hpMax(c.template, c.data, state, hp.path, hp.max), c.template.dice_system === "d100_levels", delta !== undefined && delta < 0 ? -delta : undefined, hadMajor);
     if (w.kind === "none") return;
+    // Dying (rulebook p. 120): 0 HP with a major wound, now or earlier. A CON roll at every round's end.
+    if (w.kind === "major" || (w.kind === "zero" && w.dying)) setWorld(this.sql, `ferita_grave.${c.id}`, true, turnId, "archivist");
+    if (w.kind === "zero" && w.dying) {
+      setWorld(this.sql, `condizioni.${c.id}`, { chi: c.name, stato: DYING }, turnId, "archivist");
+      setWorld(this.sql, `prova_cos.${c.id}`, null, turnId, "archivist");
+    }
     let text: string;
     if (w.kind === "dead") {
       if (this.fallenIds().includes(c.id)) return;
@@ -2788,7 +3016,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
       for (const op of a.operazioni_stato) {
-        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
+        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|cura\.|incantesimo\.|incantesimi_noti\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
         setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
       }
       // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).
@@ -2805,6 +3033,12 @@ export class MatchDO extends DurableObject<Env> {
         const c = byRef(op.chi);
         if (!c) {
           skipped.push(`personaggio sconosciuto: ${op.chi}`);
+          continue;
+        }
+        // A field the server already changed in this turn (a spell's Sanity, a cure's HP): the archivist
+        // would read the same change in the narration and apply it twice.
+        if (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM character_state_history WHERE turn_id = ? AND character_id = ? AND key = ? AND source != 'archivist'", turnId, c.id, op.campo).one().n > 0) {
+          skipped.push(`${c.name} ${op.campo}: già cambiato dal sistema in questo turno`);
           continue;
         }
         if (fightTurn && /(^|\.)(hp|pf|punti_ferita|hit_points)$/i.test(op.campo)) {

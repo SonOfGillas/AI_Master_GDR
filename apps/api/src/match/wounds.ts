@@ -32,24 +32,40 @@ export function hpMax(t: SheetTemplate, data: SheetData, state: StateMap, path: 
   return typeof v === "number" ? v : null;
 }
 
-export type WoundOutcome = { kind: "none" } | { kind: "major"; note: string } | { kind: "zero"; note: string } | { kind: "dead"; cause: string };
+export type WoundOutcome = { kind: "none" } | { kind: "major"; note: string } | { kind: "zero"; note: string; dying: boolean } | { kind: "dead"; cause: string };
 
 /**
  * What a change of HP means. A loss of at least half the maximum in one blow is a major wound; a loss
  * of at least the maximum in one blow kills; reaching 0 leaves the PC unconscious (or dying, with a major
  * wound): the Master narrates it, and the archivist records a death only when the story tells one.
  */
-export function woundOutcome(prev: number, next: number, max: number | null, d100: boolean, damage?: number): WoundOutcome {
+/** A dynamic numeric field of the sheet by its key or label (Sanity, magic points). */
+export function dynamicField(t: SheetTemplate, keys: RegExp, labels: RegExp): { path: string; label: string } | null {
+  for (const g of t.groups) {
+    if (g.type === "list") continue;
+    for (const f of g.fields ?? []) {
+      if (f.dynamic && (f.type === "int" || f.type === "number") && (keys.test(f.key) || labels.test(f.label))) return { path: `${g.key}.${f.key}`, label: f.label };
+    }
+  }
+  return null;
+}
+export const sanField = (t: SheetTemplate) => dynamicField(t, /^(san|sanity|sanita)$/, /^(san|sanità|sanita|sanity)$/i);
+export const mpField = (t: SheetTemplate) => dynamicField(t, /^(mp|pm|magic_points|punti_magia)$/, /^(pm|mp|punti magia|magic points)$/i);
+
+/** `hadMajor`: a major wound taken earlier also makes 0 HP dying (rulebook p. 120). */
+export function woundOutcome(prev: number, next: number, max: number | null, d100: boolean, damage?: number, hadMajor = false): WoundOutcome {
   // The blow as dealt, not as clamped at 0: 11 damage on 5 HP is still an 11-point blow.
   const loss = damage ?? prev - next;
   if (loss <= 0) return { kind: "none" };
   if (max !== null && loss >= max) return { kind: "dead", cause: `ferita mortale: ${loss} PF in un colpo solo, con ${max} PF massimi` };
   const major = d100 && max !== null && loss >= Math.ceil(max / 2);
   if (next <= 0) {
+    const dying = d100 && (major || hadMajor);
     return {
       kind: "zero",
-      note: major
-        ? "è a 0 PF con una ferita grave: sta morendo. Senza Pronto Soccorso riuscito morirà presto (regole del manuale)"
+      dying,
+      note: dying
+        ? "è a 0 PF con una ferita grave: sta morendo. Tira COS alla fine di ogni round e muore al primo fallimento: solo un Pronto Soccorso riuscito lo stabilizza"
         : "è a 0 PF: perde i sensi. Non agisce finché non viene curato o si riprende",
     };
   }

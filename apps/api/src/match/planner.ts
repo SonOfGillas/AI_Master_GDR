@@ -71,6 +71,19 @@ export const TurnPlanSchema = z.object({
   }), 8),
   /** What each enemy in its slot does when it does not attack: flees, surrenders, hides, reloads. */
   azioni_nemici: List(z.object({ chi: S(60), cosa: S(200) }), 6),
+  /** First Aid or Medicine on a party member (rulebook p. 120): the server asks the roll and heals. */
+  cure: List(z.object({ chi: S(60), paziente: S(60), abilita: S(40).default("First Aid") }), 3),
+  /** Spells cast in this turn (rulebook pp. 176–178): the server pays the costs and asks the casting roll. */
+  incantesimi: List(z.object({
+    chi: S(60), incantesimo: S(80),
+    pm: z.coerce.number().int().min(0).max(100).catch(0),
+    san: S(20).default(""),
+    primo_lancio: z.boolean().catch(false),
+    bersaglio: S(60).default(""),
+    danno: S(40).default(""),
+    pow_bersaglio: z.coerce.number().int().min(1).max(300).optional().catch(undefined),
+    effetto: S(200).default(""),
+  }), 3),
   /** Who reloads a firearm in this turn: the server counts the rounds (ammo.ts). */
   ricariche: List(S(60), 6),
   // Combat turns (combat.ts): the server orders by DEX and keeps the turns; the planner says when.

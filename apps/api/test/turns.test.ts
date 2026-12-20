@@ -168,7 +168,7 @@ async function setup(planMode: "off" | "always" = "off") {
   vi.restoreAllMocks();
   const other = structuredClone(EXTRACTED);
   other.identita.nome = "Bruno Neri";
-  other.abilita.push({ name: "Fighting (Brawl)", value: 30, half: null, fifth: null });
+  other.abilita.push({ name: "Fighting (Brawl)", value: 30, half: null, fifth: null }, { name: "First Aid", value: 50, half: null, fifth: null });
   mockLlm({ extract: other });
   const bruno = (await call("POST", `/admin/campaigns/${c}/characters`, { source_text: SOURCE.replace("ADA FERRI", "BRUNO NERI") })).data.character.id as string;
   vi.restoreAllMocks();
@@ -1194,6 +1194,80 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     await say(m, "Ricarico la derringer");
     await drainJobs(stub);
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["munizioni.ada_ferri"]).toMatchObject({ colpi: 2, capienza: 2 });
+  });
+
+  it("dying: a CON roll every round, First Aid stabilizes (rulebook p. 120; Riccardo, 20/12/2026)", async () => {
+    const { m, ada, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    // A major wound (10 of 11), then the last point: Ada is dying.
+    const blows = [-10, -1].map((v) => ({ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: v, condizione: "sempre", motivo: "crollo" }));
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 12, des: 10 }], combattimento: { azione: "inizia", combattenti: [] }, effetti: blows };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Resto ferma sotto la trave");
+    await drainJobs(stub);
+    let d = await log(m);
+    expect(d.messages.map((x: { content: string }) => x.content).some((l: string) => l.includes("sta morendo"))).toBe(true);
+    expect(d.combat.order.find((x: { nome: string }) => x.nome === "Ada Ferri").stato).toBe("morente");
+    // Bruno's turn ends the round: the guardian acts, then the round's end, Ada's CON roll (20 on 60).
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3]);
+    });
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [{ chi: "Il guardiano", cosa: "ringhia" }] };
+    await say(m, "Corro da Ada", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.messages.map((x: { content: string }) => x.content).some((l: string) => /^Ada Ferri sta morendo: prova di CON 60: 20, .*Resiste ancora un round\.$/.test(l))).toBe(true);
+    // Round 2, Bruno: First Aid on Ada (20 on 50).
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [{ chi: "Il guardiano", cosa: "ringhia" }], cure: [{ chi: "Bruno Neri", paziente: "Ada Ferri", abilita: "First Aid" }] };
+    await say(m, "Le presto il pronto soccorso", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests).toEqual([expect.objectContaining({ character_name: "Bruno Neri", args: "First Aid" })]);
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3]);
+    });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const r = await say(m, "/roll First Aid", KEY_B);
+    expect(r.status).toBe(201);
+    if (r.data.messages[0].roll.status === "pending") await call("POST", `/matches/${m}/rolls/${r.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_B));
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.messages.map((x: { content: string }) => x.content)).toContain("Bruno Neri stabilizza Ada Ferri con il Pronto Soccorso: 1 PF temporaneo. È ancora privo di sensi e serve la Medicina.");
+    expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.hp"]).toBe(1);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world[`condizioni.${ada}`]).toMatchObject({ stato: "stabilizzato" });
+  });
+
+  it("a spell: the costs are paid, a first casting asks Hard POW, then it hits (rulebook pp. 176-178)", async () => {
+    const { m, ada, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [{ chi: "Ada Ferri", campo: "derivati.san", op: "delta", valore: -3, motivo: "incantesimo" }], proposte_scheda: [] };
+    const spell = { chi: "Ada Ferri", incantesimo: "Fiamma nera", pm: 4, san: "1d4", primo_lancio: true, bersaglio: "Il guardiano", danno: "1d6" };
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 12, des: 10 }], combattimento: { azione: "inizia", combattenti: [] }, incantesimi: [spell] };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([2]); // the Sanity cost: 1d4 = 2
+    });
+    await say(m, "Recito la formula della Fiamma nera contro il guardiano");
+    await drainJobs(stub);
+    let d = await log(m);
+    expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests).toEqual([expect.objectContaining({ character_name: "Ada Ferri", args: "POW difficile" })]);
+    let world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world[`punti_magia.${ada}`]).toBe(9); // a fifth of POW 65 = 13, less 4
+    // Sanity: 2 from the spell, and the archivist's -3 for the same thing is not applied again.
+    expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.san"]).toBe(63);
+    // POW 20, a hard success on 65; the flame 1d6 = 5.
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3, 5]);
+    });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const r = await say(m, "/roll POW difficile");
+    expect(r.status).toBe(201);
+    if (r.data.messages[0].roll.status === "pending") await call("POST", `/matches/${m}/rolls/${r.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_A));
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.messages.map((x: { content: string }) => x.content)).toContain("Ada Ferri lancia Fiamma nera.");
+    world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["nemici.il_guardiano"]).toMatchObject({ pf: 7 });
+    expect(world[`incantesimi_noti.${ada}`]).toEqual(["fiamma nera"]);
   });
 
   it("ends the fight when nobody of the party can act (Riccardo, 20/12/2026)", async () => {

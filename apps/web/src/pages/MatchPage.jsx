@@ -417,7 +417,7 @@ function CombatEvent({ event: e, text }) {
       </div>
     );
   }
-  const ICON = { miss: "💨", maneuver: "🤼", malfunction: "⚙", aim: "🔭", burst: "💥", attack_roll: "🎲", ammo: "🔫" };
+  const ICON = { miss: "💨", maneuver: "🤼", malfunction: "⚙", aim: "🔭", burst: "💥", attack_roll: "🎲", ammo: "🔫", dying: "💀", cure: "🩹", spell: "✨" };
   return (
     <div className={`combat-event small ${e.kind}`} title={text}>
       <span className="ce-icon">{ICON[e.kind] ?? "⚔"}</span>

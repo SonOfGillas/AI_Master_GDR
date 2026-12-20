@@ -90,6 +90,8 @@ export const PLANNER_TAIL_V2: Prompt = {
    "manovra": "", "corporatura_bersaglio": 0, "difesa": {"scelta": "schiva|contrattacca|nessuna", "valore": 30, "danno": "1d3"}}],
  "azioni_nemici": [{"chi": "nome del nemico", "cosa": "fugge verso la porta"}],
  "ricariche": ["chi ricarica la sua arma da fuoco in questo turno"],
+ "cure": [{"chi": "chi cura", "paziente": "chi viene curato", "abilita": "First Aid"}],
+ "incantesimi": [{"chi": "chi lancia", "incantesimo": "nome", "pm": 0, "san": "1d6", "primo_lancio": false, "bersaglio": "", "danno": "", "effetto": "string"}],
  "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"}],
  "png": [{"nome": "string", "obiettivo": "string", "tono": "string"}],
  "battute": [{"testo": "string", "condizione": "sempre|successo:n1|fallimento:n1"}],
@@ -120,6 +122,13 @@ export const PLANNER_TAIL_V2: Prompt = {
        - usare l'ambiente contro qualcuno (spingergli addosso una pila di casse, fargli cadere in testa una lampada, lanciargli qualcosa): è un attacco con "tipo": "ambiente", "abilita" la prova adatta (Throw per lanciare, STR per spingere qualcosa di pesante, DEX per un gesto rapido) e "danno" per quanto è pesante ("1d3" un oggetto piccolo, "1d6" una cassa, "2d6" una pila di casse o una trave). Il sistema chiede il tiro e tira il danno: non metterlo negli "effetti". Una bella giocata va premiata: di solito il bersaglio non si difende ("difesa": {"scelta": "nessuna"}). Concedi "schiva" solo se è davvero verosimile che lo veda arrivare e si sposti in tempo;
        - scappare, arrampicarsi, nascondersi (Climb, Jump, Stealth, DEX): chi è fuori portata non può essere colpito in mischia. Chi lascia lo scontro (esce dalla porta, sparisce, è fuori portata di tutti) va in combattimento.escono, e così un nemico che fugge;
        - cercare qualcosa a portata di mano, un'arma o un riparo: tiro di Luck (Fortuna). Se riesce, la trova.
+       - trascinare via un compagno ferito o svenuto: tutti e due in combattimento.escono, se ci riescono (un tiro di STR o DEX solo se il pericolo è serio);
+     · FERITI E MORENTI: <fase> e <stato> dicono chi è privo di sensi, morente o stabilizzato. Un morente tira COS alla fine di ogni round (lo fa il sistema) e muore al primo fallimento. Solo un Pronto Soccorso riuscito lo stabilizza; poi serve la Medicina. Per curare scrivi in "cure" chi cura, il paziente e l'abilità come nella scheda ("First Aid" o "Medicine"): il sistema chiede il tiro e applica i PF. Le cure non vanno negli "effetti". Il Pronto Soccorso si tenta una volta per ferita; la Medicina richiede almeno un'ora, quindi di solito dopo lo scontro.
+     · INCANTESIMI: un PG lancia solo un incantesimo che conosce (dalla sua scheda). Va in "incantesimi" con:
+       - il costo in punti magia ("pm") e in Sanità ("san", per esempio "1d6"), come nella descrizione;
+       - "primo_lancio": true se il PG non l'ha mai lanciato con successo;
+       - "bersaglio" e "danno" se ferisce, "pow_bersaglio" se il manuale chiede un POW contrapposto, "effetto" in breve.
+       Il sistema paga i costi (finiti i punti magia, li toglie dai PF), chiede il tiro di lancio (POW difficile) e applica il danno. Non mettere questi costi negli "effetti".
    - COMBATTIMENTO A TURNI: appena qualcuno attacca o viene attaccato, lo scontro comincia: quando nasce uno scontro metti combattimento.azione = "inizia" ed elenca in "combattenti" tutti quelli che combattono, nemici compresi, con la loro DES (dalle statistiche; stimala se manca), senza aggiungere bonus: "arma_pronta": true per chi ha già un'arma da fuoco in pugno quando lo scontro comincia, e il sistema gli dà DES +50. L'ordine e i turni li tiene il sistema e li trovi in <fase>: rispettali, risolvi solo chi ti indica e fermati al PG che deve agire. Metti "finisce" quando lo scontro termina (fuga, resa, sconfitta).
    - Il sistema applica le regole: ferita grave, colpo che uccide, PG a 0 PF. Racconta ciò che riporta in <recenti> e <caduti>.
 5. CAMBIO SCENA: guarda <preparazione>. Se la scena in corso ha esaurito il suo scopo o un'uscita è stata presa, metti "serve": true e in "verso" l'id della scena preparata dove si va (o "capitolo_successivo"). Il Master gestisce la partita: non aspettare che siano i giocatori a chiederlo, ma non tagliare una scena viva.
