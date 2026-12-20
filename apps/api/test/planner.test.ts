@@ -172,3 +172,16 @@ describe("point-blank and three shots (rulebook p. 112, Harvey's example; Riccar
     expect(firearmDice("bruciapelo", [], { shots: 3 })).toMatchObject({ difficulty: "regular", bonus: 1, penalty: 1 });
   });
 });
+
+describe("rounds in a firearm (rulebook p. 113; Riccardo, 20/12/2026)", () => {
+  it("knows the usual guns, the rounds each mode uses and how reloading works", async () => {
+    const { defaultAmmo, modesWithAmmo, reloaded, shotsFor } = await import("../src/match/ammo");
+    expect(defaultAmmo("rivoltella .38", false)).toEqual({ capienza: 6, caricatore: false });
+    expect(defaultAmmo("Thompson", true)).toEqual({ capienza: 20, caricatore: true });
+    expect(shotsFor("tre_colpi", 50)).toBe(3);
+    expect(shotsFor("raffica", 45)).toBe(4);
+    expect(modesWithAmmo(["singolo", "mira", "due_colpi", "tre_colpi"], 1)).toEqual(["singolo", "mira"]);
+    expect(reloaded({ arma: "rivoltella", colpi: 1, capienza: 6, caricatore: false }).colpi).toBe(3);
+    expect(reloaded({ arma: "pistola", colpi: 0, capienza: 8, caricatore: true }).colpi).toBe(8);
+  });
+});

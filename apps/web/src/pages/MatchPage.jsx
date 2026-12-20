@@ -417,7 +417,7 @@ function CombatEvent({ event: e, text }) {
       </div>
     );
   }
-  const ICON = { miss: "💨", maneuver: "🤼", malfunction: "⚙", aim: "🔭", burst: "💥", attack_roll: "🎲" };
+  const ICON = { miss: "💨", maneuver: "🤼", malfunction: "⚙", aim: "🔭", burst: "💥", attack_roll: "🎲", ammo: "🔫" };
   return (
     <div className={`combat-event small ${e.kind}`} title={text}>
       <span className="ce-icon">{ICON[e.kind] ?? "⚔"}</span>
@@ -728,6 +728,7 @@ function CombatBar({ combat, me, colors }) {
                   <span className="hp-text">{c.pf}/{c.pf_max} PF</span>
                 </>
               )}
+              {c.colpi && <span className={`ammo-text ${c.colpi.startsWith("0/") ? "empty" : ""}`}>🔫 {c.colpi} colpi</span>}
             </div>
           );
         })}

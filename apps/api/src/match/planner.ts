@@ -59,6 +59,8 @@ export const TurnPlanSchema = z.object({
     malfunzionamento: z.coerce.number().int().min(1).max(100).catch(100),
     // A fighting maneuver (p. 105): its goal, and the Builds compared.
     manovra: S(80).default(""),
+    /** Rounds the firearm holds, when the sheet or the scenario says (a revolver 6, a pistol 8). */
+    caricatore: z.coerce.number().int().min(1).max(200).optional().catch(undefined),
     corporatura_bersaglio: z.coerce.number().int().min(-2).max(20).optional().catch(undefined),
     /** How an enemy target defends against a blow or a maneuver. */
     difesa: z.object({
@@ -69,6 +71,8 @@ export const TurnPlanSchema = z.object({
   }), 8),
   /** What each enemy in its slot does when it does not attack: flees, surrenders, hides, reloads. */
   azioni_nemici: List(z.object({ chi: S(60), cosa: S(200) }), 6),
+  /** Who reloads a firearm in this turn: the server counts the rounds (ammo.ts). */
+  ricariche: List(S(60), 6),
   // Combat turns (combat.ts): the server orders by DEX and keeps the turns; the planner says when.
   combattimento: z.object({
     azione: z.enum(["nessuna", "inizia", "finisce"]).catch("nessuna"),

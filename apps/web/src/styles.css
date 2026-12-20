@@ -588,6 +588,8 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .hp-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: #2c2840; overflow: hidden; }
 .hp-bar > span { display: block; height: 100%; }
 .hp-text { grid-column: 1 / -1; font-size: 11px; color: #c8c3dc; }
+.ammo-text { grid-column: 1 / -1; font-size: 11px; color: #c8c3dc; }
+.ammo-text.empty { color: #ef4444; font-weight: 600; }
 
 /* Combat messages as cards (Riccardo, 20/12/2026) */
 .combat-event { align-self: stretch; display: flex; align-items: center; gap: 10px; max-width: 640px; margin: 2px auto; width: 100%;

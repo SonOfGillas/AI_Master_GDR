@@ -683,4 +683,15 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - Climb fallito: Jacob resta appeso alla scala, e il Master ha chiesto DEX per tirarsi su;
   - messaggi di 40-70 parole, quasi sempre con una sola battuta o nessuna;
   - una correzione: con l'attacco «ambiente» il bersaglio è la persona nominata («lampada a olio sopra Silas Crane» → Silas Crane). Prima l'oggetto veniva registrato come un nemico con 10 PF; se non c'è una persona, resta solo il tiro.
-- In tutto 123 test Worker verdi.
+- **Osservazioni di Riccardo sulle armi da fuoco**:
+  - **arma pronta**: chi ha già un'arma da fuoco in pugno quando lo scontro comincia agisce a DES +50 (p. 112). Il pianificatore lo segnala con `arma_pronta` in `combattimento.combattenti`;
+  - **critico ed estremo**: un successo estremo fa danno perforante (massimo dell'arma più un tiro dell'arma) con armi da fuoco e lame, e danno massimo con armi contundenti e a mani nude. Con una prova già estrema (gittata molto lunga) serve un critico;
+  - **bruciapelo e tre colpi con la pistola**: il dado bonus del bruciapelo annulla il dado penalità dei colpi multipli, quindi i tre colpi sono a dadi normali. È l'esempio di Harvey nel manuale, quindi la mossa è legale; c'è un test.
+- **Munizioni** (Riccardo: «metti anche qualcosa che controlli le munizioni nel caricatore»), in `match/ammo.ts`:
+  - il server conta i colpi di ogni arma da fuoco, per ogni combattente: un colpo, due, tre, o la raffica (limitata ai colpi rimasti);
+  - la capienza la indica il pianificatore (`caricatore`) quando la scheda o lo scenario la dicono; altrimenti rivoltella 6, pistola automatica 8, fucile 5, doppietta 2, mitra 20;
+  - un'arma scarica non spara: il PG vede la scheda «arma scarica» e non riceve il tiro, mentre un nemico usa il turno per ricaricare;
+  - i pulsanti di tiro offrono solo i modi che i colpi rimasti permettono;
+  - **ricaricare** (`ricariche` nel piano) è un'azione: un caricatore nuovo in un round, oppure due colpi a round per rivoltelle e fucili (p. 113);
+  - nella barra dei turni ogni combattente con un'arma da fuoco mostra i colpi, in rosso a zero; il pianificatore e il narratore li leggono in <fase>.
+- In tutto 127 test Worker verdi.

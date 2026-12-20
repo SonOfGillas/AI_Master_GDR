@@ -1154,6 +1154,48 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(lines.find((l: string) => l.startsWith("Inizia il combattimento"))).toMatch(/^Inizia il combattimento\. Ordine per DES: Il guardiano \(90\) → Ada Ferri \(70\)/);
   });
 
+  it("counts the rounds: an empty gun does not fire, reloading fills it (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    const wait = { chi: "Il guardiano", cosa: "si ripara" };
+    const shoot = { attaccante: "Ada Ferri", bersaglio: "Il guardiano", arma: "derringer", tipo: "fuoco", danno: "1d8", caricatore: 2 };
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 20, des: 300 }], azioni_nemici: [wait], attacchi: [shoot] };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Sparo al guardiano");
+    await drainJobs(stub);
+    let d = await log(m);
+    // Two rounds in the gun: no three shots.
+    expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests[0].modes).toEqual(["singolo", "mira", "due_colpi"]);
+    expect((await call("POST", `/matches/${m}/attack-mode`, { mode: "tre_colpi" }, as(KEY_A))).status).toBe(400);
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([9, 9, 9, 9, 9, 9]); // two misses (88)
+    });
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [wait] };
+    const shot = await call("POST", `/matches/${m}/attack-mode`, { mode: "due_colpi" }, as(KEY_A));
+    expect(shot.status).toBe(202);
+    if (shot.data.messages[0].roll.status === "pending") await call("POST", `/matches/${m}/rolls/${shot.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_A));
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.messages.map((x: { content: string }) => x.content)).toContain("Ada Ferri ha sparato l'ultimo colpo (derringer: 0/2).");
+    expect(d.combat.order.find((x: { nome: string }) => x.nome === "Ada Ferri").colpi).toBe("0/2");
+    // Bruno waits; round 2: Ada pulls the trigger on an empty gun, then reloads in round 3.
+    await say(m, "Aspetto", KEY_B);
+    await drainJobs(stub);
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [wait], attacchi: [shoot] };
+    await say(m, "Sparo ancora al guardiano");
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests).toBeUndefined();
+    expect(d.messages.map((x: { content: string }) => x.content)).toContain("L'arma di Ada Ferri è scarica (derringer: 0/2): deve ricaricare.");
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [wait] };
+    await say(m, "Aspetto", KEY_B);
+    await drainJobs(stub);
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [wait], ricariche: ["Ada Ferri"] };
+    await say(m, "Ricarico la derringer");
+    await drainJobs(stub);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["munizioni.ada_ferri"]).toMatchObject({ colpi: 2, capienza: 2 });
+  });
+
   it("ends the fight when nobody of the party can act (Riccardo, 20/12/2026)", async () => {
     const { m, stub } = await setup("always");
     const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };

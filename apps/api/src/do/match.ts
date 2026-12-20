@@ -33,6 +33,7 @@ import {
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
+import { ammoKey, ammoText, defaultAmmo, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { damageBonusOf, damageExpression } from "../sheets/options";
 import {
@@ -1421,6 +1422,7 @@ export class MatchDO extends DurableObject<Env> {
       setWorld(this.sql, k, { nome: en.nome, pf: en.pf_max, pf_max: en.pf_max, stato: "illeso", ...(en.note ? { note: en.note } : {}) } satisfies Enemy, turnId, "archivist");
       diceLines.push(`${en.nome} entra nello scontro: ${en.pf_max} PF`);
     }
+    this.reloads(plan.ricariche, turnId, diceLines);
     const attacks = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
     const applied: string[] = [];
     // In a fight the server rolls the damage of the attacks: a damage the planner also wrote on HP would
@@ -1659,6 +1661,45 @@ export class MatchDO extends DurableObject<Env> {
   // ======================= attacks and damage (Riccardo, 20/12/2026; match/attack.ts) =======================
 
   /** The combat state now, if a fight is on. */
+  /** The rounds in a combatant's firearm: full the first time it shoots (capacity from the planner or the weapon). */
+  private ammoOf(who: string, arma: string, automatic: boolean, capacity: number | undefined, turnId: number | null): Ammo {
+    const stored = loadWorld(this.sql)[ammoKey(who)] as Ammo | undefined;
+    if (stored && typeof stored === "object") return stored;
+    const d = defaultAmmo(arma, automatic);
+    const a: Ammo = { arma, colpi: capacity ?? d.capienza, capienza: capacity ?? d.capienza, caricatore: d.caricatore };
+    setWorld(this.sql, ammoKey(who), a, turnId, "archivist");
+    return a;
+  }
+
+  private spendAmmo(who: string, a: Ammo, n: number, turnId: number | null) {
+    const next = { ...a, colpi: Math.max(0, a.colpi - n) };
+    setWorld(this.sql, ammoKey(who), next, turnId, "archivist");
+    if (next.colpi === 0) this.systemEvent(`${who} ha sparato l'ultimo colpo (${a.arma}: ${ammoText(next)}).`, null, { kind: "ammo", who, weapon: a.arma, rounds: 0, capacity: a.capienza }, turnId);
+  }
+
+  /** The rounds of every combatant with a firearm, for the planner and the narrator. */
+  private ammoLines(names: string[]): string {
+    const world = loadWorld(this.sql);
+    const list = names.flatMap((n) => {
+      const a = world[ammoKey(n)] as Ammo | undefined;
+      return a && typeof a === "object" ? [`${n}, ${a.arma}: ${ammoText(a)} colpi`] : [];
+    });
+    return list.length ? `\nMunizioni (le tiene il sistema): ${list.join("; ")}.` : "";
+  }
+
+  /** Who reloads in this turn (rulebook p. 113): a clip in one round, two shells a round otherwise. */
+  private reloads(names: string[], turnId: number, diceLines: string[]) {
+    for (const n of names) {
+      const a = loadWorld(this.sql)[ammoKey(n)] as Ammo | undefined;
+      if (!a || typeof a !== "object") continue;
+      const next = reloaded(a);
+      setWorld(this.sql, ammoKey(n), next, turnId, "archivist");
+      const line = `${n} ricarica ${a.arma}: ${ammoText(next)}${a.caricatore ? " (caricatore nuovo)" : " (due colpi in un round)"}.`;
+      this.systemEvent(line, null, { kind: "ammo", who: n, weapon: a.arma, rounds: next.colpi, capacity: next.capienza, reload: true }, turnId);
+      diceLines.push(line);
+    }
+  }
+
   private fight(): CombatState | undefined {
     return loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined;
   }
@@ -1808,6 +1849,22 @@ export class MatchDO extends DurableObject<Env> {
         },
         difficulty: "regular", bonus: 0, penalty: 0, notes: [], modo: "singolo",
       };
+      // Rounds in the gun: an empty one does not fire (an enemy reloads instead).
+      const ammo = kind === "fuoco" ? this.ammoOf(a.attaccante, a.arma, a.automatica, a.caricatore, turnId) : null;
+      if (ammo && ammo.colpi <= 0) {
+        const pcEmpty = findByName(ctx.seated, a.attaccante);
+        if (pcEmpty) plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, pcEmpty.name));
+        if (!pcEmpty && !npc) {
+          const full = reloaded(ammo);
+          setWorld(this.sql, ammoKey(a.attaccante), full, turnId, "archivist");
+          this.systemEvent(`${a.attaccante} ha l'arma scarica e ricarica (${ammo.arma}: ${ammoText(full)}).`, null, { kind: "ammo", who: a.attaccante, weapon: ammo.arma, rounds: full.colpi, capacity: full.capienza, reload: true }, turnId);
+          diceLines.push(`${a.attaccante} non spara: l'arma è scarica e usa il turno per ricaricare (${ammoText(full)}). Raccontalo così.`);
+        } else {
+          this.systemEvent(`L'arma di ${a.attaccante} è scarica (${ammo.arma}: ${ammoText(ammo)}): deve ricaricare.`, pcEmpty?.id ?? npc?.id ?? null, { kind: "ammo", who: a.attaccante, weapon: ammo.arma, rounds: 0, capacity: ammo.capienza }, turnId);
+          diceLines.push(`${a.attaccante} preme il grilletto ma l'arma è scarica (${ammoText(ammo)}): il cane scatta a vuoto. Deve ricaricare, un'azione.`);
+        }
+        continue;
+      }
       if (pc && loadWorld(this.sql)[`rinuncia_attacco.${pc.id}`]) {
         setWorld(this.sql, `rinuncia_attacco.${pc.id}`, null, turnId, "archivist");
         plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, pc.name) || !/fighting|firearms|lotta|armi|rissa/i.test(r.prova));
@@ -1829,7 +1886,7 @@ export class MatchDO extends DurableObject<Env> {
           plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, pc.name));
           plan.richieste_tiro.push({ chi: pc.name, prova: args });
           setWorld(this.sql, `attacchi.${pc.id}`, base, turnId, "archivist");
-          if (kind === "fuoco") modes.push({ pcId: pc.id, modes: ["singolo", "mira", ...(isHandgun(a.arma, skill) ? (["due_colpi", "tre_colpi"] as FireMode[]) : []), ...(a.automatica ? (["raffica"] as FireMode[]) : [])] });
+          if (kind === "fuoco") modes.push({ pcId: pc.id, modes: modesWithAmmo(["singolo", "mira", ...(isHandgun(a.arma, skill) ? (["due_colpi", "tre_colpi"] as FireMode[]) : []), ...(a.automatica ? (["raffica"] as FireMode[]) : [])], ammo?.colpi ?? 1) });
           diceLines.push(`${pc.name} attacca ${a.bersaglio} (${a.arma}${kind === "manovra" ? `, manovra: ${a.manovra}` : ""}): tiro per colpire richiesto al giocatore (${args}${base.notes.length ? `; ${base.notes.join("; ")}` : ""}). Non raccontare l'esito: arriva con il tiro.`);
         } else {
           const st = this.loadState(who.id);
@@ -1848,6 +1905,7 @@ export class MatchDO extends DurableObject<Env> {
         setWorld(this.sql, enemyKey(a.attaccante), { ...enemy, arma: { arma: a.arma, danno: a.danno, tipo: kind as "mischia" | "fuoco" | "manovra", valore: a.valore ?? enemy.arma?.valore ?? 40 } } satisfies Enemy, turnId, "archivist");
       }
       this.dice(base, kind, false, 0, 0);
+      if (ammo) this.spendAmmo(a.attaccante, ammo, 1, turnId);
       if (enemy && typeof enemy === "object" && enemy.penalita) (base.penalty++, base.notes.push(`${a.attaccante} è ${enemy.condizione ?? "in svantaggio"}: un dado penalità`));
       if (targetPc) {
         if (kind !== "fuoco" && this.defendedThisRound(targetPc.name)) (base.bonus++, base.notes.push(`${targetPc.name} si è già difeso in questo round: un dado bonus`));
@@ -1906,6 +1964,8 @@ export class MatchDO extends DurableObject<Env> {
     if (!p || p.tipo !== "fuoco" || !req) throw new Error("bad_request: non hai un colpo d'arma da fuoco da tirare adesso");
     if ((mode === "due_colpi" || mode === "tre_colpi") && !isHandgun(p.arma, p.abilita)) throw new Error("bad_request: più colpi in un round solo con una pistola");
     if (mode === "raffica" && !p.automatica) throw new Error("bad_request: la raffica solo con un'arma automatica");
+    const ammo = loadWorld(this.sql)[ammoKey(getMeta(this.sql, `name:${seat.character_id}`) ?? "")] as Ammo | undefined;
+    if (ammo && mode !== "mira" && ammo.colpi < (mode === "raffica" ? 2 : shotsFor(mode, 0))) throw new Error(`bad_request: nell'arma restano ${ammo.colpi} colpi`);
     return this.attackModeChecked(seat, mode, p, req);
   }
 
@@ -1984,6 +2044,10 @@ export class MatchDO extends DurableObject<Env> {
       lines.push(text);
     };
     const shots = p.modo === "due_colpi" ? 2 : p.modo === "tre_colpi" ? 3 : 1;
+    // A party shooter's rounds (an enemy's are spent when its attack is planned).
+    const ammo = p.tipo === "fuoco" && attacker.id ? this.ammoOf(attacker.name, p.arma, p.automatica, undefined, turnId) : null;
+    const bulletsLeft = ammo?.colpi ?? Infinity;
+    if (ammo) this.spendAmmo(attacker.name, ammo, p.modo === "raffica" ? Math.min(volleySize(skillValue), ammo.colpi) : Math.min(shots, ammo.colpi), turnId);
     const results = [res];
     for (let i = 1; i < shots; i++) {
       const r = d100Check(this.rng, skillValue, { difficulty: p.difficulty, bonus: p.bonus, penalty: p.penalty });
@@ -2034,7 +2098,7 @@ export class MatchDO extends DurableObject<Env> {
         continue;
       }
       if (p.modo === "raffica") {
-        const bullets = volleySize(skillValue);
+        const bullets = Math.min(volleySize(skillValue), bulletsLeft);
         const b = burstHits(r.level, r.success, bullets, p.difficulty);
         say(`Raffica di ${attacker.name}: ${bullets} proiettili, ${b.hits} a segno${b.impaling ? `, ${b.impaling} perforanti` : ""}.`, { kind: "burst", attacker: attacker.name, target: p.bersaglio, bullets, hits: b.hits, impaling: b.impaling });
         for (let k = 0; k < b.hits; k++) lines.push(await this.dealDamage(attacker.id, attacker.name, p.bersaglio, p.danno, p.arma, "fuoco", k < b.impaling ? "impale" : "normal", turnId, party));
@@ -2214,7 +2278,8 @@ export class MatchDO extends DurableObject<Env> {
         const en = c.tipo === "nemico" ? (world[enemyKey(c.nome)] as Enemy | undefined) : undefined;
         const pf = en ? en.pf : c.id && c.hp_key ? Number(this.loadState(c.id)[c.hp_key]) : NaN;
         const max = en ? en.pf_max : c.hp_max;
-        return { nome: c.nome, tipo: c.tipo, out: out(c), pf: Number.isFinite(pf) ? pf : null, pf_max: max ?? null, stato: en?.stato ?? null };
+        const am = world[ammoKey(c.nome)] as Ammo | undefined;
+        return { nome: c.nome, tipo: c.tipo, out: out(c), pf: Number.isFinite(pf) ? pf : null, pf_max: max ?? null, stato: en?.stato ?? null, colpi: am && typeof am === "object" ? ammoText(am) : null };
       }),
       next: cs.ordine[cs.indice]?.nome ?? null,
       waiting: cs.attesa ?? waitingPc(cs, out)?.nome ?? null,
@@ -2226,8 +2291,9 @@ export class MatchDO extends DurableObject<Env> {
     const cs = world[COMBAT_KEY] as CombatState | undefined;
     if (!cs) return null;
     const out = this.combatOut(world);
-    if (mode === "roll") return cs.attesa && sameName(cs.attesa, actor) ? renderCombat({ ...cs, attesa: undefined }, actor, out) : renderCombat(cs, null, out, true);
-    return renderCombat(cs, mode === "opening" ? null : actor, out);
+    const ammo = this.ammoLines(cs.ordine.map((c) => c.nome));
+    if (mode === "roll") return (cs.attesa && sameName(cs.attesa, actor) ? renderCombat({ ...cs, attesa: undefined }, actor, out) : renderCombat(cs, null, out, true)) + ammo;
+    return renderCombat(cs, mode === "opening" ? null : actor, out) + ammo;
   }
 
   /** A character's DEX from the sheet (for the order), or null. */
@@ -2339,7 +2405,7 @@ export class MatchDO extends DurableObject<Env> {
     if (next.round > cs.round) say(`Round ${next.round} del combattimento.`, { kind: "combat", phase: "round", round: next.round });
     const waiting = attesa ?? r.waitingFor?.nome ?? null;
     return {
-      text: renderCombat(base, who, out),
+      text: renderCombat(base, who, out) + this.ammoLines(cs.ordine.map((c) => c.nome)),
       line: `Combattimento, round ${cs.round}: agiscono ${r.resolved.map((x) => x.c.nome).join(", ") || "nessuno"}${waiting ? `; poi tocca a ${waiting}` : ""}`,
       meta: { round: next.round, waiting },
     };
@@ -2722,7 +2788,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
       for (const op of a.operazioni_stato) {
-        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
+        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
         setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
       }
       // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).
