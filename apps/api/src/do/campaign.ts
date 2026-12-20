@@ -1610,7 +1610,14 @@ export class CampaignDO extends DurableObject<Env> {
     const parts = (h: string) => plain(last(h)).split(/\s+/);
     const exact = rows.find((r) => variants(last(r.heading_path)).some((v) => wanted.includes(v)));
     const first = want.split(" ")[0]!.slice(0, 5);
-    const family = exact ?? (first.length >= 4 ? rows.find((r) => parts(r.heading_path)[0]!.startsWith(first) && parts(r.heading_path).length <= 3) : undefined);
+    // Of the family's headings, the one sharing the most words with the name ("Contact Deity (Nodens)" →
+    // "Contact Deity Spells", not "Contact Spells").
+    const words = new Set(want.split(" "));
+    const shared = (h: string) => parts(h).filter((w) => words.has(w)).length;
+    const family = exact ?? (first.length >= 4
+      ? rows.filter((r) => parts(r.heading_path)[0]!.startsWith(first) && parts(r.heading_path).length <= 3)
+        .sort((a, b) => shared(b.heading_path) - shared(a.heading_path) || a.ord - b.ord)[0]
+      : undefined);
     if (!family) return null;
     return { id: family.id, score: 1, vector_rank: null, vector_score: null, lexical_rank: null, heading_path: family.heading_path, page_from: family.page_from, page_to: family.page_to, doc_title: family.doc_title, tokens: family.tokens, text: family.text } as SearchResult;
   }
