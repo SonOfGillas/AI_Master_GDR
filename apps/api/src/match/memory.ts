@@ -60,6 +60,18 @@ export const ArchiveSchema = z.object({
     .array(z.object({ chi: z.string().trim().min(1).max(80), campo: z.string().trim().min(3).max(100), valore: Scalar, motivo: z.string().trim().min(1).max(200) }))
     .max(4)
     .default([]),
+  // Items found, picked up, bought, received or built, and those lost, used up or given away
+  // (Riccardo, 20/12/2026). The match's inventory of a party member, at world key oggetti.<name>.
+  oggetti: z
+    .array(z.object({
+      chi: z.string().trim().min(1).max(80),
+      azione: z.enum(["prende", "perde"]),
+      oggetto: z.string().trim().min(1).max(80),
+      quantita: z.coerce.number().int().min(1).max(999).default(1),
+      note: z.string().trim().max(160).default(""),
+    }))
+    .max(6)
+    .default([]),
   // A party member who dies in the narration (Riccardo, 20/12/2026).
   morti: z.array(z.object({ chi: z.string().trim().min(1).max(80), causa: z.string().trim().min(3).max(200) })).max(4).default([]),
   // Relations between characters (Riccardo, 20/12/2026): each item is checked on its own (relations.ts).
@@ -291,11 +303,35 @@ export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: n
 }
 
 /** "scena.luogo: Biblioteca · scena.presenti: Ada, Bruno": compact and in a stable order. */
+/** One item of a match inventory: how many are held (0: lost or used up, kept to say so). */
+export type InventoryItem = { nome: string; quantita: number; note?: string };
+
+export const inventoryKey = (name: string) => `oggetti.${name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")}`;
+
+/** "prende" adds to an item of the same name, "perde" takes away (an item of the sheet too). */
+export function applyItem(list: InventoryItem[], op: { azione: "prende" | "perde"; oggetto: string; quantita: number; note: string }): InventoryItem[] {
+  const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const out = list.map((x) => ({ ...x }));
+  const it = out.find((x) => norm(x.nome) === norm(op.oggetto));
+  const delta = op.azione === "prende" ? op.quantita : -op.quantita;
+  if (it) {
+    it.quantita = Math.max(0, it.quantita + delta);
+    if (op.note) it.note = op.note;
+  } else out.push({ nome: op.oggetto, quantita: Math.max(0, delta), ...(op.note ? { note: op.note } : {}) });
+  return out;
+}
+
+export function renderInventory(list: InventoryItem[]): string {
+  const held = list.filter((x) => x.quantita > 0).map((x) => `${x.nome}${x.quantita > 1 ? ` ×${x.quantita}` : ""}${x.note ? ` (${x.note})` : ""}`);
+  const gone = list.filter((x) => x.quantita <= 0).map((x) => x.nome);
+  return [held.length ? held.join(", ") : "niente", gone.length ? `non ha più: ${gone.join(", ")}` : ""].filter(Boolean).join("; ");
+}
+
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));
   return Object.entries(world)
     .filter(([k]) => !o.skipPresence || !(k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.") || k.startsWith("combattimento.") || /^(attacchi|colpi_subiti|contrattacco|prova_cos|rinuncia_attacco|cura|incantesimo)\./.test(k)))
-    .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
+    .map(([k, v]) => `${k}: ${k.startsWith("oggetti.") && Array.isArray(v) ? renderInventory(v as InventoryItem[]) : Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
     .join("\n");
 }
 

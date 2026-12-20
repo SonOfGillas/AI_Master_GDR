@@ -86,7 +86,7 @@ const PT_SCHEMA = `{"valutazione": {"esito": "procedi|rifiuta|difficile", "motiv
  "intento_scena": "string",
  "continuita": ["string"],
  "regole": [{"tema": "string", "decisione": "string"}],
- "richieste_tiro": [{"chi": "nome del PG", "prova": "Spot Hidden difficile"}],
+ "richieste_tiro": [{"chi": "nome del PG, oppure \"tutti\"", "prova": "Spot Hidden difficile"}],
  "prove_png": [{"id": "n1", "chi": "nome del PNG del party", "prova": "Listen"}],
  "effetti": [{"chi": "nome", "campo": "gruppo.campo", "op": "delta|set", "valore": "-1d6", "condizione": "sempre|successo:n1|fallimento:n1", "motivo": "string"}],
  "cure": [{"chi": "chi cura", "paziente": "chi viene curato", "abilita": "First Aid"}],`;
@@ -120,7 +120,9 @@ const PT_R34 = `3. PNG DEL PARTY (<png_party>): li interpreti tu. Decidi cosa fa
 4. EFFETTI E PUNTI FERITA: ogni cambiamento numerico certo (danni di un colpo già andato a segno, cure, risorse spese) va in "effetti" con il campo della scheda, mai solo nel testo. Il sistema tira i dadi nel valore e li registra.
    - Danni a un PG o PNG del party: "campo" è il campo dei PF della sua scheda, "valore" negativo (per esempio "-1d6", o il totale di un tiro di danno in <recenti>).`;
 const PT_R4_ENEMIES = `   - Nemici: quando entrano in uno scontro dichiarali in "nemici" con i PF dalle loro statistiche nello scenario o nelle regole (stimali se mancano). I loro danni vanno in "effetti" con "chi" = nome del nemico e "campo" = "pf". I PF attuali sono in <nemici>: un nemico «a terra» non combatte più. Se le statistiche danno un'armatura («Armor: 2 points…») mettila in "armatura" (i punti tolti a ogni colpo). Immunità, riduzioni e debolezze vanno in "speciali": "contro" è proiettili, pallettoni, lame, contundenti, fuoco, magia o fisico (ogni arma materiale); "effetto" è immune, dimezzato, minimo, uno (un solo punto) o doppio. Il sistema le applica al danno.`;
-const PT_R4_NAMES = `   - Le prove si chiamano come nella scheda del PG (se la scheda è in inglese: "Fighting (Brawl)", "Dodge", "Firearms (Handgun)").`;
+const PT_R4_NAMES = `   - Le prove si chiamano come nella scheda del PG (se la scheda è in inglese: "Fighting (Brawl)", "Dodge", "Firearms (Handgun)").
+   - TIRI DI GRUPPO: quando la stessa cosa tocca tutti i PG presenti (vedono un cadavere: Sanità; sentono un rumore: Listen; il pavimento cede: Dodge), metti una sola voce con "chi": "tutti": il sistema la chiede a ogni PG del gruppo, anche a chi non è online, e il Master risponde quando hanno tirato tutti. I PNG del party presenti vanno in "prove_png".
+   - SANITÀ: la prima volta che i PG vedono qualcosa che scuote la mente (un cadavere, un morto sventrato, una creatura, un fatto soprannaturale), prima di ogni altra prova chiedi a chi lo vede "Sanità" ("tutti" se lo vedono tutti), e in "effetti" la perdita sul campo della Sanità con la condizione: con il successo la perdita minore, con il fallimento la maggiore (un cadavere 0/1d3, un cadavere straziato 1/1d4+1, dalle regole e dallo scenario). Non ripeterla per la stessa cosa già vista.`;
 const PT_R4_ATTACKS = `   - ATTACCHI: ogni attacco, di un PG, di un PNG del party o di un nemico, va in "attacchi", mai solo nel testo. "danno" è il danno dell'arma come nelle regole ("1d3+db" a mani nude, "1d8+db" un piede di porco, "1d10" una pistola .38): "db" è il bonus al danno della scheda. "valore" è l'abilità di attacco del nemico, dalle sue statistiche. Il sistema chiede il tiro per colpire al giocatore, tira per PNG e nemici, poi tira il danno e scala i PF: tu non scrivere il danno negli effetti e non decidere se il colpo va a segno.`;
 const PT_R4_COMBAT_DETAIL = `     · ARMI DA FUOCO: "tipo": "fuoco". "distanza": "bruciapelo" (entro pochi passi: dado bonus), "base" (gittata dell'arma), "lunga" (fino al doppio: difficile), "molto_lunga" (fino al quadruplo: estrema). "condizioni" che contano davvero nella scena: riparo_parziale, bersaglio_al_riparo, bersaglio_veloce, bersaglio_piccolo, bersaglio_grande, in_mischia (sparare in una mischia), ricarica_e_spara, in_movimento, buio. "automatica": true per mitra, fucili d'assalto, mitragliatrici e ogni arma che spara a raffica. "raffica_fissa": 2 o 3 se l'arma spara solo raffiche brevi di quei colpi, altrimenti 0. Un nemico spara con l'arma scritta nella sua scheda in <memoria> (un mitra resta un mitra), salvo che la scena dica che l'ha persa o cambiata. FUOCO AUTOMATICO DI UN NEMICO O DI UN PNG DEL PARTY: in "colpi" metti quanti proiettili spara a quel bersaglio in questo round (0 per un colpo singolo); se spara a più bersagli scrivi un attacco per ciascuno, con i suoi colpi, e in "metri_tra_bersagli" la distanza dal bersaglio precedente. Il sistema divide i colpi in raffiche, aggiunge i dadi penalità e conta i proiettili sprecati. Per un PG lo dichiara il giocatore: lascia "colpi" a 0. Una mitragliatrice su bipiede o treppiede usa Firearms (Machine Gun), un mitra o un fucile d'assalto a raffica Firearms (Submachine Gun): il sistema sceglie l'abilità giusta. "malfunzionamento": il numero dell'arma (100 se non lo sai). I colpi d'arma da fuoco non si schivano: il bersaglio può solo gettarsi al riparo. Il giocatore sceglie se sparare un colpo, prendere la mira, sparare più colpi o una raffica: il sistema calcola dadi bonus, penalità e difficoltà. Niente bonus al danno per le armi da fuoco. MUNIZIONI: le conta il sistema e le trovi in <fase>. "caricatore" è quanti colpi tiene l'arma, se lo dicono la scheda o lo scenario (una rivoltella 6, una pistola automatica 8). Un'arma scarica non spara. Chi ricarica va in "ricariche" e usa così la sua azione: un caricatore nuovo in un round, oppure due colpi a round in una rivoltella o in un fucile; il nastro di una mitragliatrice richiede due round.
      · MANOVRE: per disarmare, atterrare, immobilizzare, spingere o liberarsi da una presa, "tipo": "manovra" e in "manovra" lo scopo ("atterrare", "disarmare", "immobilizzare", "spingere", "liberarsi"). "corporatura_bersaglio": la Corporatura del bersaglio (dalle statistiche; 0 per un adulto medio). Il sistema confronta le Corporature, tira il contrapposto e registra l'effetto (a terra, disarmato, immobilizzato: un dado penalità alle sue azioni). Una manovra non fa danno.
@@ -172,7 +174,7 @@ export function plannerTail(p: PlannerPhase): Prompt {
     p.chase === "full" ? PT_CHASE_FULL : PT_CHASE_SHORT,
     PT_TAIL,
   ].join("\n");
-  return { version: `PLANNER_TAIL_V3:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
+  return { version: `PLANNER_TAIL_V4:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
 }
 
 /** Every part, as before the split: kept for the previews and the tests that read the whole task. */
@@ -379,12 +381,12 @@ export const ROLLABLES_V3: Prompt = {
  * stops and asks for the roll on a "TIRO:" line, which the server turns into a button for the player.
  */
 export const SINGLE_TAIL_V1: Prompt = {
-  version: "SINGLE_TAIL_V1",
+  version: "SINGLE_TAIL_V2",
   text: `COMPITO: scrivi la narrazione di questo turno in risposta a <azione>.
 - Se l'esito dell'azione è incerto e conta, non deciderlo: racconta fino al momento decisivo e chiedi il tiro. Il giocatore lo tira con il sistema e tu racconterai l'esito al turno dopo.
 - Per chiedere un tiro aggiungi in fondo una riga per tiro, esattamente così: TIRO: <nome del PG> | <prova>
   - <prova> è una voce di <prove_possibili> o della scheda (per esempio «Spot Hidden», «Destrezza», «Fortuna»), con «difficile» o «estrema» se serve, e «bonus» o «penalità» per i dadi bonus o penalità; oppure dei dadi, per esempio «1d6» per un danno.
-  - Al massimo 2 righe TIRO, e solo per PG presenti nella scena.
+  - Una riga TIRO per ogni PG che deve tirare, e solo per PG presenti nella scena: se la stessa cosa tocca tutti (un cadavere: Sanità; un rumore: Listen), una riga per ciascuno.
 - Quando un nemico attacca un PG, non decidere se lo colpisce: racconta fino all'attacco e aggiungi in fondo una riga, esattamente così: REAZIONE: <nome del PG> | <chi attacca> | <mischia o fuoco> | <valore dell'abilità d'attacco di chi attacca>
   - Il valore viene dalle statistiche del nemico negli <scenario> o nelle <regole>; se non c'è, stimalo (50 per un nemico comune).
   - Il giocatore sceglie: in mischia schivare o contrattaccare; contro armi da fuoco mettersi al riparo o restare allo scoperto. Il sistema tira per entrambi e in <recenti> trovi chi ha vinto: racconta l'esito e, se il colpo va a segno, chiedi il tiro del danno.
@@ -398,7 +400,7 @@ export const SINGLE_TAIL_V1: Prompt = {
 
 /** 11.4, with the ids of the PCs in <pg_coinvolti>. */
 export const ARCHIVIST_V1: Prompt = {
-  version: "ARCHIVIST_V1",
+  version: "ARCHIVIST_V2",
   text: `Sei l'archivista di una partita di gioco di ruolo. COMPITO: aggiorna la memoria della partita dopo questo turno. Restituisci SOLO un oggetto JSON valido secondo lo schema.
 {"fatti": [{"testo": "string", "entita": ["id o nome"], "parole_chiave": ["string"], "importanza": 3, "visibilita": "party|gm"}],
  "operazioni_stato": [{"op": "set|unset", "chiave": "scena.luogo", "valore": "any"}],
@@ -406,6 +408,7 @@ export const ARCHIVIST_V1: Prompt = {
  "operazioni_personaggio": [{"chi": "pg_id", "campo": "gruppo.campo", "op": "delta|set", "valore": 0, "motivo": "string"}],
  "proposte_scheda": [{"chi": "pg_id", "campo": "gruppo.campo", "valore": "any", "motivo": "string"}],
  "relazioni": [{"da": "chi prova", "verso": "verso chi", "livello": "ostile|diffidente|freddo|neutro|cordiale|fiducioso|legato", "impressione": "string", "pensa": "string", "prova": "string", "vuole": "string", "diffida": "string", "episodio": "string"}],
+ "oggetti": [{"chi": "pg_id o nome", "azione": "prende|perde", "oggetto": "string", "quantita": 1, "note": "string breve"}],
  "morti": [{"chi": "nome", "causa": "string"}],
  "scena_preparata": "s1"}
 - Registra solo ciò che è accaduto nella narrazione in <narrazione> e nei risultati in <dadi>, non le intenzioni.
@@ -415,10 +418,11 @@ export const ARCHIVIST_V1: Prompt = {
 - operazioni_stato: tieni aggiornati almeno scena.luogo, scena.presenti (elenco di nomi) e scena.combattimento (true o false). Chiavi minuscole con i punti.
 - Scrivi solo ciò che cambia in questo turno: niente operazioni per posizioni, presenze o stato rimasti uguali.
 - Presenze: per ogni membro del party in <pg_coinvolti> tieni aggiornata la chiave posizione.<nome_in_minuscolo_con_trattini_bassi> (per esempio posizione.jacob_gibson) con {"chi": "Nome", "luogo": "string", "momento": "string, per esempio «sera del 3 marzo» o «subito dopo»"}; cambiala quando si sposta o il tempo passa. Per ogni luogo dove c'è il party tieni intorno.<luogo_in_minuscolo_con_trattini_bassi> con l'elenco di chi c'è: i PNG con nome uno per uno {"nome": "Josh Winscott"}, le persone generiche come gruppo {"gruppo": "avventori", "quanti": "una decina"}. In intorno non mettere i membri del party. Togli (unset) chi se ne va e i luoghi lasciati.
-- Tiri in attesa: se la narrazione si ferma al momento decisivo in attesa di un tiro, l'esito non è ancora successo. Non registrarlo: posizioni, stato e relazioni restano quelli di prima del tentativo.
+- Tiri in attesa: se la narrazione si ferma al momento decisivo in attesa di un tiro, l'esito non è ancora successo. Non registrarlo: posizioni, stato e relazioni restano quelli di prima del tentativo. Ciò che è già avvenuto prima di quel momento si registra (un oggetto già preso resta preso).
 - relazioni: solo quando in questo turno è successo qualcosa che cambia come un personaggio vede un altro (PG, PNG del party o PNG). Ogni relazione ha una direzione: come «da» vede «verso», che può essere diverso da come «verso» vede «da». Riscrivi l'impressione intera partendo da quella in <relazioni_note>, articolata (40-90 parole): cosa pensa dell'altro, cosa prova, cosa vuole da lui, di cosa diffida. "episodio" è il fatto di questo turno che la cambia. La fiducia si guadagna lentamente: un gesto gentile non basta, un tradimento o una minaccia pesano subito. Al massimo 3. Usa i nomi propri come in <pg_coinvolti> e <entita_note>, non gli id. Quando due personaggi si incontrano per la prima volta o tra loro succede qualcosa di significativo (un aiuto, una lite, una bugia scoperta, una paura condivisa) e in <relazioni_note> non c'è ancora la loro relazione, creala.
 - I costi degli incantesimi (punti magia, POT, Sanità) li paga il sistema, che li scrive in <dadi>: non metterli in operazioni_personaggio né in proposte_scheda.
 - I punti ferita dei nemici e i turni di combattimento li tiene il sistema: non scrivere chiavi nemici.*, combattimento.*, scena.combattimento, scena.ordine_iniziativa, scena.round.
+- oggetti: una voce per ogni oggetto e per ogni membro del party, quando un membro del party in <pg_coinvolti> trova e tiene, raccoglie, ruba, compra, riceve o costruisce un oggetto ("prende"), oppure lo perde, lo consuma, lo rompe, lo regala o lo lascia ("perde"). Non per ciò che è solo visto, toccato o rimesso a posto; un oggetto costruito solo se la narrazione dice che è riuscito. Nome breve e concreto («lanterna a olio», «registro del culto», «proiettili .38», con la quantità). I suoi oggetti attuali sono in <stato>, alla chiave oggetti.<nome>; quelli iniziali nella scheda.
 - morti: solo se la narrazione dice chiaramente che un membro del party in <pg_coinvolti> è morto (non ferito, non svenuto, non morente). Il sistema lo toglie dal gioco.
 - scena_preparata: se c'è <scene_preparate>, l'id della scena in cui si trova il gruppo dopo questo turno (resta uguale se non è cambiata), oppure "fuori" se il gruppo ha fatto qualcosa che nessuna scena preparata prevede.
 - Fasi: quando nella narrazione comincia uno scontro, scena.combattimento diventa true, scena.ordine_iniziativa è l'elenco dei combattenti nell'ordine annunciato dal Master e scena.round parte da 1; a ogni nuovo round aumenta scena.round. Quando lo scontro finisce (fuga, resa, sconfitta), scena.combattimento diventa false e togli (unset) scena.ordine_iniziativa e scena.round.

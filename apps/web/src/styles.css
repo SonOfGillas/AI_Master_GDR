@@ -628,6 +628,10 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .combat-event.stat-san .ce-hp .hp-bar i { background: #9b7be0; }
 .combat-event.stat-mp { border-left-color: #5a9be0; }
 .combat-event.stat-mp .ce-hp .hp-bar i { background: #5a9be0; }
+.combat-event.item { border-left-color: #c9a46a; }
+.combat-event.item.loss { border-left-color: #888; }
+.match-items { padding: 8px 12px; }
+.match-items ul { margin: 4px 0; padding-left: 18px; }
 .combat-event.stat-luck { border-left-color: #d9b44a; }
 .combat-event.stat-luck .ce-hp .hp-bar i { background: #d9b44a; }
 .combat-event .stat-delta { opacity: .75; }

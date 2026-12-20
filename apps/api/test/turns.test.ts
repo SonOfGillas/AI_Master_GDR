@@ -1795,6 +1795,37 @@ describe("rounds of declarations and the Master resuming after a god correction 
     expect((await call("POST", `/matches/${m}/seats/${bruno}/claim`, { display_name: "Marta" }, as(KEY_C))).status).toBe(200);
   });
 
+  it("a roll for «tutti» goes to every PC of the group, and the items found go in the match inventory", async () => {
+    const { m, stub, ada } = await setup("always");
+    mockLlm({ master: "Il faro è buio. Cosa fate?", planner: { ...PLAN, richieste_tiro: [] }, archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    mockLlm({ master: "Un passo, sopra di voi.", planner: { ...PLAN, richieste_tiro: [{ chi: "tutti", prova: "Spot Hidden" }] },
+      archivist: { ...quiet, oggetti: [{ chi: "Ada Ferri", azione: "prende", oggetto: "lanterna a olio", note: "trovata sul tavolo" }, { chi: "Bruno Neri", azione: "prende", oggetto: "proiettili .38", quantita: 6 }] } });
+    await say(m, "Prendo la lanterna dal tavolo");
+    await say(m, "Ricarico e ascolto", KEY_B);
+    await drainJobs(stub);
+    const d = await log(m);
+    const master = d.messages.findLast((x: { role: string }) => x.role === "master");
+    expect(master.meta.roll_requests.map((r: { character_name: string; args: string }) => [r.character_name, r.args])).toEqual([["Ada Ferri", "Spot Hidden"], ["Bruno Neri", "Spot Hidden"]]);
+    const cards = d.messages.filter((x: { meta?: { event?: { kind: string } } }) => x.meta?.event?.kind === "item").map((x: { content: string }) => x.content);
+    expect(cards).toEqual(["Ada Ferri prende: lanterna a olio (trovata sul tavolo).", "Bruno Neri prende: 6 × proiettili .38."]);
+    const view = await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A));
+    expect(view.data.items).toEqual([{ nome: "lanterna a olio", quantita: 1, note: "trovata sul tavolo" }]);
+    // Used up: still listed, as gone; an undo takes the turn's items back.
+    mockLlm({ master: "La lanterna si spegne.", planner: { ...PLAN, richieste_tiro: [] }, archivist: { ...quiet, oggetti: [{ chi: "Ada Ferri", azione: "perde", oggetto: "Lanterna a olio" }] } });
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([2, 2, 2, 2, 2, 2, 2, 2]);
+    });
+    await say(m, "/roll Spot Hidden");
+    await say(m, "/roll Spot Hidden", KEY_B);
+    await drainJobs(stub);
+    expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.items).toEqual([{ nome: "lanterna a olio", quantita: 0, note: "trovata sul tavolo" }]);
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBe(200);
+    await drainJobs(stub);
+    expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.items[0].quantita).toBe(1);
+  });
+
   it("the Master asks two players to roll: he answers once both have rolled, with both rolls", async () => {
     const { m, stub } = await setup("always");
     const calls = mockLlm({ master: "Qualcosa si muove sulle scale. Cosa fate?", archivist: quiet,

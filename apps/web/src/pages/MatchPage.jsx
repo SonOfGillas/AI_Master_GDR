@@ -195,7 +195,10 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         {side === "sheet" && (
           <>
             {sheet && mine ? (
-              <CharacterSheet view={sheet} onChange={spectator ? null : () => setPicking(true)} />
+              <>
+                <CharacterSheet view={sheet} onChange={spectator ? null : () => setPicking(true)} />
+                <MatchItems items={sheet.items ?? []} />
+              </>
             ) : !spectator && (
               <section className="cs-empty">
                 <p>Non hai ancora un personaggio in questa partita.</p>
@@ -464,6 +467,19 @@ function CombatEvent({ event: e, text }) {
             <span>{e.down ? "a terra" : e.stato}</span>
           </div>
           {e.down && <small className="ce-down">{e.who} è a terra</small>}
+        </div>
+      </div>
+    );
+  }
+  if (e.kind === "item") {
+    // An item found, picked up, built, or lost (Riccardo, 20/12/2026).
+    const got = e.action === "prende";
+    return (
+      <div className={`combat-event item ${got ? "gain" : "loss"}`} title={text}>
+        <span className="ce-icon">{got ? "🎒" : "✕"}</span>
+        <div className="ce-main">
+          <span><strong>{e.who}</strong> {got ? "prende" : "non ha più"} <strong>{e.qty > 1 ? `${e.qty} × ` : ""}{e.item}</strong></span>
+          {e.note && <small className="muted">{e.note}</small>}
         </div>
       </div>
     );
@@ -772,6 +788,22 @@ function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason
         </div>
       </div>
     </div>
+  );
+}
+
+/** What the PC gained or lost in this match; the starting equipment is on the sheet. */
+function MatchItems({ items }) {
+  const held = items.filter((x) => x.quantita > 0);
+  const gone = items.filter((x) => x.quantita <= 0);
+  if (!items.length) return null;
+  return (
+    <section className="match-items">
+      <h3 className="review-title">Oggetti presi in questa partita</h3>
+      {held.length ? (
+        <ul>{held.map((x) => <li key={x.nome}><strong>{x.nome}</strong>{x.quantita > 1 ? ` × ${x.quantita}` : ""}{x.note ? <small className="muted"> · {x.note}</small> : null}</li>)}</ul>
+      ) : <p className="muted">Niente, per ora.</p>}
+      {gone.length > 0 && <p className="muted">Non ha più: {gone.map((x) => x.nome).join(", ")}</p>}
+    </section>
   );
 }
 

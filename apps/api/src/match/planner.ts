@@ -37,7 +37,8 @@ export const TurnPlanSchema = z.object({
   continuita: List(S(300), 6),
   regole: List(z.object({ tema: S(80), decisione: S(300) }), 4),
   // PCs: the player rolls (a button). "prova" is a skill or characteristic, with difficulty and dice.
-  richieste_tiro: List(z.object({ chi: S(40), prova: S(100) }), 2),
+  // "chi": "tutti" asks the same roll of every PC with the actor (a corpse: Sanity; a noise: Listen).
+  richieste_tiro: List(z.object({ chi: S(40), prova: S(100) }), 8),
   reazioni: List(z.object({ chi: S(40), attaccante: S(60), arma: z.enum(["mischia", "fuoco"]), valore: z.coerce.number().int().min(1).max(100) }), 2),
   // Party NPCs: the server rolls for them before the narration.
   prove_png: List(z.object({ id: z.string().trim().regex(/^n\d$/), chi: S(40), prova: S(100) }), 3),

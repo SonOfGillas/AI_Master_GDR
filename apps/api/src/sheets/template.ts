@@ -483,7 +483,7 @@ const SKILL_SYNONYMS = [
   // Characteristics (chase test, 20/12/2026: «Costituzione» on a sheet that says CON).
   ["CON", "Costituzione", "Constitution", "COS"], ["STR", "Forza", "Strength", "FOR"], ["DEX", "Destrezza", "Dexterity", "DES"],
   ["POW", "Potere", "Power", "POT"], ["SIZ", "Taglia", "Size", "TAG"], ["INT", "Intelligenza", "Intelligence"], ["EDU", "Istruzione", "Education", "IST"],
-  ["APP", "Aspetto", "Appearance"], ["Luck", "Fortuna"], ["Drive Auto", "Guidare", "Guidare auto", "Guida"], ["MOV", "Movimento", "Move"],
+  ["APP", "Aspetto", "Appearance"], ["Luck", "Fortuna"], ["Drive Auto", "Guidare", "Guidare auto", "Guida"], ["MOV", "Movimento", "Move"], ["SAN", "Sanità", "Sanita", "Sanity", "Sanità mentale"],
 ];
 
 export function findRollable(t: SheetTemplate, data: SheetData, state: StateMap, query: string): Rollable | undefined {

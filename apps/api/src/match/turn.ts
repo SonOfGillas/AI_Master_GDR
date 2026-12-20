@@ -163,7 +163,7 @@ export function parseRollRequests(raw: string, seated: { id: string; name: strin
     }
     const pc = findPc(m[1]!);
     const args = m[2]!.replace(/^\/(roll|tira)\s+/i, "").replace(/[*_`]/g, "").trim().slice(0, 100);
-    if (pc && args && requests.length < 2) requests.push({ character_id: pc.id, character_name: pc.name, args });
+    if (pc && args && requests.length < 8) requests.push({ character_id: pc.id, character_name: pc.name, args });
   }
   return { text: kept.join("\n").trim(), requests, reactions };
 }

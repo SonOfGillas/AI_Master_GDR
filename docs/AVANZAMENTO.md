@@ -877,3 +877,20 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
 - Anche i cambi di PF fatti dall'archivista ora sono card.
 - Piano nascosto del Master: l'aggiornamento periodico conta solo i turni di storia, non i round di combattimento e di inseguimento, e arriva ogni 15 turni invece che ogni 5. Restano gli aggiornamenti a fine capitolo, sui colpi di scena (fatto di importanza 5) e con «Aggiorna ora». Una partita in cui il valore è stato cambiato a mano tiene il suo.
 - In tutto 159 test Worker verdi.
+
+## Oggetti trovati e tiri di gruppo (Riccardo, 20/12/2026)
+
+- **Oggetti**: prima non c'era niente. Ora l'archivista registra gli oggetti trovati, raccolti, rubati, comprati, ricevuti o costruiti, e quelli persi, consumati o regalati. Ogni movimento è una card nella chat («Bruno Neri prende: coltello da pesce»).
+  - Vanno nell'inventario della partita di quel personaggio (chiave `oggetti.<nome>` del mondo), non nella scheda della campagna, che resta l'equipaggiamento iniziale.
+  - Il Master lo vede in <stato>; il giocatore nella scheda della pagina, sotto «Oggetti presi in questa partita».
+  - «Annulla» toglie anche gli oggetti di quel turno. Un oggetto consumato resta in elenco come «non ha più».
+- **Tiri di gruppo**: il pianificatore può chiedere lo stesso tiro con "chi": "tutti", e il sistema lo chiede a ogni PG del gruppo, anche a chi non è online. Il Master risponde quando hanno tirato tutti.
+  - Il limite era di 2 tiri chiesti per turno: ora è 8.
+  - Nuova regola del prompt: la prima volta che i PG vedono qualcosa che scuote la mente (un cadavere, una creatura), si chiede prima la Sanità, con la perdita per il successo e per il fallimento.
+- Corretto: in un giro di azioni l'archivista leggeva solo la dichiarazione dell'ultimo giocatore. Ora le legge tutte. Prima, nella prova, la lanterna presa da Ada si perdeva.
+- Corretto: «/roll Sanità» non trovava il valore su una scheda che lo chiama SAN.
+- Prove con il modello vero (la cantina di Elia Moro, con un cadavere e oggetti sul tavolo):
+  - prova 1: tiro di gruppo Spot Hidden chiesto a tutti e due, ma niente Sanità; la lanterna di Ada non registrata;
+  - prova 2: Sanità chiesta a tutti e due, ma il tiro non trovava SAN;
+  - prova 3: lanterna, fiammiferi e coltello registrati, ognuno al suo PG. Questa volta il Master ha chiesto solo Spot Hidden ad Ada: davanti al cadavere la Sanità non è ancora sicura in ogni partita.
+- In tutto 160 test Worker verdi. Il test delle armi da fuoco a volte fallisce nella suite completa e passa da solo.

@@ -5,7 +5,7 @@ import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord } from "../llm/client";
 import {
   entitiesFor, factLine, findEntity, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
-  setFactEmbedding, setWorld, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
+  setFactEmbedding, setWorld, applyItem, inventoryKey, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
 } from "../match/memory";
 import {
   applyLocks, BUDGET_P4, COMBAT_QUERY, CHASE_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
@@ -1295,6 +1295,8 @@ export class MatchDO extends DurableObject<Env> {
       luck_key: c.template.dice_system === "d100_levels" ? luckStateKey(c.template) : null,
       // 7.5: what the character has played, regenerated at each chapter (Phase 4).
       profile: this.latestProfile(c.id) ?? null,
+      // Items gained or lost in this match (Riccardo, 20/12/2026); the starting ones are on the sheet.
+      items: (loadWorld(this.sql)[inventoryKey(c.name)] as InventoryItem[] | undefined) ?? [],
       state,
       history,
     };
@@ -1797,6 +1799,18 @@ export class MatchDO extends DurableObject<Env> {
       // 10.6: the single call takes over; the event stays in the turn for "Dietro le quinte".
       this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ fallback: `pianificatore non valido due volte: ${error}` }), turnId);
       return null;
+    }
+
+    // The same roll for the whole group (Riccardo, 20/12/2026: "vedono un cadavere, tutti tirano Sanità"):
+    // "tutti" becomes one request for every PC in the actor's place, online or not.
+    if (plan.richieste_tiro.some((r) => /^(tutti|tutto il (party|gruppo)|il party|il gruppo|everyone|all)$/i.test(r.chi.trim()))) {
+      const group = this.groupOf(turn.actor_character_id).map((id) => this.characterName(id)).filter((n): n is string => !!n);
+      const out: typeof plan.richieste_tiro = [];
+      for (const r of plan.richieste_tiro) {
+        const who = /^(tutti|tutto il (party|gruppo)|il party|il gruppo|everyone|all)$/i.test(r.chi.trim()) ? group : [r.chi];
+        for (const chi of who) if (!out.some((x) => sameName(x.chi, chi) && x.prova === r.prova)) out.push({ chi, prova: r.prova });
+      }
+      plan.richieste_tiro = out.slice(0, 8);
     }
 
     // 1. The judgement: a refused action gets the Master's explanation and nothing else.
@@ -3818,7 +3832,14 @@ export class MatchDO extends DurableObject<Env> {
       })()),
       block("dadi", dice),
       block("effetti_applicati", appliedEffects),
-      block("azione", trigger ? `${trigger.display_name ?? ""}: ${trigger.content}` : ""),
+      // Every declaration of a round, not only the last (items test, 20/12/2026: Ada's lantern was lost).
+      block("azione", (() => {
+        const said = this.sql
+          .exec<{ display_name: string | null; content: string }>("SELECT display_name, content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 ORDER BY id", turn.id)
+          .toArray();
+        if (said.length > 1) return said.map((m) => `${m.display_name ?? ""}: ${m.content}`).join("\n");
+        return trigger ? `${trigger.display_name ?? ""}: ${trigger.content}` : "";
+      })()),
       block("narrazione", master.content),
     ]);
 
@@ -3946,6 +3967,22 @@ export class MatchDO extends DurableObject<Env> {
         } catch (err) {
           skipped.push(`${c.name} ${op.campo}: ${String(err instanceof Error ? err.message : err).replace(/^\w+: /, "")}`);
         }
+      }
+      // Items (Riccardo, 20/12/2026): the match's inventory of a party member, undone with the turn.
+      for (const it of a.oggetti) {
+        const c = byRef(it.chi);
+        if (!c) {
+          skipped.push(`oggetto per un personaggio sconosciuto: ${it.chi}`);
+          continue;
+        }
+        const key = inventoryKey(c.name);
+        const list = (loadWorld(this.sql)[key] as InventoryItem[] | undefined) ?? [];
+        setWorld(this.sql, key, applyItem(list, it), turnId, "archivist");
+        const qty = it.quantita > 1 ? `${it.quantita} × ` : "";
+        this.systemEvent(
+          `${c.name} ${it.azione === "prende" ? "prende" : "non ha più"}: ${qty}${it.oggetto}${it.note ? ` (${it.note})` : ""}.`,
+          c.id, { kind: "item", who: c.name, action: it.azione, item: it.oggetto, qty: it.quantita, note: it.note }, turnId,
+        );
       }
       // Deaths (Riccardo, 20/12/2026): the player then chooses how to go on.
       for (const d of a.morti) {
