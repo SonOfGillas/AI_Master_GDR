@@ -89,3 +89,65 @@ export function renderSheet(
   }
   return lines.join("\n");
 }
+
+export interface ViewField {
+  key: string;
+  label: string;
+  type: TemplateField["type"];
+  value: unknown;
+  /** The upper limit of a dynamic value ("PF 12/16"), resolved to a number. */
+  max: number | null;
+  dynamic: boolean;
+  computed: boolean;
+  /** Only the limit of a dynamic value (hp_max for hp): the page shows it with that value. */
+  is_limit: boolean;
+}
+
+export interface ViewGroup {
+  key: string;
+  label: string;
+  kind: "fields" | "list";
+  fields?: ViewField[];
+  columns?: { key: string; label: string; type: TemplateField["type"]; computed: boolean }[];
+  rows?: Record<string, unknown>[];
+}
+
+/**
+ * The sheet for its player's eyes (the match page): every group and field in template order, dynamic
+ * values from the match state, limits resolved. Unlike the prompt render, nothing is left out.
+ */
+export function sheetView(t: SheetTemplate, data: SheetData, state: StateMap): { dice_system: SheetTemplate["dice_system"]; groups: ViewGroup[] } {
+  const limit = (g: TemplateGroup, f: TemplateField): number | null => {
+    if (typeof f.max === "number") return f.max;
+    if (typeof f.max !== "string") return null;
+    const path = f.max.includes(".") ? f.max : `${g.key}.${f.max}`;
+    const [mg, mf] = path.split(".");
+    const v = Number(path in state ? state[path] : (data[mg!] as Record<string, unknown> | undefined)?.[mf!]);
+    return Number.isFinite(v) ? v : null;
+  };
+  const limits = new Set(
+    t.groups.flatMap((g) => (g.fields ?? []).filter((f) => f.dynamic && typeof f.max === "string").map((f) => (String(f.max).includes(".") ? String(f.max) : `${g.key}.${f.max}`))),
+  );
+  const groups: ViewGroup[] = t.groups.map((g) => {
+    if (g.type === "list") {
+      const fields = g.item_fields!;
+      return {
+        key: g.key, label: g.label, kind: "list",
+        columns: fields.map((f) => ({ key: f.key, label: f.label, type: f.type, computed: !!(f.derived || f.table) })),
+        rows: ((data[g.key] as Record<string, unknown>[] | undefined) ?? []).map((it) => Object.fromEntries(fields.map((f) => [f.key, it[f.key] ?? null]))),
+      };
+    }
+    const obj = (data[g.key] as Record<string, unknown> | undefined) ?? {};
+    return {
+      key: g.key, label: g.label, kind: "fields",
+      fields: g.fields!.map((f) => {
+        const path = `${g.key}.${f.key}`;
+        return {
+          key: f.key, label: f.label, type: f.type, value: (path in state ? state[path] : obj[f.key]) ?? null,
+          max: f.dynamic ? limit(g, f) : null, dynamic: !!f.dynamic, computed: !!(f.derived || f.table), is_limit: limits.has(path),
+        };
+      }),
+    };
+  });
+  return { dice_system: t.dice_system, groups };
+}

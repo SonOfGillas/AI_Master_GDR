@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { suggest } from "../rollSuggest.js";
-import { BaseSkills } from "./CharactersTab.jsx";
+import CharacterSheet from "./CharacterSheet.jsx";
 import RollCard from "./RollCard.jsx";
 
 // Phase 3: seats (7.6), messages and /roll, the own sheet. The Master's replies arrive in Phase 4;
@@ -114,7 +114,6 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
             <h2>{info.match.title}</h2>
             <p>{spectator ? "Guardi come admin: per giocare entra con un link d'invito." : myChar ? `Giochi ${myChar.name}.` : "Scegli un personaggio per giocare."}</p>
           </div>
-          {!spectator && <button onClick={() => setPicking(true)}>{mine ? "Cambia personaggio" : "Scegli il personaggio"}</button>}
         </div>
         <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} matchId={matchId} fail={fail}
           luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null}
@@ -129,8 +128,15 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         />
       </div>
       <aside className="side-panel">
+        {sheet && mine ? (
+          <CharacterSheet view={sheet} onChange={spectator ? null : () => setPicking(true)} />
+        ) : !spectator && (
+          <section className="cs-empty">
+            <p>Non hai ancora un personaggio in questa partita.</p>
+            <button className="primary" onClick={() => setPicking(true)}>Scegli il personaggio</button>
+          </section>
+        )}
         <SeatsList seats={seats} isAdmin={isAdmin} matchId={matchId} reload={loadSeats} fail={fail} />
-        {sheet && <SheetPanel sheet={sheet} />}
         {isAdmin && <AdminState matchId={matchId} seats={seats} fail={fail} onDone={poll} />}
       </aside>
       {picking && !spectator && (
@@ -365,26 +371,6 @@ function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
           )}
         </div>
       ))}
-    </section>
-  );
-}
-
-function SheetPanel({ sheet }) {
-  return (
-    <section>
-      <h3 className="review-title">La tua scheda</h3>
-      <div className="prose small-prose">{sheet.render}</div>
-      {sheet.base_skills?.length > 0 && <BaseSkills skills={sheet.base_skills} />}
-      {sheet.history.length > 0 && (
-        <details className="sub-card">
-          <summary>Cambiamenti ({sheet.history.length})</summary>
-          {sheet.history.map((h, i) => (
-            <div key={i} className="muted">
-              {h.key}: {h.old_json ?? "—"} → {h.new_json} <em>({h.reason ?? h.source})</em>
-            </div>
-          ))}
-        </details>
-      )}
     </section>
   );
 }

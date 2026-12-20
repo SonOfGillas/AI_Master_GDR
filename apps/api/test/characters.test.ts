@@ -184,6 +184,11 @@ describe("seats, messages and rolls (7.6, 10.4)", () => {
     await call("POST", `/matches/${m}/seats/${ada}/claim`, { display_name: "Riccardo" }, as(KEY_A));
     const mine = await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A));
     expect(mine.data.state).toEqual({ "derivati.hp": 11, "derivati.san": 65, "derivati.luck": 55 });
+    // The same sheet as data for the match page: state values, resolved limits, limit fields marked.
+    const derivati = mine.data.sheet.groups.find((g: { key: string }) => g.key === "derivati");
+    expect(derivati.fields.find((f: { key: string }) => f.key === "hp")).toMatchObject({ value: 11, max: 11, dynamic: true });
+    expect(derivati.fields.find((f: { key: string }) => f.key === "hp_max")).toMatchObject({ is_limit: true, dynamic: false });
+    expect(mine.data.sheet.groups.find((g: { key: string }) => g.key === "abilita").rows[1]).toMatchObject({ name: "Stealth", value: 40 });
     expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_B))).status).toBe(403);
     const hurt = await call("PUT", `/admin/matches/${m}/characters/${ada}/state`, { key: "derivati.hp", value: -3, reason: "caduta dalle scale" });
     expect(hurt.data.state["derivati.hp"]).toBe(0);

@@ -224,6 +224,13 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
   - il campo di scrittura con l'aiuto di `/roll`, disattivato senza posto;
   - la propria scheda con la cronologia;
   - per l'admin: liberare i posti e cambiare un valore. L'admin che non è entrato con un invito guarda la partita da spettatore.
+- **Scheda nella linguetta Tavolo** (richiesta di Riccardo del 20/12/2026). Il pulsante «Cambia personaggio» è passato dalla chat alla scheda. La scheda non è più il testo per il Master ma è disegnata dai dati (`sheet` nella vista del personaggio):
+  - intestazione con il colore del personaggio;
+  - barre per PF, PM, Sanità e Fortuna;
+  - caratteristiche in riquadri con metà e quinto, valori derivati in piccolo;
+  - abilità e combattimento in elenco, con la ricerca oltre 10 voci; sotto, chiuse, le abilità al valore base;
+  - retroscena, oggetti e cambiamenti in partita in sezioni da aprire.
+  - Su computer la colonna di destra passa da 320 a 380 px.
 - **Fortuna e tiro forzato** (richiesta di Riccardo del 19/12/2026; manuale pp. 84–86, 90, 99). Un tiro d100 fallito resta in attesa della scelta del giocatore, in una scheda con il numero, le soglie e il livello:
   - **Accetta**: il risultato resta.
   - **Spendi Fortuna**: 1 punto abbassa il tiro di 1; il pulsante dice quanti punti servono per ogni livello. I punti si tolgono dallo stato della partita (storia con origine `luck`).

@@ -6,7 +6,7 @@ import { cryptoRng, type Rng } from "../dice/rng";
 import { getMeta, migrate, setMeta } from "../db/migrate";
 import { MATCH_MIGRATIONS } from "../db/migrations";
 import { campaignStub, type Env } from "../env";
-import { renderSheet } from "../sheets/render";
+import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
@@ -565,6 +565,10 @@ export class MatchDO extends DurableObject<Env> {
       // The skills with points are in the render; the ones at base value come apart (two blocks in the UI).
       render: renderSheet(c.template, c.data, state, { mode: "full", name: c.name, concept: c.concept, verified: c.verified }),
       base_skills: base,
+      // The same sheet as data, for the match page (groups, fields, current values and their limits).
+      sheet: sheetView(c.template, c.data, state),
+      name_field: c.template.name_field,
+      concept_field: c.template.concept_field ?? null,
       roll_options: rollOptions(c.template, c.data, state, cat),
       check_modifiers: c.template.dice_system === "d100_levels" ? CHECK_MODIFIERS : [],
       // Where the Luck points are, for the choice after a failed check (rulebook p. 99).
