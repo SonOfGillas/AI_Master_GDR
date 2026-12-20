@@ -8,13 +8,19 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
   const [invites, setInvites] = useState([]);
   const [newLink, setNewLink] = useState(null);
   const [matchTitle, setMatchTitle] = useState("");
+  const [matchScenario, setMatchScenario] = useState("");
+  const [scenarios, setScenarios] = useState([]);
+  const [deleting, setDeleting] = useState(null);
   const [loadError, setLoadError] = useState(null);
 
   const load = useCallback(async () => {
     try {
       setData(await api.getCampaign(campaignId));
       setLoadError(null);
-      if (isAdmin) setInvites((await api.listInvites(campaignId)).invites);
+      if (isAdmin) {
+        setInvites((await api.listInvites(campaignId)).invites);
+        setScenarios((await api.content(campaignId).scenarios()).scenarios.filter((x) => !x.archived));
+      }
     } catch (err) {
       setLoadError(err.message);
     }
@@ -31,10 +37,11 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
 
   const createMatch = async (e) => {
     e.preventDefault();
-    if (!matchTitle.trim()) return;
+    if (!matchTitle.trim() || !matchScenario) return;
     try {
-      await api.createMatch(campaignId, matchTitle.trim());
+      await api.createMatch(campaignId, matchTitle.trim(), matchScenario);
       setMatchTitle("");
+      setMatchScenario("");
       await load();
     } catch (err) {
       fail(err);
@@ -76,10 +83,16 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
 
       <div className="cards">
         {data.matches.map((m) => (
-          <button key={m.id} className="card card-btn" onClick={() => go(`/match/${m.id}`)}>
-            <div className="card-title"><strong>{m.title}</strong></div>
-            <div className="card-meta">Creata il {new Date(m.created_at).toLocaleDateString("it-IT")}</div>
-          </button>
+          <div key={m.id} className="card match-card">
+            <button className="card-btn plain" onClick={() => go(`/match/${m.id}`)}>
+              <div className="card-title"><strong>{m.title}</strong></div>
+              <div className="card-meta">
+                {m.scenario ? <>Scenario: <strong>{m.scenario.title}</strong></> : <span className="danger-text">Nessuno scenario</span>}
+                {" · "}creata il {new Date(m.created_at).toLocaleDateString("it-IT")}
+              </div>
+            </button>
+            {isAdmin && <button className="danger-text" onClick={() => setDeleting(m)}>Elimina</button>}
+          </div>
         ))}
         {data.matches.length === 0 && <div className="empty-state small"><p>Nessuna partita.</p></div>}
       </div>
@@ -87,9 +100,14 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
       {isAdmin && (
         <>
           <form className="upload-box" onSubmit={createMatch}>
-            <input className="grow-input" value={matchTitle} onChange={(e) => setMatchTitle(e.target.value)} placeholder="Titolo nuova partita" aria-label="Titolo nuova partita" maxLength={120} />
-            <button className="primary" type="submit" disabled={!matchTitle.trim()}>Nuova partita</button>
+            <select value={matchScenario} onChange={(e) => setMatchScenario(e.target.value)} aria-label="Scenario" required>
+              <option value="">Scenario…</option>
+              {scenarios.map((sc) => <option key={sc.id} value={sc.id}>{sc.title}</option>)}
+            </select>
+            <input className="grow-input" value={matchTitle} onChange={(e) => setMatchTitle(e.target.value)} placeholder="Titolo della partita (per esempio il gruppo o la serata)" aria-label="Titolo nuova partita" maxLength={120} />
+            <button className="primary" type="submit" disabled={!matchTitle.trim() || !matchScenario}>Nuova partita</button>
           </form>
+          {scenarios.length === 0 && <p className="muted">Carica prima uno scenario in «Manuali e scenari»: ogni partita ne gioca uno.</p>}
 
           <div className="extension-form">
             <div className="card-title">
@@ -118,6 +136,45 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
           </div>
         </>
       )}
+      {deleting && <DeleteMatch match={deleting} onClose={() => setDeleting(null)} onDone={async () => { setDeleting(null); await load(); }} fail={fail} />}
+    </div>
+  );
+}
+
+/** Deleting a match cannot be undone: the admin key is typed again and checked by the server. */
+function DeleteMatch({ match, onClose, onDone, fail }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.deleteMatch(match.id, key);
+      await onDone();
+    } catch (err) {
+      fail(err);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="modal-backdrop">
+      <form className="modal" onSubmit={submit}>
+        <div className="card-title">
+          <h2>Elimina «{match.title}»</h2>
+          <button type="button" onClick={onClose}>Chiudi</button>
+        </div>
+        <p>
+          Cancella per sempre messaggi, tiri, posti, memoria e piano del Master di questa partita.
+          <strong> Non si può annullare.</strong> I personaggi e lo scenario restano nel gioco.
+        </p>
+        <label className="field-row">
+          <span>Chiave admin, per conferma</span>
+          <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} autoFocus />
+        </label>
+        <div className="row-actions">
+          <button className="danger" disabled={!key || busy}>Elimina la partita</button>
+        </div>
+      </form>
     </div>
   );
 }

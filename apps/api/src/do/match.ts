@@ -70,6 +70,10 @@ export type RollInfo = {
   reaction?: unknown;
 };
 
+/** What the Master is asked in the opening turn. */
+const OPENING_ACTION =
+  "La partita comincia ora. Apri con la scena iniziale dello scenario, come la descrive il primo capitolo in <scenario>: dove si trovano i PG, perché sono lì, cosa vedono e sentono. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
+
 export type MessageRow = {
   id: number;
   turn_id: number | null;
@@ -127,6 +131,47 @@ export class MatchDO extends DurableObject<Env> {
       });
     }
     return this.info();
+  }
+
+  /**
+   * Admin: which scenario this match plays (Riccardo, 20/12/2026). Only before the story starts: once a
+   * turn stands, memory and plan are built on that scenario.
+   */
+  setScenario(scenarioId: string | null, title: string | null): MatchInfo {
+    const played = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status <> 'undone'").one().n;
+    if (played) throw new Error("bad_request: la partita è già cominciata: lo scenario si sceglie prima del primo turno");
+    if ((getMeta(this.sql, "scenario_id") ?? null) === scenarioId) return this.info();
+    this.ctx.storage.transactionSync(() => {
+      if (scenarioId) setMeta(this.sql, "scenario_id", scenarioId);
+      else this.sql.exec("DELETE FROM meta WHERE key = 'scenario_id'");
+      // A plan made for another scenario (or none) no longer applies.
+      this.sql.exec("DELETE FROM master_plans");
+      this.systemMessage(scenarioId ? `Scenario della partita: ${title ?? scenarioId}.` : "La partita non ha più uno scenario: il Master improvvisa sulle regole.", null);
+    });
+    return this.info();
+  }
+
+  /**
+   * Admin: "Inizia la partita" (Riccardo, 20/12/2026). The Master opens with the scenario's first scene
+   * and introduces the seated PCs, without making them act. Only with a scenario, before any turn.
+   */
+  startMatch(): { turn: TurnInfo | null } {
+    if (!getMeta(this.sql, "scenario_id")) throw new Error("bad_request: scegli prima lo scenario della partita");
+    if (this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status <> 'undone'").one().n) throw new Error("bad_request: la partita è già cominciata");
+    const first = this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats ORDER BY claimed_at LIMIT 1").toArray()[0];
+    if (!first) throw new Error("bad_request: serve almeno un giocatore seduto al tavolo");
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
+    this.ctx.storage.transactionSync(() => {
+      setMeta(this.sql, "chapter_ord", "0");
+      this.startTurn("opening", first.character_id, null);
+    });
+    return { turn: this.turnStatus() };
+  }
+
+  /** Admin: deletes the match for good. The directory row goes first (index.ts), then everything here. */
+  async destroy(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
   }
 
   info(): MatchInfo {
@@ -825,7 +870,7 @@ export class MatchDO extends DurableObject<Env> {
    * Creates a turn and queues it. Synchronous: callers check the lock and insert in one block after
    * their last await, so two players cannot both start a turn (409 turn_in_progress for the second).
    */
-  private startTurn(mode: "narrative" | "roll", actor: string, triggerMessageId: number | null): TurnRow {
+  private startTurn(mode: "narrative" | "roll" | "opening", actor: string, triggerMessageId: number | null): TurnRow {
     if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
     const id = this.sql
       .exec<{ id: number }>(
@@ -871,14 +916,18 @@ export class MatchDO extends DurableObject<Env> {
       const trigger = turn.trigger_message_id
         ? this.sql.exec<MessageRow>("SELECT * FROM messages WHERE id = ?", turn.trigger_message_id).toArray()[0]
         : undefined;
-      const action = turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}` : `${actor.name}: ${trigger?.content ?? ""}`;
+      const action =
+        turn.mode === "opening" ? OPENING_ACTION
+        : turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}`
+        : `${actor.name}: ${trigger?.content ?? ""}`;
       const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId });
       this.sql.exec("UPDATE turns SET step = 'narrate', context_json = ? WHERE id = ?", JSON.stringify(ctx.meta), turnId);
       // Close to the end, where it weighs most: the other players' PCs are theirs (seen on 20/12/2026: the
       // Master voiced another player's PC).
-      const others = ctx.seated.filter((x) => x.id !== actor.id).map((x) => x.name);
+      // In the opening nobody acts: every seated PC is a player's.
+      const others = ctx.seated.filter((x) => turn.mode === "opening" || x.id !== actor.id).map((x) => x.name);
       const guard = others.length
-        ? `\n- ${others.join(", ")} ${others.length > 1 ? "sono PG di altri giocatori: non parlano, non agiscono e non decidono" : "è il PG di un altro giocatore: non parla, non agisce e non decide"} in questo turno. Puoi solo dire ${others.length > 1 ? "dove sono" : "dov'è"} e cosa si vede.`
+        ? `\n- ${others.join(", ")} ${others.length > 1 ? turn.mode === "opening" ? "sono PG dei giocatori" : "sono PG di altri giocatori: non parlano, non agiscono e non decidono" : "è il PG di un altro giocatore: non parla, non agisce e non decide"} in questo turno. Puoi solo dire ${others.length > 1 ? "dove sono" : "dov'è"} e cosa si vede.`
         : "";
       const raw = await this.llm("master", `${MASTER_V1.version}+${SINGLE_TAIL_V1.version}`, MASTER_V1.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
         maxTokens: 700, temperature: 0.95, topP: 0.95, turnId,

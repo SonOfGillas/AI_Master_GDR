@@ -93,6 +93,10 @@ export class DirectoryDO extends DurableObject<Env> {
     return this.sql.exec<MatchRow>("SELECT * FROM matches WHERE id = ?", id).toArray()[0] ?? null;
   }
 
+  deleteMatch(id: string): boolean {
+    return this.sql.exec("DELETE FROM matches WHERE id = ?", id).rowsWritten > 0;
+  }
+
   listMatches(campaignId: string): MatchRow[] {
     return this.sql
       .exec<MatchRow>("SELECT * FROM matches WHERE campaign_id = ? AND archived = 0 ORDER BY created_at", campaignId)

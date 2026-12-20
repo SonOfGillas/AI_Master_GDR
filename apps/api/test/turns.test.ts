@@ -271,6 +271,36 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     expect(resolveReaction(scriptedRng([10, 9, 10, 9]), "dodge", 35, 50).winner).toBe("none");
   });
 
+  it("chooses the scenario only before the first turn, and says so in the match (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup();
+    expect((await call("GET", `/matches/${m}`, undefined, as(KEY_A))).data.scenario).toBeNull();
+    expect((await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: "nonesiste01" })).status).toBe(404);
+    expect((await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: null }, as(KEY_A))).status).toBe(401);
+    mockLlm();
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    const late = await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: null });
+    expect(late.status).toBe(400);
+    expect(late.data.message).toContain("già cominciata");
+    // After undoing every turn the match is new again.
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: null })).status).toBe(200);
+  });
+
+  it("deletes a match only with the admin key typed again (Riccardo, 20/12/2026)", async () => {
+    const { c, m } = await setup();
+    expect((await call("POST", `/admin/matches/${m}/start`)).data.message).toBe("scegli prima lo scenario della partita");
+    expect((await call("DELETE", `/admin/matches/${m}`, {})).status).toBe(400);
+    const wrong = await call("DELETE", `/admin/matches/${m}`, { admin_key: "sbagliata" });
+    expect(wrong.status).toBe(403);
+    expect((await call("GET", `/matches/${m}`, undefined, as(KEY_A))).status).toBe(200);
+    expect((await call("DELETE", `/admin/matches/${m}`, { admin_key: ADMIN }, as(KEY_A))).status).toBe(401);
+    expect((await call("DELETE", `/admin/matches/${m}`, { admin_key: ADMIN })).status).toBe(204);
+    expect((await call("GET", `/matches/${m}`, undefined, as(KEY_A))).status).toBe(404);
+    const camp = (await call("GET", `/campaigns/${c}`)).data;
+    expect(JSON.stringify(camp)).not.toContain(m);
+  });
+
   it("writes the push warning for the scene", async () => {
     const { m, stub } = await setup();
     const calls = mockLlm();

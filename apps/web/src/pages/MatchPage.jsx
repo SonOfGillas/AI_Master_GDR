@@ -121,8 +121,23 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         <div className="panel-head padded">
           <div>
             <button className="link-btn" onClick={() => go(`/campaign/${info.campaign.campaign_id}`)}>← {info.campaign.title}</button>
-            <h2>{info.match.title}</h2>
+            <h2>{info.scenario ? info.scenario.title : info.match.title}</h2>
+            {/* Which scenario, and which instance of it this match is (Riccardo, 20/12/2026). */}
+            <div className="match-where">
+              {info.scenario ? (
+                <>
+                  <span>Scenario: <strong>{info.scenario.title}</strong></span>
+                  <span>Partita: <strong>{info.match.title}</strong></span>
+                </>
+              ) : (
+                <span className="warn">Partita «{info.match.title}» senza scenario: il Master improvvisa.</span>
+              )}
+            </div>
             <p>{spectator ? "Guardi come admin: per giocare entra con un link d'invito." : myChar ? `Giochi ${myChar.name}.` : "Scegli un personaggio per giocare."}</p>
+            {isAdmin && !turn && (
+              <MatchStart info={info} matchId={matchId} seats={seats} fail={fail}
+                onChanged={async () => { setInfo(await api.getMatch(matchId)); await poll(); }} />
+            )}
           </div>
         </div>
         <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} matchId={matchId} fail={fail}
@@ -141,7 +156,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         <Composer
           matchId={matchId}
           disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : null}
-          busyReason={running ? `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…` : null}
+          busyReason={running ? (turn.mode === "opening" ? "Il Master apre la partita…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
             if (res.turn !== undefined) setTurn(res.turn);
@@ -312,6 +327,43 @@ function ReactionCard({ message, color }) {
         </div>
       </div>
       <div className="reaction-outcome">{outcome}</div>
+    </div>
+  );
+}
+
+/** Admin, before the first turn: the scenario of this match, and the opening scene. */
+function MatchStart({ info, matchId, seats, fail, onChanged }) {
+  const [scenarios, setScenarios] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.content(info.match.campaign_id).scenarios().then((r) => setScenarios(r.scenarios.filter((x) => !x.archived))).catch(fail);
+  }, [info.match.campaign_id, fail]);
+  const run = async (fn) => {
+    setBusy(true);
+    try {
+      await fn();
+      await onChanged();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const seated = seats.characters.filter((c) => c.seat).length;
+  return (
+    <div className="match-admin">
+      <select value={info.match.scenario_id ?? ""} disabled={busy || !scenarios}
+        onChange={(e) => run(() => api.setMatchScenario(matchId, e.target.value))} aria-label="Scenario della partita">
+        <option value="">Nessuno scenario</option>
+        {(scenarios ?? []).map((sc) => <option key={sc.id} value={sc.id}>{sc.title}</option>)}
+      </select>
+      {info.scenario && (
+        <button className="primary" disabled={busy || !seated} onClick={() => run(() => api.startMatch(matchId))}
+          title={seated ? "Il Master apre con la scena iniziale dello scenario" : "Serve almeno un giocatore seduto"}>
+          Inizia la partita
+        </button>
+      )}
+      {info.scenario && !seated && <span className="muted">Serve almeno un giocatore al tavolo.</span>}
     </div>
   );
 }

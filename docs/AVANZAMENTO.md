@@ -357,6 +357,19 @@ In «Partita di Test», con Jacob Gibson e una chiave di prova:
 - «Doors to Darkness» era passata alla v4 con una mia bozza della migrazione, senza `meta_json`, e i messaggi davano 500. Ho fermato il server, salvato una copia del database e tolto le tabelle della bozza, che erano tutte vuote. Messaggi, tiri e posti non li ho toccati. Al riavvio la v4 si è applicata.
 - La pagina è stata controllata nel browser simulato, da giocatore e da admin, senza errori.
 
+### Scenario della partita (richiesta di Riccardo, 20/12/2026)
+
+Riccardo ha notato che nelle partite di prova il Master non giocava uno scenario. Aveva ragione: nessuna partita aveva uno scenario collegato, perché il modulo «Nuova partita» non lo chiedeva, e il Master improvvisava sulle regole. Ora:
+- Ogni partita è un'istanza di uno scenario. Il modulo «Nuova partita» lo chiede, e senza scenario la partita non si crea.
+- L'admin può cambiare lo scenario di una partita finché non si è giocato nessun turno.
+- La pagina della partita mostra lo scenario e il nome dell'istanza. L'elenco delle partite mostra lo scenario di ognuna e segnala quelle senza.
+- Il pulsante «Inizia la partita» (admin) fa aprire il Master con la scena iniziale dello scenario e presenta i PG senza farli agire. Prima il primo racconto arrivava solo quando un giocatore scriveva.
+- Il pulsante «Elimina» cancella per sempre una partita. Chiede di riscrivere la chiave admin, che il server ricontrolla.
+- Nei dati locali:
+  - «Doors to Darkness» ora gioca The Darkness Beneath the Hill, il primo scenario del volume. Il posto di STANLEY ACE resta, perché i personaggi non sono legati a uno scenario.
+  - «Partita di Test», senza scenario, è stata eliminata su richiesta di Riccardo, dopo averne salvato una copia del database locale.
+- Prova vera su una partita temporanea, poi eliminata: l'apertura segue lo scenario (la casa di Power Street, Josh Winscott in cantina, il foro nel muro), con circa 13.900 token di scenario nel contesto. Un difetto minore: il PG presentato a volte fa qualche gesto (fuma, guarda il foro).
+
 ### Test di accettazione (piano, Fase 4)
 
 | Verifica | Stato |
@@ -370,18 +383,20 @@ In «Partita di Test», con Jacob Gibson e una chiave di prova:
 | Replay di 100 turni con richiamo ≥ 8/10 | **da fare**: chiede circa 200 chiamate al modello vero su una storia inventata |
 | 10 aggiornamenti del piano di fila danno JSON valido | **da fare** con il modello vero; con il modello finto il JSON non valido è respinto e il piano precedente resta |
 
-In tutto: 85 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, build web ok.
+In tutto: 87 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, build web ok.
 
 ### Differenze rispetto al piano
 
+- Scenario obbligatorio, «Inizia la partita» ed «Elimina» non sono nel piano: li ha chiesti Riccardo il 20/12/2026.
 - Le reazioni in combattimento e le fasi di narrazione e combattimento non sono nel piano: le ha chieste Riccardo il 20/12/2026.
 - Il turno parte anche da un tiro definitivo, non solo da un messaggio: così il Master racconta l'esito senza che il giocatore debba riscrivere.
 - `character_chunks` (estratti della scheda da cercare) non serve: la scheda intera del PG che agisce sta nel budget di 1.500 token.
 
 ### Revisione di Riccardo
 
-1. **Gioca qualche turno** in una partita: un'azione, un tiro chiesto dal Master, una domanda Fuori gioco. Guarda se il Master rispetta il tuo PG e quello degli altri.
-2. **Prova un combattimento**: provoca uno scontro e controlla che il Master annunci l'iniziativa e ti chieda la reazione, e che nel pannello Memoria › Stato compaiano `scena.combattimento` e `scena.round`.
-3. **Annulla e rigenera** l'ultima risposta.
-4. **Memoria** (admin): guarda fatti, schede, «Dietro le quinte» di un turno e il Master plan. Prova a bloccare una voce del piano e ad aggiornarlo.
-5. Dimmi se vuoi che esegua i due test con il modello vero. Costano crediti HF: stimo circa 200 chiamate per il replay.
+1. **Inizia «Doors to Darkness»** con «Inizia la partita» e guarda se l'apertura segue The Darkness Beneath the Hill.
+2. **Gioca qualche turno** in una partita: un'azione, un tiro chiesto dal Master, una domanda Fuori gioco. Guarda se il Master rispetta il tuo PG e quello degli altri.
+3. **Prova un combattimento**: provoca uno scontro e controlla che il Master annunci l'iniziativa e ti chieda la reazione, e che nel pannello Memoria › Stato compaiano `scena.combattimento` e `scena.round`.
+4. **Annulla e rigenera** l'ultima risposta.
+5. **Memoria** (admin): guarda fatti, schede, «Dietro le quinte» di un turno e il Master plan. Prova a bloccare una voce del piano e ad aggiornarlo.
+6. Dimmi se vuoi che esegua i due test con il modello vero. Costano crediti HF: stimo circa 200 chiamate per il replay.

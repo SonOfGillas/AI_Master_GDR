@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { identify, randomToken, sha256Hex, type Caller } from "./auth";
+import { identify, randomToken, sameSecret, sha256Hex, type Caller } from "./auth";
 import { campaignStub, directory, matchStub, type Env } from "./env";
 import { MemoryEditSchema, type LockedPlan } from "./match/turn";
 import { characterRoutes } from "./routes/characters";
@@ -95,7 +95,16 @@ const listCampaigns: Handler = async ({ env, caller }) => {
 
 const getCampaign: Handler = async ({ env, caller, params }) => {
   const campaign = await requireCampaignAccess(env, caller, params[0]!);
-  const matches = await directory(env).listMatches(campaign.id);
+  const rows = await directory(env).listMatches(campaign.id);
+  // Each match says which scenario it is an instance of (Riccardo, 20/12/2026).
+  const camp = campaignStub(env, campaign.id);
+  const matches = await Promise.all(
+    rows.map(async (m) => {
+      const scenarioId = (await matchStub(env, m.id).info()).scenario_id;
+      const scenario = scenarioId ? await camp.scenarioBrief(scenarioId) : null;
+      return { ...m, scenario: scenario ? { id: scenario.id, title: scenario.title } : null };
+    }),
+  );
   return json({ campaign, matches });
 };
 
@@ -108,7 +117,42 @@ const getMatch: Handler = async ({ env, caller, params }) => {
   await requireCampaignAccess(env, caller, row.campaign_id);
   const stub = matchStub(env, matchId);
   const [match, campaign] = await Promise.all([stub.info(), stub.campaignInfo()]);
-  return json({ match, campaign });
+  // The page says which scenario this match is an instance of (Riccardo, 20/12/2026).
+  const scenario = match.scenario_id ? await campaignStub(env, row.campaign_id).scenarioBrief(match.scenario_id) : null;
+  return json({ match, campaign, scenario });
+};
+
+/** Admin: "Inizia la partita", the Master's opening scene → 202 with the turn. */
+const adminStartMatch: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.startMatch(), 202);
+};
+
+/**
+ * Admin: deletes a match for good (Riccardo, 20/12/2026): messages, rolls, seats, memory, plan. The admin
+ * key must be typed again in the body: the header alone (kept by the browser) is not enough.
+ */
+const DeleteMatchBody = z.object({ admin_key: z.string().min(1).max(500) });
+const adminDeleteMatch: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, DeleteMatchBody);
+  if (!(await sameSecret(body.admin_key, env.ADMIN_KEY))) throw forbidden("Chiave admin sbagliata: la partita non è stata cancellata");
+  await directory(env).deleteMatch(params[0]!);
+  await stub.destroy();
+  return new Response(null, { status: 204 });
+};
+
+const ScenarioBody = z.object({ scenario_id: z.string().regex(ID).nullable() });
+
+/** Admin: the scenario of a match, before its first turn. */
+const adminSetMatchScenario: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, ScenarioBody);
+  const campaignId = (await stub.info()).campaign_id;
+  const scenario = body.scenario_id ? await campaignStub(env, campaignId).scenarioBrief(body.scenario_id) : null;
+  if (body.scenario_id && (!scenario || scenario.archived)) throw notFound("Scenario non trovato in questo gioco");
+  const match = await stub.setScenario(body.scenario_id, scenario?.title ?? null);
+  return json({ match, scenario });
 };
 
 /** A match the caller may read: members of its campaign, or the admin. */
@@ -288,6 +332,10 @@ const adminCreateMatch: Handler = async ({ request, env, caller, params }) => {
   requireAdmin(caller);
   const campaign = await requireCampaignAccess(env, caller, params[0]!);
   const body = await parseBody(request, NewMatchBody);
+  if (body.scenario_id) {
+    const sc = await campaignStub(env, campaign.id).scenarioBrief(body.scenario_id);
+    if (!sc || sc.archived) throw notFound("Scenario non trovato in questo gioco");
+  }
   const match = await directory(env).createMatch(campaign.id, body.title);
   const info = await matchStub(env, match.id).init(match.id, campaign.id, match.title, body.scenario_id ?? null);
   return json({ match: info }, 201);
@@ -352,6 +400,9 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/admin/matches/${SEG}/rebuild$`), adminRebuild],
   ["GET", new RegExp(`^/matches/${SEG}/characters/${SEG}$`), characterView],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/characters/${SEG}/state$`), adminSetState],
+  ["PUT", new RegExp(`^/admin/matches/${SEG}/scenario$`), adminSetMatchScenario],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/start$`), adminStartMatch],
+  ["DELETE", new RegExp(`^/admin/matches/${SEG}$`), adminDeleteMatch],
   ["POST", /^\/admin\/campaigns$/, adminCreateCampaign],
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/matches$`), adminCreateMatch],
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminCreateInvite],

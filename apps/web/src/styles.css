@@ -106,6 +106,15 @@ button { min-height: 40px; }
 }
 .link-btn { background: none; border: 0; color: var(--accent-text); padding: 6px 0; font-size: 13px; margin-bottom: 4px; }
 .danger-text { background: none; border: 0; color: #f87171; font-size: 13px; padding: 8px 4px; }
+button.danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+button.danger:disabled { opacity: .5; }
+.match-card { display: flex; align-items: center; gap: 8px; padding: 0; }
+.match-card .card-btn.plain { flex: 1; background: none; border: 0; text-align: left; padding: 14px; color: inherit; }
+.match-card > .danger-text { margin-right: 10px; }
+.match-where { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted); margin-top: 2px; }
+.match-where strong { color: #e8e6f0; }
+.match-where .warn { color: #fbbf24; }
+.match-admin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
 
 .tabs {
   display: flex; gap: 2px; padding: 0 var(--pad); border-bottom: 1px solid var(--line);

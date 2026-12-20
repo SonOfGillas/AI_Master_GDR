@@ -44,11 +44,16 @@ Errori con un codice: `character_required` (403), `seat_taken` e `already_seated
 | `POST /matches/:id/turns/last/undo` | chi ha giocato il turno, admin | Annulla l'ultimo turno: messaggi, fatti, stato, schede, riassunti e piani nati da quel turno |
 | `POST /matches/:id/turns/last/regenerate` | chi ha giocato il turno, admin | Annulla e rifà il turno con lo stesso messaggio → 202 |
 | `POST /matches/:id/turns/:tid/retry` | chi ha giocato il turno, admin | Riprova un turno `failed` → 202 |
+| `GET /campaigns/:id` | membro, admin | `{ campaign, matches }`; ogni partita ha `scenario: { id, title }` o `null` |
+| `GET /matches/:id` | membro, admin | `{ match, campaign, scenario }`, con `scenario: { id, title, mode, archived }` o `null` |
 | `GET /matches/:id/diary` | membro, admin | `{ synopsis, chapters, facts, entities }`: solo ciò che i PG sanno |
 | `GET /matches/:id/story-log.md` | membro, admin | Il diario in Markdown |
 | `POST /matches/:id/rolls/:rid` | il giocatore che ha tirato | Fortuna e tiro forzato (manuale pp. 84–86, 99). Corpo `{ choice, level?, reason? }`, con `choice` tra `accept`, `luck` (con `level`: `regular`, `hard`, `extreme`), `push` (con `reason`, cosa fa il personaggio), `push_confirm`, `push_cancel` → `{ roll, messages }`. 400 se sul tiro non c'è più niente da scegliere o la Fortuna non basta |
 | `GET /matches/:id/characters/:cid` | il giocatore del posto, admin | `{ character, render, base_skills, sheet, name_field, concept_field, roll_options, check_modifiers, luck_key, state, history }`. `sheet` è la stessa scheda come dati per la pagina: `{ dice_system, groups }`, con per ogni campo `value` (dallo stato della partita se dinamico), `max` risolto, `dynamic`, `computed`, `is_limit`; le liste hanno `columns` e `rows`. `roll_options` sono i tiri da suggerire dopo `/roll`: `{ kind, label, insert, value, check, base, detail }`, con `kind` tra `caratteristica`, `abilita`, `attacco`, `danno`, `dadi` |
 | `PUT /admin/matches/:id/characters/:cid/state` | admin | Corpo `{ key, value, reason }`: solo campi `dynamic`, limitati ai loro `min`/`max` |
+| `PUT /admin/matches/:id/scenario` | admin | Corpo `{ scenario_id }` (o `null`): lo scenario di cui la partita è un'istanza. Solo prima del primo turno, altrimenti 400 |
+| `POST /admin/matches/:id/start` | admin | «Inizia la partita»: il Master apre con la scena iniziale dello scenario → 202 `{ turn }`. Serve uno scenario e almeno un giocatore seduto |
+| `DELETE /admin/matches/:id` | admin | Corpo `{ admin_key }`: la chiave admin riscritta, ricontrollata dal server (403 se sbagliata). Cancella per sempre la partita → 204 |
 | `GET /admin/matches/:id/memory` | admin | `{ facts, entities, world, proposals, profiles, turns, jobs, summaries, settings }` |
 | `POST /admin/matches/:id/memory` | admin | Una modifica, `{ kind, … }`: `fact_add`, `fact_edit`, `entity`, `entity_delete`, `world`, `profile`, `settings` (`chapter_every_turns`, `master_plan_every_turns`) |
 | `POST /admin/matches/:id/proposals/:pid` | admin | Corpo `{ approve }`: una modifica alla scheda proposta dall'archivista |

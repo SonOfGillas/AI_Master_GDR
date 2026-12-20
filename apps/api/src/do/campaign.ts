@@ -563,6 +563,17 @@ export class CampaignDO extends DurableObject<Env> {
     return version ? { scenario, version } : null;
   }
 
+  /** What the match page shows: which scenario this match plays, and whether it is ready. */
+  scenarioBrief(scenarioId: string): { id: string; title: string; mode: "long" | "full" | "incomplete"; archived: boolean } | null {
+    const latest = this.latestScenarioVersion(scenarioId);
+    if (!latest) return null;
+    const { scenario, version } = latest;
+    return {
+      id: scenarioId, title: String(scenario.title), archived: !!scenario.archived,
+      mode: version.complete_at ? (this.isLong(version) ? "long" : "full") : "incomplete",
+    };
+  }
+
   private requireScenario(scenarioId: string) {
     const latest = this.latestScenarioVersion(scenarioId);
     if (!latest) throw new Error("not_found: scenario");
