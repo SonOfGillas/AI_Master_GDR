@@ -861,7 +861,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(lines).toContain("Il guardiano: PF 12 → 7 (colpo di Ada)");
     expect(lines.some((l: string) => l.startsWith("Ada Ferri: ferita grave"))).toBe(true); // 6 of 11: at least half
     // The next turn the planner sees the enemy's points.
-    plan = { ...PLAN, richieste_tiro: [], effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: -9, motivo: "spinta giù dalla scala" }] };
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [{ chi: "Il guardiano", cosa: "sale la scala" }], effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: -9, motivo: "spinta giù dalla scala" }] };
     await say(m, "Faccio rotolare il barile giù dalla scala", KEY_B); // the enemy started a fight: now it is Bruno's turn
     await drainJobs(stub);
     expect(calls.filter((x) => x.role === "planner").at(-1)!.user).toContain("<nemici>\nIl guardiano: 7/12 PF, ferito (coltello)");
@@ -1014,6 +1014,71 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
     expect(master.meta.reaction_requests[0]).toMatchObject({ character_name: "Bruno Neri", attacker: "Il guardiano", attack_penalty: 1 });
     expect(d.combat.round).toBe(2);
+  });
+
+  it("a major wound asks a CON roll; failed, the PC faints and leaves the turns (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], effetti: [{ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: -6, condizione: "sempre", motivo: "crollo" }] };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Salgo sulla scala marcia");
+    await drainJobs(stub);
+    let d = await log(m);
+    const master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.meta.roll_requests).toEqual([expect.objectContaining({ character_name: "Ada Ferri", args: "CON" })]);
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 10]); // 90 on CON 60: failed
+    });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const con = await say(m, "/roll CON");
+    expect(con.status).toBe(201);
+    if (con.data.messages[0].roll.status === "pending") {
+      expect((await call("POST", `/matches/${m}/rolls/${con.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_A))).status).toBeLessThan(300);
+    }
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.messages.map((x: { content: string }) => x.content)).toContain("Ada Ferri perde i sensi per la ferita grave: non agisce finché non si riprende o viene curato.");
+    const world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["condizioni.ada"] ?? Object.entries(world).find(([k]) => k.startsWith("condizioni."))?.[1]).toMatchObject({ stato: "privo di sensi" });
+  });
+
+  it("in a fight the planner's damage to combatants is dropped; diving for cover costs the next attack (Riccardo, 20/12/2026)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let plan: Record<string, unknown> = {
+      ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 12, des: 300 }], combattimento: { azione: "inizia", combattenti: [] },
+      attacchi: [{ attaccante: "Il guardiano", bersaglio: "Ada Ferri", arma: "pistola", tipo: "mischia", valore: 50, danno: "1d10" }],
+    };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Resto immobile");
+    await drainJobs(stub);
+    let d = await log(m);
+    const master = d.messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    // A pistol is a firearm whatever the planner wrote: Ada can only dive for cover.
+    expect(master.meta.reaction_requests[0]).toMatchObject({ attacker: "Il guardiano", weapon: "firearm" });
+    expect((await call("POST", `/matches/${m}/messages/${master.id}/reaction`, { index: 0, choice: "dodge" }, as(KEY_A))).status).toBe(400);
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 2, 1, 10, 10]); // cover 10 on Dodge 35: success; the shot 90 with a penalty die misses
+    });
+    plan = { ...PLAN, richieste_tiro: [], effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: -4, condizione: "sempre", motivo: "inciampa" }] };
+    expect((await call("POST", `/matches/${m}/messages/${master.id}/reaction`, { index: 0, choice: "cover" }, as(KEY_A))).status).toBe(202);
+    await drainJobs(stub);
+    let world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["nemici.il_guardiano"]).toMatchObject({ pf: 12 }); // the planner's -4 on a combatant is dropped
+    // Bruno's turn, then round 2: the guardian reloads; then Ada.
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: [{ chi: "Il guardiano", cosa: "ricarica" }] };
+    await say(m, "Aspetto dietro la porta", KEY_B);
+    await drainJobs(stub);
+    expect((await log(m)).combat.waiting).toBe("Ada Ferri");
+    // Ada attacks: she dove for cover, so she gives up this attack.
+    plan = { ...PLAN, richieste_tiro: [], attacchi: [{ attaccante: "Ada Ferri", bersaglio: "Il guardiano", arma: "pugno", danno: "1d3+db" }] };
+    await say(m, "Colpisco il guardiano");
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.messages.map((x: { content: string }) => x.content)).toContain("Ada Ferri si è gettato al riparo: rinuncia a questo attacco.");
+    expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests).toBeUndefined();
+    world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["rinuncia_attacco.ada"]).toBeUndefined();
   });
 
   it("ends the fight when nobody of the party can act (Riccardo, 20/12/2026)", async () => {

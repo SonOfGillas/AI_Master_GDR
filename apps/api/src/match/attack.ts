@@ -25,8 +25,9 @@ const IMPALING = /\b(coltell|pugnal|spad|sciabol|lancia|baionett|frecci|dard|asc
 /** The kind of an attack: the planner's word, else the weapon's. */
 export function attackKind(tipo: string | undefined, arma: string, manovra: string): AttackKind {
   if (tipo === "manovra" || manovra.trim()) return "manovra";
-  if (tipo === "fuoco" || tipo === "mischia") return tipo;
-  return FIRE.test(arma) ? "fuoco" : "mischia";
+  // A gun shoots whatever the planner wrote (live test 13): only a blow with the butt is melee.
+  if (FIRE.test(arma) && !/\b(calcio|impugnatura|manico|butt)\b/i.test(arma)) return "fuoco";
+  return tipo === "fuoco" ? "fuoco" : "mischia";
 }
 
 export const isHandgun = (arma: string, skill: string) => HANDGUN.test(arma) || /handgun|pistola/i.test(skill);

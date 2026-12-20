@@ -634,4 +634,12 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
   - l'attacco forzato di un nemico usa l'arma del suo ultimo attacco (Silas «attaccava» per 1d4);
   - la difficoltà che il pianificatore scrive nel nome dell'abilità viene tolta: difficoltà e dadi li decide il server.
 - Prove 9 e 10: il Master ha rifiutato giustamente un'arma che Jacob non aveva e un bersaglio che non era sulla scena.
-- In tutto 116 test Worker verdi.
+- **Prove 12 e 13 e osservazioni di Riccardo**:
+  - Riccardo si è seduto nella partita 12 con Jessica Brooks, ed è entrata giustamente nello scontro; la 12 resta sua;
+  - **ferita grave**: ora il server chiede davvero la prova di COS al PG (a un PNG del party la tira subito). Se fallisce, il personaggio perde i sensi ed esce dai turni;
+  - **gettarsi al riparo**: la scheda in chat lo mostra come «Si getta al riparo (prova di Schivare) → dado penalità al tiratore», non come una schivata. Se riesce, il PG rinuncia al suo prossimo attacco (p. 113);
+  - un'arma da fuoco resta un'arma da fuoco anche se il pianificatore scrive «mischia», quindi contro un proiettile ci si può solo gettare al riparo. Nel racconto i proiettili non si schivano;
+  - in uno scontro i danni del pianificatore a chi è coinvolto in un attacco del turno (attaccante, bersaglio o chi si difende) vengono scartati: nella prova 13 Moe aveva vinto il contrattacco e perdeva lo stesso 3 PF. Il danno dell'ambiente (un crollo, il fuoco) resta;
+  - **un critico conta**: al narratore si chiede un effetto in più per un successo critico rispetto a uno normale, e una complicazione in più per un fallimento disastroso;
+  - **combattimento conciso**: in uno scontro il narratore scrive al massimo 90 parole, senza dialoghi oltre una battuta breve e senza descrizioni d'ambiente. Nelle prove 12 e 13 scriveva 200-390 parole a messaggio.
+- In tutto 118 test Worker verdi.

@@ -437,9 +437,13 @@ function ReactionCard({ message, color }) {
       <div className="reaction-sides">
         {x.choice !== "none" && (
           <div>
-            <small className="muted">{REACTION_BUTTON[x.choice].replace(/^\S+\s/, "")}</small>
+            <small className="muted">{x.choice === "cover" ? "Si getta al riparo" : REACTION_BUTTON[x.choice].replace(/^\S+\s/, "")}</small>
             <strong>{r.total}</strong>
-            <span>{r.label.split(" contro ")[0]} {r.target} · {LEVEL[r.level]}</span>
+            <span>
+              {x.choice === "cover"
+                ? `prova di Schivare ${r.target} · ${LEVEL[r.level]}${r.outcome === "success" ? " → dado penalità al tiratore" : ""}`
+                : `${r.label.split(" contro ")[0]} ${r.target} · ${LEVEL[r.level]}`}
+            </span>
           </div>
         )}
         <div>

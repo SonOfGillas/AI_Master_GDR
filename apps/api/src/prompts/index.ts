@@ -134,6 +134,8 @@ export const NARRATOR_TAIL_V1: Prompt = {
 - Non scrivere azioni, parole o pensieri dei PG oltre a quanto dichiarato in <azione>. I PNG del party li fai agire come dice il piano.
 - Se il piano dice di fermarti al momento decisivo, chiudi lì senza dire l'esito.
 - Apri e chiudi come indicato nel piano, ma non scrivere mai il nome dell'indicazione («Reazione dell'ambiente:», «Salto temporale breve:» e simili): falla accadere nel racconto. Non riusare le aperture e le chiusure in <non_ripetere>.
+- Gli esiti dei tiri hanno peso diverso (Riccardo, 20/12/2026): un successo critico dà qualcosa in più di un successo normale (un vantaggio concreto, un dettaglio decisivo, un colpo spettacolare); un successo estremo è netto e pulito; un fallimento disastroso porta una complicazione in più, non solo un insuccesso.
+- I proiettili non si schivano: chi viene mancato da un colpo d'arma da fuoco non lo schiva, il colpo va a vuoto; chi è sotto tiro può solo gettarsi al riparo.
 - Restituisci solo la narrazione, in italiano, in seconda o terza persona come nei turni precedenti.`,
 };
 
