@@ -97,6 +97,8 @@ export const api = {
   // Undo, regenerate and retry: the turn's author with the player key, or the admin.
   undoTurn: (matchId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/last/undo`, { asPlayer: !asAdmin }),
   regenerateTurn: (matchId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/last/regenerate`, { asPlayer: !asAdmin }),
+  // Rounds: the Master answers now, with what the group has said so far.
+  proceedTurn: (matchId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/last/proceed`, { asPlayer: !asAdmin }),
   retryTurn: (matchId, turnId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/${turnId}/retry`, { asPlayer: !asAdmin }),
   diary: (matchId) => request("GET", `/matches/${matchId}/diary`),
   storyLogUrl: (matchId) => requestBlobUrl(`/matches/${matchId}/story-log.md`),

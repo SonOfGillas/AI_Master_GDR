@@ -642,3 +642,7 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .full-auto .fa-row span { min-width: 10rem; }
 .full-auto .fa-row input { width: 4.5rem; }
 .full-auto .fa-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
+/* Rounds of declarations: who the Master is waiting for. */
+.round-bar { padding: 6px var(--pad); font-size: 13px; border-top: 1px solid var(--line); }
+.round-group { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; flex-wrap: wrap; }
+.round-group.mine { color: #fde68a; }

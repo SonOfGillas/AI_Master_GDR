@@ -277,6 +277,8 @@ const turnAction: Handler = async ({ env, caller, params }) => {
   const action = params[1]!;
   if (action === "undo") return json(await stub.undoLast(keyHash));
   if (action === "regenerate") return json(await stub.regenerateLast(keyHash), 202);
+  // Rounds (Riccardo, 20/12/2026): the Master answers now, without waiting for the others.
+  if (action === "proceed") return json(await stub.proceed(keyHash), 202);
   throw notFound("Azione sconosciuta");
 };
 
@@ -445,7 +447,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/matches/${SEG}/attack-mode$`), attackMode],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],
-  ["POST", new RegExp(`^/matches/${SEG}/turns/last/(undo|regenerate)$`), turnAction],
+  ["POST", new RegExp(`^/matches/${SEG}/turns/last/(undo|regenerate|proceed)$`), turnAction],
   ["POST", new RegExp(`^/matches/${SEG}/turns/(\\d+)/retry$`), retryTurn],
   ["GET", new RegExp(`^/matches/${SEG}/diary$`), diary],
   ["GET", new RegExp(`^/matches/${SEG}/story-log\\.md$`), storyLog],

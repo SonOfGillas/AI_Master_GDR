@@ -106,6 +106,16 @@ type GodUndo = {
 const OPENING_FREE =
   "La partita comincia ora, senza uno scenario scritto. Se <memoria> descrive già la situazione di partenza (dove sono i PG, chi c'è, cosa sta accadendo), parti esattamente da quella, con quei luoghi, quei nomi e quegli oggetti (live test 17: il Master l'aveva ignorata). Altrimenti improvvisa tu una scena iniziale adatta al gioco e ai PG, con un luogo concreto, un'ora del giorno e un motivo per cui i PG sono lì insieme. Presenta brevemente i PG presenti in <altri_pg> e <scheda_pg_attivo> nella scena, senza farli agire né parlare. Finisci con una situazione aperta che inviti i giocatori a dire cosa fanno.";
 
+/** God mode (Riccardo, 20/12/2026): "ogni volta che faccio una modifica il master deve prendere atto del nuovo contesto e riprendere la narrazione da lì". */
+function resumeAction(r: { instruction?: string; done?: string[] } | undefined): string {
+  return [
+    "Il Master della partita ha appena corretto lo stato del gioco dietro le quinte.",
+    r?.instruction ? `Correzione chiesta: «${r.instruction}».` : "",
+    r?.done?.length ? `Cambiato:\n${r.done.map((d) => `- ${d}`).join("\n")}` : "",
+    "Ora <memoria>, <stato>, <combattimento>, <nemici> e le schede sono quelli giusti: sono la verità, anche dove <recenti> racconta altro. Riprendi la narrazione da qui: in poche frasi (al massimo 120 parole) rendi la situazione com'è adesso, coerente con la correzione, come se fosse sempre andata così. Non nominare correzioni, errori o il God mode. Non far agire né parlare i PG dei giocatori. Se c'è un combattimento, chiudi chiedendo a chi tocca in <fase> cosa fa; altrimenti chiudi con una situazione aperta che inviti i giocatori a dire cosa fanno.",
+  ].filter(Boolean).join("\n");
+}
+
 /**
  * "-1d6" is a loss of 1d6; "-1d3-1d4" a loss of 1d3+1d4 (the planner writes every term with the minus);
  * "-1d6+1" a loss of 1d6+1. Never a gain from a minus.
@@ -353,6 +363,7 @@ export class MatchDO extends DurableObject<Env> {
         characterId, keyHash, displayName, t, t,
       );
       this.ensureState(c);
+      setMeta(this.sql, `name:${c.id}`, c.name); // rounds group the PCs by their place, found by name
       if (!holder) this.systemMessage(`${displayName} gioca ${c.name}.`, c.id);
     });
     return this.seats(keyHash);
@@ -679,11 +690,12 @@ export class MatchDO extends DurableObject<Env> {
           c.id, c.name, text, created,
         )
         .one().id;
-      turn = this.startTurn("narrative", c.id, id);
+      // A round: the Master answers once the group has spoken (or the rolls he asked are in).
+      turn = this.gathering() ? this.startRound(c.id, id) : this.startTurn("narrative", c.id, id);
     });
     if (newSession) void this.queuePrep("nuova_sessione", true);
     return {
-      messages: [{ id, turn_id: turn!.id, role: "player", character_id: c.id, display_name: c.name, content: text, created_at: created }],
+      messages: [{ id, turn_id: (turn as TurnRow | null)?.id ?? null, role: "player", character_id: c.id, display_name: c.name, content: text, created_at: created }],
       turn: this.turnStatus(),
     };
   }
@@ -846,7 +858,7 @@ export class MatchDO extends DurableObject<Env> {
    * `rollsRev` (a choice made on an older message: polling only fetches new messages).
    */
   messages(after: number, limit = 100, rollsRev = 0): {
-    messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number; turn: TurnInfo | null; hidden: number[]; combat: { round: number; order: { nome: string; tipo: string; out: boolean }[]; next: string | null; waiting: string | null } | null;
+    messages: (MessageRow & { roll?: RollInfo })[]; rolls: RollInfo[]; rolls_rev: number; turn: TurnInfo | null; hidden: number[]; round: { declared: string[]; waiting: string[]; rolls: boolean }[] | null; combat: { round: number; order: { nome: string; tipo: string; out: boolean }[]; next: string | null; waiting: string | null } | null;
   } {
     const rows = this.sql
       .exec<MessageRow & { meta_json: string | null }>(
@@ -874,6 +886,7 @@ export class MatchDO extends DurableObject<Env> {
       rolls: changed.map((r) => this.rollInfo(r)),
       rolls_rev: this.sql.exec<{ v: number }>("SELECT coalesce(max(rev), 0) AS v FROM rolls").one().v,
       combat: this.combatInfo(),
+      round: this.roundInfo(),
       turn: this.turnStatus(),
       hidden,
     };
@@ -1275,7 +1288,7 @@ export class MatchDO extends DurableObject<Env> {
    * Creates a turn and queues it. Synchronous: callers check the lock and insert in one block after
    * their last await, so two players cannot both start a turn (409 turn_in_progress for the second).
    */
-  private startTurn(mode: "narrative" | "roll" | "opening", actor: string, triggerMessageId: number | null): TurnRow {
+  private startTurn(mode: "narrative" | "roll" | "opening" | "resume", actor: string, triggerMessageId: number | null): TurnRow {
     if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
     const id = this.sql
       .exec<{ id: number }>(
@@ -1310,7 +1323,165 @@ export class MatchDO extends DurableObject<Env> {
   private afterFinalRoll(characterId: string, messageId: number, name: string) {
     setMeta(this.sql, `name:${characterId}`, name);
     if (this.runningTurn()) return;
-    this.startTurn("roll", characterId, messageId);
+    // Out of a fight the Master waits for the other rolls he asked of the group (rounds, below).
+    if (this.gathering()) this.startRound(characterId, messageId, { rolling: characterId });
+    else this.startTurn("roll", characterId, messageId);
+  }
+
+  // ======================= rounds of declarations (Riccardo, 20/12/2026) =======================
+  // "il master rispondesse solo dopo che tutti i giocatori hanno detto cosa vogliono fare. Tutti possono
+  // vedere le risposte date anche dagli altri. Almeno che i giocatori non siano divisi: in quel caso può
+  // aspettare l'azione di quel singolo giocatore." In a fight the order of the fight decides instead.
+
+  /** Rounds apply once the story has begun and while no fight is on. */
+  private gathering(): boolean {
+    return this.storyBegun() && !loadWorld(this.sql)[COMBAT_KEY];
+  }
+
+  /** The PCs that play now: seated, alive, not waiting for their entry. */
+  private activePcIds(): string[] {
+    const fallen = new Set(this.fallenIds());
+    const entering = new Set(this.sql.exec<{ character_id: string }>("SELECT character_id FROM entries WHERE status = 'pending'").toArray().map((r) => r.character_id));
+    return this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats ORDER BY claimed_at").toArray()
+      .map((r) => r.character_id).filter((id) => !fallen.has(id) && !entering.has(id));
+  }
+
+  /** Where a PC is (the archivist's posizione.<name>), normalized; null when unknown. */
+  private placeOf(id: string, world: Record<string, unknown>): string | null {
+    const name = this.characterName(id);
+    if (!name) return null;
+    const p = world[`posizione.${slug(name).replace(/-/g, "_")}`] as { luogo?: unknown } | undefined;
+    const l = typeof p?.luogo === "string" ? p.luogo : "";
+    return l.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim() || null;
+  }
+
+  /** The PCs in the same place as this one. A PC whose place is unknown is with everyone. */
+  private groupOf(id: string, world = loadWorld(this.sql)): string[] {
+    const here = this.placeOf(id, world);
+    const out = this.activePcIds().filter((x) => {
+      const p = this.placeOf(x, world);
+      return x === id || !here || !p || p === here;
+    });
+    return out.includes(id) ? out : [id, ...out];
+  }
+
+  private lastMasterId(): number {
+    return this.sql.exec<{ id: number | null }>("SELECT max(id) AS id FROM messages WHERE role = 'master' AND hidden = 0").one().id ?? 0;
+  }
+
+  /**
+   * The round of a group since the Master's last message. When he asked for rolls the round waits for
+   * those rolls; otherwise for one declaration from every PC of the group. `rolling` has just rolled
+   * (its request is closed a moment later).
+   */
+  private roundOf(group: string[], rolling?: string) {
+    const since = this.lastMasterId();
+    const said = this.sql
+      .exec<{ id: number; character_id: string }>("SELECT id, character_id FROM messages WHERE role = 'player' AND hidden = 0 AND turn_id IS NULL AND id > ? ORDER BY id", since)
+      .toArray().filter((m) => group.includes(m.character_id));
+    const rolls = this.sql
+      .exec<{ character_id: string | null; status: string; message_id: number }>("SELECT character_id, status, message_id FROM rolls WHERE message_id > ? ORDER BY id", since)
+      .toArray().filter((r) => !!r.character_id && group.includes(r.character_id));
+    const master = this.sql.exec<{ meta_json: string | null }>("SELECT meta_json FROM messages WHERE id = ?", since).toArray()[0];
+    const asked = ((master?.meta_json ? JSON.parse(master.meta_json) : {}) as { roll_requests?: RollRequest[] }).roll_requests ?? [];
+    const askedHere = asked.some((r) => group.includes(r.character_id));
+    const waiting = new Set<string>();
+    for (const r of rolls) if (r.status === "pending" || r.status === "push_requested") waiting.add(r.character_id!);
+    for (const id of group) {
+      // A player who writes instead of rolling has chosen what to do: not awaited.
+      const spoke = said.some((m) => m.character_id === id);
+      if (!spoke && (!askedHere || (id !== rolling && this.openRollRequests(id).length > 0))) waiting.add(id);
+    }
+    const rolled = rolls.filter((r) => r.status === "final" || r.status === "pushed");
+    return { said, rolled, asked: askedHere, waiting: group.filter((id) => waiting.has(id)) };
+  }
+
+  /**
+   * Starts the Master's turn of a round once nobody of the group is awaited (or when someone says to go
+   * on without them: no timer, a person decides). Every declaration of the round goes in the turn.
+   */
+  private startRound(actor: string, triggerId: number, o: { rolling?: string; force?: boolean } = {}): TurnRow | null {
+    const r = this.roundOf(this.groupOf(actor), o.rolling);
+    if (!o.force && r.waiting.length) return null;
+    const t = this.startTurn(r.rolled.length ? "roll" : "narrative", actor, triggerId);
+    for (const m of r.said) this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", t.id, m.id);
+    return t;
+  }
+
+  /** "Fai rispondere il Master": a player of the group, or the admin, sends the round as it is. */
+  proceed(keyHash: string | null): { turn: TurnInfo | null } {
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
+    if (!this.gathering()) throw new Error("bad_request: adesso il Master non sta aspettando un giro di azioni");
+    const seat = keyHash ? this.seatOf(keyHash) : undefined;
+    if (keyHash && !seat) throw new Error("character_required: scegli un personaggio");
+    const since = this.lastMasterId();
+    const group = seat ? this.groupOf(seat.character_id) : null;
+    const last = this.sql
+      .exec<{ id: number; character_id: string }>(
+        `SELECT id, character_id FROM messages WHERE hidden = 0 AND id > ? AND character_id IS NOT NULL AND
+           ((role = 'player' AND turn_id IS NULL) OR id IN (SELECT message_id FROM rolls WHERE status IN ('final','pushed'))) ORDER BY id DESC`, since,
+      )
+      .toArray().find((m) => !group || group.includes(m.character_id));
+    if (!last) throw new Error("bad_request: nessuno ha ancora detto cosa fa");
+    this.ctx.storage.transactionSync(() => {
+      this.startRound(last.character_id, last.id, { force: true });
+    });
+    return { turn: this.turnStatus() };
+  }
+
+  /** For the page: each group with its round under way, who has spoken and who is awaited. */
+  private roundInfo(): { declared: string[]; waiting: string[]; rolls: boolean }[] | null {
+    if (!this.gathering() || this.runningTurn()) return null;
+    const world = loadWorld(this.sql);
+    const seen = new Set<string>();
+    const out: { declared: string[]; waiting: string[]; rolls: boolean }[] = [];
+    for (const id of this.activePcIds()) {
+      if (seen.has(id)) continue;
+      const group = this.groupOf(id, world);
+      for (const g of group) seen.add(g);
+      const r = this.roundOf(group);
+      if (!r.said.length && !r.asked) continue;
+      const name = (x: string) => this.characterName(x) ?? x;
+      out.push({ declared: [...new Set(r.said.map((m) => name(m.character_id)))], waiting: r.waiting.map(name), rolls: r.asked });
+    }
+    return out.length ? out : null;
+  }
+
+  /** The actions of a round for the Master: every player's words, and the rolls just made. */
+  private roundAction(turn: TurnRow): { text: string; actors: string[] } | null {
+    if (loadWorld(this.sql)[COMBAT_KEY]) return null;
+    const said = this.sql
+      .exec<{ character_id: string; display_name: string | null; content: string }>("SELECT character_id, display_name, content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 ORDER BY id", turn.id)
+      .toArray();
+    const since = this.lastMasterId();
+    const rolls = turn.mode === "roll"
+      ? this.sql.exec<{ character_id: string; content: string }>(
+        "SELECT m.character_id, m.content FROM rolls r JOIN messages m ON m.id = r.message_id WHERE r.message_id > ? AND r.status IN ('final','pushed') AND m.hidden = 0 AND m.character_id IS NOT NULL ORDER BY r.id", since,
+      ).toArray()
+      : [];
+    const actors = [...new Set([...said.map((m) => m.character_id), ...rolls.map((r) => r.character_id)])];
+    if (actors.length < 2 && said.length < 2 && rolls.length < 2) return null;
+    const name = (id: string, fallback: string | null) => this.characterName(id) ?? fallback ?? "Giocatore";
+    return {
+      actors,
+      text: [
+        "Giro di azioni: i giocatori hanno detto tutti cosa fanno i loro PG. Rispondi a ognuno, in un solo racconto, nell'ordine che ha più senso nella scena: nessuna azione resta senza risposta, e le azioni di uno possono cambiare quelle degli altri.",
+        ...said.map((m) => `${name(m.character_id, m.display_name)}: ${m.content}`),
+        rolls.length ? `Tiri appena fatti, che hai chiesto tu:\n${rolls.map((r) => `- ${r.content}`).join("\n")}` : "",
+      ].filter(Boolean).join("\n"),
+    };
+  }
+
+  /** Who the Master turns to after a god correction: whose turn it is in a fight, else the last to act. */
+  private resumeActor(): string | null {
+    const active = this.activePcIds();
+    if (!active.length) return null;
+    const world = loadWorld(this.sql);
+    const cs = world[COMBAT_KEY] as CombatState | undefined;
+    const w = cs ? waitingPc(cs, this.combatOut(world)) : undefined;
+    if (w?.id && active.includes(w.id)) return w.id;
+    const last = this.sql.exec<{ a: string }>("SELECT actor_character_id AS a FROM turns WHERE mode IN ('narrative','roll') AND status = 'done' ORDER BY id DESC LIMIT 1").toArray()[0]?.a;
+    return last && active.includes(last) ? last : active[0]!;
   }
 
   private async runTurn(turnId: number): Promise<void> {
@@ -1329,8 +1500,12 @@ export class MatchDO extends DurableObject<Env> {
         if (this.turnRow(turnId)?.status !== "running") return;
       }
       const attackLines = turn.mode === "roll" ? await this.resolvePendingAttacks(turnId, actor, trigger?.id ?? null) : [];
+      const told = turn.mode === "narrative" || turn.mode === "roll" ? this.roundAction(turn) : null;
+      const actors = new Set([actor.id, ...(told?.actors ?? [])]);
       const action =
         turn.mode === "opening" ? (getMeta(this.sql, "scenario_id") ? OPENING_ACTION : OPENING_FREE)
+        : turn.mode === "resume" ? resumeAction((JSON.parse(turn.constraints_json ?? "{}") as { resume?: { instruction?: string; done?: string[] } }).resume)
+        : told ? told.text
         : turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}`
         : `${actor.name}: ${trigger?.content ?? ""}`;
       const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId, mode: turn.mode });
@@ -1338,14 +1513,15 @@ export class MatchDO extends DurableObject<Env> {
       // Close to the end, where it weighs most: the other players' PCs are theirs (seen on 20/12/2026: the
       // Master voiced another player's PC).
       // In the opening nobody acts: every seated PC is a player's.
-      const others = ctx.seated.filter((x) => turn.mode === "opening" || x.id !== actor.id).map((x) => x.name);
+      const watching = turn.mode === "opening" || turn.mode === "resume";
+      const others = ctx.seated.filter((x) => watching || !actors.has(x.id)).map((x) => x.name);
       const guard = others.length
-        ? `\n- ${others.join(", ")} ${others.length > 1 ? turn.mode === "opening" ? "sono PG dei giocatori" : "sono PG di altri giocatori: non parlano, non agiscono e non decidono" : "è il PG di un altro giocatore: non parla, non agisce e non decide"} in questo turno. Puoi solo dire ${others.length > 1 ? "dove sono" : "dov'è"} e cosa si vede.`
+        ? `\n- ${others.join(", ")} ${others.length > 1 ? watching ? "sono PG dei giocatori" : "sono PG di altri giocatori: non parlano, non agiscono e non decidono" : "è il PG di un altro giocatore: non parla, non agisce e non decide"} in questo turno. Puoi solo dire ${others.length > 1 ? "dove sono" : "dov'è"} e cosa si vede.`
         : "";
       // Phase 5 (10.2): Plan → Narrate for every player message unless the admin chose otherwise; the
       // opening keeps the single call, which follows the session preparation.
       const planMode = (getMeta(this.sql, "plan_mode") ?? "always") as PlanMode;
-      const usePlanner = turn.mode !== "opening" && (planMode === "always" ||
+      const usePlanner = turn.mode !== "opening" && turn.mode !== "resume" && (planMode === "always" ||
         (planMode === "auto" && autoNeedsPlanner(action, loadWorld(this.sql)["scena.combattimento"] === true, turn.mode === "roll" || this.lastMasterAskedRoll())));
       let out: TurnOutput | null = usePlanner ? await this.plannedTurn(turnId, turn, action, { ...ctx, attackLines }, guard) : null;
       if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return; // undone or failed meanwhile
@@ -1356,7 +1532,7 @@ export class MatchDO extends DurableObject<Env> {
         });
         if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return;
         out = { ...parseRollRequests(raw, ctx.seated), meta: {} };
-        if (turn.mode !== "opening") {
+        if (turn.mode !== "opening" && turn.mode !== "resume") {
           const cr = this.advanceCombat(turnId, actor.name, turn.mode, { actorRollPending: out.requests.some((r) => r.character_id === actor.id) });
           if (cr.meta) out.meta.combat = cr.meta;
         }
@@ -2762,7 +2938,7 @@ export class MatchDO extends DurableObject<Env> {
     const out = this.combatOut(world);
     const ammo = this.ammoLines(cs.ordine.map((c) => c.nome));
     if (mode === "roll") return (cs.attesa && sameName(cs.attesa, actor) ? renderCombat({ ...cs, attesa: undefined }, actor, out) : renderCombat(cs, null, out, true)) + ammo;
-    return renderCombat(cs, mode === "opening" ? null : actor, out) + ammo;
+    return renderCombat(cs, mode === "opening" || mode === "resume" ? null : actor, out) + ammo;
   }
 
   /** A character's DEX from the sheet (for the order), or null. */
@@ -3775,8 +3951,14 @@ export class MatchDO extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       undoTurnRows(this.sql, t.id);
       this.undoExtras(t.id);
-      if (t.trigger_message_id) this.sql.exec("UPDATE messages SET hidden = 0, turn_id = NULL WHERE id = ?", t.trigger_message_id);
-      next = this.startTurn(t.mode as "narrative" | "roll", t.actor_character_id, t.trigger_message_id);
+      // A round of declarations: every player's message comes back, in the new turn.
+      const said = this.sql.exec<{ id: number }>("SELECT id FROM messages WHERE turn_id = ? AND role = 'player'", t.id).toArray().map((r) => r.id);
+      if (t.trigger_message_id) said.push(t.trigger_message_id);
+      for (const id of said) this.sql.exec("UPDATE messages SET hidden = 0, turn_id = NULL WHERE id = ?", id);
+      const n = this.startTurn(t.mode as "narrative" | "roll" | "resume", t.actor_character_id, t.trigger_message_id);
+      next = n;
+      for (const id of said) this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ? AND role = 'player'", n.id, id);
+      if (t.mode === "resume") this.sql.exec("UPDATE turns SET constraints_json = ? WHERE id = ?", t.constraints_json, n.id);
     });
     return { undone: t.id, turn: next ? this.turnStatus() : null };
   }
@@ -3989,6 +4171,12 @@ export class MatchDO extends DurableObject<Env> {
         ].filter(Boolean).join("\n\n");
         this.systemEvent(body || "Nessuna modifica.", null, { kind: "god", instruction, done, failed }, turnId);
         this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ?, archive_status = 'done', plan_json = ? WHERE id = ?", now(), JSON.stringify(parsed.ops), turnId);
+        // The Master takes note and resumes the story from the corrected state (Riccardo, 20/12/2026).
+        const actor = done.length && this.storyBegun() ? this.resumeActor() : null;
+        if (actor) {
+          const r = this.startTurn("resume", actor, null);
+          this.sql.exec("UPDATE turns SET constraints_json = ? WHERE id = ?", JSON.stringify({ resume: { instruction, done } }), r.id);
+        }
       });
     } catch (err) {
       this.failTurn(turnId, err instanceof LlmError && err.code === "credits_exhausted" ? "Crediti del provider LLM esauriti" : String(err instanceof Error ? err.message : err));

@@ -26,6 +26,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [side, setSide] = useState("sheet"); // sheet, diary, memory (admin)
   const [turn, setTurn] = useState(null);
   const [combat, setCombat] = useState(null);
+  const [round, setRound] = useState(null);
   const lastId = useRef(0);
   const rollsRev = useRef(0);
 
@@ -47,6 +48,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
     setMessages([]);
     setTurn(null);
     setCombat(null);
+    setRound(null);
     api.getMatch(matchId).then(setInfo).catch((err) => setError(err.message));
   }, [matchId]);
 
@@ -72,6 +74,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
       merge(res.messages, res.rolls, res.hidden);
       setTurn(res.turn ?? null);
       setCombat(res.combat ?? null);
+      setRound(res.round ?? null);
     } catch {
       /* next poll retries */
     }
@@ -159,6 +162,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
               fail(err);
             }
           }} />
+        {round && !running && <RoundBar round={round} me={spectator ? null : myChar} isAdmin={isAdmin} matchId={matchId} fail={fail} onDone={poll} />}
         <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
         {!spectator && myChar?.fallen && <FallenChoice seats={seats} me={myChar} matchId={matchId} fail={fail} onDone={async () => { await loadSeats(); await poll(); }} />}
         {!spectator && myChar?.entry === "pending" && <p className="turn-bar"><span className="dots"><i /><i /><i /></span> Il Master prepara l'arrivo di {myChar.name} nella storia…</p>}
@@ -166,7 +170,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
           matchId={matchId}
           isAdmin={isAdmin}
           disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? "Il Master prepara il tuo ingresso." : null}
-          busyReason={running ? (turn.mode === "god" ? "Il God mode applica la correzione…" : turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
+          busyReason={running ? (turn.mode === "god" ? "Il God mode applica la correzione…" : turn.mode === "resume" ? "Il Master riprende la narrazione dopo la correzione…" : turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
             if (res.turn !== undefined) setTurn(res.turn);
@@ -766,6 +770,47 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
  * Combat turns (Riccardo, 20/12/2026): a bar on top of the chat with the round and a horizontal
  * carousel of the combatants in DEX order, their hit points and whose turn it is.
  */
+/**
+ * Rounds (Riccardo, 20/12/2026): the Master answers once every player of the group has said what they
+ * do. Who has spoken and who is awaited, for everyone; anyone of the group, or the admin, can send the
+ * round as it is (no timer: a person decides).
+ */
+function RoundBar({ round, me, isAdmin, matchId, fail, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    try {
+      await api.proceedTurn(matchId, !me);
+      await onDone();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="round-bar">
+      {round.map((g, i) => {
+        const inGroup = me && (g.declared.includes(me.name) || g.waiting.includes(me.name));
+        const waitingMe = me && g.waiting.includes(me.name);
+        return (
+          <div key={i} className={`round-group ${waitingMe ? "mine" : ""}`}>
+            <span>
+              {g.waiting.length
+                ? <>Il Master aspetta {g.rolls ? "i tiri di" : ""} <strong>{g.waiting.map((n) => (me && n === me.name ? "te" : n)).join(", ")}</strong></>
+                : "Il Master ha tutto."}
+              {g.declared.length > 0 && <span className="muted"> · hanno già detto: {g.declared.join(", ")}</span>}
+            </span>
+            {(inGroup || isAdmin) && g.declared.length > 0 && g.waiting.length > 0 && (
+              <button className="small" disabled={busy} onClick={go}>Fai rispondere il Master ora</button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function CombatBar({ combat, me, colors }) {
   const mine = me && combat.waiting === me.name;
   const ref = useRef(null);

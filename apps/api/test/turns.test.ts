@@ -1532,3 +1532,137 @@ describe("god mode (Riccardo, 20/12/2026): the admin changes anything with words
     expect(seats2.data.characters.find((c: any) => c.id === bruno).fallen).toBeFalsy();
   });
 });
+
+describe("rounds of declarations and the Master resuming after a god correction (Riccardo, 20/12/2026)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  const turns = (stub: DurableObjectStub) => runInDurableObject(stub, async (_i: unknown, state: DurableObjectState) =>
+    state.storage.sql.exec("SELECT id, mode, status, actor_character_id FROM turns ORDER BY id").toArray() as { id: number; mode: string; status: string }[]);
+  const place = (stub: DurableObjectStub, who: string, luogo: string) => runInDurableObject(stub, async (_i: unknown, state: DurableObjectState) => {
+    state.storage.sql.exec("INSERT OR REPLACE INTO world_state (key, value_json) VALUES (?, ?)", `posizione.${who}`, JSON.stringify({ chi: who, luogo, momento: "notte" }));
+  });
+
+  it("waits for every player of the group, then answers all the actions in one turn; undo and regenerate keep the round", async () => {
+    const { m, stub } = await setup("always");
+    const calls = mockLlm({ master: "Il faro è buio. Cosa fate?", planner: { ...PLAN, richieste_tiro: [] }, archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    const n0 = (await turns(stub)).length;
+    // Ada speaks first: the Master waits for Bruno, and everybody sees it.
+    const a = await say(m, "Apro la porta del faro");
+    expect(a.status).toBe(201);
+    expect((await turns(stub)).length).toBe(n0);
+    let d = await log(m);
+    expect(d.round).toEqual([{ declared: ["Ada Ferri"], waiting: ["Bruno Neri"], rolls: false }]);
+    expect(d.messages.some((x: { content: string }) => x.content === "Apro la porta del faro")).toBe(true);
+    // Ada adds a line: still one round.
+    expect((await say(m, "Tengo la torcia bassa")).status).toBe(201);
+    // Bruno speaks: one turn with all three lines.
+    const b = await say(m, "Resto fuori a fare la guardia", KEY_B);
+    expect(b.status).toBe(202);
+    await drainJobs(stub);
+    const planner = calls.filter((x) => x.role === "planner").at(-1)!.user;
+    expect(planner).toContain("Giro di azioni");
+    expect(planner).toContain("Ada Ferri: Apro la porta del faro\nAda Ferri: Tengo la torcia bassa\nBruno Neri: Resto fuori a fare la guardia");
+    // Neither of them is "another player's PC who does not act" in this turn.
+    expect(planner).not.toMatch(/Bruno Neri è il PG di un altro giocatore/);
+    d = await log(m);
+    expect(d.round).toBeNull();
+    const said = d.messages.filter((x: { role: string; turn_id: number | null }) => x.role === "player");
+    expect(new Set(said.map((x: { turn_id: number | null }) => x.turn_id)).size).toBe(1);
+    // Regenerate: the same round again, in a new turn.
+    expect((await call("POST", `/matches/${m}/turns/last/regenerate`)).status).toBe(202);
+    await drainJobs(stub);
+    expect(calls.filter((x) => x.role === "planner").at(-1)!.user).toContain("Bruno Neri: Resto fuori a fare la guardia");
+    d = await log(m);
+    expect(d.messages.filter((x: { role: string }) => x.role === "player").length).toBe(3);
+    // Undo: the whole round goes.
+    await call("POST", `/matches/${m}/turns/last/undo`);
+    d = await log(m);
+    expect(d.messages.filter((x: { role: string }) => x.role === "player").length).toBe(0);
+  });
+
+  it("a divided party: a player alone in a place gets the Master at once; someone can say to go on without the others", async () => {
+    const { m, stub } = await setup("always");
+    mockLlm({ master: "Il faro è buio. Cosa fate?", planner: { ...PLAN, richieste_tiro: [] }, archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    // Together: Ada waits for Bruno. "Fai rispondere il Master": the round goes as it is.
+    expect((await say(m, "Salgo le scale")).status).toBe(201);
+    expect((await call("POST", `/matches/${m}/turns/last/proceed`, undefined, as(KEY_B))).status).toBe(202);
+    await drainJobs(stub);
+    expect((await log(m)).messages.at(-1).role).toBe("master");
+    expect((await call("POST", `/matches/${m}/turns/last/proceed`, undefined, as(KEY_A))).status).toBe(400);
+    // Apart: Ada in the lantern room, Bruno at the harbour. Each group goes on its own.
+    await place(stub, "ada_ferri", "Stanza della lanterna");
+    await place(stub, "bruno_neri", "Porto");
+    const n = (await turns(stub)).length;
+    expect((await say(m, "Guardo dalla finestra")).status).toBe(202);
+    await drainJobs(stub);
+    expect((await turns(stub)).length).toBe(n + 1);
+    expect((await say(m, "Chiedo al pescatore", KEY_B)).status).toBe(202);
+    await drainJobs(stub);
+    expect((await turns(stub)).length).toBe(n + 2);
+    // Same place written differently (case, accents, punctuation): together again.
+    await place(stub, "ada_ferri", "Porto.");
+    await place(stub, "bruno_neri", "porto");
+    expect((await say(m, "Raggiungo Bruno")).status).toBe(201);
+  });
+
+  it("the Master asks two players to roll: he answers once both have rolled, with both rolls", async () => {
+    const { m, stub } = await setup("always");
+    const calls = mockLlm({ master: "Qualcosa si muove sulle scale. Cosa fate?", archivist: quiet,
+      planner: { ...PLAN, richieste_tiro: [{ chi: "Ada Ferri", prova: "Spot Hidden" }, { chi: "Bruno Neri", prova: "Spot Hidden" }] } });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    await say(m, "Guardo in alto");
+    await say(m, "Anch'io", KEY_B);
+    await drainJobs(stub);
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([2, 2, 2, 2, 2, 2, 2, 2]);
+    });
+    mockLlm({ master: "Vedete un'ombra.", archivist: quiet, planner: { ...PLAN, richieste_tiro: [] } });
+    const n = (await turns(stub)).length;
+    const r1 = await say(m, "/roll Spot Hidden");
+    expect(r1.data.messages[0].roll.status).toBe("final");
+    await drainJobs(stub);
+    expect((await turns(stub)).length).toBe(n);
+    expect((await log(m)).round).toEqual([{ declared: [], waiting: ["Bruno Neri"], rolls: true }]);
+    const calls2 = mockLlm({ master: "Vedete un'ombra.", archivist: quiet, planner: { ...PLAN, richieste_tiro: [] } });
+    await say(m, "/roll Spot Hidden", KEY_B);
+    await drainJobs(stub);
+    const t = (await turns(stub)).at(-1)!;
+    expect(t).toMatchObject({ mode: "roll", status: "done" });
+    const planner = calls2.find((x) => x.role === "planner")!.user;
+    expect(planner).toContain("Tiri appena fatti");
+    expect(planner.match(/Spot Hidden/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it("after a god correction the Master takes note and goes on from the new state", async () => {
+    const { m, stub } = await setup("always");
+    mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    const calls = mockLlm({
+      god: JSON.stringify({ risposta: "Sposto la scena.", operazioni: [{ tipo: "mondo", chiave: "scena.luogo", valore: "Cripta sotto il faro" }] }),
+      master: "La cripta è fredda e umida; l'acqua gocciola dalle volte. Cosa fate?",
+      archivist: quiet,
+    });
+    expect((await call("POST", `/admin/matches/${m}/god`, { text: "la scena si sposta nella cripta sotto il faro" })).status).toBe(202);
+    await drainJobs(stub);
+    const ts = await turns(stub);
+    expect(ts.slice(-2).map((x) => [x.mode, x.status])).toEqual([["god", "done"], ["resume", "done"]]);
+    const resume = calls.find((x) => x.role === "master")!;
+    expect(resume.user).toContain("la scena si sposta nella cripta sotto il faro");
+    expect(resume.user).toContain("scena.luogo");
+    expect(resume.user).toContain("Riprendi la narrazione da qui");
+    // No planner: the resume narrates, it does not act for anyone.
+    expect(calls.some((x) => x.role === "planner")).toBe(false);
+    expect((await log(m)).messages.at(-1)).toMatchObject({ role: "master", content: expect.stringContaining("cripta") });
+    // A correction that changes nothing: no resume.
+    mockLlm({ god: JSON.stringify({ risposta: "Non c'è niente da cambiare.", operazioni: [] }) });
+    await call("POST", `/admin/matches/${m}/god`, { text: "va tutto bene così" });
+    await drainJobs(stub);
+    expect((await turns(stub)).at(-1)!.mode).toBe("god");
+  });
+});
