@@ -39,11 +39,23 @@ export default function MemoryPanel({ matchId, seats, refreshKey, fail, onChange
 
   return (
     <section className="memory-panel">
-      <div className="segmented wrap">
-        {[["session", "Sessione"], ["facts", "Fatti"], ["entities", "Schede"], ["world", "Stato"], ["relations", "Relazioni"], ["proposals", `Proposte${pending.length ? ` (${pending.length})` : ""}`], ["turns", "Turni"], ["plan", "Master plan"], ["tools", "Strumenti"]].map(([k, label]) => (
-          <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{label}</button>
+      {/* Grouped tabs with a line on what each one is (Riccardo, 20/12/2026: clearer memory panel). */}
+      <nav className="mem-nav">
+        {MEM_TABS.map(([group, tabs]) => (
+          <div key={group} className="mem-nav-group">
+            <div className="mem-nav-label">{group}</div>
+            <div className="mem-nav-tabs">
+              {tabs.map(([k, label]) => (
+                <button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>
+                  {label}
+                  {k === "proposals" && pending.length > 0 && <span className="badge">{pending.length}</span>}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
-      </div>
+      </nav>
+      <p className="mem-hint">{MEM_HINT[tab]}</p>
       {tab === "session" && <SessionPrep mem={mem} fail={fail} refreshKey={refreshKey} />}
       {tab === "facts" && <Facts view={view} run={run} mem={mem} />}
       {tab === "entities" && <Entities view={view} run={run} mem={mem} />}
@@ -56,6 +68,22 @@ export default function MemoryPanel({ matchId, seats, refreshKey, fail, onChange
     </section>
   );
 }
+
+const MEM_TABS = [
+  ["La storia", [["session", "Sessione"], ["facts", "Fatti"], ["entities", "Schede"], ["world", "Stato"], ["relations", "Relazioni"]]],
+  ["Il Master", [["proposals", "Proposte"], ["turns", "Turni"], ["plan", "Master plan"], ["tools", "Strumenti"]]],
+];
+const MEM_HINT = {
+  session: "Le scene che il Master ha preparato per questa sessione e quella in cui si trova il gruppo.",
+  facts: "Ciò che è successo, un fatto per riga. I segreti li vede solo il Master.",
+  entities: "Le schede di persone, luoghi, oggetti e fazioni che il Master tiene a mente.",
+  world: "Dove si trova il gruppo, chi c'è intorno, i nemici e lo stato della scena.",
+  relations: "Come ogni personaggio vede gli altri, una freccia per direzione.",
+  proposals: "Cambi permanenti alle schede che l'archivista propone: approvali o rifiutali.",
+  turns: "Ogni turno del Master: cosa ha letto, il piano, le chiamate e i costi.",
+  plan: "Il piano segreto del Master sulla storia: semi, colpi di scena, agende dei PNG.",
+  tools: "Modalità del turno, capitoli, profili dei personaggi e ricostruzione della memoria.",
+};
 
 const TRIGGER_IT = { inizio: "inizio della partita", nuova_sessione: "nuova sessione", scene_finite: "scene preparate finite", fuori_piano: "giocatori fuori dal piano", admin: "a mano" };
 
@@ -262,9 +290,13 @@ function Facts({ view, run, mem }) {
         {view.facts.map((f) => (
           <li key={f.id} className={f.retracted ? "retracted" : ""}>
             <span>{f.text}</span>
-            <small className="muted">
-              turno {f.turn_id ?? "—"} · importanza {f.importance}{f.visibility === "gm" ? " · segreto" : ""}{f.source === "admin" ? " · admin" : ""}{f.embedded ? "" : " · senza vettore"}
-            </small>
+            <span className="meta-pills">
+              <span className="pill">turno {f.turn_id ?? "—"}</span>
+              <span className="pill" title={`importanza ${f.importance} su 5`}>{"●".repeat(f.importance)}{"○".repeat(5 - f.importance)}</span>
+              {f.visibility === "gm" && <span className="pill secret">segreto</span>}
+              {f.source === "admin" && <span className="pill">admin</span>}
+              {!f.embedded && <span className="pill">senza vettore</span>}
+            </span>
             <span className="row-actions">
               <button className="link-btn" onClick={() => {
                 const t = window.prompt("Testo del fatto", f.text);

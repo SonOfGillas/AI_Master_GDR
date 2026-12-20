@@ -259,14 +259,16 @@ export class MatchDO extends DurableObject<Env> {
     const seats = new Map(this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((r) => [r.character_id, r]));
     const npcs = new Set(this.partyNpcIds());
     const fallen = new Map(this.sql.exec<{ character_id: string; cause: string }>("SELECT character_id, cause FROM fallen").toArray().map((r) => [r.character_id, r.cause]));
-    const entries = new Map(this.sql.exec<{ character_id: string; status: string }>("SELECT character_id, status FROM entries").toArray().map((r) => [r.character_id, r.status]));
+    const entryRows = this.sql.exec<{ character_id: string; status: string; error: string | null }>("SELECT character_id, status, error FROM entries").toArray();
+    const entries = new Map(entryRows.map((r) => [r.character_id, r.status]));
+    const entryErrors = new Map(entryRows.map((r) => [r.character_id, r.error]));
     return {
       new_character_used: keyHash ? this.sql.exec("SELECT 1 FROM entries WHERE player_key_hash = ?", keyHash).toArray().length > 0 : false,
       characters: characters.map((c) => {
         const seat = seats.get(c.id);
         return {
           id: c.id, name: c.name, concept: c.concept, color: c.color, verified: !!c.verified_at, party_npc: npcs.has(c.id),
-          fallen: fallen.get(c.id) ?? null, entry: entries.get(c.id) ?? null,
+          fallen: fallen.get(c.id) ?? null, entry: entries.get(c.id) ?? null, entry_error: entryErrors.get(c.id) ?? null,
           seat: seat ? { display_name: seat.display_name, claimed_at: seat.claimed_at, mine: seat.player_key_hash === keyHash } : null,
         };
       }),
@@ -434,6 +436,16 @@ export class MatchDO extends DurableObject<Env> {
     return this.seats(keyHash);
   }
 
+  /** Admin: a death the archivist missed (not tied to a turn: undo does not take it back). */
+  async markFallen(characterId: string, cause: string) {
+    const c = await this.playable(characterId);
+    if (this.fallenIds().includes(c.id)) throw new Error(`bad_request: ${c.name} è già morto`);
+    this.sql.exec("INSERT INTO fallen (character_id, turn_id, cause, created_at) VALUES (?, NULL, ?, ?)", c.id, cause, now());
+    setMeta(this.sql, `name:${c.id}`, c.name);
+    this.systemMessage(`${c.name} è morto: ${cause}.`, c.id);
+    return { fallen: c.id };
+  }
+
   /** Admin: a death recorded by mistake is taken back. */
   revive(characterId: string) {
     const n = this.sql.exec("DELETE FROM fallen WHERE character_id = ? RETURNING character_id", characterId).toArray().length;
@@ -480,11 +492,22 @@ export class MatchDO extends DurableObject<Env> {
           .map((f) => `${getMeta(this.sql, `name:${f.character_id}`) ?? f.character_id}: ${f.cause}`).join("\n")),
         block("recenti", this.recentLines(null, 2500)),
       ]);
-      const raw = await this.llm("entry", `${MASTER_V1.version}+${ENTRY_V1.version}`, MASTER_V1.text, `${user}\n\n${ENTRY_V1.text}`, {
-        maxTokens: 1200, temperature: 0.7, json: true, reasoning: "low",
-      });
-      const j = extractJson(raw) as { arrivo?: unknown; luogo?: unknown; momento?: unknown };
-      if (typeof j?.arrivo !== "string" || j.arrivo.trim().length < 20) throw new Error("manca il racconto dell'arrivo");
+      // 2500 tokens: with 1200 the reasoning used them all and the answer came back empty (live test, 20/12/2026).
+      let j: { arrivo?: unknown; luogo?: unknown; momento?: unknown } | null = null;
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 2 && !j; attempt++) {
+        try {
+          const raw = await this.llm("entry", `${MASTER_V1.version}+${ENTRY_V1.version}`, MASTER_V1.text, `${user}\n\n${ENTRY_V1.text}`, {
+            maxTokens: 2500, temperature: 0.7, json: true, reasoning: "low",
+          });
+          const parsed = extractJson(raw) as { arrivo?: unknown; luogo?: unknown; momento?: unknown };
+          if (typeof parsed?.arrivo !== "string" || parsed.arrivo.trim().length < 20) throw new Error("manca il racconto dell'arrivo");
+          j = parsed;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!j) throw lastErr ?? new Error("ingresso non riuscito");
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE entries SET status = 'done', context_json = ?, error = NULL WHERE character_id = ?", JSON.stringify(j), characterId);
         if (typeof j.luogo === "string" && j.luogo) {

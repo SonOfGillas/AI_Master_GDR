@@ -489,7 +489,18 @@ In tutto: 89 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, 
     - **prendere un PNG del party**, che passa dal Master al giocatore;
     - **un personaggio nuovo**, una volta per giocatore per partita. Una chiamata dedicata (`ENTRY_V1`) scrive come arriva nella scena, il legame con il gruppo, cosa sa e cosa non sa. L'arrivo diventa un messaggio del Master per tutti, la posizione va nelle presenze, e il resto resta al Master in `<ingressi>`. Finché l'ingresso non è pronto il giocatore aspetta (409 `entry_pending`).
   - Il Master vede i morti in `<caduti>`.
-  - Verificato con i test; la chiamata d'ingresso non è ancora stata provata con il modello vero.
+  - L'admin può anche segnare a mano una morte che l'archivista non ha colto: «Segna come morto» in «Al tavolo».
+  - Provato con il modello vero (20/12/2026), su due partite temporanee poi eliminate:
+    - PG morto bloccato, scelta «nuovo personaggio» negata la seconda volta, passaggio di Jessica al giocatore: tutto a posto.
+    - La prima chiamata d'ingresso è tornata vuota, perché il ragionamento aveva consumato i 1200 token. Ora ha 2500 token e un nuovo tentativo.
+    - La seconda ha scritto arrivo, legame, cosa sa e cosa non sa; il turno dopo il Master li ha usati.
+    - Lo scontro non c'è stato (il Master ha fatto sbucare un ratto): i PF dei nemici sono verificati solo dai test.
+    - Da rivedere: dopo l'ingresso le presenze davano il party diviso, perché il luogo di Melissa e quello di Jessica erano scritti in modo diverso pur essendo lo stesso tunnel.
+- **Grafica** (richiesta di Riccardo):
+  - «Al tavolo» ha una scheda per persona, con colore, iniziali, chi la gioca, le etichette «tu», «morto», «PNG» e i pulsanti admin. I PNG del party si aggiungono da un menu.
+  - «Admin: cambia un valore» è un modulo in tre passi: personaggio, poi il valore scelto tra quelli che cambiano in gioco (con valore attuale e massimo), infine nuovo valore e motivo.
+  - Il Diario ha il riquadro «Finora», i capitoli e i fatti su una linea del tempo (fatti raggruppati per turno) e le schede in griglia filtrabile per tipo.
+  - La Memoria ha le tab in due gruppi, «La storia» e «Il Master», con una riga che spiega ciascuna; i fatti mostrano turno, importanza e segreto come etichette.
 
 ### Provato in locale con il modello vero (20/12/2026)
 

@@ -241,9 +241,13 @@ const fallenChoice: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.fallenChoice(keyHash, body.choice, body.character_id ?? null));
 };
 
-/** Admin: takes back a death recorded by mistake. */
-const adminRevive: Handler = async ({ env, caller, params }) => {
+/** Admin: takes back a death recorded by mistake (DELETE), or records one the archivist missed (PUT). */
+const adminRevive: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
+  if (request.method === "PUT") {
+    const body = await parseBody(request, z.object({ cause: z.string().trim().min(3).max(200) }));
+    return json(await stub.markFallen(params[1]!, body.cause));
+  }
   return json(await stub.revive(params[1]!));
 };
 
@@ -420,6 +424,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/matches/${SEG}/messages/(\\d+)/reaction$`), react],
   ["POST", new RegExp(`^/matches/${SEG}/fallen/choice$`), fallenChoice],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],
+  ["PUT", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],
   ["POST", new RegExp(`^/matches/${SEG}/turns/last/(undo|regenerate)$`), turnAction],
   ["POST", new RegExp(`^/matches/${SEG}/turns/(\\d+)/retry$`), retryTurn],
   ["GET", new RegExp(`^/matches/${SEG}/diary$`), diary],

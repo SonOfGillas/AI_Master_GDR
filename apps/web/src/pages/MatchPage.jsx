@@ -617,93 +617,180 @@ function FallenChoice({ seats, me, matchId, fail, onDone }) {
   );
 }
 
+const initials = (name) => name.replace(/[“”"«»]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+
+/** One person at the table (Riccardo, 20/12/2026: clearer list): colour, name, who plays them, state. */
+function SeatCard({ ch, subtitle, tags, children }) {
+  return (
+    <div className={`seat-card ${ch.fallen ? "fallen-seat" : ""}`} style={{ "--seat-color": ch.color }}>
+      <div className="seat-avatar" aria-hidden="true">{initials(ch.name)}</div>
+      <div className="seat-body">
+        <div className="seat-name">{ch.name}</div>
+        <div className="seat-sub">{subtitle}</div>
+        {tags.length > 0 && <div className="seat-tags">{tags}</div>}
+      </div>
+      {children && <div className="seat-actions">{children}</div>}
+    </div>
+  );
+}
+
 function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
+  const [adding, setAdding] = useState("");
   const taken = seats.characters.filter((ch) => ch.seat);
   const npcs = seats.characters.filter((ch) => ch.party_npc);
-  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_npc);
-  const setNpc = async (ch, inParty) => {
+  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_npc && !ch.fallen);
+  const act = (fn) => async () => {
     try {
-      await api.setPartyNpc(matchId, ch.id, inParty);
+      await fn();
       await reload();
     } catch (err) {
       fail(err);
     }
   };
+  const markDead = (ch) => act(async () => {
+    const cause = window.prompt(`Come è morto ${ch.name}?`);
+    if (cause && cause.trim().length >= 3) await api.markFallen(matchId, ch.id, cause.trim());
+  });
+  const deathButtons = (ch) => isAdmin && (ch.fallen
+    ? <button className="small" onClick={act(() => api.revive(matchId, ch.id))}>Annulla la morte</button>
+    : <button className="small danger-text" onClick={markDead(ch)}>Segna come morto</button>);
   return (
-    <section>
+    <section className="seats-list">
       <h3 className="review-title">Al tavolo</h3>
-      {taken.length === 0 && npcs.length === 0 && <p className="muted">Nessuno.</p>}
+      {taken.length === 0 && npcs.length === 0 && <p className="muted">Ancora nessuno: i giocatori scelgono un personaggio entrando nella partita.</p>}
+      {taken.length > 0 && <div className="seat-group-label">Giocatori</div>}
+      {taken.map((ch) => (
+        <SeatCard key={ch.id} ch={ch}
+          subtitle={<>Lo gioca <strong>{ch.seat.display_name}</strong></>}
+          tags={[
+            ch.seat.mine && <span key="mine" className="tag ok">tu</span>,
+            ch.fallen && <span key="dead" className="tag danger" title={ch.fallen}>morto</span>,
+            ch.entry === "pending" && <span key="entry" className="tag">sta arrivando</span>,
+          ].filter(Boolean)}>
+          {deathButtons(ch)}
+          {(ch.seat.mine || isAdmin) && (
+            <button className="small" onClick={act(() => api.releaseSeat(matchId, ch.id, !ch.seat.mine))}>{ch.seat.mine ? "Lascia il posto" : "Libera il posto"}</button>
+          )}
+        </SeatCard>
+      ))}
+      {npcs.length > 0 && <div className="seat-group-label">PNG del party · li interpreta il Master</div>}
       {npcs.map((ch) => (
-        <div key={ch.id} className="invite-row">
-          <span><strong style={{ color: ch.color }}>{ch.name}</strong> <small className="muted">PNG del party · lo interpreta il Master</small></span>
-          {isAdmin && <button className="danger-text" onClick={() => setNpc(ch, false)}>Togli dal party</button>}
-        </div>
+        <SeatCard key={ch.id} ch={ch} subtitle="Interpretato dal Master"
+          tags={[<span key="npc" className="tag">PNG</span>, ch.fallen && <span key="dead" className="tag danger" title={ch.fallen}>morto</span>].filter(Boolean)}>
+          {deathButtons(ch)}
+          {isAdmin && <button className="small" onClick={act(() => api.setPartyNpc(matchId, ch.id, false))}>Togli dal party</button>}
+        </SeatCard>
       ))}
       {isAdmin && free.length > 0 && (
-        <details className="party-add">
-          <summary>Aggiungi un PNG al party</summary>
-          <p className="muted">Un personaggio libero entra nel party e lo interpreta il Master: agisce, parla e tira come i PG, ma nessun giocatore lo controlla.</p>
-          {free.map((ch) => (
-            <div key={ch.id} className="invite-row">
-              <span><strong style={{ color: ch.color }}>{ch.name}</strong> {ch.concept && <small className="muted">{ch.concept}</small>}</span>
-              <button onClick={() => setNpc(ch, true)}>Nel party</button>
-            </div>
-          ))}
-        </details>
-      )}
-      {taken.map((ch) => (
-        <div key={ch.id} className="invite-row">
-          <span><strong style={{ color: ch.color }}>{ch.name}</strong> <small className="muted">{ch.seat.display_name}</small>{ch.fallen && <span className="tag warn">morto</span>}</span>
-          {isAdmin && ch.fallen && <button className="link-btn" onClick={async () => { try { await api.revive(matchId, ch.id); await reload(); } catch (err) { fail(err); } }}>Annulla la morte</button>}
-          {(ch.seat.mine || isAdmin) && (
-            <button
-              className="danger-text"
-              onClick={async () => {
-                try {
-                  await api.releaseSeat(matchId, ch.id, !ch.seat.mine);
-                  await reload();
-                } catch (err) {
-                  fail(err);
-                }
-              }}
-            >
-              {ch.seat.mine ? "Lascia" : "Libera"}
-            </button>
-          )}
+        <div className="party-add">
+          <div className="seat-group-label">Aggiungi un PNG al party</div>
+          <p className="muted">Un personaggio libero si unisce al gruppo: lo interpreta il Master, agisce e tira come i PG, ma nessun giocatore lo controlla.</p>
+          <div className="inline-form">
+            <select value={adding} onChange={(e) => setAdding(e.target.value)}>
+              <option value="">Scegli un personaggio libero…</option>
+              {free.map((ch) => <option key={ch.id} value={ch.id}>{ch.name}{ch.concept ? ` — ${ch.concept}` : ""}</option>)}
+            </select>
+            <button className="primary" disabled={!adding} onClick={act(async () => { await api.setPartyNpc(matchId, adding, true); setAdding(""); })}>Aggiungi</button>
+          </div>
         </div>
-      ))}
+      )}
     </section>
   );
 }
 
-/** The admin changes a dynamic value by hand (7.3): validated and announced by the server. */
+/**
+ * The admin changes a dynamic value by hand (7.3), in three guided steps (Riccardo, 20/12/2026): the
+ * character, then one of their values that change in play (with current value and limits), then the
+ * new value and the reason. Validated and announced by the server.
+ */
 function AdminState({ matchId, seats, fail, onDone }) {
-  const seated = seats.characters.filter((ch) => ch.seat);
-  const [form, setForm] = useState({ character: "", key: "", value: "", reason: "" });
-  if (seated.length === 0) return null;
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const people = seats.characters.filter((ch) => ch.seat || ch.party_npc);
+  const [who, setWho] = useState("");
+  const [view, setView] = useState(null);
+  const [field, setField] = useState(null);
+  const [value, setValue] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setView(null);
+    setField(null);
+    if (!who) return;
+    api.characterView(matchId, who, true).then(setView).catch(fail);
+  }, [who, matchId]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (people.length === 0) return null;
+  const dynamic = view ? view.sheet.groups.filter((g) => g.kind === "fields").flatMap((g) => g.fields.filter((f) => f.dynamic).map((f) => ({ ...f, path: `${g.key}.${f.key}`, group: g.label }))) : [];
+  const numeric = field && (field.type === "int" || field.type === "number");
+  const pick = (f) => {
+    setField(f);
+    setValue(f.value ?? "");
+    setReason("");
+  };
   const submit = async (e) => {
     e.preventDefault();
+    setBusy(true);
     try {
-      const n = Number(form.value);
-      await api.setCharacterState(matchId, form.character, form.key, Number.isFinite(n) && form.value.trim() !== "" ? n : form.value, form.reason);
-      setForm({ ...form, value: "", reason: "" });
+      const n = Number(value);
+      await api.setCharacterState(matchId, who, field.path, numeric && String(value).trim() !== "" && Number.isFinite(n) ? n : value, reason);
+      const fresh = await api.characterView(matchId, who, true);
+      setView(fresh);
+      setField(null);
       await onDone();
     } catch (err) {
       fail(err);
+    } finally {
+      setBusy(false);
     }
   };
   return (
-    <form className="extension-form" onSubmit={submit}>
-      <h3 className="review-title">Admin: cambia un valore</h3>
-      <select value={form.character} onChange={set("character")} required>
-        <option value="">Personaggio…</option>
-        {seated.map((ch) => <option key={ch.id} value={ch.id}>{ch.name}</option>)}
-      </select>
-      <input value={form.key} onChange={set("key")} placeholder="Campo, per esempio derivati.hp" required />
-      <input value={form.value} onChange={set("value")} placeholder="Nuovo valore" required />
-      <input value={form.reason} onChange={set("reason")} placeholder="Motivo" required />
-      <button className="primary" type="submit">Applica</button>
-    </form>
+    <section className="admin-state">
+      <h3 className="review-title">Admin: cambia un valore in gioco</h3>
+      <p className="muted">Per correggere PF, Sanità, Fortuna, munizioni e simili. Il cambio è controllato con i limiti della scheda e annunciato a tutti nella chat.</p>
+      <div className="step">
+        <span className="step-n">1</span>
+        <label>Personaggio
+          <select value={who} onChange={(e) => setWho(e.target.value)}>
+            <option value="">Scegli…</option>
+            {people.map((ch) => <option key={ch.id} value={ch.id}>{ch.name}{ch.party_npc ? " (PNG del party)" : ""}</option>)}
+          </select>
+        </label>
+      </div>
+      {who && (
+        <div className="step">
+          <span className="step-n">2</span>
+          <div className="step-body">
+            <span>Valore da cambiare</span>
+            {!view ? <p className="muted">Caricamento…</p> : dynamic.length === 0 ? <p className="muted">Questa scheda non ha valori che cambiano in gioco.</p> : (
+              <div className="state-chips">
+                {dynamic.map((f) => (
+                  <button key={f.path} type="button" className={`state-chip ${field?.path === f.path ? "active" : ""}`} onClick={() => pick(f)}>
+                    <span className="chip-label">{f.label}</span>
+                    <span className="chip-value">{f.value === null ? "—" : String(f.value)}{f.max !== null ? ` / ${f.max}` : ""}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {field && (
+        <form className="step" onSubmit={submit}>
+          <span className="step-n">3</span>
+          <div className="step-body">
+            <span>{field.label}: ora <strong>{field.value === null ? "—" : String(field.value)}</strong>{field.max !== null ? `, massimo ${field.max}` : ""}</span>
+            <div className="inline-form">
+              {numeric && <button type="button" className="small" onClick={() => setValue(Number(value || 0) - 1)}>−1</button>}
+              <input className="state-value" type={numeric ? "number" : "text"} value={value} onChange={(e) => setValue(e.target.value)} required aria-label="Nuovo valore" />
+              {numeric && <button type="button" className="small" onClick={() => setValue(Number(value || 0) + 1)}>+1</button>}
+              {numeric && field.max !== null && <button type="button" className="small" onClick={() => setValue(field.max)}>al massimo</button>}
+            </div>
+            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Motivo, per esempio «cura di Jessica» o «correzione»" required />
+            <div className="inline-form">
+              <button className="primary" disabled={busy || String(value) === String(field.value ?? "")}>Applica</button>
+              <button type="button" onClick={() => setField(null)}>Annulla</button>
+            </div>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }

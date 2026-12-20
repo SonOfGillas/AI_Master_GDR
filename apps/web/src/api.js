@@ -102,6 +102,7 @@ export const api = {
   // Phase 5: party NPCs played by the Master, and Plan → Narrate per match.
   // A dead PC: choice is spectator | npc | new (Riccardo, 20/12/2026).
   fallenChoice: (matchId, choice, characterId = null) => request("POST", `/matches/${matchId}/fallen/choice`, { body: { choice, character_id: characterId }, asPlayer: true }),
+  markFallen: (matchId, characterId, cause) => request("PUT", `/admin/matches/${matchId}/fallen/${characterId}`, { body: { cause } }),
   revive: (matchId, characterId) => request("DELETE", `/admin/matches/${matchId}/fallen/${characterId}`),
   setPartyNpc: (matchId, characterId, inParty) => request(inParty ? "PUT" : "DELETE", `/admin/matches/${matchId}/party/${characterId}`),
   setPlanMode: (matchId, planMode, narratorTemperature) =>
