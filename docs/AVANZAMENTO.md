@@ -495,7 +495,7 @@ In tutto: 89 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, 
     - La prima chiamata d'ingresso è tornata vuota, perché il ragionamento aveva consumato i 1200 token. Ora ha 2500 token e un nuovo tentativo.
     - La seconda ha scritto arrivo, legame, cosa sa e cosa non sa; il turno dopo il Master li ha usati.
     - Lo scontro non c'è stato (il Master ha fatto sbucare un ratto): i PF dei nemici sono verificati solo dai test.
-    - Da rivedere: dopo l'ingresso le presenze davano il party diviso, perché il luogo di Melissa e quello di Jessica erano scritti in modo diverso pur essendo lo stesso tunnel.
+    - Dopo l'ingresso le presenze davano il party diviso, perché il luogo di Melissa e quello di Jessica erano scritti in modo diverso pur essendo lo stesso tunnel. Corretto: due luoghi sono lo stesso se le parole del più breve compaiono tutte nel più lungo («cucina» e «cantine» dello stesso faro restano separate). Il momento non divide più il party: se è scritto in modo diverso il Master li vede entrambi e decide.
 - **Grafica** (richiesta di Riccardo):
   - «Al tavolo» ha una scheda per persona, con colore, iniziali, chi la gioca, le etichette «tu», «morto», «PNG» e i pulsanti admin. I PNG del party si aggiungono da un menu.
   - «Admin: cambia un valore» è un modulo in tre passi: personaggio, poi il valore scelto tra quelli che cambiano in gioco (con valore attuale e massimo), infine nuovo valore e motivo.
@@ -542,7 +542,7 @@ Partita temporanea con The Darkness Beneath the Hill, Jacob seduto e Jessica Bro
   - a fine banco `scena.combattimento` era ancora vero dopo la fuga;
   - il cambio scena del pianificatore non è mai scattato, perché l'avanzamento l'ha fatto l'archivista (s1 → s4);
   - una richiesta «Lotta» non era sulla scheda (il nome inglese è Fighting).
-- In tutto 103 test Worker verdi.
+- In tutto 105 test Worker verdi.
 
 ### Differenze rispetto al piano
 

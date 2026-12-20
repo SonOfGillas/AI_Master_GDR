@@ -35,6 +35,28 @@ describe("Phase 5 planner helpers", () => {
   });
 });
 
+describe("two wordings of one place are one group (live test, 20/12/2026)", () => {
+  const party = [{ name: "Ada Ferri", npc: false }, { name: "Bruno Neri", npc: true }];
+  it("merges a detailed and a short wording, keeps both times for the Master", () => {
+    const { text, split } = renderPresence({
+      "posizione.ada_ferri": { chi: "Ada Ferri", luogo: "Scala del faro di Punta Nera, presso la porta della lanterna", momento: "pochi istanti dopo il crollo" },
+      "posizione.bruno_neri": { chi: "Bruno Neri", luogo: "scala del faro", momento: "subito dopo" },
+      "intorno.scala_del_faro": [{ nome: "Il guardiano" }],
+    }, party, "Ada Ferri");
+    expect(split).toBe(false);
+    expect(text).toContain("Party (qui agisce il PG di questo turno): Ada Ferri, Bruno Neri (PNG del party) — Scala del faro di Punta Nera, presso la porta della lanterna");
+    expect(text).toContain("momenti scritti in modo diverso: pochi istanti dopo il crollo / subito dopo");
+    expect(text).toContain("Intorno: Il guardiano");
+  });
+  it("keeps different rooms apart", () => {
+    const { split } = renderPresence({
+      "posizione.ada_ferri": { chi: "Ada Ferri", luogo: "faro di Punta Nera, cucina" },
+      "posizione.bruno_neri": { chi: "Bruno Neri", luogo: "faro di Punta Nera, cantine" },
+    }, party, "Ada Ferri");
+    expect(split).toBe(true);
+  });
+});
+
 describe("long texts are shortened, not rejected (Riccardo, 20/12/2026)", () => {
   it("accepts a preparation whose «ritmo» is far over the limit", async () => {
     const { PrepSchema } = await import("../src/match/prep");

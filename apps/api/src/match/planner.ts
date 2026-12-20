@@ -165,7 +165,11 @@ export function renderPresence(world: Record<string, unknown>, party: { name: st
     }
   }
   const posOf = (name: string) => positions.find((p) => norm(p.chi) === norm(name)) ?? positions.find((p) => norm(p.chi).split(" ")[0] === norm(name).split(" ")[0]);
-  const groups = new Map<string, { luogo: string; momento?: string; who: string[] }>();
+  // One group per place. Two wordings of the same place ("tunnel sotto la cantina" and "Tunnel sotto la
+  // cantina, presso il foro nel muro") are one group: the words of the shorter all appear in the longer
+  // (live test, 20/12/2026: the party showed as split). The time does not split the party: when the
+  // wordings differ, the Master sees each one.
+  const groups: { luogo: string; words: Set<string>; places: string[]; times: string[]; who: string[] }[] = [];
   const unknown: string[] = [];
   for (const m of party) {
     const label = `${m.name}${m.npc ? " (PNG del party)" : ""}`;
@@ -174,26 +178,54 @@ export function renderPresence(world: Record<string, unknown>, party: { name: st
       unknown.push(label);
       continue;
     }
-    const key = `${norm(p.luogo)}|${norm(p.momento ?? "")}`;
-    const g = groups.get(key) ?? { luogo: p.luogo, momento: p.momento, who: [] };
+    const words = placeWords(p.luogo);
+    let g = groups.find((x) => samePlace(x.words, words));
+    if (!g) {
+      g = { luogo: p.luogo, words, places: [], times: [], who: [] };
+      groups.push(g);
+    } else if (words.size > g.words.size) {
+      g.luogo = p.luogo; // the most detailed wording
+      g.words = words;
+    }
+    g.places.push(p.luogo);
+    if (p.momento && !g.times.some((t) => norm(t) === norm(p.momento!))) g.times.push(p.momento);
     g.who.push(label);
-    groups.set(key, g);
   }
   const fallbackPlace = typeof world["scena.luogo"] === "string" ? String(world["scena.luogo"]) : null;
   const lines: string[] = [];
-  const split = groups.size > 1;
-  if (split) lines.push(`IL PARTY È DIVISO in ${groups.size} gruppi. Gestisci un gruppo alla volta e alterna la scena tra i gruppi; non mescolare quello che vede o sente un gruppo con l'altro.`);
+  const split = groups.length > 1;
+  if (split) lines.push(`IL PARTY È DIVISO in ${groups.length} gruppi. Gestisci un gruppo alla volta e alterna la scena tra i gruppi; non mescolare quello che vede o sente un gruppo con l'altro.`);
   let i = 0;
-  for (const g of groups.values()) {
+  for (const g of groups) {
     i++;
     // Party members are in the groups, not among the people around.
-    const here = (around.get(norm(g.luogo)) ?? []).filter((a) => !a.nome || !party.some((m) => norm(m.name) === norm(a.nome!)));
+    const aroundKey = [...around.keys()].find((k) => g.places.some((pl) => norm(pl) === k)) ?? [...around.keys()].find((k) => samePlace(placeWords(k), g.words));
+    const here = (aroundKey ? around.get(aroundKey)! : []).filter((a) => !a.nome || !party.some((m) => norm(m.name) === norm(a.nome!)));
     const actorHere = actorName && g.who.some((w) => norm(w).startsWith(norm(actorName)));
-    lines.push(`${split ? `Gruppo ${i}` : "Party"}${actorHere ? " (qui agisce il PG di questo turno)" : ""}: ${g.who.join(", ")} — ${g.luogo}${g.momento ? `, ${g.momento}` : ""}`);
+    const when = g.times.length === 1 ? `, ${g.times[0]}` : g.times.length > 1 ? ` (momenti scritti in modo diverso: ${g.times.join(" / ")}; se non è lo stesso momento, trattali come gruppi separati)` : "";
+    lines.push(`${split ? `Gruppo ${i}` : "Party"}${actorHere ? " (qui agisce il PG di questo turno)" : ""}: ${g.who.join(", ")} — ${g.luogo}${when}`);
     lines.push(`  Intorno: ${here.length ? here.map(aroundText).join("; ") : "nessun altro registrato"}`);
   }
   if (unknown.length) lines.push(`Posizione non registrata: ${unknown.join(", ")}${fallbackPlace ? ` (ultimo luogo della scena: ${fallbackPlace})` : ""}. Dalla al primo momento utile.`);
   return { text: lines.join("\n"), split };
+}
+
+const PLACE_STOP = new Set(["della", "dello", "delle", "degli", "dalla", "dalle", "nella", "nelle", "nello", "sulla", "sulle", "sotto", "sopra", "presso", "dentro", "fuori", "verso", "lato", "vicino", "accanto", "davanti", "dietro", "subito", "dopo", "prima", "quella", "quello", "questa", "questo"]);
+
+/** The words that name a place, lightly stemmed ("cantina" and "cantine" match). */
+export function placeWords(place: string): Set<string> {
+  return new Set(
+    norm(place).replace(/_/g, " ").split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !PLACE_STOP.has(w))
+      .map((w) => (w.length > 4 ? w.slice(0, -1) : w)),
+  );
+}
+
+/** Same place: every word of the shorter wording is in the longer one. */
+export function samePlace(a: Set<string>, b: Set<string>): boolean {
+  if (a.size === 0 || b.size === 0) return a.size === b.size;
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  return [...small].every((w) => big.has(w));
 }
 
 function aroundText(a: Around): string {
