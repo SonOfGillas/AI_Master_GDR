@@ -274,4 +274,12 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
     old_json TEXT, new_json TEXT, source TEXT NOT NULL, created_at TEXT NOT NULL);
   UPDATE meta SET value = 'always' WHERE key = 'plan_mode' AND value = 'off';
   `,
+  // v7 — a PC dies (Riccardo, 20/12/2026): the player watches, takes a party NPC, or, once per match,
+  // enters with a new character, with a short context of how they reach the scene and what they know.
+  `
+  CREATE TABLE fallen (character_id TEXT PRIMARY KEY, turn_id INTEGER, cause TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE entries (
+    character_id TEXT PRIMARY KEY, player_key_hash TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending','done','failed')),
+    context_json TEXT, error TEXT, created_at TEXT NOT NULL);
+  `,
 ];

@@ -12,7 +12,7 @@ import {
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, PLANNER_TAIL_V2, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, SYNOPSIS_V1,
+  ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, PLANNER_TAIL_V2, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
@@ -33,6 +33,7 @@ import {
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
+import { enemyKey, enemyState, hpField, hpMax, renderEnemies, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
 import type { CampaignInfo, PlayCharacter } from "./campaign";
@@ -257,11 +258,15 @@ export class MatchDO extends DurableObject<Env> {
     const characters = await this.campaign().listCharacters({ scenario_id: scenarioId });
     const seats = new Map(this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((r) => [r.character_id, r]));
     const npcs = new Set(this.partyNpcIds());
+    const fallen = new Map(this.sql.exec<{ character_id: string; cause: string }>("SELECT character_id, cause FROM fallen").toArray().map((r) => [r.character_id, r.cause]));
+    const entries = new Map(this.sql.exec<{ character_id: string; status: string }>("SELECT character_id, status FROM entries").toArray().map((r) => [r.character_id, r.status]));
     return {
+      new_character_used: keyHash ? this.sql.exec("SELECT 1 FROM entries WHERE player_key_hash = ?", keyHash).toArray().length > 0 : false,
       characters: characters.map((c) => {
         const seat = seats.get(c.id);
         return {
           id: c.id, name: c.name, concept: c.concept, color: c.color, verified: !!c.verified_at, party_npc: npcs.has(c.id),
+          fallen: fallen.get(c.id) ?? null, entry: entries.get(c.id) ?? null,
           seat: seat ? { display_name: seat.display_name, claimed_at: seat.claimed_at, mine: seat.player_key_hash === keyHash } : null,
         };
       }),
@@ -329,7 +334,8 @@ export class MatchDO extends DurableObject<Env> {
 
   private async partyNpcs(): Promise<PlayCharacter[]> {
     const out: PlayCharacter[] = [];
-    for (const id of this.partyNpcIds()) {
+    const fallen = this.fallenIds();
+    for (const id of this.partyNpcIds().filter((x) => !fallen.includes(x))) {
       try {
         out.push(await this.playable(id));
       } catch {
@@ -370,6 +376,132 @@ export class MatchDO extends DurableObject<Env> {
     return { plan_mode: mode, narrator_temperature: this.setting("narrator_temperature", NARRATOR.temperature) };
   }
 
+  // ======================= a PC dies (Riccardo, 20/12/2026) =======================
+
+  private fallenIds(): string[] {
+    return this.sql.exec<{ character_id: string }>("SELECT character_id FROM fallen").toArray().map((r) => r.character_id);
+  }
+
+  /** Undo: what Phase 5 tables keep besides undoTurnRows. */
+  private undoExtras(turnId: number) {
+    undoRelations(this.sql, turnId);
+    this.sql.exec("DELETE FROM fallen WHERE turn_id = ?", turnId);
+  }
+
+  /**
+   * The player of a dead PC chooses: "spectator" (frees the seat and watches), "npc" (takes a party NPC,
+   * which leaves the Master) or "new" (a free character, once per player per match, with an entry context).
+   */
+  async fallenChoice(keyHash: string, choice: "spectator" | "npc" | "new", characterId: string | null) {
+    const seat = this.seatOf(keyHash);
+    if (!seat) throw new Error("character_required: non hai un personaggio in questa partita");
+    if (!this.fallenIds().includes(seat.character_id)) throw new Error("bad_request: il tuo personaggio è vivo");
+    const dead = await this.playable(seat.character_id);
+    if (choice === "spectator") {
+      this.sql.exec("DELETE FROM seats WHERE character_id = ?", seat.character_id);
+      this.systemMessage(`${seat.display_name} resta a guardare: ${dead.name} non c'è più.`, null);
+      return this.seats(keyHash);
+    }
+    if (!characterId) throw new Error("bad_request: scegli un personaggio");
+    const c = await this.playable(characterId);
+    this.ctx.storage.transactionSync(() => {
+      if (this.fallenIds().includes(c.id)) throw new Error(`bad_request: ${c.name} è morto`);
+      const holder = this.sql.exec<SeatRow>("SELECT * FROM seats WHERE character_id = ?", c.id).toArray()[0];
+      if (holder) throw new Error(`seat_taken: ${c.name} è già di ${holder.display_name}`);
+      const isNpc = this.partyNpcIds().includes(c.id);
+      if (choice === "npc" && !isNpc) throw new Error(`bad_request: ${c.name} non è un PNG del party`);
+      if (choice === "new") {
+        if (isNpc) throw new Error(`bad_request: ${c.name} è un PNG del party: scegli «prendi un PNG»`);
+        if (this.sql.exec("SELECT 1 FROM entries WHERE player_key_hash = ?", keyHash).toArray().length) {
+          throw new Error("bad_request: un nuovo personaggio a metà storia si può usare una volta sola per partita");
+        }
+        this.sql.exec("INSERT INTO entries (character_id, player_key_hash, status, created_at) VALUES (?, ?, 'pending', ?)", c.id, keyHash, now());
+      }
+      this.sql.exec("DELETE FROM party_npcs WHERE character_id = ?", c.id);
+      this.sql.exec("DELETE FROM seats WHERE character_id = ?", seat.character_id);
+      this.sql.exec(
+        "INSERT INTO seats (character_id, player_key_hash, display_name, claimed_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
+        c.id, keyHash, seat.display_name, now(), now(),
+      );
+      this.ensureState(c);
+      setMeta(this.sql, `name:${c.id}`, c.name);
+      this.systemMessage(
+        choice === "npc" ? `${seat.display_name} ora gioca ${c.name}, che finora interpretava il Master.` : `${seat.display_name} entrerà nella storia con ${c.name}: il Master prepara il suo arrivo.`,
+        c.id,
+      );
+    });
+    if (choice === "new") await this.jobs.enqueue("character_entry", { character_id: c.id });
+    return this.seats(keyHash);
+  }
+
+  /** Admin: a death recorded by mistake is taken back. */
+  revive(characterId: string) {
+    const n = this.sql.exec("DELETE FROM fallen WHERE character_id = ? RETURNING character_id", characterId).toArray().length;
+    if (!n) throw new Error("not_found: questo personaggio non è morto");
+    this.systemMessage(`${getMeta(this.sql, `name:${characterId}`) ?? "Il personaggio"} torna in gioco (correzione dell'admin).`, characterId);
+    return { revived: characterId };
+  }
+
+  /** The entry contexts of the seated characters who joined halfway: the Master keeps them in mind. */
+  private entryLines(ids: string[]): string {
+    return this.sql
+      .exec<{ character_id: string; context_json: string }>("SELECT character_id, context_json FROM entries WHERE status = 'done' AND context_json IS NOT NULL")
+      .toArray()
+      .filter((e) => ids.includes(e.character_id))
+      .map((e) => {
+        const j = JSON.parse(e.context_json) as { come_arriva?: string; legame?: string; sa?: string[]; non_sa?: string[] };
+        const name = getMeta(this.sql, `name:${e.character_id}`) ?? e.character_id;
+        return [`${name} è entrato a metà storia. Come arriva: ${j.come_arriva ?? "—"}`, j.legame ? `  Legame: ${j.legame}` : "",
+          j.sa?.length ? `  Sa: ${j.sa.join("; ")}` : "", j.non_sa?.length ? `  Non sa ancora: ${j.non_sa.join("; ")}` : ""].filter(Boolean).join("\n");
+      })
+      .join("\n");
+  }
+
+  /** The entry call: how the new character reaches the scene, what they know and do not. Never throws. */
+  private async runEntry(characterId: string): Promise<void> {
+    const row = this.sql.exec<{ status: string }>("SELECT status FROM entries WHERE character_id = ?", characterId).toArray()[0];
+    if (!row || row.status !== "pending") return;
+    try {
+      const c = await this.playable(characterId);
+      this.ensureState(c);
+      const world = loadWorld(this.sql);
+      const party = [
+        ...this.sql.exec<SeatRow>("SELECT * FROM seats").toArray().map((s) => getMeta(this.sql, `name:${s.character_id}`) ?? s.character_id),
+        ...(await this.partyNpcs()).map((n) => n.name),
+      ].map((name) => ({ name, npc: false }));
+      const pn = this.prepNow();
+      const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+      const user = render([
+        block("nuovo_pg", renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })),
+        block("sinossi", synopsis),
+        block("scena_in_corso", pn ? `${pn.scene.titolo}: ${pn.scene.cosa_succede}` : ""),
+        block("presenze", renderPresence(world, party, null).text),
+        block("caduti", this.sql.exec<{ character_id: string; cause: string }>("SELECT character_id, cause FROM fallen").toArray()
+          .map((f) => `${getMeta(this.sql, `name:${f.character_id}`) ?? f.character_id}: ${f.cause}`).join("\n")),
+        block("recenti", this.recentLines(null, 2500)),
+      ]);
+      const raw = await this.llm("entry", `${MASTER_V1.version}+${ENTRY_V1.version}`, MASTER_V1.text, `${user}\n\n${ENTRY_V1.text}`, {
+        maxTokens: 1200, temperature: 0.7, json: true, reasoning: "low",
+      });
+      const j = extractJson(raw) as { arrivo?: unknown; luogo?: unknown; momento?: unknown };
+      if (typeof j?.arrivo !== "string" || j.arrivo.trim().length < 20) throw new Error("manca il racconto dell'arrivo");
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("UPDATE entries SET status = 'done', context_json = ?, error = NULL WHERE character_id = ?", JSON.stringify(j), characterId);
+        if (typeof j.luogo === "string" && j.luogo) {
+          setWorld(this.sql, `posizione.${slug(c.name).replace(/-/g, "_")}`, { chi: c.name, luogo: j.luogo, momento: typeof j.momento === "string" ? j.momento : "" }, null, "prep");
+        }
+        this.sql.exec(
+          "INSERT INTO messages (role, character_id, display_name, content, created_at, meta_json) VALUES ('master', ?, 'Master', ?, ?, ?)",
+          c.id, (j.arrivo as string).trim(), now(), JSON.stringify({ entry: c.id }),
+        );
+      });
+    } catch (err) {
+      this.sql.exec("UPDATE entries SET status = 'failed', error = ? WHERE character_id = ?", String(err instanceof Error ? err.message : err).slice(0, 300), characterId);
+      // The player is not left blocked: the Master can still introduce them in the next turn.
+      this.systemMessage(`L'ingresso di ${getMeta(this.sql, `name:${characterId}`) ?? "il nuovo personaggio"} non è stato preparato: il Master lo introdurrà al prossimo turno.`, characterId);
+    }
+  }
+
   // ======================= messages and /roll =======================
 
   private systemMessage(content: string, characterId: string | null, displayName: string | null = null): MessageRow {
@@ -403,8 +535,14 @@ export class MatchDO extends DurableObject<Env> {
     this.sql.exec("UPDATE seats SET last_seen_at = ? WHERE character_id = ?", now(), seat.character_id);
     const text = content.trim();
     const roll = /^\/(?:roll|tira)\b\s*(.*)$/is.exec(text);
+    if (roll && this.fallenIds().includes(seat.character_id)) throw new Error("character_dead: il tuo personaggio è morto");
     if (roll) return { messages: [await this.roll(seat, roll[1]!.trim())], turn: this.turnStatus() };
     const c = await this.playable(seat.character_id);
+    // A dead PC no longer acts in the story (out of game is still open); a new one waits for its entry.
+    if (mode === "narrative" && this.fallenIds().includes(c.id)) throw new Error(`character_dead: ${c.name} è morto: scegli se guardare, prendere un PNG del party o entrare con un nuovo personaggio`);
+    if (mode === "narrative" && this.sql.exec("SELECT 1 FROM entries WHERE character_id = ? AND status = 'pending'", c.id).toArray().length) {
+      throw new Error("entry_pending: il Master sta preparando il tuo ingresso nella storia");
+    }
     // From here on synchronous: lock check, message and turn in one block (10.1, 10.2 point 2).
     const created = now();
     setMeta(this.sql, `name:${c.id}`, c.name);
@@ -909,6 +1047,7 @@ export class MatchDO extends DurableObject<Env> {
         oog_answer: (p) => this.answerOog(Number(p.message_id)),
         rebuild_memory: (_p, _job, slice) => this.rebuildMemory(slice),
         prepare_session: async (p) => void (await this.prepareSession(p.trigger as PrepTrigger, null)),
+        character_entry: (p) => this.runEntry(String(p.character_id)),
       },
       this.env.JOB_SLICE_MS !== undefined ? Number(this.env.JOB_SLICE_MS) : undefined,
     );
@@ -1158,6 +1297,14 @@ export class MatchDO extends DurableObject<Env> {
       diceLines.push(`${pc.id}: ${r.text}`);
       if (r.success !== null) outcomes[pc.id] = r.success;
     }
+    // Enemies entering the fight: the server keeps their hit points (Riccardo, 20/12/2026).
+    const worldNow = loadWorld(this.sql);
+    for (const en of plan.nemici) {
+      const k = enemyKey(en.nome);
+      if (worldNow[k]) continue;
+      setWorld(this.sql, k, { nome: en.nome, pf: en.pf_max, pf_max: en.pf_max, stato: "illeso", ...(en.note ? { note: en.note } : {}) } satisfies Enemy, turnId, "archivist");
+      diceLines.push(`${en.nome} entra nello scontro: ${en.pf_max} PF`);
+    }
     const applied: string[] = [];
     for (const e of plan.effetti) {
       if (!effectApplies(e, outcomes)) continue;
@@ -1182,6 +1329,7 @@ export class MatchDO extends DurableObject<Env> {
     const narratorPlanText = [narratorPlan(plan, outcomes), transition].filter(Boolean).join("\n");
     const narratorUser = render([
       block("presenze", pick("presenze")),
+      block("nemici", pick("nemici")),
       block("stato", pick("stato")),
       block("relazioni", ctx.blocks.find((b) => b.name === "relazioni")?.text.split("\n").filter((l) => !l.startsWith("  ")).join("\n") ?? ""),
       block("pg_presenti", [...ctx.seated.map((x) => `${x.name} (PG di un giocatore)`), ...ctx.npcs.map((x) => `${x.name} (PNG del party)`)].join("\n")),
@@ -1271,7 +1419,7 @@ export class MatchDO extends DurableObject<Env> {
   /** 10.4: an effect of the plan. The server rolls the dice in the value, applies the sheet's limits and records it. */
   private async applyEffect(e: TurnPlan["effetti"][number], party: { id: string; name: string }[], turnId: number): Promise<string> {
     const who = party.find((x) => x.id === e.chi) ?? findByName(party, e.chi);
-    if (!who) return `effetto non applicato: ${e.chi} non è nel party`;
+    if (!who) return this.applyEnemyEffect(e, turnId);
     const c = await this.playable(who.id);
     this.ensureState(c);
     const state = this.loadState(c.id);
@@ -1312,8 +1460,59 @@ export class MatchDO extends DurableObject<Env> {
       );
       const msg = this.systemMessage(text, c.id);
       this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+      this.afterHp(c, e.campo, prev, next, turnId, e.op === "delta" && typeof amount === "number" ? amount : undefined);
     });
     return text;
+  }
+
+  /** A damage or cure to an enemy tracked in the world state ("nemici.<slug>"). */
+  private applyEnemyEffect(e: TurnPlan["effetti"][number], turnId: number): string {
+    const k = enemyKey(e.chi);
+    const en = loadWorld(this.sql)[k] as Enemy | undefined;
+    if (!en) return `effetto non applicato: ${e.chi} non è nel party né tra i nemici`;
+    let amount: number;
+    let rolled = "";
+    const v = typeof e.valore === "number" ? String(e.valore) : e.valore.trim();
+    if (/^[+-]?\d+$/.test(v)) amount = Number(v);
+    else {
+      try {
+        const r = rollDice(v.replace(/^[+-]\s*/, ""), this.rng);
+        amount = (v.startsWith("-") ? -1 : 1) * r.total;
+        rolled = ` (${v}: ${r.resolved} = ${r.total})`;
+      } catch (err) {
+        return `effetto su ${en.nome} non applicato: ${String(err instanceof Error ? err.message : err)}`;
+      }
+    }
+    const pf = Math.max(0, Math.min(en.pf_max, e.op === "set" ? amount : en.pf + amount));
+    const next: Enemy = { ...en, pf, stato: enemyState(pf, en.pf_max) };
+    const text = `${en.nome}: PF ${en.pf} → ${pf}${rolled} (${e.motivo || "effetto"})${pf <= 0 && en.pf > 0 ? `. ${en.nome} è a terra.` : ""}`;
+    this.ctx.storage.transactionSync(() => {
+      setWorld(this.sql, k, next, turnId, "archivist");
+      const msg = this.systemMessage(text, null, "Master");
+      this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+    });
+    return text;
+  }
+
+  /**
+   * After a party member's HP change (effects and archivist): major wound, a blow that kills, 0 HP
+   * (wounds.ts). A death goes in "fallen" with the turn, so undo takes it back.
+   */
+  private afterHp(c: PlayCharacter, key: string, prev: unknown, next: unknown, turnId: number, delta?: number) {
+    const hp = hpField(c.template);
+    if (!hp || hp.path !== key || typeof prev !== "number" || typeof next !== "number") return;
+    const state = this.loadState(c.id);
+    const w = woundOutcome(prev, next, hpMax(c.template, c.data, state, hp.path, hp.max), c.template.dice_system === "d100_levels", delta !== undefined && delta < 0 ? -delta : undefined);
+    if (w.kind === "none") return;
+    let text: string;
+    if (w.kind === "dead") {
+      if (this.fallenIds().includes(c.id)) return;
+      this.sql.exec("INSERT INTO fallen (character_id, turn_id, cause, created_at) VALUES (?, ?, ?, ?)", c.id, turnId, w.cause, now());
+      setMeta(this.sql, `name:${c.id}`, c.name);
+      text = `${c.name} è morto: ${w.cause}.`;
+    } else text = `${c.name}: ${w.note}.`;
+    const msg = this.systemMessage(text, c.id);
+    this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
   }
 
   /**
@@ -1445,6 +1644,7 @@ export class MatchDO extends DurableObject<Env> {
     const seated: { id: string; name: string }[] = [{ id: actor.id, name: actor.name }];
     const others: string[] = [];
     for (const s of this.sql.exec<SeatRow>("SELECT * FROM seats WHERE character_id <> ? ORDER BY claimed_at", actor.id).toArray()) {
+      if (this.fallenIds().includes(s.character_id)) continue;
       try {
         const c = await this.playable(s.character_id);
         this.ensureState(c);
@@ -1510,8 +1710,12 @@ export class MatchDO extends DurableObject<Env> {
       block("profilo_pg_attivo", profile),
       block("altri_pg", others.join("\n\n")),
       block("png_party", npcSheets.join("\n\n")),
+      block("caduti", this.sql.exec<{ character_id: string; cause: string }>("SELECT character_id, cause FROM fallen ORDER BY created_at").toArray()
+        .map((f) => `${getMeta(this.sql, `name:${f.character_id}`) ?? f.character_id}: morto (${f.cause}). Non agisce più.`).join("\n")),
+      block("ingressi", o.purpose === "master" ? this.entryLines(seated.map((x) => x.id)) : ""),
       block("fase", o.purpose === "master" ? phaseText(world) : ""),
       block("presenze", presence.text),
+      block("nemici", renderEnemies(world)),
       block("stato", fitLines(renderWorld(world, { skipPresence: true }).split("\n"), BUDGET_P4.state).text),
       block("sinossi", synopsis),
       block("relazioni", o.purpose === "master" ? relations.text : ""),
@@ -1701,9 +1905,23 @@ export class MatchDO extends DurableObject<Env> {
           const label = fieldByPath(c.template, op.campo)?.label ?? op.campo;
           const msg = this.systemMessage(`${c.name}: ${label} ${String(prev)} → ${String(next)} (${op.motivo})`, c.id);
           this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
+          this.afterHp(c, op.campo, prev, next, turnId, op.op === "delta" ? Number(op.valore) : undefined);
         } catch (err) {
           skipped.push(`${c.name} ${op.campo}: ${String(err instanceof Error ? err.message : err).replace(/^\w+: /, "")}`);
         }
+      }
+      // Deaths (Riccardo, 20/12/2026): the player then chooses how to go on.
+      for (const d of a.morti) {
+        const c = byRef(d.chi);
+        if (!c) {
+          skipped.push(`morte di un personaggio sconosciuto: ${d.chi}`);
+          continue;
+        }
+        if (this.fallenIds().includes(c.id)) continue;
+        this.sql.exec("INSERT INTO fallen (character_id, turn_id, cause, created_at) VALUES (?, ?, ?, ?)", c.id, turnId, d.causa, now());
+        setMeta(this.sql, `name:${c.id}`, c.name);
+        const msg = this.systemMessage(`${c.name} è morto: ${d.causa}.`, c.id);
+        this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", turnId, msg.id);
       }
       // Relations: the server holds back improvements that come too fast (relations.ts).
       for (const raw of a.relazioni) {
@@ -2119,7 +2337,7 @@ export class MatchDO extends DurableObject<Env> {
     this.checkTurnOwner(t, keyHash);
     this.ctx.storage.transactionSync(() => {
       undoTurnRows(this.sql, t.id);
-      undoRelations(this.sql, t.id);
+      this.undoExtras(t.id);
       this.systemMessage("Ultimo turno annullato.", null);
     });
     return { undone: t.id, turn: this.turnStatus() };
@@ -2134,7 +2352,7 @@ export class MatchDO extends DurableObject<Env> {
     let next: TurnRow | null = null;
     this.ctx.storage.transactionSync(() => {
       undoTurnRows(this.sql, t.id);
-      undoRelations(this.sql, t.id);
+      this.undoExtras(t.id);
       if (t.trigger_message_id) this.sql.exec("UPDATE messages SET hidden = 0, turn_id = NULL WHERE id = ?", t.trigger_message_id);
       next = this.startTurn(t.mode as "narrative" | "roll", t.actor_character_id, t.trigger_message_id);
     });
@@ -2165,6 +2383,7 @@ export class MatchDO extends DurableObject<Env> {
         for (const t of ["facts", "facts_fts", "entities", "entity_history", "world_state", "world_state_history", "summaries", "summaries_fts", "style_memory", "sheet_proposals"]) this.sql.exec(`DELETE FROM ${t}`);
         this.sql.exec("DELETE FROM character_profiles WHERE source = 'llm'");
         this.sql.exec("DELETE FROM relations WHERE updated_turn_id IS NOT NULL");
+        this.sql.exec("DELETE FROM fallen WHERE turn_id IS NOT NULL");
         this.sql.exec("DELETE FROM relation_history WHERE turn_id IS NOT NULL");
         this.sql.exec("DELETE FROM master_plans WHERE trigger <> 'admin'");
         const kept = this.sql.exec<{ character_id: string; key: string; new_json: string }>(

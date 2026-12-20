@@ -100,6 +100,9 @@ export const api = {
   diary: (matchId) => request("GET", `/matches/${matchId}/diary`),
   storyLogUrl: (matchId) => requestBlobUrl(`/matches/${matchId}/story-log.md`),
   // Phase 5: party NPCs played by the Master, and Plan → Narrate per match.
+  // A dead PC: choice is spectator | npc | new (Riccardo, 20/12/2026).
+  fallenChoice: (matchId, choice, characterId = null) => request("POST", `/matches/${matchId}/fallen/choice`, { body: { choice, character_id: characterId }, asPlayer: true }),
+  revive: (matchId, characterId) => request("DELETE", `/admin/matches/${matchId}/fallen/${characterId}`),
   setPartyNpc: (matchId, characterId, inParty) => request(inParty ? "PUT" : "DELETE", `/admin/matches/${matchId}/party/${characterId}`),
   setPlanMode: (matchId, planMode, narratorTemperature) =>
     request("PUT", `/admin/matches/${matchId}/plan-mode`, { body: { plan_mode: planMode, ...(narratorTemperature !== undefined ? { narrator_temperature: narratorTemperature } : {}) } }),

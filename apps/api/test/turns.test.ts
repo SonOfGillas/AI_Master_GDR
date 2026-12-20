@@ -31,7 +31,7 @@ async function call(method: string, path: string, body?: unknown, who: { admin?:
 }
 const as = (player: string) => ({ player });
 
-type Role = "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract";
+type Role = "entry" | "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract";
 type Call = { role: Role; system: string; user: string; body: Record<string, unknown> };
 
 /** Answers each LLM call by role; `answers` overrides the defaults (a function gets the call). */
@@ -53,6 +53,7 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
       : system.startsWith("Sei il Master che prepara") ? "master_plan"
       : user.includes("rispondi fuori gioco") ? "oog"
       : user.includes("vuole forzare un tiro") ? "push_warning"
+      : user.includes("entra nella storia con quello in <nuovo_pg>") ? "entry"
       : user.includes("COMPITO: non narrare. Sei il Master che decide") ? "planner"
       : user.includes("COMPITO: scrivi la narrazione di questo turno seguendo <piano>") ? "narrator"
       : user.includes("il pianificatore ha deciso che la scena in corso è finita") ? "scene_change"
@@ -82,6 +83,7 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
       push_warning: "Se fallisci, il pavimento marcio cede e Ada precipita al piano di sotto.",
       session_prep: PREP,
       planner: PLAN,
+      entry: { arrivo: "Dalla porta del faro entra Carla Rossi, fradicia, con una lanterna: il guardiano del porto l'ha mandata a cercarvi.", come_arriva: "Mandata dal guardiano del porto", legame: "Conosceva Ada dal giornale", sa: ["che il faro è spento"], non_sa: ["che il guardiano è vivo"], luogo: "Faro", momento: "notte" },
       narrator: "Ada spinge la porta. Dentro, l'odore di sale e di olio bruciato; in alto, un passo.",
       scene_change: { transizione: "Le scale portano su", battute: ["La porta della lanterna è aperta"], da_mostrare: ["La luce accesa"], luogo: "Lanterna", momento: "subito dopo", non_rivelare: ["Chi è il guardiano"] },
     };
@@ -765,5 +767,117 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.relations[0].livello).toBe("freddo");
     await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.relations[0].livello).toBe("cordiale");
+  });
+
+  it("lets the player of a dead PC watch, take a party NPC, or once enter with a new character (Riccardo, 20/12/2026)", async () => {
+    const { c, m, ada, bruno, stub } = await setup("always");
+    await call("POST", `/matches/${m}/seats/${bruno}/release`, undefined, as(KEY_B));
+    await call("PUT", `/admin/matches/${m}/party/${bruno}`);
+    const third = structuredClone(EXTRACTED);
+    third.identita.nome = "Carla Rossi";
+    mockLlm({ extract: third });
+    const carla = (await call("POST", `/admin/campaigns/${c}/characters`, { source_text: SOURCE.replace("ADA FERRI", "CARLA ROSSI") })).data.character.id as string;
+    vi.restoreAllMocks();
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let archive: Record<string, unknown> = { ...noArchive, morti: [{ chi: "Ada Ferri", causa: "precipitata dalla scala marcia" }] };
+    const calls = mockLlm({ archivist: () => archive });
+    await say(m, "Salgo di corsa la scala marcia");
+    await drainJobs(stub);
+    let seats = (await call("GET", `/matches/${m}/seats`, undefined, as(KEY_A))).data;
+    expect(seats.characters.find((x: { id: string }) => x.id === ada).fallen).toBe("precipitata dalla scala marcia");
+    const blocked = await say(m, "Mi rialzo");
+    expect(blocked.status).toBe(409);
+    expect(blocked.data.error).toBe("character_dead");
+    // Undo takes the death back.
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await call("GET", `/matches/${m}/seats`, undefined, as(KEY_A))).data.characters.find((x: { id: string }) => x.id === ada).fallen).toBe(null);
+    await say(m, "Salgo di corsa la scala marcia");
+    await drainJobs(stub);
+    archive = noArchive;
+
+    // 1. A new character, once per match: the entry call says how she arrives and what she knows.
+    const entered = await call("POST", `/matches/${m}/fallen/choice`, { choice: "new", character_id: carla }, as(KEY_A));
+    expect(entered.status).toBe(200);
+    await drainJobs(stub);
+    // While the entry is being prepared the new character cannot act yet.
+    await runInDurableObject(stub, (_i: unknown, state: DurableObjectState) => {
+      state.storage.sql.exec("UPDATE entries SET status = 'pending'");
+    });
+    const waiting = await say(m, "Entro");
+    expect([waiting.status, waiting.data.error]).toEqual([409, "entry_pending"]);
+    await runInDurableObject(stub, (_i: unknown, state: DurableObjectState) => {
+      state.storage.sql.exec("UPDATE entries SET status = 'done'");
+    });
+    const entry = calls.find((x) => x.role === "entry")!.user;
+    expect(entry).toContain("<caduti>\nAda Ferri: precipitata dalla scala marcia");
+    expect(entry).toContain("<nuovo_pg>");
+    const arrival = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(arrival).toMatchObject({ content: expect.stringContaining("entra Carla Rossi"), meta: { entry: carla } });
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["posizione.carla_rossi"]).toMatchObject({ luogo: "Faro" });
+    expect((await say(m, "Mi asciugo e guardo chi c'è")).status).toBe(202);
+    await drainJobs(stub);
+    const planner = calls.filter((x) => x.role === "planner").at(-1)!.user;
+    expect(planner).toContain("<ingressi>\nCarla Rossi è entrato a metà storia. Come arriva: Mandata dal guardiano del porto");
+    expect(planner).toContain("  Non sa ancora: che il guardiano è vivo");
+    expect(planner).toContain("<caduti>\nAda Ferri: morto (precipitata dalla scala marcia)");
+    seats = (await call("GET", `/matches/${m}/seats`, undefined, as(KEY_A))).data;
+    expect(seats).toMatchObject({ my_character_id: carla, new_character_used: true });
+
+    // 2. Carla dies too: no second new character; she takes the party NPC Bruno, who leaves the Master.
+    archive = { ...noArchive, morti: [{ chi: "Carla Rossi", causa: "trascinata in mare" }] };
+    await say(m, "Mi sporgo dalla ringhiera");
+    await drainJobs(stub);
+    archive = noArchive;
+    expect((await call("POST", `/matches/${m}/fallen/choice`, { choice: "new", character_id: ada }, as(KEY_A))).status).toBe(400);
+    const took = (await call("POST", `/matches/${m}/fallen/choice`, { choice: "npc", character_id: bruno }, as(KEY_A))).data;
+    expect(took.my_character_id).toBe(bruno);
+    expect(took.characters.find((x: { id: string }) => x.id === bruno).party_npc).toBe(false);
+    expect((await say(m, "Guardo giù dalla ringhiera")).status).toBe(202);
+    await drainJobs(stub);
+
+    // 3. Bruno dies: his player stays to watch.
+    archive = { ...noArchive, morti: [{ chi: "Bruno Neri", causa: "colpito dal guardiano" }] };
+    await say(m, "Affronto il guardiano");
+    await drainJobs(stub);
+    const watch = (await call("POST", `/matches/${m}/fallen/choice`, { choice: "spectator" }, as(KEY_A))).data;
+    expect(watch.my_character_id).toBe(null);
+  });
+
+  it("counts hit points for PCs and enemies, with major wounds, 0 HP and a blow that kills (Riccardo, 20/12/2026)", async () => {
+    const { m, ada, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let plan: Record<string, unknown> = {
+      ...PLAN, richieste_tiro: [],
+      nemici: [{ nome: "Il guardiano", pf_max: 12, note: "coltello" }],
+      effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: -5, motivo: "colpo di Ada" },
+        { chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: -6, motivo: "coltellata" }],
+    };
+    const calls = mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Colpisco il guardiano");
+    await drainJobs(stub);
+    let world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["nemici.il_guardiano"]).toEqual({ nome: "Il guardiano", pf: 7, pf_max: 12, stato: "ferito", note: "coltello" });
+    let lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines).toContain("Il guardiano: PF 12 → 7 (colpo di Ada)");
+    expect(lines.some((l: string) => l.startsWith("Ada Ferri: ferita grave"))).toBe(true); // 6 of 11: at least half
+    // The next turn the planner sees the enemy's points.
+    plan = { ...PLAN, richieste_tiro: [], effetti: [{ chi: "Il guardiano", campo: "pf", op: "delta", valore: -9, motivo: "spinta giù dalla scala" }] };
+    await say(m, "Lo spingo giù dalla scala");
+    await drainJobs(stub);
+    expect(calls.filter((x) => x.role === "planner").at(-1)!.user).toContain("<nemici>\nIl guardiano: 7/12 PF, ferito (coltello)");
+    world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["nemici.il_guardiano"]).toMatchObject({ pf: 0, stato: "a terra" });
+    // A single blow of at least the maximum HP kills; undo brings Ada back.
+    plan = { ...PLAN, richieste_tiro: [], effetti: [{ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: -11, motivo: "il faro crolla" }] };
+    await say(m, "Resto sotto la lanterna");
+    await drainJobs(stub);
+    let seats = (await call("GET", `/matches/${m}/seats`, undefined, as(KEY_A))).data;
+    expect(seats.characters.find((x: { id: string }) => x.id === ada).fallen).toMatch(/^ferita mortale: 11 PF in un colpo solo/);
+    expect((await say(m, "Mi rialzo")).status).toBe(409);
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    seats = (await call("GET", `/matches/${m}/seats`, undefined, as(KEY_A))).data;
+    expect(seats.characters.find((x: { id: string }) => x.id === ada).fallen).toBe(null);
+    lines = (await log(m)).messages.map((x: { content: string }) => x.content);
+    expect(lines.some((l: string) => l.includes("ferita mortale"))).toBe(false);
   });
 });

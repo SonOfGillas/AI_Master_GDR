@@ -118,3 +118,8 @@ Il formato è `<url del frontend>#/join/<campaign_id>/<token>`. Il token sta nel
   - `{ kind: "relation", da, verso, livello, impressione, pensa?, prova?, vuole?, diffida?, episodio }`: l'admin non ha i limiti di crescita;
   - `{ kind: "relation_delete", da, verso }`.
 - `GET /admin/matches/:id/turns/:tid/backstage`: `turn.plan_json` (piano, esiti dei PNG, effetti, transizione, tentativi falliti) e `turn.constraints_json`.
+- `POST /matches/:id/fallen/choice` (giocatore con un PG morto): corpo `{ choice: "spectator" | "npc" | "new", character_id? }`. «new» si può usare una volta per giocatore per partita. Risponde con i posti.
+- `DELETE /admin/matches/:id/fallen/:character_id`: l'admin annulla una morte registrata per errore.
+- Posti: ogni personaggio ha `fallen` (la causa della morte, o null), `entry` (`pending`, `done` o `failed`) e `party_npc`. La risposta ha anche `new_character_used`.
+- Messaggi narrativi e tiri di un PG morto → 409 `character_dead`; di un personaggio nuovo in attesa del suo ingresso → 409 `entry_pending`.
+- Stato del mondo: `nemici.<nome>` = `{ nome, pf, pf_max, stato, note? }`.

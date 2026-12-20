@@ -60,6 +60,8 @@ export const ArchiveSchema = z.object({
     .array(z.object({ chi: z.string().trim().min(1).max(80), campo: z.string().trim().min(3).max(100), valore: Scalar, motivo: z.string().trim().min(1).max(200) }))
     .max(4)
     .default([]),
+  // A party member who dies in the narration (Riccardo, 20/12/2026).
+  morti: z.array(z.object({ chi: z.string().trim().min(1).max(80), causa: z.string().trim().min(3).max(200) })).max(4).default([]),
   // Relations between characters (Riccardo, 20/12/2026): each item is checked on its own (relations.ts).
   relazioni: z.array(z.unknown()).max(3).default([]),
   // The prepared scene the party is in after this turn (session preparation), or "fuori".
@@ -292,7 +294,7 @@ export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: n
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));
   return Object.entries(world)
-    .filter(([k]) => !o.skipPresence || !(k.startsWith("posizione.") || k.startsWith("intorno.")))
+    .filter(([k]) => !o.skipPresence || !(k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.")))
     .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
     .join("\n");
 }

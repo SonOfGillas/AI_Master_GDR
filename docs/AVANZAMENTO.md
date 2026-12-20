@@ -473,6 +473,24 @@ In tutto: 89 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, 
   L'archivista la aggiorna, l'annullamento la riporta indietro. Il pianificatore vede le relazioni tra chi è in scena; il narratore solo l'impressione. In Memoria › Relazioni c'è il grafo con le frecce colorate per livello, le schede e l'editor.
 - **Dietro le quinte**: per ogni turno il piano, i vincoli, gli esiti dei PNG, gli effetti applicati e gli eventuali tentativi falliti del pianificatore.
 
+- **Punti ferita** (richiesta di Riccardo): `match/wounds.ts`.
+  - I PF dei PG e dei PNG del party li cambiano solo gli effetti del pianificatore e l'archivista, sempre nei limiti della scheda.
+  - Dopo ogni perdita il server applica le regole del manuale d100:
+    - ferita grave con almeno metà dei PF massimi in un colpo;
+    - morte con almeno i PF massimi in un colpo, contando il danno inflitto e non quello rimasto dopo lo 0;
+    - a 0 PF il PG è privo di sensi, o morente se la ferita è grave.
+
+    Ogni esito diventa un messaggio di sistema, e il Master lo racconta.
+  - I nemici li dichiara il pianificatore quando entrano in uno scontro, con i PF delle statistiche dello scenario. Il server li tiene in `nemici.<nome>` (PF, massimo, stato: illeso, ferito, gravemente ferito, a terra). Pianificatore e narratore li vedono in `<nemici>`; l'annullamento li riporta indietro.
+- **Morte di un PG** (richiesta di Riccardo):
+  - la registrano il server, con un colpo mortale, o l'archivista, quando la narrazione racconta una morte; l'annullamento la toglie, e l'admin può correggerla con «Annulla la morte»;
+  - chi ha il PG morto non scrive più nella storia (409 `character_dead`) e sceglie tra:
+    - **guardare**, cioè liberare il posto;
+    - **prendere un PNG del party**, che passa dal Master al giocatore;
+    - **un personaggio nuovo**, una volta per giocatore per partita. Una chiamata dedicata (`ENTRY_V1`) scrive come arriva nella scena, il legame con il gruppo, cosa sa e cosa non sa. L'arrivo diventa un messaggio del Master per tutti, la posizione va nelle presenze, e il resto resta al Master in `<ingressi>`. Finché l'ingresso non è pronto il giocatore aspetta (409 `entry_pending`).
+  - Il Master vede i morti in `<caduti>`.
+  - Verificato con i test; la chiamata d'ingresso non è ancora stata provata con il modello vero.
+
 ### Provato in locale con il modello vero (20/12/2026)
 
 Partita temporanea con The Darkness Beneath the Hill, Jacob seduto e Jessica Brooks PNG del party, poi eliminata.
@@ -513,7 +531,7 @@ Partita temporanea con The Darkness Beneath the Hill, Jacob seduto e Jessica Bro
   - a fine banco `scena.combattimento` era ancora vero dopo la fuga;
   - il cambio scena del pianificatore non è mai scattato, perché l'avanzamento l'ha fatto l'archivista (s1 → s4);
   - una richiesta «Lotta» non era sulla scheda (il nome inglese è Fighting).
-- In tutto 101 test Worker verdi.
+- In tutto 103 test Worker verdi.
 
 ### Differenze rispetto al piano
 
@@ -533,4 +551,5 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
 3. Dividi il party e guarda in Memoria › Stato le chiavi `posizione.*` e `intorno.*`. Il Master deve raccontare solo il gruppo di chi agisce.
 4. Memoria › Relazioni: guarda le impressioni che nascono. Prova a creare una relazione a mano.
 5. Memoria › Strumenti: modalità del turno e temperatura del narratore.
-6. Leggi la partita «Banco 50 turni (Fase 5)»: il racconto, i rifiuti, il combattimento, e in Memoria il piano di ogni turno.
+6. Fai morire un PG (o fallo cadere a 0 PF) e prova le tre strade; guarda i PF dei nemici in Memoria › Stato.
+7. Leggi la partita «Banco 50 turni (Fase 5)»: il racconto, i rifiuti, il combattimento, e in Memoria il piano di ogni turno.

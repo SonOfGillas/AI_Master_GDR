@@ -83,6 +83,7 @@ export const PLANNER_TAIL_V2: Prompt = {
  "reazioni": [{"chi": "nome del PG", "attaccante": "string", "arma": "mischia|fuoco", "valore": 45}],
  "prove_png": [{"id": "n1", "chi": "nome del PNG del party", "prova": "Listen"}],
  "effetti": [{"chi": "nome", "campo": "gruppo.campo", "op": "delta|set", "valore": "-1d6", "condizione": "sempre|successo:n1|fallimento:n1", "motivo": "string"}],
+ "nemici": [{"nome": "string", "pf_max": 12, "note": "string"}],
  "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"}],
  "png": [{"nome": "string", "obiettivo": "string", "tono": "string"}],
  "battute": [{"testo": "string", "condizione": "sempre|successo:n1|fallimento:n1"}],
@@ -99,7 +100,10 @@ export const PLANNER_TAIL_V2: Prompt = {
    - "prova" contiene solo il nome dell'abilità o della caratteristica come in <prove_possibili> o nella scheda, con «difficile» o «estrema», «bonus N» o «penalità N» se servono. Niente parentesi né spiegazioni: per una prova contrapposta chiedi l'abilità del PG e decidi tu il valore del PNG.
    - Se un nemico attacca un PG, va in "reazioni" con il valore d'attacco del nemico (da <scenario> o <regole>, altrimenti 50): il giocatore sceglie come reagire.
 3. PNG DEL PARTY (<png_party>): li interpreti tu. Decidi cosa fanno in "azioni_png_party", coerenti con la loro scheda e con ciò che sta succedendo; se un loro esito è incerto mettilo in "prove_png" (id n1, n2…): il sistema tira subito, e descrivi entrambi i rami nelle battute con la condizione. Mai decidere per i PG dei giocatori.
-4. EFFETTI: ogni cambiamento numerico certo (danni di un colpo già andato a segno, cure, risorse spese) va in "effetti" con il campo della scheda, mai solo nel testo. Il sistema tira i dadi nel valore e li registra.
+4. EFFETTI E PUNTI FERITA: ogni cambiamento numerico certo (danni di un colpo già andato a segno, cure, risorse spese) va in "effetti" con il campo della scheda, mai solo nel testo. Il sistema tira i dadi nel valore e li registra.
+   - Danni a un PG o PNG del party: "campo" è il campo dei PF della sua scheda, "valore" negativo (per esempio "-1d6", o il totale di un tiro di danno in <recenti>).
+   - Nemici: quando entrano in uno scontro dichiarali in "nemici" con i PF dalle loro statistiche nello scenario o nelle regole (stimali se mancano). I loro danni vanno in "effetti" con "chi" = nome del nemico e "campo" = "pf". I PF attuali sono in <nemici>: un nemico «a terra» non combatte più.
+   - Il sistema applica le regole: ferita grave, colpo che uccide, PG a 0 PF. Racconta ciò che riporta in <recenti> e <caduti>.
 5. CAMBIO SCENA: guarda <preparazione>. Se la scena in corso ha esaurito il suo scopo o un'uscita è stata presa, metti "serve": true e in "verso" l'id della scena preparata dove si va (o "capitolo_successivo"). Il Master gestisce la partita: non aspettare che siano i giocatori a chiederlo, ma non tagliare una scena viva.
 6. PRESENZE (<presenze>): sai sempre dove e quando si trova ogni membro del party e chi c'è intorno. Se il party è diviso, questo turno riguarda solo il gruppo del PG che agisce: gli altri non vedono e non sentono nulla di ciò che accade qui. Usa solo le persone presenti; chi entra in scena lo fai entrare esplicitamente in una battuta.
 7. Usa la complicazione in <vincoli>, se non è «nessuna», e rispetta apertura e chiusura imposte in "stile".
@@ -119,6 +123,21 @@ export const NARRATOR_TAIL_V1: Prompt = {
 - Se il piano dice di fermarti al momento decisivo, chiudi lì senza dire l'esito.
 - Apri e chiudi come indicato nel piano, ma non scrivere mai il nome dell'indicazione («Reazione dell'ambiente:», «Salto temporale breve:» e simili): falla accadere nel racconto. Non riusare le aperture e le chiusure in <non_ripetere>.
 - Restituisci solo la narrazione, in italiano, in seconda o terza persona come nei turni precedenti.`,
+};
+
+/** A new character enters halfway through the story (Riccardo, 20/12/2026): how they arrive and what they know. */
+export const ENTRY_V1: Prompt = {
+  version: "ENTRY_V1",
+  text: `COMPITO: un giocatore ha perso il suo personaggio e, in via eccezionale, entra nella storia con quello in <nuovo_pg>. Prepara il suo ingresso, coerente con <sinossi>, <recenti>, <presenze> e la scena in corso. Non narrare il seguito. Restituisci SOLO un oggetto JSON:
+{"arrivo": "string: il racconto del suo arrivo nella scena, 60-150 parole, per tutti i giocatori",
+ "come_arriva": "string: perché e come raggiunge il gruppo in questo momento",
+ "legame": "string: che rapporto ha con il gruppo o con chi è morto",
+ "sa": ["string: fatti che conosce già e da dove li sa"],
+ "non_sa": ["string: ciò che il gruppo ha scoperto e che lui ignora"],
+ "luogo": "string", "momento": "string"}
+- L'ingresso deve essere plausibile: niente coincidenze assurde. Se il gruppo è isolato (sotto terra, in viaggio), trova una ragione per cui è lì o arriva adesso.
+- Non fargli sapere segreti dello scenario né ciò che il gruppo ha scoperto da solo, a meno che glielo racconti qualcuno in scena.
+- Non decidere cosa dice o fa dopo l'arrivo: lo decide il suo giocatore.`,
 };
 
 /** Scene change (Riccardo, 20/12/2026): when the planner says the scene is over, the Master reasons on the passage. */
@@ -317,6 +336,7 @@ export const ARCHIVIST_V1: Prompt = {
  "operazioni_personaggio": [{"chi": "pg_id", "campo": "gruppo.campo", "op": "delta|set", "valore": 0, "motivo": "string"}],
  "proposte_scheda": [{"chi": "pg_id", "campo": "gruppo.campo", "valore": "any", "motivo": "string"}],
  "relazioni": [{"da": "chi prova", "verso": "verso chi", "livello": "ostile|diffidente|freddo|neutro|cordiale|fiducioso|legato", "impressione": "string", "pensa": "string", "prova": "string", "vuole": "string", "diffida": "string", "episodio": "string"}],
+ "morti": [{"chi": "nome", "causa": "string"}],
  "scena_preparata": "s1"}
 - Registra solo ciò che è accaduto nella narrazione in <narrazione> e nei risultati in <dadi>, non le intenzioni.
 - Al massimo 3 fatti, ognuno di al massimo 35 parole, al passato, con nomi propri. Importanza da 1 (dettaglio) a 5 (svolta della storia).
@@ -327,6 +347,8 @@ export const ARCHIVIST_V1: Prompt = {
 - Presenze: per ogni membro del party in <pg_coinvolti> tieni aggiornata la chiave posizione.<nome_in_minuscolo_con_trattini_bassi> (per esempio posizione.jacob_gibson) con {"chi": "Nome", "luogo": "string", "momento": "string, per esempio «sera del 3 marzo» o «subito dopo»"}; cambiala quando si sposta o il tempo passa. Per ogni luogo dove c'è il party tieni intorno.<luogo_in_minuscolo_con_trattini_bassi> con l'elenco di chi c'è: i PNG con nome uno per uno {"nome": "Josh Winscott"}, le persone generiche come gruppo {"gruppo": "avventori", "quanti": "una decina"}. In intorno non mettere i membri del party. Togli (unset) chi se ne va e i luoghi lasciati.
 - Tiri in attesa: se la narrazione si ferma al momento decisivo in attesa di un tiro, l'esito non è ancora successo. Non registrarlo: posizioni, stato e relazioni restano quelli di prima del tentativo.
 - relazioni: solo quando in questo turno è successo qualcosa che cambia come un personaggio vede un altro (PG, PNG del party o PNG). Ogni relazione ha una direzione: come «da» vede «verso», che può essere diverso da come «verso» vede «da». Riscrivi l'impressione intera partendo da quella in <relazioni_note>, articolata (40-90 parole): cosa pensa dell'altro, cosa prova, cosa vuole da lui, di cosa diffida. "episodio" è il fatto di questo turno che la cambia. La fiducia si guadagna lentamente: un gesto gentile non basta, un tradimento o una minaccia pesano subito. Al massimo 3. Usa i nomi propri come in <pg_coinvolti> e <entita_note>, non gli id. Quando due personaggi si incontrano per la prima volta o tra loro succede qualcosa di significativo (un aiuto, una lite, una bugia scoperta, una paura condivisa) e in <relazioni_note> non c'è ancora la loro relazione, creala.
+- I punti ferita dei nemici li tiene il sistema: non scrivere chiavi nemici.*.
+- morti: solo se la narrazione dice chiaramente che un membro del party in <pg_coinvolti> è morto (non ferito, non svenuto, non morente). Il sistema lo toglie dal gioco.
 - scena_preparata: se c'è <scene_preparate>, l'id della scena in cui si trova il gruppo dopo questo turno (resta uguale se non è cambiata), oppure "fuori" se il gruppo ha fatto qualcosa che nessuna scena preparata prevede.
 - Fasi: quando nella narrazione comincia uno scontro, scena.combattimento diventa true, scena.ordine_iniziativa è l'elenco dei combattenti nell'ordine annunciato dal Master e scena.round parte da 1; a ogni nuovo round aumenta scena.round. Quando lo scontro finisce (fuga, resa, sconfitta), scena.combattimento diventa false e togli (unset) scena.ordine_iniziativa e scena.round.
 - operazioni_personaggio solo sui campi dinamici elencati in <pg_coinvolti>, e solo per cambiamenti narrati che il sistema non ha già applicato (per esempio i danni di un tiro in <dadi>: applicali tu). Quelli in <effetti_applicati> sono già registrati: non ripeterli.

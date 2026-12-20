@@ -153,9 +153,11 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
             }
           }} />
         <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
+        {!spectator && myChar?.fallen && <FallenChoice seats={seats} me={myChar} matchId={matchId} fail={fail} onDone={async () => { await loadSeats(); await poll(); }} />}
+        {!spectator && myChar?.entry === "pending" && <p className="turn-bar"><span className="dots"><i /><i /><i /></span> Il Master prepara l'arrivo di {myChar.name} nella storia…</p>}
         <Composer
           matchId={matchId}
-          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : null}
+          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? "Il Master prepara il tuo ingresso." : null}
           busyReason={running ? (turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
@@ -567,6 +569,54 @@ function SeatPicker({ matchId, seats, onClose, onDone, fail }) {
   );
 }
 
+/**
+ * A dead PC (Riccardo, 20/12/2026): watch, take one of the party NPCs the Master plays, or, once per
+ * match, enter with a new character: the Master writes how they reach the scene and what they know.
+ */
+function FallenChoice({ seats, me, matchId, fail, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const npcs = seats.characters.filter((ch) => ch.party_npc && !ch.fallen);
+  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_npc && !ch.fallen);
+  const choose = async (choice, id) => {
+    setBusy(true);
+    try {
+      await api.fallenChoice(matchId, choice, id);
+      await onDone();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="fallen card">
+      <h3>{me.name} è morto</h3>
+      <p className="muted">{me.fallen}</p>
+      <div className="fallen-options">
+        <div>
+          <strong>Resta a guardare</strong>
+          <p className="muted">Segui la storia da spettatore. Puoi ancora fare domande fuori gioco.</p>
+          <button disabled={busy} onClick={() => choose("spectator")}>Guarda</button>
+        </div>
+        <div>
+          <strong>Prendi un PNG del party</strong>
+          <p className="muted">Uno dei personaggi che interpretava il Master passa a te.</p>
+          {npcs.length === 0 ? <p className="muted">Nessun PNG nel party.</p> : npcs.map((ch) => (
+            <button key={ch.id} disabled={busy} onClick={() => choose("npc", ch.id)} style={{ borderLeft: `4px solid ${ch.color}` }}>{ch.name}</button>
+          ))}
+        </div>
+        <div>
+          <strong>Entra con un personaggio nuovo</strong>
+          <p className="muted">In via eccezionale, una volta sola per partita: il Master prepara come arriva nella scena e cosa sa.</p>
+          {seats.new_character_used ? <p className="muted">Lo hai già usato in questa partita.</p> : free.length === 0 ? <p className="muted">Nessun personaggio libero.</p> : free.map((ch) => (
+            <button key={ch.id} disabled={busy} onClick={() => choose("new", ch.id)} style={{ borderLeft: `4px solid ${ch.color}` }}>{ch.name}</button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
   const taken = seats.characters.filter((ch) => ch.seat);
   const npcs = seats.characters.filter((ch) => ch.party_npc);
@@ -603,7 +653,8 @@ function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
       )}
       {taken.map((ch) => (
         <div key={ch.id} className="invite-row">
-          <span><strong style={{ color: ch.color }}>{ch.name}</strong> <small className="muted">{ch.seat.display_name}</small></span>
+          <span><strong style={{ color: ch.color }}>{ch.name}</strong> <small className="muted">{ch.seat.display_name}</small>{ch.fallen && <span className="tag warn">morto</span>}</span>
+          {isAdmin && ch.fallen && <button className="link-btn" onClick={async () => { try { await api.revive(matchId, ch.id); await reload(); } catch (err) { fail(err); } }}>Annulla la morte</button>}
           {(ch.seat.mine || isAdmin) && (
             <button
               className="danger-text"

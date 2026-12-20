@@ -1,0 +1,90 @@
+// Hit points of PCs and enemies (Riccardo, 20/12/2026), tied to death. The server, not the model,
+// counts the points; the rules that follow are those of the d100 rulebook (major wound, a single blow
+// of at least the maximum kills, 0 HP is unconscious or dying), kept generic for other games.
+
+import type { SheetData, SheetTemplate, StateMap } from "../sheets/template";
+
+const HP_KEYS = /^(hp|pf|hit_points|punti_ferita|ferite)$/;
+const HP_LABELS = /^(pf|hp|punti ferita|punti vita|hit points)$/i;
+
+/** The sheet's dynamic HP field and the field (or number) that caps it. */
+export function hpField(t: SheetTemplate): { path: string; label: string; max: string | number | undefined } | null {
+  for (const g of t.groups) {
+    if (g.type === "list") continue;
+    for (const f of g.fields ?? []) {
+      if (f.dynamic && (f.type === "int" || f.type === "number") && (HP_KEYS.test(f.key) || HP_LABELS.test(f.label))) {
+        return { path: `${g.key}.${f.key}`, label: f.label, max: f.max };
+      }
+    }
+  }
+  return null;
+}
+
+/** The maximum HP: a number, or the value of the field it names (same group if no dot). */
+export function hpMax(t: SheetTemplate, data: SheetData, state: StateMap, path: string, max: string | number | undefined): number | null {
+  if (typeof max === "number") return max;
+  if (!max) return null;
+  const full = max.includes(".") ? max : `${path.split(".")[0]}.${max}`;
+  const fromState = state[full];
+  if (typeof fromState === "number") return fromState;
+  const [g, k] = full.split(".");
+  const v = (data[g!] as Record<string, unknown> | undefined)?.[k!];
+  return typeof v === "number" ? v : null;
+}
+
+export type WoundOutcome = { kind: "none" } | { kind: "major"; note: string } | { kind: "zero"; note: string } | { kind: "dead"; cause: string };
+
+/**
+ * What a change of HP means. A loss of at least half the maximum in one blow is a major wound; a loss
+ * of at least the maximum in one blow kills; reaching 0 leaves the PC unconscious (or dying, with a major
+ * wound): the Master narrates it, and the archivist records a death only when the story tells one.
+ */
+export function woundOutcome(prev: number, next: number, max: number | null, d100: boolean, damage?: number): WoundOutcome {
+  // The blow as dealt, not as clamped at 0: 11 damage on 5 HP is still an 11-point blow.
+  const loss = damage ?? prev - next;
+  if (loss <= 0) return { kind: "none" };
+  if (max !== null && loss >= max) return { kind: "dead", cause: `ferita mortale: ${loss} PF in un colpo solo, con ${max} PF massimi` };
+  const major = d100 && max !== null && loss >= Math.ceil(max / 2);
+  if (next <= 0) {
+    return {
+      kind: "zero",
+      note: major
+        ? "è a 0 PF con una ferita grave: sta morendo. Senza Pronto Soccorso riuscito morirà presto (regole del manuale)"
+        : "è a 0 PF: perde i sensi. Non agisce finché non viene curato o si riprende",
+    };
+  }
+  if (major) return { kind: "major", note: "ferita grave: deve superare una prova di COS o perde i sensi; d'ora in poi ogni danno è più pericoloso" };
+  return { kind: "none" };
+}
+
+// ======================= enemies =======================
+// In the world state as "nemici.<slug>": {nome, pf, pf_max, stato}, undone with the turn like any state.
+
+export interface Enemy {
+  nome: string;
+  pf: number;
+  pf_max: number;
+  stato: string;
+  note?: string;
+}
+
+export const enemyKey = (name: string) =>
+  `nemici.${name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "nemico"}`;
+
+export function enemyState(pf: number, max: number): string {
+  if (pf <= 0) return "a terra";
+  if (pf <= max / 4) return "gravemente ferito";
+  if (pf < max) return "ferito";
+  return "illeso";
+}
+
+/** The <nemici> block: every enemy still tracked, with points and state. */
+export function renderEnemies(world: Record<string, unknown>): string {
+  return Object.entries(world)
+    .filter(([k, v]) => k.startsWith("nemici.") && v && typeof v === "object")
+    .map(([, v]) => {
+      const e = v as Enemy;
+      return `${e.nome}: ${e.pf}/${e.pf_max} PF, ${e.stato}${e.note ? ` (${e.note})` : ""}`;
+    })
+    .join("\n");
+}

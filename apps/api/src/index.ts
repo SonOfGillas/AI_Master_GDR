@@ -233,6 +233,20 @@ const react: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.react(keyHash, Number(params[1]), body.index, body.choice), 202);
 };
 
+/** A dead PC (Riccardo, 20/12/2026): watch, take a party NPC, or once per match enter with a new character. */
+const fallenChoice: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = requirePlayer(caller);
+  const body = await parseBody(request, z.object({ choice: z.enum(["spectator", "npc", "new"]), character_id: z.string().max(40).nullable().optional() }));
+  return json(await stub.fallenChoice(keyHash, body.choice, body.character_id ?? null));
+};
+
+/** Admin: takes back a death recorded by mistake. */
+const adminRevive: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.revive(params[1]!));
+};
+
 /** Undo and regenerate (9.3): the author of the turn or the admin (the admin key wins). */
 const turnAction: Handler = async ({ env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
@@ -404,6 +418,8 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", new RegExp(`^/matches/${SEG}/messages$`), listMessages],
   ["POST", new RegExp(`^/matches/${SEG}/rolls/(\\d+)$`), decideRoll],
   ["POST", new RegExp(`^/matches/${SEG}/messages/(\\d+)/reaction$`), react],
+  ["POST", new RegExp(`^/matches/${SEG}/fallen/choice$`), fallenChoice],
+  ["DELETE", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],
   ["POST", new RegExp(`^/matches/${SEG}/turns/last/(undo|regenerate)$`), turnAction],
   ["POST", new RegExp(`^/matches/${SEG}/turns/(\\d+)/retry$`), retryTurn],
   ["GET", new RegExp(`^/matches/${SEG}/diary$`), diary],
