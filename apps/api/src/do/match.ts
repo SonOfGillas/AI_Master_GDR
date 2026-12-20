@@ -36,7 +36,7 @@ import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, Re
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
 import { damageBonusOf, damageExpression } from "../sheets/options";
 import {
-  attackKind, burstHits, extremeDamage, firearmDice, impales, isHandgun, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize,
+  attackKind, burstHits, extremeDamage, firearmDice, impales, isHandgun, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize, weaponFromNote,
   type AttackKind, type Defense, type FireMode, type PendingAttack,
 } from "../match/attack";
 import type { Level } from "../dice/d100";
@@ -165,6 +165,9 @@ export interface MatchInfo {
  * One match (= one chat). Physical isolation (plan 3): the MatchDO stores exactly one campaign_id
  * at init and only ever talks to that CampaignDO. No method accepts a campaign id from outside.
  */
+/** The condition of a PC or party NPC who left a fight (fled, out of reach): cleared when the fight ends. */
+const LEFT_FIGHT = "fuori dallo scontro";
+
 export class MatchDO extends DurableObject<Env> {
   private sql: SqlStorage;
 
@@ -1431,7 +1434,8 @@ export class MatchDO extends DurableObject<Env> {
     const fightAtEffects = loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined;
     // Involved in an attack in this turn: attacker, target or defender (the lines of the rolls name them).
     const inFight = (name: string) => !!fightAtEffects?.ordine.some((c) => sameName(c.nome, name)) && (
-      plan.attacchi.some((x) => sameName(x.attaccante, name) || sameName(x.bersaglio, name)) ||
+      // Only as a target: an enemy who attacks in this turn can still take a falling shelf.
+      plan.attacchi.some((x) => sameName(x.bersaglio, name)) ||
       [...(ctx.attackLines ?? []), turn.mode === "roll" ? action : ""].some((l) => l.toLowerCase().includes(name.toLowerCase())));
     const isHp = (e: TurnPlan["effetti"][number]) => {
       const party = findByName([...ctx.seated, ...ctx.npcs], e.chi) ?? [...ctx.seated, ...ctx.npcs].find((x) => x.id === e.chi);
@@ -1470,7 +1474,7 @@ export class MatchDO extends DurableObject<Env> {
       .map((x) => `- ${x}`);
     const narratorPlanText = [narratorPlan(plan, outcomes), transition].filter(Boolean).join("\n");
     // Riccardo, 20/12/2026: "TROPPI DIALOGHI durante il combattimento": in a fight the narration is short.
-    const narratorUser = (combat.text ? "⚔ SCENA DI COMBATTIMENTO: SII MOLTO CONCISO. Al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Niente dialoghi, al massimo una battuta di poche parole in tutto il turno. Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Chiudi con una frase che chiede al PG di turno cosa fa.\n\n" : "") + render([
+    const narratorUser = (combat.text ? `⚔ SCENA DI COMBATTIMENTO: SII MOLTO CONCISO. Al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
       block("combattimento", combat.text),
       block("presenze", pick("presenze")),
       block("nemici", pick("nemici")),
@@ -1483,7 +1487,7 @@ export class MatchDO extends DurableObject<Env> {
       block("dadi", diceLines.join("\n")),
       block("azione", action),
     ]);
-    const raw = await this.llm("narrator", `${MASTER_V1.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V1.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, al massimo 70 parole, una sola battuta di dialogo, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
+    const raw = await this.llm("narrator", `${MASTER_V1.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V1.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, al massimo 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
       maxTokens: combat.text ? 260 : NARRATOR.maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
     });
 
@@ -1714,7 +1718,9 @@ export class MatchDO extends DurableObject<Env> {
     const actorPc = ctx.seated.find((x) => x.id === turn.actor_character_id);
     const aliveEnemies = Object.entries(world).filter(([k, v]) => k.startsWith("nemici.") && (v as Enemy)?.pf > 0).map(([, v]) => (v as Enemy).nome);
     // An attack in the player's words that the planner left out (in a fight).
+    // Not when the planner asked the PC a roll for something else (pushing a shelf, climbing away).
     if (turn.mode !== "roll" && actorPc && cs && !plan.attacchi.some((a) => sameName(a.attaccante, actorPc.name))
+      && !plan.richieste_tiro.some((r) => sameName(r.chi, actorPc.name))
       && /\b(colpisc|attacc|spar|pugn|calci|accoltell|fend|mazzat|randell|aggred|mi (butto|lancio) su|atterr|disarm|immobilizz|blocc|spingo)/i.test(action) && aliveEnemies.length) {
       const fire = /\b(spar|pistol|revolver|fucil|carabin)/i.test(action);
       const man = /\b(atterr|disarm|immobilizz|blocc|spingo)/i.exec(action)?.[0] ?? "";
@@ -1744,7 +1750,8 @@ export class MatchDO extends DurableObject<Env> {
         const target = (standing.find((p) => p.id === actorPc?.id) ?? standing[0])?.name;
         if (!target) continue;
         // With the weapon it last used (live test 11: Silas, with a revolver, "attacked" for 1d4).
-        const last = (world[enemyKey(c.nome)] as Enemy | undefined)?.arma;
+        const en = world[enemyKey(c.nome)] as Enemy | undefined;
+        const last = en?.arma ?? weaponFromNote(`${en?.note ?? ""} ${findEntity(this.sql, c.nome)?.card ?? ""}`);
         plan.attacchi.push({
           attaccante: c.nome, bersaglio: target, arma: last?.arma ?? "attacco", abilita: "", valore: last?.valore ?? 40, danno: last?.danno ?? "1d4",
           tipo: last?.tipo ?? "mischia", distanza: "base", condizioni: [], automatica: false, malfunzionamento: 100, manovra: "", corporatura_bersaglio: undefined, difesa: undefined,
@@ -1777,11 +1784,16 @@ export class MatchDO extends DurableObject<Env> {
       const npc = findByName(ctx.npcs, a.attaccante);
       // Only the skill: the planner sometimes writes a difficulty in it ("Fighting (Brawl) estrema"); the
       // difficulty and the dice are the server's (live test 11).
-      const skill = parseCheckWords(a.abilita).query.trim() || (kind === "fuoco" ? (isHandgun(a.arma, "") || !/fucil|rifle|shotgun|carabin/i.test(a.arma) ? "Firearms (Handgun)" : "Firearms (Rifle/Shotgun)") : "Fighting (Brawl)");
+      const skill = parseCheckWords(a.abilita).query.trim() || (kind === "ambiente" ? "Throw" : kind === "fuoco" ? (isHandgun(a.arma, "") || !/fucil|rifle|shotgun|carabin/i.test(a.arma) ? "Firearms (Handgun)" : "Firearms (Rifle/Shotgun)") : "Fighting (Brawl)");
       const base: PendingAttack = {
         bersaglio: a.bersaglio, arma: a.arma, danno: a.danno, abilita: skill, tipo: kind, distanza: a.distanza, condizioni: a.condizioni,
         malf: a.malfunzionamento, manovra: a.manovra, automatica: a.automatica,
-        difesa: { scelta: a.difesa?.scelta ?? (kind === "fuoco" ? "nessuna" : "schiva"), valore: a.difesa?.valore ?? 30, danno: a.difesa?.danno ?? "1d3" },
+        // The scene as a weapon: no defense unless the Master grants a dodge, never a counter-attack
+        // (Riccardo, 20/12/2026: "se uno fa una bella azione è giusto che il nemico … subisca l'effetto e basta").
+        difesa: {
+          scelta: kind === "ambiente" ? (a.difesa?.scelta && a.difesa.scelta !== "nessuna" ? "schiva" : "nessuna") : a.difesa?.scelta ?? (kind === "fuoco" ? "nessuna" : "schiva"),
+          valore: a.difesa?.valore ?? 30, danno: a.difesa?.danno ?? "1d3",
+        },
         difficulty: "regular", bonus: 0, penalty: 0, notes: [], modo: "singolo",
       };
       if (pc && loadWorld(this.sql)[`rinuncia_attacco.${pc.id}`]) {
@@ -1820,8 +1832,8 @@ export class MatchDO extends DurableObject<Env> {
       const targetPc = findByName(ctx.seated, a.bersaglio);
       const targetNpc = findByName(ctx.npcs, a.bersaglio);
       const enemy = loadWorld(this.sql)[enemyKey(a.attaccante)] as Enemy | undefined;
-      if (enemy && typeof enemy === "object" && a.arma !== "attacco") {
-        setWorld(this.sql, enemyKey(a.attaccante), { ...enemy, arma: { arma: a.arma, danno: a.danno, tipo: kind, valore: a.valore ?? enemy.arma?.valore ?? 40 } } satisfies Enemy, turnId, "archivist");
+      if (enemy && typeof enemy === "object" && a.arma !== "attacco" && kind !== "ambiente") {
+        setWorld(this.sql, enemyKey(a.attaccante), { ...enemy, arma: { arma: a.arma, danno: a.danno, tipo: kind as "mischia" | "fuoco" | "manovra", valore: a.valore ?? enemy.arma?.valore ?? 40 } } satisfies Enemy, turnId, "archivist");
       }
       this.dice(base, kind, false, 0, 0);
       if (enemy && typeof enemy === "object" && enemy.penalita) (base.penalty++, base.notes.push(`${a.attaccante} è ${enemy.condizione ?? "in svantaggio"}: un dado penalità`));
@@ -1979,7 +1991,7 @@ export class MatchDO extends DurableObject<Env> {
       if (p.tipo !== "fuoco") {
         let value = p.difesa.valore;
         defense = p.difesa.scelta;
-        if (npcTarget) {
+        if (npcTarget && !(p.tipo === "ambiente" && defense === "nessuna")) {
           const tc = await this.playable(npcTarget.id);
           value = findRollable(tc.template, tc.data, this.loadState(tc.id), "Dodge")?.value ?? 30;
           defense = "schiva";
@@ -2174,8 +2186,8 @@ export class MatchDO extends DurableObject<Env> {
       return Number.isFinite(v) && v <= 0;
     };
     return (c) =>
-      c.tipo === "nemico" ? (((world[enemyKey(c.nome)] as Enemy | undefined)?.pf ?? 1) <= 0)
-      : !!c.id && (fallen.has(c.id) || (c.tipo === "pg" && !seated.has(c.id)) || down(c) || (world[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato === "privo di sensi");
+      c.tipo === "nemico" ? (((world[enemyKey(c.nome)] as Enemy | undefined)?.pf ?? 1) <= 0 || (world[enemyKey(c.nome)] as Enemy | undefined)?.stato === "fuggito")
+      : !!c.id && (fallen.has(c.id) || (c.tipo === "pg" && !seated.has(c.id)) || down(c) || ["privo di sensi", LEFT_FIGHT].includes((world[`condizioni.${c.id}`] as { stato?: string } | undefined)?.stato ?? ""));
   }
 
   /** For the match page: the round, the order and whose turn it is. */
@@ -2248,6 +2260,17 @@ export class MatchDO extends DurableObject<Env> {
       }
       for (const l of listed) if (!party.some((p) => sameName(l.nome, p.name))) start.push({ nome: l.nome, des: l.des, tipo: "nemico" });
     }
+    // Who flees or gets out of reach leaves the turns (live test 15: Melissa ran out of the door and kept her turn).
+    const cs0 = loadWorld(this.sql)[COMBAT_KEY] as CombatState | undefined;
+    for (const n of plan.combattimento.escono) {
+      const c = cs0?.ordine.find((o) => sameName(o.nome, n));
+      if (!c) continue;
+      if (c.tipo === "nemico") {
+        const en = loadWorld(this.sql)[enemyKey(c.nome)] as Enemy | undefined;
+        if (en) setWorld(this.sql, enemyKey(c.nome), { ...en, stato: "fuggito" } satisfies Enemy, turnId, "archivist");
+      } else if (c.id) setWorld(this.sql, `condizioni.${c.id}`, { stato: LEFT_FIGHT }, turnId, "archivist");
+      this.systemEvent(`${c.nome} esce dallo scontro.`, c.id ?? null, { kind: "combat", phase: "leave", who: c.nome }, turnId);
+    }
     const end = plan.combattimento.azione === "finisce";
     return this.advanceCombat(turnId, actor, mode, { start, end, actorRollPending: plan.richieste_tiro.some((r) => sameName(r.chi, actor)) });
   }
@@ -2264,6 +2287,9 @@ export class MatchDO extends DurableObject<Env> {
     let cs = world[COMBAT_KEY] as CombatState | undefined;
     const say = (t: string, event: Record<string, unknown> = { kind: "combat" }) => this.systemEvent(t, null, event, turnId);
     const finish = (why: string) => {
+      for (const [k, v] of Object.entries(loadWorld(this.sql))) {
+        if (k.startsWith("condizioni.") && (v as { stato?: string } | null)?.stato === LEFT_FIGHT) setWorld(this.sql, k, null, turnId, "archivist");
+      }
       setWorld(this.sql, COMBAT_KEY, null, turnId, "archivist");
       setWorld(this.sql, "scena.combattimento", false, turnId, "archivist");
       say(`Fine del combattimento: ${why}.`, { kind: "combat", phase: "end", why });

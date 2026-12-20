@@ -5,7 +5,7 @@
 
 import { RANK_OF, type D100Result, type Difficulty, type Level } from "../dice/d100";
 
-export type AttackKind = "mischia" | "fuoco" | "manovra";
+export type AttackKind = "mischia" | "fuoco" | "manovra" | "ambiente";
 export type Range = "bruciapelo" | "base" | "lunga" | "molto_lunga";
 export type Condition =
   | "riparo_parziale" | "bersaglio_al_riparo" | "bersaglio_veloce" | "bersaglio_piccolo" | "bersaglio_grande"
@@ -24,6 +24,8 @@ const IMPALING = /\b(coltell|pugnal|spad|sciabol|lancia|baionett|frecci|dard|asc
 
 /** The kind of an attack: the planner's word, else the weapon's. */
 export function attackKind(tipo: string | undefined, arma: string, manovra: string): AttackKind {
+  // The scene as a weapon (crates pushed down, a lamp dropped): the Master decides whether it can be dodged.
+  if (tipo === "ambiente") return "ambiente";
   if (tipo === "manovra" || manovra.trim()) return "manovra";
   // A gun shoots whatever the planner wrote (live test 13): only a blow with the butt is melee.
   if (FIRE.test(arma) && !/\b(calcio|impugnatura|manico|butt)\b/i.test(arma)) return "fuoco";
@@ -159,4 +161,17 @@ export interface PendingAttack {
 export function rollArgs(skill: string, p: Pick<PendingAttack, "difficulty" | "bonus" | "penalty">): string {
   const net = Math.max(-2, Math.min(2, p.bonus - p.penalty));
   return [skill, p.difficulty === "hard" ? "difficile" : p.difficulty === "extreme" ? "estrema" : "", net > 0 ? `bonus ${net}` : net < 0 ? `penalità ${-net}` : ""].filter(Boolean).join(" ");
+}
+
+/**
+ * An enemy's weapon from its notes, when it attacks before the planner ever named one (live test 15:
+ * Silas, «Rivoltella .38… Firearms 50, danno 1d10» in his notes, "attacked" for 1d4 and could be dodged).
+ */
+export function weaponFromNote(note: string): { arma: string; danno: string; tipo: AttackKind; valore: number } | undefined {
+  const danno = /\b(\d*d\d+(?:\s*[+-]\s*(?:\d*d\d+|\d+|db))*)/i.exec(note)?.[1]?.replace(/\s+/g, "");
+  if (!danno) return undefined;
+  const fire = FIRE.exec(note);
+  const valore = Number(/(firearms|fighting|armi da fuoco|lotta|combattere|rissa|brawl|handgun)[^0-9]{0,25}(\d{1,3})/i.exec(note)?.[2]) || 40;
+  const blade = /\b(coltello|pugnale|piede di porco|bastone|mazza|ascia|spranga|machete|rasoio|sciabola|knife|club|axe)\b/i.exec(note)?.[0];
+  return { arma: fire ? (/\b(rivoltella|pistola|revolver|fucile|carabina|mitra)[^,;.]*/i.exec(note)?.[0]?.trim() ?? "arma da fuoco") : blade ?? "attacco", danno, tipo: fire ? "fuoco" : "mischia", valore };
 }

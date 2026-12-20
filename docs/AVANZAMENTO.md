@@ -656,4 +656,25 @@ Riccardo ha eliminato «Doors to Darkness» (`8ZhmqbZn-Wzb`) per creare «Test»
     - al massimo 70 parole, con la regola ripetuta anche in fondo alla richiesta e 260 token al posto di 320;
     - poi il server accorcia il testo: tiene una sola battuta di dialogo, si ferma a 100 parole e conserva sempre l'ultima frase, quella che chiede al PG cosa fa;
   - il narratore non deve raccontare l'esito di un attacco che aspetta ancora il tiro o la reazione del giocatore: nella prova Jacob «mancava» Moe prima di tirare.
-- In tutto 121 test Worker verdi.
+- **Prova 15: azioni diverse dall'attacco** («Prova combattimento 15», Jacob e Melissa disarmati contro Silas e Moe). Riccardo: «combattere non è l'unica azione in combattimento». Cosa è andato bene:
+  - la Fortuna di Jacob ha trovato un piede di porco tra gli attrezzi;
+  - spingere le casse su Moe ha chiesto un tiro di Forza;
+  - lanciare la chiave inglese contro la lampada ha chiesto Throw;
+  - parlare per fermare lo scontro ha chiesto Persuade o Fast Talk, entrambi falliti;
+  - Jacob è salito sulla passerella;
+  - la prova di COS dopo la ferita grave di Jacob è stata chiesta e tirata;
+  - i dialoghi sono scesi a circa una battuta per messaggio.
+- Correzioni dalla prova 15:
+  - **attacco con l'ambiente** (tipo «ambiente»: casse spinte, una lampada fatta cadere, un oggetto lanciato):
+    - il tiro è quello adatto (Throw, STR, DEX) e il danno lo tira il server;
+    - di norma il nemico non si difende. Riccardo: «se uno fa una bella azione è giusto che il nemico … subisca l'effetto e basta»;
+    - la Schivata la concede il Master solo quando è verosimile;
+    - un successo estremo fa il danno massimo. Nella prova le casse avevano fatto 1 danno, con un successo estremo;
+  - **chi lascia lo scontro** (fugge dalla porta, è fuori portata) va in `combattimento.escono` ed esce dai turni; un nemico che fugge diventa «fuggito». Nella prova Melissa era scappata e aveva ancora il suo turno;
+  - un nemico che attacca prima che il pianificatore gli abbia dato un'arma prende l'arma dalle sue note. Silas, con la rivoltella, «attaccava» per 1d4 e lo si poteva schivare;
+  - il narratore chiude chiedendo cosa fa al PG di turno, per nome. Nella prova chiedeva a Jacob mentre toccava a Melissa;
+  - il narratore non racconta l'esito dell'azione di un PG che deve ancora tirare: nella prova le casse «colpivano» Moe prima del tiro;
+  - dialoghi da evitare il più possibile, non vietati: una battuta solo per una resa, una trattativa o la risposta a un PG che parla;
+  - la frase «spingo» non diventa più una manovra quando il Master ha chiesto un altro tiro;
+  - il danno dell'ambiente a un nemico che attacca nello stesso turno non viene più scartato.
+- In tutto 123 test Worker verdi.

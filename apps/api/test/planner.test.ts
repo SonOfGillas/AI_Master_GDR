@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { cryptoRng } from "../src/dice/rng";
 import { resolveSlots, startCombat, tightenCombat } from "../src/match/combat";
-import { attackKind, burstHits, extremeDamage, firearmDice, impales, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize } from "../src/match/attack";
+import { attackKind, burstHits, extremeDamage, firearmDice, impales, maneuverDice, maneuverEffect, opposed, rollArgs, volleySize, weaponFromNote } from "../src/match/attack";
 import { CLOSINGS, OPENINGS, narratorPlan, parseTurnPlan, pickConstraints, renderPresence, type Constraints } from "../src/match/planner";
 
 describe("Phase 5 planner helpers", () => {
@@ -155,5 +155,14 @@ describe("combat narration held short (live test 14)", () => {
   });
   it("drops a sentence cut by the token limit", () => {
     expect(tightenCombat("Silas spara. Cosa fa Ada? Il fumo si alza tra le cas")).toBe("Silas spara. Cosa fa Ada?");
+  });
+});
+
+describe("the scene as a weapon and an enemy's weapon from its notes (live test 15)", () => {
+  it("reads the weapon in the notes", () => {
+    expect(weaponFromNote("Rivoltella .38 puntata su Jacob; Firearms 50, danno 1d10, malfunzionamento 100")).toMatchObject({ tipo: "fuoco", danno: "1d10", valore: 50 });
+    expect(weaponFromNote("Coltello; Fighting 45, danno 1d4+db")).toMatchObject({ arma: "Coltello", tipo: "mischia", danno: "1d4+db", valore: 45 });
+    expect(weaponFromNote("Ostile, leale a nessuno")).toBeUndefined();
+    expect(attackKind("ambiente", "lampada a olio", "")).toBe("ambiente");
   });
 });

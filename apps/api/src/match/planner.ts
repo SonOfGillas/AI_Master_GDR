@@ -51,7 +51,7 @@ export const TurnPlanSchema = z.object({
     /** The attacker's skill value, for enemies (from their stats). */
     valore: z.coerce.number().int().min(1).max(100).optional().catch(undefined),
     danno: S(40).default("1d3+db"),
-    tipo: z.enum(["mischia", "fuoco", "manovra"]).optional().catch(undefined),
+    tipo: z.enum(["mischia", "fuoco", "manovra", "ambiente"]).optional().catch(undefined),
     // Firearms (rulebook pp. 112–113): range and the conditions that give bonus or penalty dice.
     distanza: z.enum(["bruciapelo", "base", "lunga", "molto_lunga"]).catch("base"),
     condizioni: z.array(z.enum(CONDITIONS as [Condition, ...Condition[]])).catch([]),
@@ -73,7 +73,9 @@ export const TurnPlanSchema = z.object({
   combattimento: z.object({
     azione: z.enum(["nessuna", "inizia", "finisce"]).catch("nessuna"),
     combattenti: List(z.object({ nome: S(60), des: z.coerce.number().int().min(1).max(300).catch(50) }), 12),
-  }).default({ azione: "nessuna", combattenti: [] }),
+    /** Who leaves the fight in this turn: fled, out of reach, gone. */
+    escono: List(S(60), 8),
+  }).default({ azione: "nessuna", combattenti: [], escono: [] }),
   // Enemies entering a fight, with their HP from the scenario's stats: the server keeps the count.
   nemici: List(z.object({ nome: S(60), pf_max: z.coerce.number().int().min(1).max(500), des: z.coerce.number().int().min(1).max(300).optional().catch(undefined), note: S(120).default("") }), 6),
   azioni_png_party: List(z.object({ chi: S(60), cosa_fa: S(300) }), 4),

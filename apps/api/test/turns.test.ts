@@ -1102,6 +1102,43 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect((await call("GET", `/matches/${m}/characters/${bruno}`, undefined, as(KEY_B))).data.state["derivati.hp"]).toBe(hp0);
   });
 
+  it("the scene as a weapon hits with no defense; who flees leaves the turns (live test 15)", async () => {
+    const { m, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let plan: Record<string, unknown> = {
+      ...PLAN, richieste_tiro: [], nemici: [{ nome: "Il guardiano", pf_max: 12, des: 300 }], combattimento: { azione: "inizia", combattenti: [] },
+      azioni_nemici: [{ chi: "Il guardiano", cosa: "avanza" }],
+      attacchi: [{ attaccante: "Ada Ferri", bersaglio: "Il guardiano", arma: "pila di casse", tipo: "ambiente", abilita: "STR", danno: "2d6" }],
+    };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Spingo giù la pila di casse addosso al guardiano");
+    await drainJobs(stub);
+    let d = await log(m);
+    expect(d.messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests).toEqual([expect.objectContaining({ character_name: "Ada Ferri", args: "STR" })]);
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3, 3, 4]); // STR 20 on 45; the crates 2d6 = 3 + 4
+    });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const rolled = await say(m, "/roll STR");
+    expect(rolled.status).toBe(201);
+    if (rolled.data.messages[0].roll.status === "pending") {
+      await call("POST", `/matches/${m}/rolls/${rolled.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_A));
+    }
+    await drainJobs(stub);
+    d = await log(m);
+    const lines = d.messages.map((x: { content: string }) => x.content);
+    expect(lines.some((l: string) => /schiva|contrattacca/.test(l))).toBe(false);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["nemici.il_guardiano"]).toMatchObject({ pf: 5 });
+    // Bruno runs out of the door: he leaves the turns.
+    expect(d.combat.waiting).toBe("Bruno Neri");
+    plan = { ...PLAN, richieste_tiro: [], combattimento: { azione: "nessuna", combattenti: [], escono: ["Bruno Neri"] } };
+    await say(m, "Corro fuori dalla porta", KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.combat.order.find((x: { nome: string }) => x.nome === "Bruno Neri").out).toBe(true);
+    expect(d.messages.map((x: { content: string }) => x.content)).toContain("Bruno Neri esce dallo scontro.");
+  });
+
   it("ends the fight when nobody of the party can act (Riccardo, 20/12/2026)", async () => {
     const { m, stub } = await setup("always");
     const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
