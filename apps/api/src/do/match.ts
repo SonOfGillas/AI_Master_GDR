@@ -109,7 +109,8 @@ const OPENING_FREE =
 
 /** The spell of the sheet ("Incantesimi …: a, b, c") that the player's words cast, if any. */
 export function castSpellNamed(action: string, sheet: string): string | null {
-  const line = /incantesimi[^:\n]*:\s*([^\n]+)/i.exec(sheet)?.[1];
+  // Every list in the text: the sheets of all the PCs of a round.
+  const line = [...sheet.matchAll(/incantesimi[^:\n]*:\s*([^\n]+)/gi)].map((m) => m[1]).join(", ");
   if (!line) return null;
   const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const said = ` ${plain(action)} `;
@@ -1531,7 +1532,7 @@ export class MatchDO extends DurableObject<Env> {
         : told ? told.text
         : turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}`
         : `${actor.name}: ${trigger?.content ?? ""}`;
-      const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId, mode: turn.mode });
+      const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId, mode: turn.mode, full: [...actors] });
       this.sql.exec("UPDATE turns SET step = 'narrate', context_json = ? WHERE id = ?", JSON.stringify(ctx.meta), turnId);
       // Close to the end, where it weighs most: the other players' PCs are theirs (seen on 20/12/2026: the
       // Master voiced another player's PC).
@@ -1677,7 +1678,7 @@ export class MatchDO extends DurableObject<Env> {
       else error = r.error;
       // A spell of the sheet cast in the player's words must be in "incantesimi" (spell test, 20/12/2026:
       // the planner narrated Shrivelling and left the list empty, so nothing was paid or rolled).
-      const cast = plan && turn.mode === "narrative" && !plan.incantesimi.length && plan.valutazione.esito !== "rifiuta" ? castSpellNamed(action, ctx.blocks.find((b) => b.name === "scheda_pg_attivo")?.text ?? "") : null;
+      const cast = plan && turn.mode === "narrative" && !plan.incantesimi.length && plan.valutazione.esito !== "rifiuta" ? castSpellNamed(action, ctx.blocks.filter((b) => b.name === "scheda_pg_attivo" || b.name === "altri_pg").map((b) => b.text).join("\n")) : null;
       if (cast && attempt === 0) {
         error = `il PG lancia ${cast}: metti l'incantesimo in "incantesimi" con costi, bersaglio ed effetto`;
         plan = null;
@@ -3489,7 +3490,7 @@ export class MatchDO extends DurableObject<Env> {
     actor: PlayCharacter,
     action: string,
     triggerId: number | null,
-    o: { purpose: "master" | "oog"; turnId: number | null; mode?: string },
+    o: { purpose: "master" | "oog"; turnId: number | null; mode?: string; full?: string[] },
   ): Promise<{ prompt: string; meta: Record<string, unknown>; seated: { id: string; name: string }[]; npcs: { id: string; name: string }[]; blocks: Block[] }> {
     const scenarioId = getMeta(this.sql, "scenario_id");
     const world = loadWorld(this.sql);
@@ -3535,6 +3536,12 @@ export class MatchDO extends DurableObject<Env> {
         const c = await this.playable(s.character_id);
         this.ensureState(c);
         seated.push({ id: c.id, name: c.name });
+        // In a round every PC who declared an action is in full, spells and magic points included
+        // (spell test, 20/12/2026: Bruno spoke last, and Ada's spells were not in the prompt).
+        if (o.full?.includes(c.id)) {
+          others.push(`ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified })}`);
+          continue;
+        }
         const short = `ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}`;
         others.push(fitLines(short.split("\n"), BUDGET_P4.otherPc).text);
       } catch {

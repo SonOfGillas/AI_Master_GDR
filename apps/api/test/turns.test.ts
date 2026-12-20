@@ -1678,14 +1678,21 @@ describe("rounds of declarations and the Master resuming after a god correction 
     mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet });
     await call("POST", `/admin/matches/${m}/start`);
     await drainJobs(stub);
-    mockLlm({ archivist: quiet, planner: { ...PLAN, richieste_tiro: [],
-      incantesimi: [{ chi: "Ada Ferri", incantesimo: "Elder Sign", pm: 3, pot: 10, san: "1", primo_lancio: false, bersaglio: "", danno: "", effetto: "Il segno protegge la porta" }] } });
+    let others = "";
+    mockLlm({ archivist: quiet, planner: (c: { user: string }) => {
+      others = /<altri_pg>([\s\S]*?)<\/altri_pg>/.exec(c.user)?.[1] ?? "";
+      return { ...PLAN, richieste_tiro: [],
+        incantesimi: [{ chi: "Ada Ferri", incantesimo: "Elder Sign", pm: 3, pot: 10, san: "1", primo_lancio: false, bersaglio: "", danno: "", effetto: "Il segno protegge la porta" }] };
+    } });
     await say(m, "Lancio Elder Sign sulla porta");
     await say(m, "Faccio la guardia", KEY_B);
     await drainJobs(stub);
     const lines = (await log(m)).messages.map((x: { content: string }) => x.content);
     expect(lines.some((l: string) => l.startsWith("Ada Ferri lancia Elder Sign"))).toBe(true);
     expect(lines.some((l: string) => /^Ada Ferri: SAN \d+ → \d+ \(Elder Sign\)/.test(l))).toBe(true);
+    // Bruno spoke last, so he is the turn's actor: Ada, who declared too, is in full among the others.
+    expect(others).toContain("Ada Ferri");
+    expect(others).toMatch(/CON\D{0,4}60/);
     // Its permanent POW: a sheet change for the admin to approve.
     expect(lines.some((l: string) => /^Ada Ferri: \S+ \d+ → \d+ per Elder Sign \(modifica della scheda da approvare\)/.test(l))).toBe(true);
   });
