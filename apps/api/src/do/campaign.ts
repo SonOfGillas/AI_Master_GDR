@@ -1587,7 +1587,35 @@ export class CampaignDO extends DurableObject<Env> {
   }
 
   /** Rules part (16.7 point 3): approved digest, ≤ 2 relevant chunks, filtered glossary. */
-  async rulesContext(query: string, sourceText: string, sourceLang: Lang, focus?: string): Promise<Block[]> {
+  /**
+   * The rules section named after a spell (or another named rule), by its heading: "Bless Blade" has its
+   * own; "Call Hastur" falls back to the family's ("Call Deity"), from the first word of the name. The
+   * hybrid search missed both in a round of declarations (spell test, 20/12/2026).
+   */
+  private headingChunk(name: string): SearchResult | null {
+    const plain = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const want = plain(name);
+    if (want.length < 4) return null;
+    const rows = this.sql.exec<{ id: number; heading_path: string; page_from: number | null; page_to: number | null; doc_title: string; tokens: number; text: string; ord: number }>(
+      `SELECT r.id, r.heading_path, r.page_from, r.page_to, d.title AS doc_title, r.tokens, r.text, r.ord
+         FROM rules_chunks r JOIN documents d ON d.id = r.doc_id ORDER BY r.doc_id, r.ord`,
+    ).toArray();
+    // "Cause/Cure Blindness" is also "Cause Blindness" and "Cure Blindness".
+    const variants = (x: string) => {
+      const m = /^(.*?)(\S+)\/(\S+)(.*)$/.exec(x.trim());
+      return m ? [plain(x), plain(`${m[1]}${m[2]}${m[4]}`), plain(`${m[1]}${m[3]}${m[4]}`)] : [plain(x)];
+    };
+    const wanted = variants(name);
+    const last = (h: string) => (h.split("›").at(-1) ?? "").trim();
+    const parts = (h: string) => plain(last(h)).split(/\s+/);
+    const exact = rows.find((r) => variants(last(r.heading_path)).some((v) => wanted.includes(v)));
+    const first = want.split(" ")[0]!.slice(0, 5);
+    const family = exact ?? (first.length >= 4 ? rows.find((r) => parts(r.heading_path)[0]!.startsWith(first) && parts(r.heading_path).length <= 3) : undefined);
+    if (!family) return null;
+    return { id: family.id, score: 1, vector_rank: null, vector_score: null, lexical_rank: null, heading_path: family.heading_path, page_from: family.page_from, page_to: family.page_to, doc_title: family.doc_title, tokens: family.tokens, text: family.text } as SearchResult;
+  }
+
+  async rulesContext(query: string, sourceText: string, sourceLang: Lang, focus?: string, named: string[] = []): Promise<Block[]> {
     const playLang = this.playLang();
     const digest = this.approvedDigest() ?? "";
     const found = await this.search(query, { kind: "rules", k: 6 });
@@ -1609,6 +1637,9 @@ export class CampaignDO extends DurableObject<Env> {
         chunks = fit(relevant, BUDGET.rulesChunks + BUDGET.rulesFocus, BUDGET.rulesChunksMax + 1);
       }
     }
+    // Named rules (the spells cast in this turn) come before everything else.
+    const byName = named.map((n) => this.headingChunk(n)).filter((r): r is SearchResult => !!r && !chunks.some((c) => c.id === r.id));
+    if (byName.length) chunks = fit([...byName, ...chunks.filter((c) => !byName.some((b) => b.id === c.id))], BUDGET.rulesChunks + BUDGET.rulesFocus * byName.length, BUDGET.rulesChunksMax + byName.length);
     const rulesText = chunks
       .map((r) => `### ${r.doc_title} › ${r.heading_path}${r.page_from ? ` [p. ${r.page_from}]` : ""}\n${r.text}`)
       .join("\n\n");
@@ -1626,7 +1657,7 @@ export class CampaignDO extends DurableObject<Env> {
    * - oog: no scenario text, only the approved narrator excerpt (no secrets), plus the rules.
    * - plan: the scenario only (the Master plan's canon), no rules.
    */
-  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; focus?: string; chapterOrd?: number; focusSectionOrd?: number }): Promise<{
+  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; focus?: string; named?: string[]; chapterOrd?: number; focusSectionOrd?: number }): Promise<{
     stable: Block[];
     variable: Block[];
     warnings: string[];
@@ -1656,7 +1687,7 @@ export class CampaignDO extends DurableObject<Env> {
       }
     }
     if (opts.purpose !== "plan") {
-      const rules = await this.rulesContext(opts.query, sourceText, sourceLang, opts.focus);
+      const rules = await this.rulesContext(opts.query, sourceText, sourceLang, opts.focus, opts.named);
       const digest = rules.find((b) => b.name === "digest_regole")!;
       if (!digest.text) warnings.push("Digest delle regole non approvato");
       stable.push(digest);

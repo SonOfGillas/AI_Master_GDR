@@ -3,6 +3,7 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { drainJobs } from "./helpers/jobs";
+import type { CampaignDO } from "../src/do/campaign";
 
 const ADMIN = "test-admin-key";
 const sha = async (s: string) =>
@@ -69,6 +70,29 @@ async function loadRules(campaignId: string) {
 }
 
 describe("documents and rules chunks", () => {
+  it("finds a spell's rules by its heading, or its family's (Call Hastur → Call Deity)", async () => {
+    const c = await newCampaign();
+    const doc = await call("POST", `/admin/campaigns/${c}/documents`, { kind: "rules", title: "Core Rulebook", sha256: await sha("grimoire"), lang: "en", pages: 448 });
+    const spells = [
+      { heading_path: "12. Grimoire › Spells › Bless Blade", text: "Cost: 5 POW; 1D4 Sanity points. Casting time: 1 hour. The blade can harm creatures." },
+      { heading_path: "12. Grimoire › Call and Dismiss Deity Spells › Call Deity", text: "Cost: 1+ magic points per person; 1D10 Sanity points. The total of the magic points spent is the percentage chance." },
+      { heading_path: "12. Grimoire › Spells › Cause/Cure Blindness", text: "Cost: 8 magic points. Casting time: 1 day." },
+      { heading_path: "6. Combat › The Combat Round", text: "Characters act in DEX order." },
+    ];
+    await call("POST", `/admin/campaigns/${c}/rules/chunks`, { doc_id: doc.data.document.id, chunks: spells.map((r, i) => ({ ord: i, heading_path: r.heading_path, page_from: 246, page_to: 246, text: r.text })) });
+    const stub = env.CAMPAIGN.get(env.CAMPAIGN.idFromName(c));
+    await runInDurableObject(stub, async (instance: CampaignDO) => {
+      const i = instance as unknown as { headingChunk(n: string): { heading_path: string } | null; rulesContext(...a: unknown[]): Promise<{ name: string; text: string }[]> };
+      expect(i.headingChunk("Bless Blade")?.heading_path).toBe("12. Grimoire › Spells › Bless Blade");
+      expect(i.headingChunk("Call Hastur")?.heading_path).toBe("12. Grimoire › Call and Dismiss Deity Spells › Call Deity");
+      expect(i.headingChunk("Cure Blindness")?.heading_path).toBe("12. Grimoire › Spells › Cause/Cure Blindness");
+      expect(i.headingChunk("Cause/Cure Blindness")?.heading_path).toBe("12. Grimoire › Spells › Cause/Cure Blindness");
+      expect(i.headingChunk("Mindblast")).toBeNull();
+      const blocks = await i.rulesContext("un'azione qualsiasi", "", "en", undefined, ["Call Hastur"]);
+      expect(blocks.find((b) => b.name === "regole")!.text).toContain("1D10 Sanity points");
+    });
+  });
+
   it("is idempotent on document sha256 and on chunk content", async () => {
     const c = await newCampaign();
     const docId = await loadRules(c);

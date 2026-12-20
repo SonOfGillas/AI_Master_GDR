@@ -3291,8 +3291,19 @@ export class MatchDO extends DurableObject<Env> {
     const rulesQuery = combat ? `${query} ${COMBAT_QUERY}` : query;
     // Session preparation: the current scene decides which chapter and which sections the Master rereads.
     const prepNow = this.prepNow();
+    // The spells the party casts in this action: their rules by heading (spell test, 20/12/2026).
+    const named: string[] = [];
+    for (const id of [actor.id, ...this.activePcIds().filter((x) => x !== actor.id)]) {
+      try {
+        const c = id === actor.id ? actor : await this.playable(id);
+        const n = castSpellNamed(action, renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified }));
+        if (n && !named.includes(n)) named.push(n);
+      } catch {
+        /* not playable */
+      }
+    }
     const game = (await this.campaign().gameContext(scenarioId, {
-      purpose: o.purpose, query: rulesQuery, focus: action.slice(0, 1000), chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0],
+      purpose: o.purpose, query: rulesQuery, focus: action.slice(0, 1000), named: named.slice(0, 2), chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0],
     })) as unknown as { stable: Block[]; variable: Block[]; warnings: string[] };
     const warnings = [...game.warnings];
     const truncated: string[] = [];
@@ -3404,6 +3415,15 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   // ======================= archivist (9.1, 11.4) =======================
+
+  /** A magic point, Sanity or POW field of a PC who cast a spell in this turn or the one before. */
+  private spellCost(c: PlayCharacter, field: string, turnId: number): boolean {
+    const cast = this.sql.exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM messages WHERE turn_id BETWEEN ? AND ? AND role = 'system' AND character_id = ? AND meta_json LIKE '%\"kind\":\"spell\"%'",
+      turnId - 1, turnId, c.id,
+    ).one().n > 0;
+    return cast && [mpField(c.template)?.path, sanField(c.template)?.path, this.powOf(c)?.ref.replace(/^@/, "")].includes(field);
+  }
 
   private async archiveTurn(turnId: number): Promise<void> {
     const turn = this.turnRow(turnId);
@@ -3556,6 +3576,12 @@ export class MatchDO extends DurableObject<Env> {
           skipped.push(`${c.name} ${op.campo}: già cambiato dal sistema in questo turno`);
           continue;
         }
+        // A spell's costs are paid by the system (payMagic): the archivist read "Ada paga 5 POT" in the
+        // narration and took 5 magic points (spell test, 20/12/2026).
+        if (this.spellCost(c, op.campo, turnId)) {
+          skipped.push(`${c.name} ${op.campo}: i costi degli incantesimi li paga il sistema`);
+          continue;
+        }
         if (fightTurn && /(^|\.)(hp|pf|punti_ferita|hit_points)$/i.test(op.campo)) {
           skipped.push(`${c.name} ${op.campo}: in combattimento i PF li tiene il sistema`);
           continue;
@@ -3619,6 +3645,10 @@ export class MatchDO extends DurableObject<Env> {
         const c = byRef(p.chi);
         if (!c) {
           skipped.push(`proposta per un personaggio sconosciuto: ${p.chi}`);
+          continue;
+        }
+        if (this.spellCost(c, p.campo, turnId)) {
+          skipped.push(`${c.name} ${p.campo}: i costi degli incantesimi li paga il sistema`);
           continue;
         }
         const [gk, fk] = p.campo.split(".");
