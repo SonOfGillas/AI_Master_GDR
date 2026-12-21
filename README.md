@@ -42,3 +42,7 @@ npm test
 ```
 
 Il materiale di gioco (manuali, scenari, schede) **non va mai nel repository**: sta in `~/gdr-materiale/`.
+
+## Produzione
+
+Come mettere online API (Cloudflare Workers) e web app (GitHub Pages): [docs/DEPLOY.md](docs/DEPLOY.md).

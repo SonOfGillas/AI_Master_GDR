@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "./scripts/dev.sh",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "deploy": "./scripts/deploy.sh",
+    "tail": "wrangler tail --env prod"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.0",

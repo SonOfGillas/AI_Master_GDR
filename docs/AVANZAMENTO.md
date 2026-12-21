@@ -959,3 +959,27 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   - favicon 48 px.
   - La cache del service worker passa a `aimaster-v3`, così i telefoni prendono le icone nuove.
 - In tutto 167 test Worker verdi (4 nuovi su `applyItem`).
+
+## Preparazione al deploy (Fase 7, 21/12/2026)
+
+- **Guida passo passo** in `docs/DEPLOY.md`: segreti, pubblicazione dell'API, GitHub Pages, primo avvio, aggiornamenti, costi e problemi comuni.
+- `apps/api/wrangler.jsonc`: nuovo ambiente `prod`.
+  - Worker `ai-master-gdr-api`, con gli stessi Durable Objects e Workers AI.
+  - CORS solo per `https://sonofgillas.github.io`; `VAPID_SUBJECT` è l'indirizzo del sito.
+  - La prova a vuoto (`wrangler deploy --env prod --dry-run`) passa: 309 KB compressi.
+- **Script**:
+  - `npm run deploy` (`scripts/deploy.sh`): controllo dei tipi, test, poi `wrangler deploy --env prod`;
+  - `scripts/vapid-prod.sh`: crea le chiavi push di produzione e le mette tra i segreti senza mostrarle;
+  - `npm run tail`: log del Worker in diretta.
+- **Workflow GitHub**:
+  - `pages.yml`: build della web app con `VITE_BASE=/<repo>/` e la variabile `VITE_API_URL`, poi pubblicazione su Pages;
+  - `api.yml`: test a ogni push e pubblicazione dell'API solo a mano, con i segreti `CLOUDFLARE_*`.
+- **Controlli**:
+  - la cronologia git contiene solo segnaposto, nessuna chiave vera;
+  - il build con base `/ai_master_gdr/` produce percorsi corretti.
+- **Da fare (Riccardo)**, i passi della guida:
+  - creare il repository GitHub (oggi la cartella non ha un remote);
+  - impostare i segreti di produzione;
+  - pubblicare;
+  - ricaricare il materiale di gioco in produzione, che parte vuota.
+- Non ancora fatto: lo spike CPU su Cloudflare (16.3) e la prova di un'ora con un amico. Si fanno dopo il primo deploy.

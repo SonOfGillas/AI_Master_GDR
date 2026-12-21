@@ -1,0 +1,58 @@
+# Web app -> GitHub Pages (docs/DEPLOY.md). Runs on every push to main that touches apps/web, or by hand.
+# Needs: Settings -> Pages -> Source "GitHub Actions", and the repository variable VITE_API_URL
+# (Settings -> Secrets and variables -> Actions -> Variables) with the Worker URL.
+name: Web app su GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/web/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Controlla VITE_API_URL
+        run: |
+          if [ -z "${{ vars.VITE_API_URL }}" ]; then
+            echo "::error::Manca la variabile del repository VITE_API_URL (URL del Worker). Vedi docs/DEPLOY.md."
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+      - run: npx vite build
+        env:
+          VITE_BASE: /${{ github.event.repository.name }}/
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

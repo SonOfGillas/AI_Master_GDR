@@ -1,6 +1,7 @@
 {
   // AI Master GDR v2 — API Worker.
-  // Top-level config = versione_dev (local `wrangler dev`). The `prod` environment arrives in Phase 7.
+  // Top-level config = versione_dev (local `wrangler dev`). Production: `npm run deploy` (= --env prod),
+  // see docs/DEPLOY.md. Bindings and vars are not inherited by an environment: prod repeats them.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ai-master-gdr-api",
   "main": "src/index.ts",
@@ -22,6 +23,30 @@
     "ALLOWED_ORIGIN": "http://localhost:5173,http://127.0.0.1:5173",
     "LLM_BASE_URL": "https://router.huggingface.co/v1",
     "LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash"
+  },
+  // Secrets (never in the repo): ADMIN_KEY, HF_TOKEN, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY.
+  // Locally in apps/api/.dev.vars; in production `npx wrangler secret put NAME --env prod`.
+  "env": {
+    "prod": {
+      // Served at https://ai-master-gdr-api.<account subdomain>.workers.dev
+      "name": "ai-master-gdr-api",
+      "ai": { "binding": "AI" },
+      "durable_objects": {
+        "bindings": [
+          { "name": "DIRECTORY", "class_name": "DirectoryDO" },
+          { "name": "CAMPAIGN", "class_name": "CampaignDO" },
+          { "name": "MATCH", "class_name": "MatchDO" }
+        ]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DirectoryDO", "CampaignDO", "MatchDO"] }],
+      "vars": {
+        "ENVIRONMENT": "prod",
+        // The GitHub Pages site (origin only, no path). Change it if the repository moves.
+        "ALLOWED_ORIGIN": "https://sonofgillas.github.io",
+        "LLM_BASE_URL": "https://router.huggingface.co/v1",
+        "LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "VAPID_SUBJECT": "https://sonofgillas.github.io/ai_master_gdr/"
+      }
+    }
   }
-  // Secrets (never in the repo): ADMIN_KEY, HF_TOKEN -> apps/api/.dev.vars locally.
 }
