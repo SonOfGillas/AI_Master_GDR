@@ -3,6 +3,7 @@ import { z } from "zod";
 import { identify, randomToken, sameSecret, sha256Hex, type Caller } from "./auth";
 import { campaignStub, directory, matchStub, type Env } from "./env";
 import { MemoryEditSchema, type LockedPlan } from "./match/turn";
+import { pushConfigured, validPushEndpoint } from "./push";
 import { characterRoutes } from "./routes/characters";
 import { contentRoutes } from "./routes/content";
 import {
@@ -28,6 +29,11 @@ const ID = /^[A-Za-z0-9_-]{6,64}$/;
 const Title = z.string().trim().min(1).max(120);
 const JoinBody = z.object({ campaign_id: z.string().regex(ID), invite_token: z.string().min(20).max(200), display_name: z.string().trim().min(1).max(40).optional() });
 const LoginBody = z.object({ campaign_id: z.string().regex(ID), invite_token: z.string().min(20).max(200), name: z.string().trim().min(1).max(40) });
+const PushSubBody = z.object({
+  endpoint: z.string().url().max(1000),
+  keys: z.object({ p256dh: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/), auth: z.string().regex(/^[A-Za-z0-9_-]{16,30}$/) }),
+});
+const PushOffBody = z.object({ endpoint: z.string().url().max(1000) });
 const NameBody = z.object({ display_name: z.string().trim().min(1).max(40) });
 const NewCampaignBody = z.object({ title: Title, first_match_title: Title.optional() });
 const NewMatchBody = z.object({ title: Title, scenario_id: z.string().regex(ID).optional() });
@@ -124,6 +130,25 @@ const setMyName: Handler = async ({ request, env, caller, params }) => {
   if (r === "not_member") throw forbidden("Non fai parte di questa campagna: serve un link d'invito");
   if (r === "name_taken") throw new ApiError(409, "name_taken", `«${body.display_name}» è già il nome di un altro giocatore`);
   return json({ display_name: body.display_name });
+};
+
+// ---------- push notifications (Riccardo, 21/12/2026) ----------
+
+const pushKey: Handler = async ({ env }) => json({ public_key: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null });
+
+const pushSubscribe: Handler = async ({ request, env, caller }) => {
+  if (caller.kind !== "player") throw unauthorized("Serve la chiave giocatore (X-Player-Key)");
+  const body = await parseBody(request, PushSubBody);
+  if (!validPushEndpoint(body.endpoint)) throw badRequest("Servizio di notifiche sconosciuto");
+  await directory(env).addPushSub(caller.keyHash, body.endpoint, body.keys.p256dh, body.keys.auth);
+  return json({ ok: true });
+};
+
+const pushUnsubscribe: Handler = async ({ request, env, caller }) => {
+  if (caller.kind !== "player") throw unauthorized("Serve la chiave giocatore (X-Player-Key)");
+  const body = await parseBody(request, PushOffBody);
+  await directory(env).removePushSub(body.endpoint);
+  return json({ ok: true });
 };
 
 const me: Handler = async ({ env, caller }) => {
@@ -480,6 +505,9 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", /^\/join\/members$/, joinMembers],
   ["POST", /^\/join\/as$/, joinAs],
   ["GET", /^\/me$/, me],
+  ["GET", /^\/push\/key$/, pushKey],
+  ["POST", /^\/push\/subscribe$/, pushSubscribe],
+  ["POST", /^\/push\/unsubscribe$/, pushUnsubscribe],
   ["PUT", new RegExp(`^/campaigns/${SEG}/me$`), setMyName],
   ["GET", /^\/campaigns$/, listCampaigns],
   ["GET", new RegExp(`^/campaigns/${SEG}$`), getCampaign],

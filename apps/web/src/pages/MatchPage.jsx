@@ -175,7 +175,8 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
       {/* Phone: the game's name and a back arrow in place of the app's bar (Riccardo, 21/12/2026). */}
       <header className="match-mobile-bar">
         <button className="back-btn" onClick={() => go(`/campaign/${info.campaign.campaign_id}`)} aria-label="Torna al gioco">←</button>
-        <strong>{info.campaign.title}</strong>
+        {/* The scenario's name, or the match's when it has none (Riccardo, 21/12/2026). */}
+        <strong>{info.scenario ? info.scenario.title : info.match.title}</strong>
       </header>
       <div className="match-tabs" role="tablist">
         <button className={pane === "chat" ? "active" : ""} onClick={() => setPane("chat")}>Chat</button>

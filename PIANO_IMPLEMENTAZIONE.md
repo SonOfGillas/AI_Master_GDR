@@ -1135,4 +1135,4 @@ Sostituisce la parte «tempo reale» della Fase 6 (WebSocket, presenze): non si 
 
 - L'app è una web app installabile: manifest, icone, service worker (pagine e file con la rete prima e la copia salvata dopo; l'API non si salva mai), bottone «Installa l'app» dove il browser lo offre.
 - Login per nome senza password: ogni giocatore ha un nome nella campagna. Da un browser nuovo si apre il link d'invito e si sceglie il proprio nome tra «Sono già nel gioco»; la chiave di quel browser diventa un alias della chiave del giocatore, con gli stessi personaggi in tutte le partite. «Esci» fa dimenticare al browser chi è.
-
+- Notifiche push (21/12/2026): Web Push standard con chiavi VAPID (segreti `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`), dopo ogni risposta del Master; «Tocca a te» in combattimento e inseguimento, reazioni e tiri richiesti.

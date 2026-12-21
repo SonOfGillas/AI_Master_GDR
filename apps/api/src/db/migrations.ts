@@ -27,6 +27,11 @@ export const DIRECTORY_MIGRATIONS: readonly Migration[] = [
   ALTER TABLE members ADD COLUMN display_name TEXT;
   CREATE TABLE key_aliases (alias_hash TEXT PRIMARY KEY, player_hash TEXT NOT NULL, created_at TEXT NOT NULL);
   `,
+  // v3 — push notifications (Riccardo, 21/12/2026): one row per browser that turned them on.
+  `
+  CREATE TABLE push_subs (endpoint TEXT PRIMARY KEY, player_hash TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE INDEX push_subs_player ON push_subs (player_hash);
+  `,
 ];
 
 export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [

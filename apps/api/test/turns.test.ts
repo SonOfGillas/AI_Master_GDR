@@ -37,11 +37,18 @@ const as = (player: string) => ({ player });
 type Role = "entry" | "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract" | "god";
 type Call = { role: Role; system: string; user: string; body: Record<string, unknown> };
 
+/** Web Push requests that reached a (fake) push service; an endpoint with "gone" answers 410. */
+const pushed: { url: string; headers: Record<string, string>; body: Uint8Array }[] = [];
+
 /** Answers each LLM call by role; `answers` overrides the defaults (a function gets the call). */
 function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>> = {}) {
   const calls: Call[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith("https://fcm.googleapis.com/")) {
+      pushed.push({ url, headers: init?.headers as Record<string, string>, body: init?.body as Uint8Array });
+      return new Response(null, { status: url.includes("gone") ? 410 : 201 });
+    }
     if (!url.endsWith("/chat/completions")) throw new Error(`unexpected fetch ${url}`);
     const body = JSON.parse(String(init?.body));
     const system = body.messages[0].content as string;
@@ -253,6 +260,51 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     const back = (await call("GET", `/admin/matches/${m}/turns/${first.data.turn.id}/backstage`)).data;
     expect(back.turn.context.blocks.map((b: { name: string }) => b.name)).toContain("scheda_pg_attivo");
     expect(back.usage.map((u: { role: string }) => u.role)).toEqual(["master", "archivist"]);
+  });
+
+  it("sends a push notification to every seated player when the Master answers (Riccardo, 21/12/2026)", async () => {
+    const { m } = await setup();
+    const b64u = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    // Ada's browser: a real P-256 key and auth secret, to decrypt what the Worker sends.
+    const ua = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+    const uaPublic = new Uint8Array((await crypto.subtle.exportKey("raw", ua.publicKey)) as ArrayBuffer);
+    const auth = crypto.getRandomValues(new Uint8Array(16));
+    const sub = (endpoint: string) => ({ endpoint, keys: { p256dh: b64u(uaPublic), auth: b64u(auth) } });
+    expect((await call("POST", "/push/subscribe", sub("https://fcm.googleapis.com/fcm/send/ada"), as(KEY_A))).status).toBe(200);
+    expect((await call("POST", "/push/subscribe", sub("https://fcm.googleapis.com/fcm/send/bruno-gone"), as(KEY_B))).status).toBe(200);
+    // Only the browsers' push services: the Worker never posts to any other URL.
+    expect((await call("POST", "/push/subscribe", sub("https://evil.example/hook"), as(KEY_A))).status).toBe(400);
+    expect((await call("GET", "/push/key")).data.public_key).toMatch(/^[A-Za-z0-9_-]{87}$/);
+
+    pushed.length = 0;
+    mockLlm();
+    expect((await say(m, "Entro nel faro e ascolto")).status).toBe(202);
+    for (let i = 0; i < 40 && pushed.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(pushed.map((p) => p.url).sort()).toEqual(["https://fcm.googleapis.com/fcm/send/ada", "https://fcm.googleapis.com/fcm/send/bruno-gone"]);
+    const p = pushed.find((x) => x.url.endsWith("/ada"))!;
+    expect(p.headers["Content-Encoding"]).toBe("aes128gcm");
+    expect(p.headers.Authorization).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/);
+    // Decrypt as the browser does (RFC 8291).
+    const body = new Uint8Array(p.body);
+    const salt = body.slice(0, 16), idlen = body[20]!, asPublic = body.slice(21, 21 + idlen), cipher = body.slice(21 + idlen);
+    const asKey = await crypto.subtle.importKey("raw", asPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const ecdh = await crypto.subtle.deriveBits({ name: "ECDH", public: asKey } as unknown as SubtleCryptoDeriveKeyAlgorithm, ua.privateKey, 256);
+    const te = new TextEncoder();
+    const hk = async (salt: Uint8Array, ikm: ArrayBuffer | Uint8Array, info: Uint8Array, n: number) =>
+      crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]), n * 8);
+    const ikm = await hk(auth, ecdh, new Uint8Array([...te.encode("WebPush: info\0"), ...uaPublic, ...asPublic]), 32);
+    const cek = await hk(salt, ikm, te.encode("Content-Encoding: aes128gcm\0"), 16);
+    const nonce = await hk(salt, ikm, te.encode("Content-Encoding: nonce\0"), 12);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["decrypt"]), cipher));
+    expect(plain.at(-1)).toBe(2);
+    const payload = JSON.parse(new TextDecoder().decode(plain.slice(0, -1)));
+    // The Master asked Ada for Stealth: her notification says so.
+    expect(payload).toMatchObject({ title: "Il Master chiede un tiro a Ada Ferri", url: `#/match/${m}`, tag: `match-${m}` });
+    expect(payload.body).toContain("Il faro è buio");
+    // The subscription the push service no longer knows (410) is forgotten.
+    const left = await runInDurableObject(env.DIRECTORY.get(env.DIRECTORY.idFromName("directory")), async (_i: unknown, state: DurableObjectState) =>
+      state.storage.sql.exec<{ endpoint: string }>("SELECT endpoint FROM push_subs WHERE endpoint LIKE 'https://fcm.googleapis.com/fcm/send/%'").toArray().map((r) => r.endpoint));
+    expect(left).toEqual(["https://fcm.googleapis.com/fcm/send/ada"]);
   });
 
   it("starts a Master turn when a roll is final, with the result in <recenti>", async () => {

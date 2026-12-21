@@ -217,6 +217,31 @@ export class DirectoryDO extends DurableObject<Env> {
     return this.sql.exec<{ campaign_id: string; display_name: string | null }>("SELECT campaign_id, display_name FROM members WHERE player_key_hash = ?", playerHash).toArray();
   }
 
+  // ---------- push notifications (Riccardo, 21/12/2026) ----------
+
+  addPushSub(playerHash: string, endpoint: string, p256dh: string, auth: string): void {
+    this.sql.exec(
+      "INSERT INTO push_subs (endpoint, player_hash, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET player_hash = excluded.player_hash, p256dh = excluded.p256dh, auth = excluded.auth",
+      endpoint, playerHash, p256dh, auth, now(),
+    );
+    // At most 10 devices per player: the oldest go.
+    this.sql.exec("DELETE FROM push_subs WHERE player_hash = ? AND endpoint NOT IN (SELECT endpoint FROM push_subs WHERE player_hash = ? ORDER BY created_at DESC LIMIT 10)", playerHash, playerHash);
+  }
+
+  removePushSub(endpoint: string): void {
+    this.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", endpoint);
+  }
+
+  pushSubs(playerHashes: string[]): { player_hash: string; endpoint: string; p256dh: string; auth: string }[] {
+    if (!playerHashes.length) return [];
+    return this.sql
+      .exec<{ player_hash: string; endpoint: string; p256dh: string; auth: string }>(
+        `SELECT player_hash, endpoint, p256dh, auth FROM push_subs WHERE player_hash IN (${playerHashes.map(() => "?").join(",")})`,
+        ...playerHashes,
+      )
+      .toArray();
+  }
+
   isMember(campaignId: string, playerKeyHash: string): boolean {
     return (
       this.sql

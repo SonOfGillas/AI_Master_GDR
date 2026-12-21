@@ -25,7 +25,8 @@ import { DiceError, isDiceExpression, rollDice } from "../dice/expr";
 import { cryptoRng, type Rng } from "../dice/rng";
 import { getMeta, migrate, setMeta } from "../db/migrate";
 import { MATCH_MIGRATIONS } from "../db/migrations";
-import { campaignStub, embedderFor, llmConfig, type Env } from "../env";
+import { campaignStub, directory, embedderFor, llmConfig, type Env } from "../env";
+import { pushConfigured, sendPush, type PushPayload } from "../push";
 import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
 import {
@@ -641,6 +642,61 @@ export class MatchDO extends DurableObject<Env> {
       // The player is not left blocked: the Master can still introduce them in the next turn.
       this.systemMessage(`L'ingresso di ${getMeta(this.sql, `name:${characterId}`) ?? "il nuovo personaggio"} non è stato preparato: il Master lo introdurrà al prossimo turno.`, characterId);
     }
+  }
+
+  // ======================= push notifications =======================
+
+  /**
+   * After the Master's answer (Riccardo, 21/12/2026): every seated player gets a notification; the PC
+   * whose turn it is in a fight or a chase gets «Tocca a te», and who is asked a roll is told so. The
+   * page that is open on this match does not show it (the service worker checks). Never blocks the turn.
+   */
+  private pushAfterMaster(text: string, rollFor: string[], attacked: { id: string; attacker: string }[] = []): void {
+    if (!pushConfigured(this.env)) return;
+    const seats = this.sql.exec<{ character_id: string; player_key_hash: string }>("SELECT character_id, player_key_hash FROM seats").toArray();
+    if (!seats.length) return;
+    const world = loadWorld(this.sql);
+    let waiting: { nome: string; fase: string } | null = null;
+    const cs = world[COMBAT_KEY] as CombatState | undefined;
+    const ch = world[CHASE_KEY] as ChaseState | undefined;
+    if (cs) {
+      const w = waitingPc(cs, this.combatOut(world));
+      if (w) waiting = { nome: w.nome, fase: `combattimento, round ${cs.round}` };
+    } else if (ch?.fase === "in_corso") {
+      const w = waitingPc(ch, this.chaseOut(world));
+      if (w) waiting = { nome: w.nome, fase: `inseguimento, round ${ch.round}` };
+    }
+    const matchId = getMeta(this.sql, "match_id") ?? "";
+    const title = getMeta(this.sql, "title") ?? "Partita";
+    const short = text.replace(/\s+/g, " ").trim();
+    const body = short.length > 170 ? `${short.slice(0, 168)}…` : short;
+    const sends = seats.map((seat) => {
+      const name = this.characterName(seat.character_id) ?? "";
+      const mine = !!waiting && !!name && sameName(waiting.nome, name);
+      const roll = rollFor.includes(seat.character_id);
+      const hit = attacked.find((a) => a.id === seat.character_id);
+      const payload: PushPayload = {
+        title: hit ? `${hit.attacker} attacca ${name}: come reagisci?` : mine ? `Tocca a te, ${name}` : roll ? `Il Master chiede un tiro a ${name}` : `Il Master ha risposto · ${title}`,
+        body: mine ? `${title}, ${waiting!.fase}. ${body}` : body,
+        url: `#/match/${matchId}`,
+        tag: `match-${matchId}`,
+      };
+      return { hash: seat.player_key_hash, payload };
+    });
+    this.ctx.waitUntil(this.sendPushes(sends).catch((err) => console.warn("push", err)));
+  }
+
+  private async sendPushes(sends: { hash: string; payload: PushPayload }[]): Promise<void> {
+    const dir = directory(this.env);
+    const subs = await dir.pushSubs(sends.map((x) => x.hash));
+    await Promise.all(subs.map(async (sub) => {
+      const payload = sends.find((x) => x.hash === sub.player_hash)!.payload;
+      try {
+        if ((await sendPush(this.env, sub, payload)) === "gone") await dir.removePushSub(sub.endpoint);
+      } catch (err) {
+        console.warn("push", sub.endpoint.slice(0, 40), err);
+      }
+    }));
   }
 
   // ======================= messages and /roll =======================
@@ -1721,6 +1777,7 @@ export class MatchDO extends DurableObject<Env> {
         // A refused action changes nothing in the story: nothing to archive.
         this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ?, archive_status = ? WHERE id = ?", now(), out.meta.refused ? "done" : "queued", turnId);
       });
+      this.pushAfterMaster(text, requests.map((r) => r.character_id), reactions.map((r) => ({ id: r.character_id, attacker: r.attacker })));
       if (!out.meta.refused) await this.jobs.enqueue("archive_turn", { turn_id: turnId });
       if (!this.sql.exec("SELECT 1 FROM master_plans LIMIT 1").toArray().length) await this.queuePlan("start");
     } catch (err) {

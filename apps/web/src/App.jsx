@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { adminKey, api, logoutPlayer, setAdminKey, setPlayerKey } from "./api.js";
+import NotificationsToggle from "./Notifications.jsx";
 import CampaignPage from "./pages/CampaignPage.jsx";
 import ContentPage from "./pages/ContentPage.jsx";
 import HomePage from "./pages/HomePage.jsx";
@@ -111,6 +112,7 @@ export default function App() {
         </div>
 
         <InstallButton />
+        <NotificationsToggle />
         <PlayerBox routeKey={route.name + route.params.join("/")} />
         <AdminBox isAdmin={isAdmin} onUnlock={unlock} onLock={lock} />
         <small className={online === false ? "warn-text" : "muted"}>

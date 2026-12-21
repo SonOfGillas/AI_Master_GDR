@@ -914,3 +914,18 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
 - **Spettatore admin**: in ogni partita l'admin ha «Guarda da spettatore» / «Torna a giocare», anche quando il suo browser gioca un personaggio.
 - **Scelta del personaggio**: a partita cominciata spiega come riprendere il proprio PG da un altro browser o dopo l'incognito.
 - Migrazione 2 della directory: colonna `display_name` dei membri e tabella `key_aliases`.
+
+## Notifiche push (Riccardo, 21/12/2026)
+
+- **Web Push standard e gratuito**: il Worker firma (VAPID) e cifra (RFC 8291) il messaggio. Lo recapitano gratis i server push dei browser (Google, Mozilla, Apple, Microsoft). Niente librerie e niente account esterni.
+- **Quando arriva una notifica**, dopo ogni risposta del Master, a ogni giocatore con un posto:
+  - «Tocca a te, Nome» a chi deve agire in combattimento o in inseguimento;
+  - «X attacca Nome: come reagisci?» a chi deve schivare o contrattaccare;
+  - «Il Master chiede un tiro a Nome» a chi deve tirare;
+  - agli altri «Il Master ha risposto · partita».
+  - Se la pagina della partita è già aperta e in primo piano, la notifica non compare. Un clic sulla notifica apre la partita.
+- **Come si attiva**: con «🔕 Attiva le notifiche» nel menu laterale, una volta per dispositivo. Su iPhone funziona solo dall'app aggiunta alla schermata Home.
+- **Sicurezza**: si accettano solo indirizzi dei servizi push dei browser. Gli abbonamenti che il servizio non conosce più vengono cancellati. Al massimo 10 dispositivi per giocatore.
+- **Chiavi**: `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY`. In locale sono in `.dev.vars`, generate e mai stampate. In produzione vanno impostate con `wrangler secret put`; opzionale `VAPID_SUBJECT` (mailto: o https:). I test usano una coppia di chiavi solo per i test.
+- **Telefono**: nella barra in alto della partita c'è il nome dello scenario, o il titolo della partita se non ha uno scenario.
+- Migrazione 3 della directory: tabella `push_subs`.

@@ -91,6 +91,10 @@ export const api = {
   joinAs: (campaignId, token, name) =>
     request("POST", "/join/as", { body: { campaign_id: campaignId, invite_token: token, name }, asPlayer: true }),
   me: () => request("GET", "/me", { asPlayer: true }),
+  // Push notifications (Riccardo, 21/12/2026).
+  pushKey: () => request("GET", "/push/key"),
+  pushSubscribe: (sub) => request("POST", "/push/subscribe", { body: sub, asPlayer: true }),
+  pushUnsubscribe: (endpoint) => request("POST", "/push/unsubscribe", { body: { endpoint }, asPlayer: true }),
   setMyName: (campaignId, name) => request("PUT", `/campaigns/${campaignId}/me`, { body: { display_name: name }, asPlayer: true }),
   listCampaigns: () => request("GET", "/campaigns"),
   getCampaign: (id) => request("GET", `/campaigns/${id}`),

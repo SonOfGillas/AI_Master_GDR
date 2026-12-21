@@ -21,3 +21,8 @@ if ("serviceWorker" in navigator) {
 }
 navigator.storage?.persist?.().catch(() => {});
 
+
+// A click on a notification while the app is open in a page the service worker cannot steer.
+navigator.serviceWorker?.addEventListener("message", (e) => {
+  if (typeof e.data?.go === "string" && e.data.go.startsWith("#/")) window.location.hash = e.data.go;
+});

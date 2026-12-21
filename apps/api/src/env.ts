@@ -21,6 +21,11 @@ export interface Env {
   LLM_MODEL: string;
   ADMIN_KEY: string;
   HF_TOKEN: string;
+  /** Web Push (Riccardo, 21/12/2026). Without both keys there are no notifications. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  /** "mailto:…" or "https://…": who the push services can contact. */
+  VAPID_SUBJECT?: string;
 }
 
 /** The single DirectoryDO instance. */
