@@ -1040,3 +1040,20 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   - prova a mano via API con le regole vere su una copia della campagna (giornalista di 42 anni: tiri, età, 324 + 130 punti, scheda completa), poi cancellata.
 
   Il browser di prova non era collegato: la pagina è compilata ma non ancora provata a mano. 173 test verdi.
+
+## Lunghezza delle risposte del Master decisa dal pianificatore (Riccardo, 21/12/2026)
+
+- **Richiesta**: risposte del Master molto più adattive. Di norma da 1 a 5 righe; 1–2 righe per ogni azione in combattimento; fino a 12 righe solo in un luogo, una zona o una scena nuova.
+- **Pianificatore** (`PLANNER_TAIL_V6`): sceglie `stile.lunghezza` tra tre misure, con la regola 11 e «nel dubbio la più corta»:
+  - «minima», 1–2 righe: azione semplice, scambio di battute, ogni azione in combattimento o inseguimento;
+  - «breve», 3–5 righe: il turno normale;
+  - «lunga», fino a 12 righe: luogo, zona o scena nuova, cambio scena, momento chiave.
+
+  I nomi vecchi («medio», «lungo») e i valori sbagliati si leggono comunque; il valore predefinito è «breve».
+- **Narratore** (`NARRATOR_TAIL_V2`):
+  - riceve la misura in righe e parole (al massimo 40, 100 o 230), «non di più»;
+  - il limite di token segue la misura: 300, 450 o 700;
+  - con un cambio scena la misura diventa sempre «lunga»;
+  - in combattimento e inseguimento resta il suo limite di 70 parole, con 1–2 righe per azione.
+- **Prompt del Master** (`MASTER_V2`): al posto di «di norma 120–220 parole» ci sono le tre misure e «non essere prolisso». Anche la modalità a chiamata singola (`SINGLE_TAIL_V4`) ha la stessa regola. `MASTER_V1` resta nel codice, non più usato.
+- **Test**: 2 nuovi in `test/planner.test.ts`, 175 verdi. Non ancora provato in una partita vera.

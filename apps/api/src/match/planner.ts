@@ -141,7 +141,7 @@ export const TurnPlanSchema = z.object({
   battute: z.array(z.object({ testo: S(400), condizione: Cond })).min(1, "almeno una battuta").transform((xs) => xs.slice(0, 10)),
   rivela: List(S(300), 5),
   non_rivelare: List(S(300), 6),
-  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.enum(["breve", "medio", "lungo"]).default("medio") }).default({ apertura: "", chiusura: "", lunghezza: "medio" }),
+  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.preprocess((v) => LENGTH_ALIASES[String(v)] ?? v, z.enum(["minima", "breve", "lunga"])).catch("breve").default("breve") }).default({ apertura: "", chiusura: "", lunghezza: "breve" }),
 });
 export type TurnPlan = z.infer<typeof TurnPlanSchema>;
 
@@ -152,6 +152,14 @@ export function parseTurnPlan(raw: unknown): { ok: true; value: TurnPlan } | { o
 }
 
 // ======================= variety (10.5) =======================
+
+/** The three lengths the planner picks from (Riccardo, 21/12/2026), with the old names it may still write. */
+const LENGTH_ALIASES: Record<string, string> = { medio: "breve", medium: "breve", corto: "minima", corta: "minima", lungo: "lunga", long: "lunga", short: "minima" };
+export const LENGTH_LIMIT = {
+  minima: { text: "1–2 righe, al massimo 40 parole", maxTokens: 300 },
+  breve: { text: "da 3 a 5 righe, al massimo 100 parole", maxTokens: 450 },
+  lunga: { text: "fino a 12 righe, al massimo 230 parole", maxTokens: 700 },
+} as const;
 
 export const OPENINGS = ["azione in corso", "battuta di un PNG", "dettaglio sensoriale insolito", "reazione dell'ambiente", "salto temporale breve", "focus su un altro PG presente"];
 export const CLOSINGS = ["domanda aperta", "cliffhanger", "battuta di un PNG", "silenzio carico", "scelta implicita", "pressione crescente"];
@@ -225,7 +233,7 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
     plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
     // An instruction, not a heading: on the 50-turn bench the narrator copied "Reazione dell'ambiente:" into the text.
-    `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza: ${plan.stile.lunghezza}.`,
+    `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza: ${LENGTH_LIMIT[plan.stile.lunghezza].text}, non di più.`,
   ];
   return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");
 }

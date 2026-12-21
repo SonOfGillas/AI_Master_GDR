@@ -299,3 +299,23 @@ describe("a spell cast in the player's words (spell test, 20/12/2026)", () => {
     expect(castSpellNamed("Lancio Shrivelling", "Ada Ferri, nessuna magia")).toBeNull();
   });
 });
+
+describe("the planner picks how long the narration is (Riccardo, 21/12/2026)", () => {
+  const plan = (lunghezza?: unknown) => {
+    const r = parseTurnPlan({ valutazione: { esito: "procedi" }, battute: [{ testo: "a", condizione: "sempre" }], ...(lunghezza === undefined ? {} : { stile: { lunghezza } }) });
+    if (!r.ok) throw new Error("piano non valido");
+    return r.value;
+  };
+  it("three lengths, short by default, old names still read", () => {
+    expect(plan().stile.lunghezza).toBe("breve");
+    expect(plan("minima").stile.lunghezza).toBe("minima");
+    expect(plan("lunga").stile.lunghezza).toBe("lunga");
+    expect(plan("medio").stile.lunghezza).toBe("breve");
+    expect(plan("lungo").stile.lunghezza).toBe("lunga");
+    expect(plan("enorme").stile.lunghezza).toBe("breve");
+  });
+  it("the narrator gets lines and words, not a bare word", () => {
+    expect(narratorPlan(plan("minima"), {})).toContain("Lunghezza: 1–2 righe, al massimo 40 parole, non di più.");
+    expect(narratorPlan(plan("lunga"), {})).toContain("fino a 12 righe");
+  });
+});

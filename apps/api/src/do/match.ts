@@ -12,7 +12,7 @@ import {
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  GOD_V1, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V1, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
+  GOD_V1, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V2, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
@@ -30,7 +30,7 @@ import { pushConfigured, sendPush, type PushPayload } from "../push";
 import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
 import {
-  NARRATOR, PLANNER, PLAN_MODES, autoNeedsPlanner, effectApplies, narratorPlan, parseTurnPlan, pickConstraints, renderConstraints, renderPresence,
+  LENGTH_LIMIT, NARRATOR, PLANNER, PLAN_MODES, autoNeedsPlanner, effectApplies, narratorPlan, parseTurnPlan, pickConstraints, renderConstraints, renderPresence,
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
@@ -625,7 +625,7 @@ export class MatchDO extends DurableObject<Env> {
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < 2 && !j; attempt++) {
         try {
-          const raw = await this.llm("entry", `${MASTER_V1.version}+${ENTRY_V1.version}`, MASTER_V1.text, `${user}\n\n${ENTRY_V1.text}`, {
+          const raw = await this.llm("entry", `${MASTER_V2.version}+${ENTRY_V1.version}`, MASTER_V2.text, `${user}\n\n${ENTRY_V1.text}`, {
             maxTokens: 2500, temperature: 0.7, json: true, reasoning: "low",
           });
           const parsed = extractJson(raw) as { arrivo?: unknown; luogo?: unknown; momento?: unknown };
@@ -1787,7 +1787,7 @@ export class MatchDO extends DurableObject<Env> {
       if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return; // undone or failed meanwhile
       if (!out) {
         // 10.2.5, and the fallback of 10.6 when the planner fails twice.
-        const raw = await this.llm("master", `${MASTER_V1.version}+${SINGLE_TAIL_V1.version}`, MASTER_V1.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
+        const raw = await this.llm("master", `${MASTER_V2.version}+${SINGLE_TAIL_V1.version}`, MASTER_V2.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
           maxTokens: 700, temperature: 0.95, topP: 0.95, turnId,
         });
         if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return;
@@ -1907,7 +1907,7 @@ export class MatchDO extends DurableObject<Env> {
     let error = "";
     const retried: string[] = [];
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
-      const text = await this.llm("planner", `${MASTER_V1.version}+${tail.version}`, MASTER_V1.text,
+      const text = await this.llm("planner", `${MASTER_V2.version}+${tail.version}`, MASTER_V2.text,
         attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`,
         { maxTokens: PLANNER.maxTokens, temperature: PLANNER.temperature, json: true, turnId });
       if (!running()) return null;
@@ -2065,9 +2065,11 @@ export class MatchDO extends DurableObject<Env> {
     // 16.8: what is shown now, with its printed text: the narrator hands it over without inventing it.
     const showing = plan.mostra.length ? await this.resolveShows(plan.mostra) : [];
     const showingText = showing.filter((x) => x.description).map((x) => `Testo di «${x.label}» (i giocatori lo leggono nell'immagine: non ricopiarlo, non riassumerlo per intero e non contraddirlo; al massimo cita una frase): ${x.description}`).join("\n");
+    // Riccardo, 21/12/2026: the planner picks the length; a new scene always gets the long one.
+    if (transition) plan.stile.lunghezza = "lunga";
     const narratorPlanText = [narratorPlan(plan, outcomes), transition, showingText].filter(Boolean).join("\n");
     // Riccardo, 20/12/2026: "TROPPI DIALOGHI durante il combattimento": in a fight the narration is short.
-    const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII MOLTO CONCISO. Al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
+    const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII MOLTO CONCISO. Una o due righe per ogni azione, non di più, e al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
       block(chaseScene ? "inseguimento" : "combattimento", combat.text),
       block("presenze", pick("presenze")),
       block("nemici", pick("nemici")),
@@ -2080,8 +2082,8 @@ export class MatchDO extends DurableObject<Env> {
       block("dadi", diceLines.join("\n")),
       block("azione", action),
     ]);
-    const raw = await this.llm("narrator", `${MASTER_V1.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V1.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, al massimo 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
-      maxTokens: combat.text ? 260 : NARRATOR.maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
+    const raw = await this.llm("narrator", `${MASTER_V2.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V2.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione e al massimo 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
+      maxTokens: combat.text ? 260 : LENGTH_LIMIT[plan.stile.lunghezza].maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
     });
 
     // 5. Rolls and reactions come from the plan (the narrator's stray TIRO lines leave the text).
@@ -3670,7 +3672,7 @@ export class MatchDO extends DurableObject<Env> {
     this.sql.exec("UPDATE turns SET step = 'scene' WHERE id = ?", turnId);
     let lines: string[] = [];
     try {
-      const raw = await this.llm("scene_change", `${MASTER_V1.version}+${SCENE_CHANGE_V1.version}`, MASTER_V1.text,
+      const raw = await this.llm("scene_change", `${MASTER_V2.version}+${SCENE_CHANGE_V1.version}`, MASTER_V2.text,
         `${prompt}\n\n${render([
           block("scena_successiva", renderPrepForTurn(pn.prep, target)),
           block("piano_turno", JSON.stringify({ intento: plan.intento_scena, battute: plan.battute.map((b) => b.testo), motivo_cambio: plan.cambio_scena.motivo })),
@@ -5082,7 +5084,7 @@ export class MatchDO extends DurableObject<Env> {
     const c = await this.playable(q.character_id);
     const ctx = await this.masterContext(c, q.content, messageId, { purpose: "oog", turnId: null });
     // No Master plan, no secrets: the scenario is only the approved excerpt (test: oog prompt).
-    const answer = (await this.llm("oog", `${MASTER_V1.version}+${OOG_TAIL_V1.version}`, MASTER_V1.text, `${ctx.prompt}\n\n${OOG_TAIL_V1.text}`, {
+    const answer = (await this.llm("oog", `${MASTER_V2.version}+${OOG_TAIL_V1.version}`, MASTER_V2.text, `${ctx.prompt}\n\n${OOG_TAIL_V1.text}`, {
       maxTokens: 500, temperature: 0.4,
     })).trim();
     this.sql.exec(
@@ -5095,7 +5097,7 @@ export class MatchDO extends DurableObject<Env> {
   private async pushWarning(label: string, total: number, target: number | null, reason: string): Promise<string> {
     try {
       const recent = this.recentLines(null, 1200);
-      const text = (await this.llm("push_warning", `${MASTER_V1.version}+${PUSH_WARNING_V1.version}`, MASTER_V1.text,
+      const text = (await this.llm("push_warning", `${MASTER_V2.version}+${PUSH_WARNING_V1.version}`, MASTER_V2.text,
         render([block("recenti", recent), block("tiro", `${label} ${target ?? ""}: uscito ${total}, fallito`), block("forzatura", reason)]) + `\n\n${PUSH_WARNING_V1.text}`,
         { maxTokens: 120, temperature: 0.7 })).trim();
       if (text) return text.slice(0, 400);
