@@ -983,3 +983,31 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   - pubblicare;
   - ricaricare il materiale di gioco in produzione, che parte vuota.
 - Non ancora fatto: lo spike CPU su Cloudflare (16.3) e la prova di un'ora con un amico. Si fanno dopo il primo deploy.
+
+## Copia di una campagna dal PC alla produzione (Riccardo, 21/12/2026)
+
+- **Strumento `tools/ingest/copy_campaign.py`**: copia una campagna intera da un server all'altro, tabella per tabella e con gli stessi id. Copia:
+  - documenti, con l'indice di ricerca e gli embedding;
+  - riassunto delle regole e glossario;
+  - scenari con la loro preparazione;
+  - immagini con le approvazioni;
+  - personaggi e impostazioni.
+
+  Nessuna chiamata LLM e nessun embedding da rifare. Non copia partite, giocatori, inviti, lavori in coda né consumi.
+- **API, solo admin**:
+  - `GET /admin/campaigns/:c/copy`: elenco delle tabelle e numero di righe;
+  - `GET …/copy/tables/:tabella?after=`: una pagina di circa 1 MB, con i BLOB in base64;
+  - `POST …/copy/begin`: accetta solo una campagna vuota e la stessa versione dello schema;
+  - `POST …/copy/tables/:tabella`: ripetere una pagina non fa danni;
+  - `POST …/copy/end`.
+
+  Il Worker passa le pagine così come sono, senza analizzarle, per stare nei limiti di CPU del piano gratuito.
+- **Chiavi**: quella locale si legge da `.dev.vars`, quella di arrivo si chiede senza mostrarla.
+- **Prova** tra l'API locale e una seconda API locale vuota, sulla campagna «Call of Cthulhu»:
+  - 7225 righe e 200 immagini (43 MB) in 4 secondi;
+  - immagini identiche byte per byte;
+  - contesto del Master per «The Darkness Beneath the Hill» identico blocco per blocco, ricerca nelle regole compresa.
+
+  La seconda API e i suoi dati sono stati cancellati dopo la prova.
+- **Token Cloudflare**: per la produzione va bene quello di sviluppo, in `cloudflare.env`. Legge già script Worker, sottodominio (`sonofgillas-gdr`) e Workers AI. Il permesso di scrittura si vedrà alla prima pubblicazione. La guida ora ha l'URL vero del Worker.
+- **Test**: il limite per test passa da 20 a 60 secondi. Con la suite intera, i test lunghi dei turni arrivavano a 21 secondi e fallivano a caso, e ora `npm run deploy` esegue tutti i test prima di pubblicare. 168 test verdi, due giri di fila.

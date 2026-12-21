@@ -2242,6 +2242,102 @@ export class CampaignDO extends DurableObject<Env> {
     };
   }
 
+  // ======================= copy to another server (Riccardo, 21/12/2026) =======================
+  // Production starts empty: tools/copy_campaign.py moves a whole campaign (documents, rules index with
+  // embeddings, digest, scenarios and their preparation, glossary, images, characters) table by table,
+  // with the same ids inside the campaign. Matches, players, jobs and usage are not copied.
+
+  /** Tables to copy, in creation order (referenced tables first), with their row counts. */
+  copyManifest(): { title: string; schema_version: number; pending_jobs: number; tables: { name: string; fts: boolean; rows: number }[] } {
+    const info = this.info();
+    const pending = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','running')").one().n;
+    return {
+      title: info.title,
+      schema_version: info.schema_version,
+      pending_jobs: pending,
+      tables: this.copyTables().map((t) => ({ ...t, rows: this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM "${t.name}"`).one().n })),
+    };
+  }
+
+  private copyTables(): { name: string; fts: boolean }[] {
+    const all = this.sql.exec<{ name: string; sql: string | null }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY rowid").toArray();
+    const fts = all.filter((t) => /^CREATE VIRTUAL TABLE/i.test(t.sql ?? "")).map((t) => t.name);
+    const skip = new Set(["meta", "jobs", "usage_log", "sqlite_sequence"]);
+    return all
+      .filter((t) => !skip.has(t.name) && !t.name.startsWith("_") && !t.name.startsWith("sqlite_") && !fts.some((f) => t.name.startsWith(`${f}_`)))
+      .map((t) => ({ name: t.name, fts: fts.includes(t.name) }));
+  }
+
+  private copyTable(name: string): { name: string; fts: boolean } {
+    const t = this.copyTables().find((x) => x.name === name);
+    if (!t) throw new Error(`unknown table: ${name}`);
+    return t;
+  }
+
+  /** One page of a table, as JSON text: rows after the given rowid, at least one, about maxBytes in all. */
+  copyExport(table: string, after: number, maxBytes: number): string {
+    const t = this.copyTable(table);
+    const cur = this.sql.exec<Record<string, SqlStorageValue>>(`SELECT rowid AS __rowid, * FROM "${t.name}" WHERE rowid > ? ORDER BY rowid LIMIT 2000`, after);
+    const rows: string[] = [];
+    let size = 0;
+    let last = after;
+    let more = false;
+    for (const row of cur) {
+      if (rows.length && size >= maxBytes) {
+        more = true;
+        break;
+      }
+      const enc: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(row)) enc[k] = v instanceof ArrayBuffer ? { $b64: b64(new Uint8Array(v)) } : v;
+      const text = JSON.stringify(enc);
+      rows.push(text);
+      size += text.length;
+      last = Number(row.__rowid);
+    }
+    if (!more && rows.length === 2000) more = true;
+    return `{"rows":[${rows.join(",")}],"next":${more ? last : "null"}}`;
+  }
+
+  /** Opens an import: only into a campaign with no content yet, or one whose import is still open. */
+  copyBegin(sourceSchema: number): "ok" | "not_empty" | "schema_mismatch" {
+    const info = this.info();
+    if (sourceSchema !== info.schema_version) return "schema_mismatch";
+    if (getMeta(this.sql, "import_open") === "1") return "ok";
+    const used = ["documents", "scenarios", "characters", "images"].some((tb) => this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${tb}`).one().n > 0);
+    if (used) return "not_empty";
+    setMeta(this.sql, "import_open", "1");
+    return "ok";
+  }
+
+  /** Writes a page from copyExport. Repeating a page is harmless: same rowid or key replaces the row. */
+  copyImport(table: string, body: string): { written: number } | "closed" {
+    if (getMeta(this.sql, "import_open") !== "1") return "closed";
+    const t = this.copyTable(table);
+    const page = JSON.parse(body) as { rows: Record<string, unknown>[] };
+    const cols = new Set(this.sql.exec<{ name: string }>(`SELECT name FROM pragma_table_info('${t.name}')`).toArray().map((c) => c.name));
+    this.ctx.storage.transactionSync(() => {
+      for (const row of page.rows) {
+        const keys = Object.keys(row).filter((k) => k !== "__rowid" && cols.has(k));
+        const vals = keys.map((k) => {
+          const v = row[k];
+          return v && typeof v === "object" && "$b64" in v ? unb64(String((v as { $b64: string }).$b64)).buffer : (v as SqlStorageValue);
+        });
+        if (t.fts) {
+          this.sql.exec(`DELETE FROM "${t.name}" WHERE rowid = ?`, Number(row.__rowid));
+          this.sql.exec(`INSERT INTO "${t.name}" (rowid, ${keys.map((k) => `"${k}"`).join(", ")}) VALUES (?, ${keys.map(() => "?").join(", ")})`, Number(row.__rowid), ...vals);
+        } else {
+          this.sql.exec(`INSERT OR REPLACE INTO "${t.name}" (${keys.map((k) => `"${k}"`).join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`, ...vals);
+        }
+      }
+    });
+    return { written: page.rows.length };
+  }
+
+  copyEnd(): CampaignInfo {
+    this.sql.exec("DELETE FROM meta WHERE key = 'import_open'");
+    return this.info();
+  }
+
   // ======================= jobs & usage =======================
 
   listJobs() {
@@ -2263,4 +2359,17 @@ export class CampaignDO extends DurableObject<Env> {
       )
       .toArray();
   }
+}
+
+function b64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function unb64(text: string): Uint8Array {
+  const bin = atob(text);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }

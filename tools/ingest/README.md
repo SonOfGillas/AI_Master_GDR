@@ -1,5 +1,7 @@
 # tools/ingest
 
+Per copiare una campagna intera dal PC alla produzione: `copy_campaign.py` (vedi `docs/DEPLOY.md`, passo 4).
+
 Carica manuali e scenari in un gioco dell'API locale (deve girare `npm run dev:api`). Legge il PDF con PyMuPDF e pulisce il testo: intestazioni ripetute, numeri di pagina, lettere decorative, colonne, capilettera. Poi lo divide per titoli e lo carica a blocchi di 10. Un caricamento interrotto riprende da dove si era fermato: basta rilanciare lo stesso comando.
 
 Il testo non entra mai nel repository. Per ogni PDF lo strumento scrive accanto al PDF, in `~/gdr-materiale/`, una copia `.txt` leggibile di ciò che vedrà il modello. Se il PDF fosse dentro il repository, la copia va invece in `~/gdr-materiale/testi/`.

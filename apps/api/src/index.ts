@@ -490,6 +490,54 @@ const adminCreateInvite: Handler = async ({ env, caller, params }) => {
   return json({ invite, token, join_path: `#/join/${campaign.id}/${token}` }, 201);
 };
 
+// Copy a campaign to another server (Riccardo, 21/12/2026): tools/copy_campaign.py, local -> production.
+const CopyBeginBody = z.object({ schema_version: z.number().int().min(1) });
+const TABLE = /^[a-z][a-z0-9_]{0,40}$/;
+
+const adminCopyManifest: Handler = async ({ env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  return json(await campaignStub(env, campaign.id).copyManifest());
+};
+
+const adminCopyExport: Handler = async ({ request, env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  if (!TABLE.test(params[1]!)) throw notFound("Tabella sconosciuta");
+  const u = new URL(request.url);
+  const after = Number(u.searchParams.get("after") ?? 0) || 0;
+  // The page stays a string from the DO to the browser: the Worker never parses it (CPU on the free plan).
+  const page = await campaignStub(env, campaign.id).copyExport(params[1]!, after, 1_000_000);
+  return new Response(page, { headers: { "content-type": "application/json; charset=utf-8" } });
+};
+
+const adminCopyBegin: Handler = async ({ request, env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  const body = await parseBody(request, CopyBeginBody);
+  const r = await campaignStub(env, campaign.id).copyBegin(body.schema_version);
+  if (r === "not_empty") throw new ApiError(409, "not_empty", "La campagna di arrivo ha già dei contenuti: copia in una campagna nuova");
+  if (r === "schema_mismatch") throw new ApiError(409, "schema_mismatch", "I due server hanno versioni diverse del codice: pubblica la stessa versione su entrambi");
+  return json({ ok: true });
+};
+
+const adminCopyImport: Handler = async ({ request, env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  if (!TABLE.test(params[1]!)) throw notFound("Tabella sconosciuta");
+  const text = await request.text();
+  if (text.length > 20_000_000) throw new ApiError(413, "too_large", "Pagina troppo grande");
+  const r = await campaignStub(env, campaign.id).copyImport(params[1]!, text);
+  if (r === "closed") throw new ApiError(409, "import_closed", "Copia non aperta: prima /copy/begin");
+  return json(r);
+};
+
+const adminCopyEnd: Handler = async ({ env, caller, params }) => {
+  requireAdmin(caller);
+  const campaign = await requireCampaignAccess(env, caller, params[0]!);
+  return json(await campaignStub(env, campaign.id).copyEnd());
+};
+
 const adminListInvites: Handler = async ({ env, caller, params }) => {
   requireAdmin(caller);
   const campaign = await requireCampaignAccess(env, caller, params[0]!);
@@ -566,6 +614,11 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminCreateInvite],
   ["GET", new RegExp(`^/admin/campaigns/${SEG}/invites$`), adminListInvites],
   ["DELETE", new RegExp(`^/admin/campaigns/${SEG}/invites/${SEG}$`), adminRevokeInvite],
+  ["GET", new RegExp(`^/admin/campaigns/${SEG}/copy$`), adminCopyManifest],
+  ["POST", new RegExp(`^/admin/campaigns/${SEG}/copy/begin$`), adminCopyBegin],
+  ["POST", new RegExp(`^/admin/campaigns/${SEG}/copy/end$`), adminCopyEnd],
+  ["GET", new RegExp(`^/admin/campaigns/${SEG}/copy/tables/${SEG}$`), adminCopyExport],
+  ["POST", new RegExp(`^/admin/campaigns/${SEG}/copy/tables/${SEG}$`), adminCopyImport],
   // Phase 2 content routes: /admin/campaigns/:id/<suffix>, ":id" segments become params.
   ...[...contentRoutes, ...characterRoutes].map(([method, suffix, handler]): [string, RegExp, Handler] => [
     method,

@@ -3,7 +3,7 @@
 Questa guida mette online AI Master GDR. Alla fine:
 
 - **la web app** è su GitHub Pages, all'indirizzo `https://sonofgillas.github.io/ai_master_gdr/`. È gratuita e si aggiorna da sola a ogni push su `main`.
-- **l'API** è un Worker Cloudflare con i Durable Objects, all'indirizzo `https://ai-master-gdr-api.<tuo-sottodominio>.workers.dev`. Si aggiorna con un comando.
+- **l'API** è un Worker Cloudflare con i Durable Objects, all'indirizzo `https://ai-master-gdr-api.sonofgillas-gdr.workers.dev`. Si aggiorna con un comando.
 
 I segreti restano solo su Cloudflare, con `wrangler secret put`: non finiscono mai nel repository né su GitHub. Il repository diventa pubblico. Il controllo della cronologia (21/12/2026) ha trovato solo segnaposto e nessun testo di gioco.
 
@@ -19,8 +19,8 @@ export PATH=$HOME/.nvm/versions/node/v22.24.0/bin:$PATH
 
 | Cosa | Dove | Note |
 | --- | --- | --- |
-| Account Cloudflare (ce l'hai già) e sottodominio `workers.dev` | dash.cloudflare.com → Workers & Pages | Il sottodominio si sceglie la prima volta che apri Workers. |
-| Token Cloudflare che può pubblicare Worker | dash.cloudflare.com → My Profile → API Tokens → Create Token → modello **«Edit Cloudflare Workers»** | Aggiungi il permesso **Account → Workers AI → Read**, che serve agli embedding. Poi metti il token in `~/.config/ai-master-gdr/cloudflare.env` al posto di quello vecchio, che probabilmente ha solo Workers AI: `CLOUDFLARE_API_TOKEN=…` e `CLOUDFLARE_ACCOUNT_ID=…`. Il file è fuori dal repository. |
+| Account Cloudflare (ce l'hai già) e sottodominio `workers.dev` | dash.cloudflare.com → Workers & Pages | È `sonofgillas-gdr`. |
+| Token Cloudflare | `~/.config/ai-master-gdr/cloudflare.env`, fuori dal repository | Va bene lo stesso token dello sviluppo: `deploy.sh` e `vapid-prod.sh` leggono lo stesso file di `dev.sh`. Il 21/12/2026 il token risultava già in grado di leggere script Worker, sottodominio e Workers AI. Il permesso di **scrittura** si scopre solo alla prima pubblicazione. Se `wrangler secret put` o `npm run deploy` rispondono con un errore di autenticazione (codice 10000), apri dash.cloudflare.com → My Profile → API Tokens, modifica il token e aggiungi i permessi del modello «Edit Cloudflare Workers» (Account → Workers Scripts → Edit). |
 | Crediti Hugging Face | huggingface.co/settings/billing | Paghi solo il modello LLM. Un turno costa circa mezzo centesimo di dollaro. |
 | Account GitHub `SonOfGillas` | github.com | Il repository va creato (passo 3). |
 
@@ -74,10 +74,10 @@ npm run deploy
 2. i 167 test;
 3. `wrangler deploy --env prod`.
 
-Alla fine stampa l'indirizzo del Worker, del tipo `https://ai-master-gdr-api.<sottodominio>.workers.dev`. Annotalo. Prova che risponda:
+Alla fine stampa l'indirizzo del Worker, `https://ai-master-gdr-api.sonofgillas-gdr.workers.dev`. Prova che risponda:
 
 ```bash
-curl https://ai-master-gdr-api.<sottodominio>.workers.dev/health
+curl https://ai-master-gdr-api.sonofgillas-gdr.workers.dev/health
 ```
 
 Deve rispondere `{"status":"ok","environment":"prod"}`.
@@ -127,7 +127,7 @@ Ogni push che tocca `apps/api` esegue anche i test su GitHub (workflow «API Wor
 Per pubblicare l'API da GitHub invece che dal PC:
 
 1. aggiungi due **segreti** del repository (Secrets and variables → Actions → scheda «Secrets»):
-   - `CLOUDFLARE_API_TOKEN`, il token del passo 1;
+   - `CLOUDFLARE_API_TOKEN`, lo stesso token di `cloudflare.env`;
    - `CLOUDFLARE_ACCOUNT_ID`;
 2. lancia Actions → «API Worker» → Run workflow, con «Pubblica su Cloudflare» spuntato.
 
@@ -135,29 +135,54 @@ GitHub non vede mai `ADMIN_KEY`, `HF_TOKEN` né le chiavi VAPID: restano su Clou
 
 ## 4. Primo avvio in produzione
 
-La produzione parte **vuota**. Campagne, manuali, scenari, pregenerati e immagini del PC restano nel database locale, in `apps/api/.wrangler/`. Vanno ricaricati.
+La produzione parte **vuota**. Campagne, manuali, scenari, pregenerati e immagini del PC restano nel database locale, in `apps/api/.wrangler/`. Si copiano con uno strumento apposito.
 
 1. **Entra come admin.** Apri il sito e inserisci la chiave admin di produzione nel campo «Chiave admin» del menu laterale.
-2. **Crea la campagna**, «Nuovo gioco», come in locale, e annota il suo ID.
-3. **Ricarica il materiale** con gli stessi comandi di `tools/ingest/README.md`, aggiungendo `--api`. La chiave si passa con una variabile d'ambiente, così non resta nella cronologia della shell:
+2. **Copia la campagna dal PC alla produzione.** Avvia l'API locale con `npm run dev:api`, poi da un altro terminale:
 
    ```bash
-   cd tools/ingest
+   cd tools/ingest && .venv/bin/python copy_campaign.py --campaign Ligd38qyIsBw --to https://ai-master-gdr-api.sonofgillas-gdr.workers.dev
    ```
 
-   ```bash
-   read -rs AIMASTER_ADMIN_KEY && export AIMASTER_ADMIN_KEY
-   ```
+   Lo strumento chiede la chiave admin di produzione senza mostrarla; quella locale la legge da `.dev.vars`. Crea in produzione una campagna con lo stesso titolo e ci copia, tabella per tabella:
 
-   (incolla la chiave admin di produzione e premi Invio: non si vede)
+   - manuali con indice di ricerca ed embedding;
+   - riassunto delle regole e glossario;
+   - scenari già preparati;
+   - immagini con le approvazioni;
+   - pregenerati e impostazioni.
 
-   ```bash
-   .venv/bin/python ingest.py --api https://ai-master-gdr-api.<sottodominio>.workers.dev rules ~/gdr-materiale/…/manuale.pdf --campaign ID --title "…" --lang en
-   ```
+   Non rifà nessuna chiamata LLM e non consuma quota di Workers AI.
 
-   Fai lo stesso per gli scenari (con `--prepare`), i pregenerati (`pregens`) e le immagini (`images`, poi approvale in «Contenuti»). Gli ID di scenari e immagini in produzione sono nuovi: rileggili dalla pagina Contenuti.
+   **Non copia** partite, giocatori, inviti e consumi: in produzione si creano partite e inviti nuovi. Insieme alla campagna nasce anche una «Prima partita» vuota, che puoi usare o archiviare.
 
-   Se carichi molto materiale in un giorno solo, gli embedding possono finire la quota gratuita giornaliera di Workers AI. Il caricamento si interrompe: basta rilanciare lo stesso comando il giorno dopo, perché riprende da dove si era fermato.
+   Prova del 21/12/2026 tra due server locali: 7225 righe e 200 immagini (43 MB) copiate in 4 secondi. Il contesto del Master in arrivo era identico a quello di partenza.
+
+   Se si interrompe, rilancialo con `--into ID`, usando l'ID che ha stampato all'inizio: ricopia tutto senza fare danni. Copia solo in una campagna vuota, e solo se i due server hanno la stessa versione del codice: pubblica prima con `npm run deploy`.
+3. **Controlla in «Contenuti»** che scenari, immagini e pregenerati ci siano.
+
+**Alternativa**, per caricare in produzione materiale nuovo che non hai in locale. Ricarica il materiale con gli stessi comandi di `tools/ingest/README.md`, aggiungendo `--api`. La chiave si passa con una variabile d'ambiente, così non resta nella cronologia della shell:
+
+```bash
+cd tools/ingest
+```
+
+```bash
+read -rs AIMASTER_ADMIN_KEY && export AIMASTER_ADMIN_KEY
+```
+
+(incolla la chiave admin di produzione e premi Invio: non si vede)
+
+```bash
+.venv/bin/python ingest.py --api https://ai-master-gdr-api.sonofgillas-gdr.workers.dev rules ~/gdr-materiale/…/manuale.pdf --campaign ID --title "…" --lang en
+```
+
+Fai lo stesso per gli scenari (con `--prepare`), i pregenerati (`pregens`) e le immagini (`images`, poi approvale in «Contenuti»). Gli ID di scenari e immagini in produzione sono nuovi: rileggili dalla pagina Contenuti.
+
+Se carichi molto materiale in un giorno solo, gli embedding possono finire la quota gratuita giornaliera di Workers AI. Il caricamento si interrompe: basta rilanciare lo stesso comando il giorno dopo, perché riprende da dove si era fermato.
+
+Poi, in tutti e due i casi:
+
 4. **Crea la partita e l'invito**, poi manda il link d'invito agli amici, in privato.
 5. **Ognuno sul telefono**:
    - apre il link e sceglie il nome;

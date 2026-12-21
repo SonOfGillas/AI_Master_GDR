@@ -21,6 +21,6 @@ export default defineConfig({
         }, },
     }),
   ],
-  // workerd cold start under WSL can exceed the default 5 s on the first test of a file.
-  test: { testTimeout: 20_000 },
+  // workerd cold start under WSL can exceed the default 5 s; long turn tests near 21 s under a full run (21/12/2026).
+  test: { testTimeout: 60_000 },
 });

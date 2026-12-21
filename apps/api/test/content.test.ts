@@ -552,3 +552,58 @@ describe("rules compressed (16.7)", () => {
   });
 });
 
+
+// Copy to production (Riccardo, 21/12/2026): tools/copy_campaign.py does these same calls between two servers.
+describe("copying a campaign to another server", () => {
+  async function raw(method: string, path: string, body?: string) {
+    const res = await exports.default.fetch(new Request("https://api.test" + path, { method, headers: { "x-admin-key": ADMIN }, body }));
+    return { status: res.status, text: await res.text() };
+  }
+
+  it("copies every table page by page, blobs and search index included, only into an empty campaign", async () => {
+    const src = await newCampaign();
+    await loadRules(src);
+    const img = await call("POST", `/admin/campaigns/${src}/images`, {
+      source_name: "Props.pdf", page: 3, ord: 0, kind: "player", label: "Lettera del guardiano", scenario_id: null, mime: "image/jpeg",
+      width: 300, height: 400, data_base64: btoa(String.fromCharCode(0xff, 0xd8, 7, 200, 0, 0xff, 0xd9)),
+    });
+    expect(img.status).toBe(201);
+
+    const manifest = (await call("GET", `/admin/campaigns/${src}/copy`)).data;
+    expect(manifest.tables.map((t: { name: string }) => t.name)).not.toContain("jobs");
+    expect(manifest.tables.find((t: { name: string }) => t.name === "rules_fts")).toMatchObject({ fts: true, rows: 4 });
+    expect((await call("GET", `/admin/campaigns/${src}/copy`, undefined, null)).status).toBe(401);
+
+    const dst = await newCampaign();
+    expect((await call("POST", `/admin/campaigns/${dst}/copy/begin`, { schema_version: manifest.schema_version + 1 })).status).toBe(409);
+    expect((await call("POST", `/admin/campaigns/${dst}/copy/begin`, { schema_version: manifest.schema_version })).status).toBe(200);
+    for (const t of manifest.tables as { name: string; rows: number }[]) {
+      let after = 0;
+      for (;;) {
+        const page = await raw("GET", `/admin/campaigns/${src}/copy/tables/${t.name}?after=${after}`);
+        expect(page.status).toBe(200);
+        const imp = await raw("POST", `/admin/campaigns/${dst}/copy/tables/${t.name}`, page.text);
+        expect(imp.status).toBe(200);
+        const next = JSON.parse(page.text).next as number | null;
+        if (next === null) break;
+        after = next;
+      }
+    }
+    // Repeating a page changes nothing.
+    const again = await raw("GET", `/admin/campaigns/${src}/copy/tables/rules_chunks?after=0`);
+    expect((await raw("POST", `/admin/campaigns/${dst}/copy/tables/rules_chunks`, again.text)).status).toBe(200);
+    expect((await call("POST", `/admin/campaigns/${dst}/copy/end`)).status).toBe(200);
+    expect((await raw("POST", `/admin/campaigns/${dst}/copy/tables/rules_chunks`, again.text)).status).toBe(409); // closed
+
+    const copied = (await call("GET", `/admin/campaigns/${dst}/copy`)).data;
+    expect(copied.tables).toEqual(manifest.tables);
+    const file = await exports.default.fetch(new Request(`https://api.test/admin/campaigns/${dst}/images/${img.data.image.id}/file`, { headers: { "x-admin-key": ADMIN } }));
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xd8, 7, 200, 0, 0xff, 0xd9]));
+    await runInDurableObject(env.CAMPAIGN.get(env.CAMPAIGN.idFromName(dst)), async (instance: CampaignDO) => {
+      const i = instance as unknown as { headingChunk(n: string): { heading_path: string } | null };
+      expect(i.headingChunk("Stealth")?.heading_path).toBe("4. Skills › Stealth");
+    });
+    // A campaign with content never takes a copy.
+    expect((await call("POST", `/admin/campaigns/${src}/copy/begin`, { schema_version: manifest.schema_version })).status).toBe(409);
+  });
+});
