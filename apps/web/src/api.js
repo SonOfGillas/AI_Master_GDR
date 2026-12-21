@@ -20,6 +20,12 @@ export function setPlayerKey(key) {
   if (/^[A-Za-z0-9_-]{22,128}$/.test(key)) localStorage.setItem(PLAYER_KEY, key);
 }
 
+/** "Esci": this browser forgets who it is and becomes a new player (it can log in by name again). */
+export function logoutPlayer() {
+  localStorage.removeItem(PLAYER_KEY);
+  localStorage.removeItem("aimaster.display_name");
+}
+
 export const adminKey = () => sessionStorage.getItem(ADMIN_KEY);
 export const setAdminKey = (key) =>
   key ? sessionStorage.setItem(ADMIN_KEY, key) : sessionStorage.removeItem(ADMIN_KEY);
@@ -77,8 +83,15 @@ export const api = {
     return res.ok;
   },
 
-  join: (campaignId, token) =>
-    request("POST", "/join", { body: { campaign_id: campaignId, invite_token: token }, asPlayer: true }),
+  join: (campaignId, token, displayName) =>
+    request("POST", "/join", { body: { campaign_id: campaignId, invite_token: token, ...(displayName ? { display_name: displayName } : {}) }, asPlayer: true }),
+  // Login by name, no password (Riccardo, 20/12/2026): the invite is the shared secret.
+  joinMembers: (campaignId, token) =>
+    request("POST", "/join/members", { body: { campaign_id: campaignId, invite_token: token }, asPlayer: true }),
+  joinAs: (campaignId, token, name) =>
+    request("POST", "/join/as", { body: { campaign_id: campaignId, invite_token: token, name }, asPlayer: true }),
+  me: () => request("GET", "/me", { asPlayer: true }),
+  setMyName: (campaignId, name) => request("PUT", `/campaigns/${campaignId}/me`, { body: { display_name: name }, asPlayer: true }),
   listCampaigns: () => request("GET", "/campaigns"),
   getCampaign: (id) => request("GET", `/campaigns/${id}`),
   getMatch: (id) => request("GET", `/matches/${id}`),

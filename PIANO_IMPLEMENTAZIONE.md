@@ -57,7 +57,7 @@ Se il codice esistente contraddice questo file, segui il file. Se il file non ba
 
 - Nessun timer di turno e nessun avvio automatico della narrazione dopo un'attesa.
 - Nessuna modalità a round per ora.
-- Nessun sistema di login o account.
+- Nessun sistema di login o account con password. Modifica del 20/12/2026 (Riccardo): login per nome, senza password, con il link d'invito come segreto comune (vedi 16.x Web app).
 - Nessuna riscrittura integrale di log o memoria da parte dell'LLM.
 - Nessun numero di una scheda che venga dall'LLM senza validazione e registrazione.
 - Nessun testo di manuali, scenari, schede o partite nel repository pubblico.
@@ -1130,4 +1130,9 @@ Richiesta di Riccardo: una campagna può essere scritta per un'edizione diversa 
 ### 16.x Gioco asincrono al posto del tempo reale (Riccardo, 20/12/2026)
 
 Sostituisce la parte «tempo reale» della Fase 6 (WebSocket, presenze): non si fa. Il gioco è asincrono: il party è fisso dall'inizio della partita, un PG resta un PG anche quando il suo giocatore è offline, il Master risponde solo quando hanno risposto tutti i PG del gruppo (anche con «Non faccio nulla»), e se nessuno fa niente il giro ricomincia senza chiamare l'LLM. Un giocatore rientra nel suo PG dallo stesso browser o con il suo link personale. Della Fase 6 restano da decidere con Riccardo i limiti (al minuto per posto, tetto giornaliero), la pagina dei consumi e `docs/ADMIN.md`.
+
+### 16.x Web app e login per nome (Riccardo, 20/12/2026)
+
+- L'app è una web app installabile: manifest, icone, service worker (pagine e file con la rete prima e la copia salvata dopo; l'API non si salva mai), bottone «Installa l'app» dove il browser lo offre.
+- Login per nome senza password: ogni giocatore ha un nome nella campagna. Da un browser nuovo si apre il link d'invito e si sceglie il proprio nome tra «Sono già nel gioco»; la chiave di quel browser diventa un alias della chiave del giocatore, con gli stessi personaggi in tutte le partite. «Esci» fa dimenticare al browser chi è.
 

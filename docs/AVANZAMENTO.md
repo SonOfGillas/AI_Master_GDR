@@ -901,3 +901,16 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
 - Bottone «Non faccio nulla» ridisegnato: accanto a «Invia», alto uguale, con un'icona; su telefono sta sopra «Invia».
 - Party diviso: il messaggio del Master porta l'etichetta «Scena di: …» con i PG che la scena riguarda («te» se è la tua). La decide il raggruppamento del sistema, non l'LLM. Con il party tutto insieme non c'è.
 - In tutto 160 test Worker verdi.
+
+## Web app, login per nome e spettatore admin (Riccardo, 20/12/2026)
+
+- **Web app installabile**: manifest, icone, service worker e bottone «Installa l'app» dove il browser lo offre (su iPhone: Condividi → Aggiungi a Home). Il service worker salva pagine e file con la rete prima; l'API non la salva mai. L'app chiede anche al browser di non cancellare da solo i suoi dati, chiave del giocatore compresa.
+- **Login per nome, senza password** (il piano diceva «niente login»: l'ha cambiato Riccardo).
+  - Aprendo l'invito si sceglie «Sono già nel gioco» con il proprio nome, oppure «Sono nuovo» scrivendone uno.
+  - Il browser nuovo diventa quel giocatore, con i suoi personaggi in tutte le partite. Tecnicamente la sua chiave diventa un alias di quella del giocatore.
+  - L'invito resta il segreto comune: senza invito non si vedono i nomi.
+  - Due giocatori della stessa campagna non possono avere lo stesso nome. Un browser che è già un altro giocatore deve prima fare «Esci».
+  - In alto a sinistra c'è «Giochi come Nome · Esci». Chi era entrato prima dei nomi ha «Scegli il nome».
+- **Spettatore admin**: in ogni partita l'admin ha «Guarda da spettatore» / «Torna a giocare», anche quando il suo browser gioca un personaggio.
+- **Scelta del personaggio**: a partita cominciata spiega come riprendere il proprio PG da un altro browser o dopo l'incognito.
+- Migrazione 2 della directory: colonna `display_name` dei membri e tabella `key_aliases`.

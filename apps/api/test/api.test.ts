@@ -126,6 +126,30 @@ describe("new game, invite and join", () => {
     ).toBe(200);
   });
 
+  it("login by name: another browser with the invite picks a name and becomes that player (Riccardo, 20/12/2026)", async () => {
+    const game = await newGame("Nomi");
+    const inv = await invite(game.campaign.id);
+    const body = (extra: Record<string, unknown> = {}) => ({ campaign_id: game.campaign.id, invite_token: inv.token, ...extra });
+    const phone = playerKey();
+    expect((await call("POST", "/join", { player: phone, body: body({ display_name: "Riccardo" }) })).status).toBe(200);
+    // A second player cannot take the same name (case and accents aside).
+    const other = playerKey();
+    expect((await call("POST", "/join", { player: other, body: body({ display_name: "riccardo" }) })).status).toBe(409);
+    expect((await call("POST", "/join", { player: other, body: body({ display_name: "Luca" }) })).status).toBe(200);
+    // A new browser sees the names, and becomes Riccardo: same campaigns, same identity.
+    const laptop = playerKey();
+    const names = await call("POST", "/join/members", { player: laptop, body: body() });
+    expect(names.data).toEqual({ names: ["Riccardo", "Luca"], me: null, member: false });
+    expect((await call("POST", "/join/as", { player: laptop, body: body({ name: "Gigi" }) })).status).toBe(404);
+    expect((await call("POST", "/join/as", { player: laptop, body: body({ name: "riccardo" }) })).status).toBe(200);
+    expect((await call("GET", "/me", { player: laptop })).data.names).toEqual([{ campaign_id: game.campaign.id, display_name: "Riccardo" }]);
+    expect((await call("POST", "/join/members", { player: laptop, body: body() })).data.me).toBe("Riccardo");
+    // Luca's browser is already someone: it must log out before becoming Riccardo.
+    expect((await call("POST", "/join/as", { player: other, body: body({ name: "Riccardo" }) })).status).toBe(409);
+    // Without the invite, no names.
+    expect((await call("POST", "/join/members", { player: laptop, body: body({ invite_token: "x".repeat(30) }) })).status).toBe(403);
+  });
+
   it("refuses wrong, foreign and revoked invites", async () => {
     const a = await newGame("A");
     const b = await newGame("B");

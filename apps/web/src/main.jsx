@@ -11,3 +11,13 @@ createRoot(document.getElementById("root")).render(
     </ErrorBoundary>
   </React.StrictMode>
 );
+
+// Web app (Riccardo, 20/12/2026): the service worker makes it installable; persistent storage asks the
+// browser not to clear the player's key on its own.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
+  });
+}
+navigator.storage?.persist?.().catch(() => {});
+

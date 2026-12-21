@@ -20,6 +20,13 @@ export const DIRECTORY_MIGRATIONS: readonly Migration[] = [
     campaign_id TEXT NOT NULL REFERENCES campaigns(id), player_key_hash TEXT NOT NULL,
     joined_at TEXT NOT NULL, PRIMARY KEY (campaign_id, player_key_hash));
   `,
+  // v2 — login by name, no password (Riccardo, 20/12/2026: "un login per nome senza password, tanto è
+  // giocato tra amici"). A member has a name in the campaign; another browser that opens a valid invite
+  // and picks that name becomes the same player: its key is an alias of the member's key.
+  `
+  ALTER TABLE members ADD COLUMN display_name TEXT;
+  CREATE TABLE key_aliases (alias_hash TEXT PRIMARY KEY, player_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+  `,
 ];
 
 export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [

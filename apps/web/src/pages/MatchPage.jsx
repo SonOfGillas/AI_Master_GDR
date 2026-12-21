@@ -138,14 +138,9 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const myChar = seats.characters.find((ch) => ch.id === mine);
   const colors = Object.fromEntries(seats.characters.map((ch) => [ch.id, ch.color]));
 
-  return (
-    <div className="match-layout" data-pane={pane}>
-      <div className="match-tabs" role="tablist">
-        <button className={pane === "chat" ? "active" : ""} onClick={() => setPane("chat")}>Chat</button>
-        <button className={pane === "side" ? "active" : ""} onClick={() => setPane("side")}>{mine ? "Scheda e tavolo" : "Tavolo"}</button>
-      </div>
-      <div className="chat-view">
-        <div className="panel-head padded">
+  // Which game and match, who I play, the admin's controls. On a phone it sits in "Scheda e tavolo",
+  // so that the chat has all the room (Riccardo, 21/12/2026).
+  const matchHead = (
           <div>
             <button className="link-btn" onClick={() => go(`/campaign/${info.campaign.campaign_id}`)}>← {info.campaign.title}</button>
             <h2>{info.scenario ? info.scenario.title : info.match.title}</h2>
@@ -173,6 +168,22 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
                 onChanged={async () => { setInfo(await api.getMatch(matchId)); await poll(); }} />
             )}
           </div>
+  );
+
+  return (
+    <div className="match-layout" data-pane={pane}>
+      {/* Phone: the game's name and a back arrow in place of the app's bar (Riccardo, 21/12/2026). */}
+      <header className="match-mobile-bar">
+        <button className="back-btn" onClick={() => go(`/campaign/${info.campaign.campaign_id}`)} aria-label="Torna al gioco">←</button>
+        <strong>{info.campaign.title}</strong>
+      </header>
+      <div className="match-tabs" role="tablist">
+        <button className={pane === "chat" ? "active" : ""} onClick={() => setPane("chat")}>Chat</button>
+        <button className={pane === "side" ? "active" : ""} onClick={() => setPane("side")}>{mine ? "Scheda e tavolo" : "Tavolo"}</button>
+      </div>
+      <div className="chat-view">
+        <div className="panel-head padded match-head-desktop">
+          {matchHead}
         </div>
         {combat && <CombatBar combat={combat} me={myChar} colors={colors} />}
         {!combat && chase && <ChaseBar chase={chase} me={myChar} colors={colors} />}
@@ -209,6 +220,9 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         />
       </div>
       <aside className="side-panel">
+        <div className="panel-head padded match-head-mobile">
+          {matchHead}
+        </div>
         <div className="side-tabs" role="tablist">
           <button className={side === "sheet" ? "active" : ""} onClick={() => setSide("sheet")}>{mine ? "Scheda" : "Tavolo"}</button>
           <button className={side === "diary" ? "active" : ""} onClick={() => setSide("diary")}>Diario</button>
@@ -797,7 +811,7 @@ function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason
             ? "Scrivi cosa correggere: schede, PF, armi, scene, legami, nemici, scontro, morti… Tutto si annulla con «Annulla»."
             : mode === "oog"
             ? "Una domanda al Master su regole o situazione: non cambia la storia."
-            : busyReason ?? "Scrivi cosa fa il tuo personaggio. Per tirare i dadi scrivi / e scegli dal menu.")}
+            : busyReason ?? <span className="hint-default">Scrivi cosa fa il tuo personaggio. Per tirare i dadi scrivi / e scegli dal menu.</span>)}
         </span>
       </div>
       <div className="input-row">

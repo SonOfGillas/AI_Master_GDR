@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { adminKey, api, setAdminKey, setPlayerKey } from "./api.js";
+import { adminKey, api, logoutPlayer, setAdminKey, setPlayerKey } from "./api.js";
 import CampaignPage from "./pages/CampaignPage.jsx";
 import ContentPage from "./pages/ContentPage.jsx";
 import HomePage from "./pages/HomePage.jsx";
@@ -73,7 +73,7 @@ export default function App() {
   else page = <HomePage {...ctx} />;
 
   return (
-    <div className="app">
+    <div className={`app ${route.name === "match" ? "route-match" : ""}`}>
       {/* Phone: a top bar with the menu button; the sidebar slides in over the page. */}
       <header className="mobile-bar">
         <button className="menu-btn" onClick={() => setMenuOpen(true)} aria-label="Apri il menu">☰</button>
@@ -110,6 +110,8 @@ export default function App() {
           </div>
         </div>
 
+        <InstallButton />
+        <PlayerBox routeKey={route.name + route.params.join("/")} />
         <AdminBox isAdmin={isAdmin} onUnlock={unlock} onLock={lock} />
         <small className={online === false ? "warn-text" : "muted"}>
           {online === null ? "…" : online ? `API: ${api.baseUrl}` : `API non raggiungibile: ${api.baseUrl}`}
@@ -125,6 +127,78 @@ export default function App() {
         )}
         <div className="content">{page}</div>
       </main>
+    </div>
+  );
+}
+
+/** "Installa l'app" where the browser offers it (Chrome, Edge, Android); on iPhone: Condividi → Aggiungi a Home. */
+function InstallButton() {
+  const [prompt, setPrompt] = useState(null);
+  useEffect(() => {
+    const on = (e) => {
+      e.preventDefault();
+      setPrompt(e);
+    };
+    window.addEventListener("beforeinstallprompt", on);
+    return () => window.removeEventListener("beforeinstallprompt", on);
+  }, []);
+  if (!prompt) return null;
+  return (
+    <button className="install-btn" onClick={async () => {
+      prompt.prompt();
+      await prompt.userChoice.catch(() => null);
+      setPrompt(null);
+    }}>◆ Installa l'app</button>
+  );
+}
+
+/**
+ * Who this browser plays as (login by name, Riccardo 20/12/2026), and "Esci": the browser forgets it,
+ * and the player gets back in from the invite by picking their name.
+ */
+function PlayerBox({ routeKey }) {
+  const [names, setNames] = useState([]);
+  const [unnamed, setUnnamed] = useState([]);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    api.me()
+      .then((r) => {
+        setNames([...new Set((r.names ?? []).map((x) => x.display_name).filter(Boolean))]);
+        setUnnamed((r.names ?? []).filter((x) => !x.display_name).map((x) => x.campaign_id));
+      })
+      .catch(() => setNames([]));
+  }, [routeKey, n]);
+  // A player who joined before names existed: one name for every campaign without one.
+  const giveName = async () => {
+    const name = window.prompt("Il tuo nome nel gioco (lo sceglierai per rientrare da un altro dispositivo):", localStorage.getItem("aimaster.display_name") ?? names[0] ?? "");
+    if (!name || !name.trim()) return;
+    try {
+      for (const c of unnamed) await api.setMyName(c, name.trim());
+      localStorage.setItem("aimaster.display_name", name.trim());
+    } catch (err) {
+      window.alert(err.message);
+    }
+    setN((x) => x + 1);
+  };
+  if (!names.length && !unnamed.length) return null;
+  if (!names.length) {
+    return (
+      <div className="admin-box who-am-i">
+        <span className="muted">Non hai ancora un nome nel gioco</span>
+        <button className="link-btn" onClick={giveName}>Scegli il nome</button>
+      </div>
+    );
+  }
+  const out = () => {
+    if (!window.confirm("Questo browser dimentica chi sei. Per tornare: apri il link d'invito e scegli il tuo nome tra «Sono già nel gioco».")) return;
+    logoutPlayer();
+    window.location.replace(`${window.location.pathname}#/`);
+    window.location.reload();
+  };
+  return (
+    <div className="admin-box who-am-i">
+      <span>Giochi come <strong>{names.join(", ")}</strong></span>
+      <button className="link-btn" onClick={out}>Esci</button>
     </div>
   );
 }

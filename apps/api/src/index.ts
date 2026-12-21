@@ -26,7 +26,9 @@ export { MatchDO } from "./do/match";
 const ID = /^[A-Za-z0-9_-]{6,64}$/;
 
 const Title = z.string().trim().min(1).max(120);
-const JoinBody = z.object({ campaign_id: z.string().regex(ID), invite_token: z.string().min(20).max(200) });
+const JoinBody = z.object({ campaign_id: z.string().regex(ID), invite_token: z.string().min(20).max(200), display_name: z.string().trim().min(1).max(40).optional() });
+const LoginBody = z.object({ campaign_id: z.string().regex(ID), invite_token: z.string().min(20).max(200), name: z.string().trim().min(1).max(40) });
+const NameBody = z.object({ display_name: z.string().trim().min(1).max(40) });
 const NewCampaignBody = z.object({ title: Title, first_match_title: Title.optional() });
 const NewMatchBody = z.object({ title: Title, scenario_id: z.string().regex(ID).optional() });
 const ClaimBody = z.object({ display_name: z.string().trim().min(1).max(40), switch: z.boolean().default(false) });
@@ -86,8 +88,47 @@ const join: Handler = async ({ request, env, caller }) => {
   const body = await parseBody(request, JoinBody);
   const result = await directory(env).join(body.campaign_id, await sha256Hex(body.invite_token), caller.keyHash);
   if (result !== "ok") throw new ApiError(403, "invalid_invite", "Invito non valido o revocato");
+  if (body.display_name) {
+    const named = await directory(env).setName(body.campaign_id, caller.keyHash, body.display_name);
+    if (named === "name_taken") throw new ApiError(409, "name_taken", `«${body.display_name}» è già il nome di un altro giocatore: se sei tu, scegli «Sono già nel gioco»`);
+  }
   const campaign = await directory(env).getCampaign(body.campaign_id);
   return json({ campaign });
+};
+
+/** With the invite: the players' names, and who this browser is (login by name, Riccardo 20/12/2026). */
+const joinMembers: Handler = async ({ request, env, caller }) => {
+  if (caller.kind !== "player") throw unauthorized("Serve la chiave giocatore (X-Player-Key)");
+  const body = await parseBody(request, JoinBody);
+  const r = await directory(env).inviteMembers(body.campaign_id, await sha256Hex(body.invite_token), caller.keyHash);
+  if (r === "invalid_invite") throw new ApiError(403, "invalid_invite", "Invito non valido o revocato");
+  return json(r);
+};
+
+/** "Sono già nel gioco": this browser becomes the player with that name, no password. */
+const joinAs: Handler = async ({ request, env, caller }) => {
+  if (caller.kind !== "player") throw unauthorized("Serve la chiave giocatore (X-Player-Key)");
+  const body = await parseBody(request, LoginBody);
+  const r = await directory(env).loginAs(body.campaign_id, await sha256Hex(body.invite_token), caller.rawHash, body.name);
+  if (r === "invalid_invite") throw new ApiError(403, "invalid_invite", "Invito non valido o revocato");
+  if (r === "unknown_name") throw notFound(`Nessun giocatore si chiama «${body.name}» in questa campagna`);
+  if (r === "already_other") throw new ApiError(409, "already_other", "Questo browser è già un altro giocatore della campagna: prima esci («Esci» in alto)");
+  return json({ campaign: await directory(env).getCampaign(body.campaign_id), name: body.name });
+};
+
+/** The player's own name in a campaign. */
+const setMyName: Handler = async ({ request, env, caller, params }) => {
+  if (caller.kind !== "player") throw unauthorized("Serve la chiave giocatore (X-Player-Key)");
+  const body = await parseBody(request, NameBody);
+  const r = await directory(env).setName(params[0]!, caller.keyHash, body.display_name);
+  if (r === "not_member") throw forbidden("Non fai parte di questa campagna: serve un link d'invito");
+  if (r === "name_taken") throw new ApiError(409, "name_taken", `«${body.display_name}» è già il nome di un altro giocatore`);
+  return json({ display_name: body.display_name });
+};
+
+const me: Handler = async ({ env, caller }) => {
+  if (caller.kind !== "player") return json({ role: caller.kind, names: [] });
+  return json({ role: "player", names: await directory(env).myNames(caller.keyHash) });
 };
 
 const listCampaigns: Handler = async ({ env, caller }) => {
@@ -436,6 +477,10 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/health$/, health],
   ["GET", /^\/whoami$/, whoami],
   ["POST", /^\/join$/, join],
+  ["POST", /^\/join\/members$/, joinMembers],
+  ["POST", /^\/join\/as$/, joinAs],
+  ["GET", /^\/me$/, me],
+  ["PUT", new RegExp(`^/campaigns/${SEG}/me$`), setMyName],
   ["GET", /^\/campaigns$/, listCampaigns],
   ["GET", new RegExp(`^/campaigns/${SEG}$`), getCampaign],
   ["GET", new RegExp(`^/matches/${SEG}$`), getMatch],
@@ -499,6 +544,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (method !== request.method) continue;
     // Admin routes reject before anything else, so they always answer 401 without a valid key.
     const caller = await identify(request, env);
+    // Login by name: a browser key may stand for another player's (one lookup in the directory).
+    if (caller.kind === "player") caller.keyHash = await directory(env).resolveKey(caller.rawHash);
     if (path.startsWith("/admin/")) requireAdmin(caller);
     return await handler({ request, env, caller, params: m.slice(1).map(decodeURIComponent) });
   }

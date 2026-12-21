@@ -34,7 +34,8 @@ const PLAYER_KEY = /^[A-Za-z0-9_-]{22,128}$/;
 
 export type Caller =
   | { kind: "admin" }
-  | { kind: "player"; keyHash: string }
+  // keyHash: the player (an alias resolved, login by name); rawHash: this browser's own key.
+  | { kind: "player"; keyHash: string; rawHash: string }
   | { kind: "anonymous" };
 
 /**
@@ -49,7 +50,8 @@ export async function identify(request: Request, env: Env): Promise<Caller> {
   const playerKey = request.headers.get("x-player-key");
   if (playerKey !== null) {
     if (!PLAYER_KEY.test(playerKey)) throw unauthorized("Chiave giocatore non valida");
-    return { kind: "player", keyHash: await sha256Hex(playerKey) };
+    const h = await sha256Hex(playerKey);
+    return { kind: "player", keyHash: h, rawHash: h };
   }
   return { kind: "anonymous" };
 }

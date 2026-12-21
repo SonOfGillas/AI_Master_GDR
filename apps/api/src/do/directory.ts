@@ -160,6 +160,63 @@ export class DirectoryDO extends DurableObject<Env> {
     return "ok";
   }
 
+  // ---------- login by name (Riccardo, 20/12/2026) ----------
+
+  /** The player behind a browser key: itself, or the member it logged in as. */
+  resolveKey(hash: string): string {
+    return this.sql.exec<{ p: string }>("SELECT player_hash AS p FROM key_aliases WHERE alias_hash = ?", hash).toArray()[0]?.p ?? hash;
+  }
+
+  private validInvite(campaignId: string, tokenHash: string): boolean {
+    return this.sql.exec("SELECT 1 FROM invites WHERE campaign_id = ? AND token_hash = ? AND revoked_at IS NULL", campaignId, tokenHash).toArray().length > 0;
+  }
+
+  private sameName(a: string, b: string) {
+    const n = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+    return n(a) === n(b);
+  }
+
+  /** With a valid invite: the names of the campaign's players, and who this browser is. */
+  inviteMembers(campaignId: string, tokenHash: string, playerHash: string): { names: string[]; me: string | null; member: boolean } | "invalid_invite" {
+    if (!this.validInvite(campaignId, tokenHash)) return "invalid_invite";
+    const rows = this.sql.exec<{ player_key_hash: string; display_name: string | null }>("SELECT player_key_hash, display_name FROM members WHERE campaign_id = ? ORDER BY joined_at", campaignId).toArray();
+    const mine = rows.find((r) => r.player_key_hash === playerHash);
+    return { names: rows.map((r) => r.display_name).filter((n): n is string => !!n), me: mine?.display_name ?? null, member: !!mine };
+  }
+
+  /** Sets the player's name in the campaign; another player cannot have it. */
+  setName(campaignId: string, playerHash: string, name: string): "ok" | "name_taken" | "not_member" {
+    const rows = this.sql.exec<{ player_key_hash: string; display_name: string | null }>("SELECT player_key_hash, display_name FROM members WHERE campaign_id = ?", campaignId).toArray();
+    if (!rows.some((r) => r.player_key_hash === playerHash)) return "not_member";
+    if (rows.some((r) => r.player_key_hash !== playerHash && r.display_name && this.sameName(r.display_name, name))) return "name_taken";
+    this.sql.exec("UPDATE members SET display_name = ? WHERE campaign_id = ? AND player_key_hash = ?", name, campaignId, playerHash);
+    return "ok";
+  }
+
+  /**
+   * This browser becomes the player with that name (no password: the invite is the shared secret). A
+   * browser that is already another player of this campaign must log out first.
+   */
+  loginAs(campaignId: string, tokenHash: string, rawHash: string, name: string): "ok" | "invalid_invite" | "unknown_name" | "already_other" {
+    if (!this.validInvite(campaignId, tokenHash)) return "invalid_invite";
+    const rows = this.sql.exec<{ player_key_hash: string; display_name: string | null }>("SELECT player_key_hash, display_name FROM members WHERE campaign_id = ?", campaignId).toArray();
+    const target = rows.find((r) => r.display_name && this.sameName(r.display_name, name));
+    if (!target) return "unknown_name";
+    const current = this.resolveKey(rawHash);
+    if (current === target.player_key_hash) return "ok";
+    if (rows.some((r) => r.player_key_hash === current)) return "already_other";
+    this.sql.exec(
+      "INSERT INTO key_aliases (alias_hash, player_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(alias_hash) DO UPDATE SET player_hash = excluded.player_hash, created_at = excluded.created_at",
+      rawHash, target.player_key_hash, now(),
+    );
+    return "ok";
+  }
+
+  /** This player's names, campaign by campaign (for the header). */
+  myNames(playerHash: string): { campaign_id: string; display_name: string | null }[] {
+    return this.sql.exec<{ campaign_id: string; display_name: string | null }>("SELECT campaign_id, display_name FROM members WHERE player_key_hash = ?", playerHash).toArray();
+  }
+
   isMember(campaignId: string, playerKeyHash: string): boolean {
     return (
       this.sql

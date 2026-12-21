@@ -692,3 +692,31 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .round-bar { padding: 6px var(--pad); font-size: 13px; border-top: 1px solid var(--line); }
 .round-group { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; flex-wrap: wrap; }
 .round-group.mine { color: #fde68a; }
+.join-page { max-width: 520px; margin: 40px auto; padding: 0 16px; }
+.join-block { margin: 18px 0; padding: 14px 16px; border: 1px solid var(--field-border); border-radius: 12px; }
+.join-block h3 { margin: 0 0 4px; }
+.join-names { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.join-new { display: flex; gap: 8px; margin-top: 10px; }
+.join-new input { flex: 1; min-width: 0; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 10px; padding: 8px 12px; }
+.who-am-i { font-size: 13px; }
+.install-btn { margin: 6px 0; width: 100%; background: rgba(109, 91, 208, .18); border: 1px solid var(--accent); color: #fff; border-radius: 10px; }
+
+/* ------------------------------------------- the chat on a phone (Riccardo, 21/12/2026) */
+.match-mobile-bar, .match-head-mobile { display: none; }
+@media (max-width: 899px) {
+  .route-match .mobile-bar { display: none; }
+  .match-mobile-bar {
+    display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+    padding: 6px var(--pad); padding-top: max(6px, env(safe-area-inset-top));
+    border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  .match-mobile-bar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+  .match-mobile-bar .back-btn {
+    min-height: 36px; width: 36px; padding: 0; display: grid; place-items: center; font-size: 20px; line-height: 1;
+    background: #232330; color: #e8e6f0; border: 1px solid var(--field-border); border-radius: 8px;
+  }
+  .match-head-desktop { display: none; }
+  .match-head-mobile { display: block; border-bottom: 1px solid var(--line); }
+  .hint-default { display: none; }
+  .mode-hint:has(> .hint-default:only-child) { display: none; }
+}
