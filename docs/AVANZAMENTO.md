@@ -929,3 +929,33 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
 - **Chiavi**: `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY`. In locale sono in `.dev.vars`, generate e mai stampate. In produzione vanno impostate con `wrangler secret put`; opzionale `VAPID_SUBJECT` (mailto: o https:). I test usano una coppia di chiavi solo per i test.
 - **Telefono**: nella barra in alto della partita c'è il nome dello scenario, o il titolo della partita se non ha uno scenario.
 - Migrazione 3 della directory: tabella `push_subs`.
+
+## Handout mostrati dal Master, oggetti più affidabili, icona (Riccardo, 21/12/2026)
+
+- **Il Master mostra gli handout in chat** (16.8, punto 4: prima non c'era).
+  - Quando la storia consegna un documento ai PG, il planner (campo `mostra`) o la risposta in un'unica chiamata (riga `MOSTRA: etichetta`) indicano l'handout. In chat compare una card con l'immagine; un clic la apre a tutto schermo, con «Scarica».
+  - Si mostrano solo le immagini approvate per i giocatori, del capitolo attuale, una volta sola.
+  - Il narratore riceve il testo stampato dell'handout. Così racconta come i PG lo ottengono senza ricopiarlo né contraddirlo.
+  - Il contesto dei turni seguenti ha il blocco `materiale_mostrato`, con gli ultimi 4 e il loro testo.
+  - Annullare il turno ritira anche l'handout.
+  - God mode: «mostra Handout: X» lo mostra subito.
+  - Immagine: `GET /matches/:m/images/:img`. L'admin la vede sempre; un giocatore solo se è già stata mostrata.
+  - Migrazione 9 della partita: tabella `shown_images`.
+- **Ingestione**:
+  - `pdfimages.py` riconosce anche etichette come «Handout: Darkness 1» (formato del PDF degli handout di Doors to Darkness);
+  - `ingest.py --scenario-by-label "Darkness=ID,…"` assegna le immagini allo scenario in base alla parola dell'etichetta.
+- **Prova dal vivo** (Doors to Darkness, «The Darkness Beneath the Hill»):
+  - dopo un tiro di Usare Biblioteche riuscito all'Athenaeum, il Master ha mostrato «Handout: Darkness 1» e ha raccontato la lettera con la data giusta.
+  - Caricate 27 immagini del PDF degli handout. Approvate solo Darkness 1 e 2; le altre aspettano Riccardo in Contenuti. Le pagine 17–22 non hanno etichetta né scenario.
+- **Oggetti**:
+  - un documento solo consultato in biblioteca, o un giornale sfogliato e rimesso a posto, non entra più nell'inventario;
+  - riconsegnare, regalare o posare un oggetto lo toglie, anche se il giocatore lo chiama con un altro nome («lampada» per «lanterna a olio»). L'archivista ora riceve il blocco `oggetti_in_mano` con gli oggetti dei PG coinvolti; `ARCHIVIST_V4`.
+  - Il nome si confronta in modo tollerante: «fascicolo Winscott» trova «fascicolo Winscott (atti, …)».
+  - «Perde» di un oggetto mai avuto non aggiunge nulla.
+  - Provato dal vivo: fascicolo riconsegnato, giornale non preso, lanterna regalata.
+- **Icona**: sito e app usano `AI_Master_icon.jpeg`:
+  - icone 192 e 512 con gli angoli trasparenti;
+  - icona «maskable» e icona per iPhone a pieno quadrato;
+  - favicon 48 px.
+  - La cache del service worker passa a `aimaster-v3`, così i telefoni prendono le icone nuove.
+- In tutto 167 test Worker verdi (4 nuovi su `applyItem`).

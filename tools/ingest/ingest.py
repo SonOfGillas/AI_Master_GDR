@@ -274,10 +274,14 @@ def cmd_images(args):
     for i, c in enumerate(crops, 1):
         category = args.category if args.category != "auto" else ("map" if c.map_title else "handout")
         refs = [{"part": book, "page": printed + args.printed_offset} for book, printed in c.refs]
+        scenario = args.scenario
+        if args.scenario_by_label:
+            pairs = dict(x.split("=", 1) for x in args.scenario_by_label.split(","))
+            scenario = next((sid for word, sid in pairs.items() if c.label and re.search(rf"\b{re.escape(word)}\b", c.label, re.I)), None)
         res = client.call("POST", f"/admin/campaigns/{args.campaign}/images", {
             "source_name": pdf.name, "page": c.page, "ord": c.ord, "kind": args.kind, "label": c.label,
             "category": category, "place": c.map_title, "refs": refs,
-            "caption": c.caption or None, "scenario_id": args.scenario, "mime": "image/jpeg",
+            "caption": c.caption or None, "scenario_id": scenario, "mime": "image/jpeg",
             "width": c.width, "height": c.height, "data_base64": base64.b64encode(c.data).decode("ascii"),
         })
         new += 0 if res["existing"] else 1
@@ -411,6 +415,8 @@ def main(argv=None):
     im.add_argument("--kind", required=True, choices=["player", "keeper", "illustration"],
                     help="player: handout e mappe per i giocatori; keeper: solo per il Master; illustration: immagini dei libri")
     im.add_argument("--scenario", help="ID dello scenario: le etichette citate nel testo collegano l'immagine al capitolo")
+    im.add_argument("--scenario-by-label", help="un PDF di handout per più scenari: parola dell'etichetta=ID dello "
+                    "scenario, per esempio «Darkness=ID1,Genius=ID2»; le immagini senza etichetta restano senza scenario")
     im.add_argument("--pages", help="pagine del PDF, per esempio 9-196")
     im.add_argument("--exclude-pages", help="pagine da saltare, per esempio 1-3 (copertine)")
     im.add_argument("--category", default="auto", choices=["auto", "handout", "map", "prop"],

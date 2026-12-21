@@ -425,6 +425,17 @@ const listMessages: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.messages(after, Number(u.get("limit") ?? 100) || 100, rollsRev));
 };
 
+/** 16.8: an image of the match: players only once the Master showed it here; the admin always. */
+const matchImage: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const imageId = params[1]!;
+  if (!ID.test(imageId)) throw notFound("Immagine non trovata");
+  if (caller.kind !== "admin" && !(await stub.isShown(imageId))) throw notFound("Immagine non mostrata in questa partita");
+  const row = await directory(env).getMatch(params[0]!);
+  const f = await campaignStub(env, row!.campaign_id).imageFile(imageId);
+  return new Response(f.data, { headers: { "content-type": f.mime, "cache-control": "private, max-age=3600" } });
+};
+
 const decideRoll: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
   const keyHash = requirePlayer(caller);
@@ -518,6 +529,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/matches/${SEG}/messages$`), postMessage],
   ["GET", new RegExp(`^/matches/${SEG}/messages$`), listMessages],
   ["POST", new RegExp(`^/matches/${SEG}/rolls/(\\d+)$`), decideRoll],
+  ["GET", new RegExp(`^/matches/${SEG}/images/${SEG}$`), matchImage],
   ["POST", new RegExp(`^/matches/${SEG}/messages/(\\d+)/reaction$`), react],
   ["POST", new RegExp(`^/matches/${SEG}/fallen/choice$`), fallenChoice],
   ["POST", new RegExp(`^/matches/${SEG}/attack-mode$`), attackMode],

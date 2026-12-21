@@ -302,4 +302,9 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
     SELECT character_id, claimed_at FROM seats WHERE EXISTS (SELECT 1 FROM turns WHERE status <> 'undone');
   ALTER TABLE messages ADD COLUMN closed INTEGER NOT NULL DEFAULT 0;
   `,
+  // v9 — handouts shown in the match (16.8 point 4, Riccardo 21/12/2026): what the players have seen,
+  // the only images a player may download; an undo of the turn takes it back.
+  `
+  CREATE TABLE shown_images (image_id TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT, turn_id INTEGER, shown_at TEXT NOT NULL);
+  `,
 ];

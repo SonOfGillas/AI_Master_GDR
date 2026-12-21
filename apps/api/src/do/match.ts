@@ -5,7 +5,7 @@ import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord } from "../llm/client";
 import {
   entitiesFor, factLine, findEntity, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
-  setFactEmbedding, setWorld, applyItem, inventoryKey, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
+  setFactEmbedding, setWorld, applyItem, inventoryKey, renderInventory, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
 } from "../match/memory";
 import {
   applyLocks, BUDGET_P4, COMBAT_QUERY, CHASE_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
@@ -168,10 +168,15 @@ export type MessageRow = {
   created_at: string;
 };
 
+/** A handout or map shown in the match: `description` holds the handout's printed text when there is one. */
+type ShownImage = { id: string; label: string; description: string | null; category: string };
+
 interface TurnOutput {
   text: string;
   requests: ReturnType<typeof parseRollRequests>["requests"];
   reactions: ReactionRequest[];
+  /** 16.8 point 4: labels of handouts or maps the players get now (checked against the scenario's images). */
+  shows?: string[];
   meta: { refused?: boolean; difficult?: string | boolean; combat?: Record<string, unknown> };
 }
 
@@ -505,6 +510,7 @@ export class MatchDO extends DurableObject<Env> {
   private undoExtras(turnId: number) {
     undoRelations(this.sql, turnId);
     this.sql.exec("DELETE FROM fallen WHERE turn_id = ?", turnId);
+    this.sql.exec("DELETE FROM shown_images WHERE turn_id = ?", turnId);
     this.undoGod(turnId);
   }
 
@@ -642,6 +648,56 @@ export class MatchDO extends DurableObject<Env> {
       // The player is not left blocked: the Master can still introduce them in the next turn.
       this.systemMessage(`L'ingresso di ${getMeta(this.sql, `name:${characterId}`) ?? "il nuovo personaggio"} non è stato preparato: il Master lo introdurrà al prossimo turno.`, characterId);
     }
+  }
+
+  // ======================= handouts and maps shown (16.8 point 4) =======================
+
+  /**
+   * The Master's labels → the scenario's showable images (approved, for the players), not shown yet.
+   * Case, «», a missing "Handout:" and the "#" are forgiven: "Darkness 1" finds "Handout: Darkness 1".
+   */
+  private async resolveShows(labels: string[]): Promise<ShownImage[]> {
+    const scenarioId = getMeta(this.sql, "scenario_id");
+    if (!labels.length || !scenarioId) return [];
+    const all = await this.campaign().showableImages(scenarioId, null);
+    const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\bhandout\b|[#:«»"'().,]/g, " ").replace(/\s+/g, " ").trim();
+    const shown = new Set(this.sql.exec<{ image_id: string }>("SELECT image_id FROM shown_images").toArray().map((r) => r.image_id));
+    const out: ShownImage[] = [];
+    for (const l of labels) {
+      const img = all.find((i) => norm(i.label) === norm(l));
+      if (!img) {
+        console.warn("mostra: etichetta sconosciuta", l);
+        continue;
+      }
+      if (shown.has(img.id) || out.some((o) => o.id === img.id)) continue;
+      // The text printed in the handout (the crop's caption), so the Master never contradicts it.
+      const text = img.category === "handout" && img.text ? img.text.replace(/^(HANDOUTS?|COLLECTED HANDOUTS|s h o o t i n g d e e p o n e s)\s+/gi, "").replace(/\s+/g, " ").trim().slice(0, 1500) : null;
+      out.push({ id: img.id, label: img.label, description: text || img.description, category: img.category });
+    }
+    return out;
+  }
+
+  /** Inside the turn's transaction: the row the image route checks, and the chat card. */
+  private recordShown(img: ShownImage, turnId: number | null) {
+    this.sql.exec(
+      "INSERT OR REPLACE INTO shown_images (image_id, label, description, turn_id, shown_at) VALUES (?, ?, ?, ?, ?)",
+      img.id, img.label, img.description, turnId, now(),
+    );
+    this.systemEvent(`Il Master mostra: ${img.label}.`, null, { kind: "image", image_id: img.id, label: img.label, category: img.category }, turnId);
+  }
+
+  /** For the Master's context: what the players have in hand, with its text (the last 4). */
+  private shownLines(): string {
+    return this.sql
+      .exec<{ label: string; description: string | null }>("SELECT label, description FROM shown_images ORDER BY shown_at DESC LIMIT 4")
+      .toArray()
+      .map((r) => `- «${r.label}»${r.description ? `: ${r.description.slice(0, 700)}` : ""}`)
+      .join("\n");
+  }
+
+  /** A player may download an image only once it was shown in this match. */
+  isShown(imageId: string): boolean {
+    return this.sql.exec("SELECT 1 FROM shown_images WHERE image_id = ?", imageId).toArray().length > 0;
   }
 
   // ======================= push notifications =======================
@@ -1760,6 +1816,7 @@ export class MatchDO extends DurableObject<Env> {
           (out.meta as Record<string, unknown>).scene_for = group.map((id) => this.characterName(id) ?? id);
         }
       }
+      const shows = out.meta.refused ? [] : await this.resolveShows(out.shows ?? []);
       const created = now();
       this.ctx.storage.transactionSync(() => {
         this.sql.exec(
@@ -1774,6 +1831,8 @@ export class MatchDO extends DurableObject<Env> {
           "INSERT OR REPLACE INTO style_memory (turn_id, first_sentence, last_sentence) VALUES (?, ?, ?)",
           turnId, sentences[0]!.trim().slice(0, 300), sentences.at(-1)!.trim().slice(0, 300),
         );
+        // After the narration, the handouts it hands over (16.8 point 4).
+        for (const img of shows) this.recordShown(img, turnId);
         // A refused action changes nothing in the story: nothing to archive.
         this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ?, archive_status = ? WHERE id = ?", now(), out.meta.refused ? "done" : "queued", turnId);
       });
@@ -2000,7 +2059,10 @@ export class MatchDO extends DurableObject<Env> {
       .flatMap((r) => [r.first_sentence, r.last_sentence])
       .filter((x): x is string => !!x)
       .map((x) => `- ${x}`);
-    const narratorPlanText = [narratorPlan(plan, outcomes), transition].filter(Boolean).join("\n");
+    // 16.8: what is shown now, with its printed text: the narrator hands it over without inventing it.
+    const showing = plan.mostra.length ? await this.resolveShows(plan.mostra) : [];
+    const showingText = showing.filter((x) => x.description).map((x) => `Testo di «${x.label}» (i giocatori lo leggono nell'immagine: non ricopiarlo, non riassumerlo per intero e non contraddirlo; al massimo cita una frase): ${x.description}`).join("\n");
+    const narratorPlanText = [narratorPlan(plan, outcomes), transition, showingText].filter(Boolean).join("\n");
     // Riccardo, 20/12/2026: "TROPPI DIALOGHI durante il combattimento": in a fight the narration is short.
     const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII MOLTO CONCISO. Al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
       block(chaseScene ? "inseguimento" : "combattimento", combat.text),
@@ -2031,6 +2093,7 @@ export class MatchDO extends DurableObject<Env> {
         return `TIRO: ${r.chi} | ${extreme}`;
       }),
       ...plan.reazioni.filter((r) => !isNpc(r.chi)).map((r) => `REAZIONE: ${r.chi} | ${r.attaccante} | ${r.arma} | ${r.valore}`),
+      ...plan.mostra.map((l) => `MOSTRA: ${l}`),
     ];
     const fromPlan = parseRollRequests(lines.join("\n"), ctx.seated);
     for (const r of fromPlan.reactions) {
@@ -2051,6 +2114,7 @@ export class MatchDO extends DurableObject<Env> {
       text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : fromText.text,
       requests: fromPlan.requests.length ? fromPlan.requests : fromText.requests,
       reactions: fromPlan.reactions.length ? fromPlan.reactions : fromText.reactions,
+      shows: [...new Set([...fromPlan.shows, ...fromText.shows])],
       meta: { ...(hard ? { difficult: plan.valutazione.motivo || true } : {}), ...(combat.meta ? { combat: combat.meta } : {}) },
     };
   }
@@ -3813,6 +3877,8 @@ export class MatchDO extends DurableObject<Env> {
       block("sinossi", synopsis),
       block("relazioni", o.purpose === "master" ? relations.text : ""),
       block("memoria", [lastChapter ? `Ultimo capitolo: ${lastChapter}` : "", memory.text].filter(Boolean).join("\n")),
+      // 16.8: handouts the players already have, with their text: answers about them must match.
+      block("materiale_mostrato", this.shownLines()),
       ...game.variable,
       block("recenti", recent),
       block(o.purpose === "oog" ? "domanda" : "azione", action),
@@ -3909,6 +3975,9 @@ export class MatchDO extends DurableObject<Env> {
       })()),
       block("dadi", dice),
       block("effetti_applicati", appliedEffects),
+      // What each party member carries, right before the action (items test, 21/12/2026: a file given
+      // back to the librarian stayed in Stanley's inventory while it sat only inside <stato>).
+      block("oggetti_in_mano", pcs.map((c) => `${c.name}: ${renderInventory((world[inventoryKey(c.name)] as InventoryItem[] | undefined) ?? [])}`).join("\n")),
       // Every declaration of a round, not only the last (items test, 20/12/2026: Ada's lantern was lost).
       block("azione", (() => {
         const said = this.sql
@@ -4560,6 +4629,7 @@ export class MatchDO extends DurableObject<Env> {
         this.sql.exec("DELETE FROM character_profiles WHERE source = 'llm'");
         this.sql.exec("DELETE FROM relations WHERE updated_turn_id IS NOT NULL");
         this.sql.exec("DELETE FROM fallen WHERE turn_id IS NOT NULL");
+        this.sql.exec("DELETE FROM shown_images WHERE turn_id IS NOT NULL");
         this.sql.exec("DELETE FROM relation_history WHERE turn_id IS NOT NULL");
         this.sql.exec("DELETE FROM master_plans WHERE trigger <> 'admin'");
         const kept = this.sql.exec<{ character_id: string; key: string; new_json: string }>(
@@ -4670,8 +4740,18 @@ export class MatchDO extends DurableObject<Env> {
       block("fatti", facts.map((f) => `#${f.id} ${f.text}`).join("\n")),
       block("relazioni", rels.map((r) => `${r.from_name} → ${r.to_name}: ${r.livello}. ${r.impressione}`).join("\n")),
       block("messaggi", msgs.map((m) => `[${m.id}] ${m.role} ${m.display_name ?? ""}: ${m.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")),
+      block("handout_disponibili", await this.godShowable()),
       block("istruzione", instruction),
     ]);
+  }
+
+  /** For the god mode: the scenario's showable handouts and maps, and which were already shown. */
+  private async godShowable(): Promise<string> {
+    const scenarioId = getMeta(this.sql, "scenario_id");
+    if (!scenarioId) return "";
+    const shown = new Set(this.sql.exec<{ image_id: string }>("SELECT image_id FROM shown_images").toArray().map((r) => r.image_id));
+    const all = await this.campaign().showableImages(scenarioId, null).catch(() => []);
+    return all.slice(0, 120).map((i) => `- «${i.label}»${shown.has(i.id) ? " (già mostrato)" : ""}: ${(i.description ?? "").replace(/\s+/g, " ").slice(0, 120)}`).join("\n");
   }
 
   private async runGod(turnId: number): Promise<void> {
@@ -4727,6 +4807,9 @@ export class MatchDO extends DurableObject<Env> {
             if (!players.has(r.id)) players.set(r.id, await this.playable(r.id));
           } catch { /* reported below, or an enemy */ }
         }
+      }
+      for (const op of parsed.ops) {
+        if (op.tipo === "mostra") op.image = (await this.resolveShows([op.etichetta]))[0];
       }
       this.ctx.storage.transactionSync(() => {
         for (const op of parsed.ops) {
@@ -4893,6 +4976,11 @@ export class MatchDO extends DurableObject<Env> {
         setWorld(this.sql, CHASE_KEY, null, turnId, "admin");
         this.systemEvent(`Fine dell'inseguimento: ${op.motivo}.`, null, { kind: "chase", phase: "end", why: op.motivo }, turnId);
         return `inseguimento finito (${op.motivo})`;
+      }
+      case "mostra": {
+        if (!op.image) throw new Error(`«${op.etichetta}» non è un handout o una mappa mostrabile di questo scenario, o è già stato mostrato`);
+        this.recordShown(op.image, turnId);
+        return `mostrato: ${op.image.label}`;
       }
       case "fine_combattimento": {
         if (!loadWorld(this.sql)[COMBAT_KEY]) throw new Error("non c'è uno scontro in corso");

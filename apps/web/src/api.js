@@ -91,6 +91,8 @@ export const api = {
   joinAs: (campaignId, token, name) =>
     request("POST", "/join/as", { body: { campaign_id: campaignId, invite_token: token, name }, asPlayer: true }),
   me: () => request("GET", "/me", { asPlayer: true }),
+  // 16.8: a handout shown in the match (players: only once shown; the admin key sees all).
+  matchImageUrl: (matchId, imageId) => requestBlobUrl(`/matches/${matchId}/images/${imageId}`),
   // Push notifications (Riccardo, 21/12/2026).
   pushKey: () => request("GET", "/push/key"),
   pushSubscribe: (sub) => request("POST", "/push/subscribe", { body: sub, asPlayer: true }),

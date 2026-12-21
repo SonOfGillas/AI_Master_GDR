@@ -41,6 +41,12 @@ export const GodOpSchema = z.discriminatedUnion("tipo", [
       ostacolo: z.object({ tipo: z.enum(["pericolo", "barriera"]).catch("pericolo"), descrizione: z.string().max(120), prova: z.string().max(40), pf: z.coerce.number().int().min(0).max(200).optional() }).optional().catch(undefined),
     })).max(10).default([]),
   }),
+  // 16.8: shows a handout or a map of the scenario now; `image` is filled by the server before applying.
+  z.object({
+    tipo: z.literal("mostra"),
+    etichetta: z.string().trim().min(1).max(120),
+    image: z.object({ id: z.string(), label: z.string(), description: z.string().nullable(), category: z.string() }).optional(),
+  }),
   z.object({ tipo: z.literal("fine_inseguimento"), motivo: z.string().max(200).default("lo ha deciso il God mode") }),
   z.object({ tipo: z.literal("fatto"), testo: z.string().trim().min(3).max(400), importanza: z.coerce.number().int().min(1).max(5).catch(4), visibilita: z.enum(["party", "gm"]).catch("party") }),
   z.object({ tipo: z.literal("ritratta_fatto"), id: z.coerce.number().int() }),

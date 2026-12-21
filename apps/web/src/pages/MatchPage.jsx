@@ -286,7 +286,7 @@ function Transcript({ messages, colors, mine, myName, luck, matchId, onDecided, 
           <RollCard key={m.id} message={m} color={colors[m.character_id] ?? "#6d5bd0"} mine={!!mine && m.roll.character_id === mine}
             luck={luck} matchId={matchId} onDecided={onDecided} fail={fail} />
         ) : m.role === "system" && m.meta?.event ? (
-          <CombatEvent key={m.id} event={m.meta.event} text={m.content} />
+          <CombatEvent key={m.id} event={m.meta.event} text={m.content} matchId={matchId} />
         ) : m.role === "system" ? (
           <div key={m.id} className="system-line">{m.content}</div>
         ) : m.role === "master" ? (
@@ -446,7 +446,47 @@ const EVENT_LEVEL = { critical: "critico", extreme: "estremo", hard: "difficile"
  * A combat message as a card (Riccardo, 20/12/2026): damage, hit points, defenses, misses, maneuvers,
  * the start, the rounds and the end of a fight. The raw text stays as the card's title, for reading back.
  */
-function CombatEvent({ event: e, text }) {
+/**
+ * A handout or a map the Master shows (16.8, Riccardo 21/12/2026): the image in the chat; a tap opens
+ * it full size. Downloaded with the player's key: the server gives it only once it was shown here.
+ */
+function HandoutCard({ matchId, event: e }) {
+  const [url, setUrl] = useState(null);
+  const [big, setBig] = useState(false);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    let gone = false;
+    let made = null;
+    api.matchImageUrl(matchId, e.image_id).then((u) => {
+      made = u;
+      if (gone) URL.revokeObjectURL(u);
+      else setUrl(u);
+    }).catch((x) => setErr(x.message));
+    return () => {
+      gone = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [matchId, e.image_id]);
+  return (
+    <div className="handout-card">
+      <div className="handout-head"><span className="ce-icon">{e.category === "map" ? "🗺" : "📜"}</span> <strong>{e.category === "map" ? "Mappa" : "Handout"}</strong> <span>{e.label}</span></div>
+      {url ? (
+        <button className="handout-img" onClick={() => setBig(true)} aria-label={`Apri ${e.label}`}><img src={url} alt={e.label} /></button>
+      ) : (
+        <p className="muted">{err ? `Immagine non disponibile: ${err}` : "Caricamento…"}</p>
+      )}
+      {big && url && (
+        <div className="handout-full" onClick={() => setBig(false)} role="dialog" aria-label={e.label}>
+          <img src={url} alt={e.label} />
+          <a className="handout-dl" href={url} download={`${e.label.replace(/[^\w -]+/g, "")}.jpg`} onClick={(ev) => ev.stopPropagation()}>Scarica</a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CombatEvent({ event: e, text, matchId }) {
+  if (e.kind === "image") return <HandoutCard matchId={matchId} event={e} />;
   if (e.kind === "god") {
     return (
       <div className="god-event">

@@ -133,8 +133,10 @@ export interface ReactionRequest {
  * when an enemy attacks a PC (Riccardo, 20/12/2026): the player chooses how to react. at the end of the Master's text (SINGLE_TAIL_V1) become
  * buttons for that PC's player; the lines leave the narration. Unknown PCs are dropped, at most 2.
  */
-export function parseRollRequests(raw: string, seated: { id: string; name: string }[]): { text: string; requests: RollRequest[]; reactions: ReactionRequest[] } {
+export function parseRollRequests(raw: string, seated: { id: string; name: string }[]): { text: string; requests: RollRequest[]; reactions: ReactionRequest[]; shows: string[] } {
   const requests: RollRequest[] = [];
+  // 16.8 point 4: "MOSTRA: Handout: Darkness 1" — a handout or map the players get now (the server checks it).
+  const shows: string[] = [];
   const reactions: ReactionRequest[] = [];
   const kept: string[] = [];
   const findPc = (name: string) => {
@@ -146,6 +148,12 @@ export function parseRollRequests(raw: string, seated: { id: string; name: strin
     );
   };
   for (const line of raw.split("\n")) {
+    const sh = /^\s*[*_]*MOSTRA[*_]*\s*:\s*(.+?)\s*$/i.exec(line);
+    if (sh) {
+      const label = sh[1]!.replace(/[*_`«»"]/g, "").trim().slice(0, 120);
+      if (label && shows.length < 3 && !shows.includes(label)) shows.push(label);
+      continue;
+    }
     const r = /^\s*[*_]*REAZIONE[*_]*\s*:\s*(.+?)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*\|\s*\D*?(\d{1,3})\D*$/i.exec(line);
     if (r) {
       const pc = findPc(r[1]!);
@@ -165,7 +173,7 @@ export function parseRollRequests(raw: string, seated: { id: string; name: strin
     const args = m[2]!.replace(/^\/(roll|tira)\s+/i, "").replace(/[*_`]/g, "").trim().slice(0, 100);
     if (pc && args && requests.length < 8) requests.push({ character_id: pc.id, character_name: pc.name, args });
   }
-  return { text: kept.join("\n").trim(), requests, reactions };
+  return { text: kept.join("\n").trim(), requests, reactions, shows };
 }
 
 // ======================= Master plan (16.6) =======================

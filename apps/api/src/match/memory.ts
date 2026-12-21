@@ -312,12 +312,22 @@ export const inventoryKey = (name: string) => `oggetti.${name.toLowerCase().norm
 export function applyItem(list: InventoryItem[], op: { azione: "prende" | "perde"; oggetto: string; quantita: number; note: string }): InventoryItem[] {
   const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   const out = list.map((x) => ({ ...x }));
-  const it = out.find((x) => norm(x.nome) === norm(op.oggetto));
+  // The archivist names the same thing in shorter or longer words ("fascicolo Winscott" for "fascicolo
+  // Winscott (atti, lettera)", live test 21/12/2026): exact first, then one name inside the other, then
+  // the same main word (the first one) when only one item has it.
+  const want = norm(op.oggetto);
+  const head = want.split(" ")[0] ?? "";
+  const held = out.filter((x) => x.quantita > 0 || op.azione === "prende");
+  const byHead = held.filter((x) => norm(x.nome).split(" ")[0] === head);
+  const it =
+    out.find((x) => norm(x.nome) === want) ??
+    held.find((x) => ` ${norm(x.nome)} `.includes(` ${want} `) || ` ${want} `.includes(` ${norm(x.nome)} `)) ??
+    (head.length >= 4 && byHead.length === 1 ? byHead[0] : undefined);
   const delta = op.azione === "prende" ? op.quantita : -op.quantita;
   if (it) {
     it.quantita = Math.max(0, it.quantita + delta);
     if (op.note) it.note = op.note;
-  } else out.push({ nome: op.oggetto, quantita: Math.max(0, delta), ...(op.note ? { note: op.note } : {}) });
+  } else if (op.azione === "prende") out.push({ nome: op.oggetto, quantita: delta, ...(op.note ? { note: op.note } : {}) });
   return out;
 }
 

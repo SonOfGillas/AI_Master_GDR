@@ -1116,6 +1116,7 @@ Richiesta di Riccardo: oltre alla storia ci sono handout e mappe da mostrare ai 
 6. **Dove si conservano**: nel CampaignDO, come BLOB in una tabella `images(id, source_doc, page, kind, label, caption, description, scenario_id, approved_at, width, height, bytes)`, servite da `GET /campaigns/:id/images/:img` solo ai membri del gioco, e per le partite solo se già mostrate. Nessun nuovo servizio né account. L'alternativa è R2 di Cloudflare: più adatto a molti GB, ma va attivato nel pannello Cloudflare, al momento di andare in produzione. Stima per Orient Express: ~300–400 immagini × ~200 KB ≈ 60–80 MB.
 7. **Mai nel repository**: le immagini stanno solo nel database locale o di produzione.
 8. **Fasi**: estrazione, indice e pagina di approvazione nella Fase 2 (dopo i testi). Il campo `mostra` del planner nella Fase 5, la visualizzazione in tempo reale nella Fase 6.
+9. **Fatto il 21/12/2026** (punto 4). In gioco asincrono, invece del tempo reale, l'handout compare come card nella chat. Si mostra con il campo `mostra` del planner, la riga `MOSTRA:` in un'unica chiamata o «mostra» in god mode. L'immagine si serve da `GET /matches/:m/images/:img`, solo se già mostrata. Il narratore riceve il testo stampato dell'handout, per non inventarlo. Il pannello «Materiale» separato non c'è: l'handout resta nella chat.
 
 ### 16.9 Scenari scritti per un'altra edizione (approvata da Riccardo il 19/12/2026)
 

@@ -523,6 +523,57 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
   });
 });
 
+describe("handouts shown by the Master (16.8 point 4, Riccardo 21/12/2026)", () => {
+  it("shows an approved handout of the scenario when the Master hands it over; players download only what was shown", async () => {
+    const { c, m, stub } = await setup();
+    const sid = await uploadLighthouse(c);
+    expect((await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: sid })).status).toBe(200);
+    const img = async (label: string, byte: number) => (await call("POST", `/admin/campaigns/${c}/images`, {
+      source_name: "Handouts.pdf", page: byte, ord: 0, kind: "player", label, category: "handout", scenario_id: sid, mime: "image/jpeg", width: 300, height: 400,
+      data_base64: btoa(String.fromCharCode(0xff, 0xd8, byte, byte, 0xff, 0xd9)),
+    })).data.image.id as string;
+    const letter = await img("Handout: Lighthouse 1", 1);
+    const log1 = await img("Handout: Lighthouse 2", 2);
+    const hidden = await img("Handout: Lighthouse 3", 3); // never approved
+    await call("POST", `/admin/campaigns/${c}/images/approve`, { ids: [letter, log1] });
+
+    const calls = mockLlm({ master: "Nel cassetto Ada trova una lettera ingiallita.\nMOSTRA: «lighthouse 1»\nMOSTRA: Handout: Lighthouse 3\nMOSTRA: Il diario del guardiano" });
+    expect((await say(m, "Apro il cassetto della scrivania")).status).toBe(202);
+    await drainJobs(stub);
+    // The Master saw the list of handouts it may show.
+    expect(calls.find((x) => x.role === "master")!.user).toContain("Handout: Lighthouse 1");
+    const msgs = (await log(m)).messages;
+    const master = msgs.find((x: { role: string }) => x.role === "master");
+    expect(master.content).toBe("Nel cassetto Ada trova una lettera ingiallita.");
+    // Only the approved one, matched without "Handout:" and «»; the unknown and the unapproved are dropped.
+    const cards = msgs.filter((x: { meta?: { event?: { kind: string } } }) => x.meta?.event?.kind === "image");
+    expect(cards.map((x: { meta: { event: unknown } }) => x.meta.event)).toEqual([{ kind: "image", image_id: letter, label: "Handout: Lighthouse 1", category: "handout" }]);
+    expect(cards[0].id).toBeGreaterThan(master.id);
+
+    const get = (id: string, key = KEY_B) => exports.default.fetch(new Request(`https://api.test/matches/${m}/images/${id}`, { headers: { "x-player-key": key } }));
+    const shown = await get(letter);
+    expect(shown.status).toBe(200);
+    expect(shown.headers.get("content-type")).toBe("image/jpeg");
+    expect((await get(log1)).status).toBe(404); // approved, not shown yet
+    expect((await get(hidden)).status).toBe(404);
+    expect((await get(letter, "z".repeat(32))).status).toBe(403); // not in the campaign
+
+    // God mode shows the second one by hand; the same one twice is refused.
+    mockLlm({ god: { risposta: "Mostro il diario.", operazioni: [{ tipo: "mostra", etichetta: "Lighthouse 2" }, { tipo: "mostra", etichetta: "Handout: Lighthouse 1" }] } });
+    expect((await call("POST", `/admin/matches/${m}/god`, { text: "mostra il diario del guardiano" })).status).toBe(202);
+    await drainJobs(stub);
+    expect((await get(log1)).status).toBe(200);
+    const god = (await log(m)).messages.filter((x: { meta?: { event?: { kind: string } } }) => x.meta?.event?.kind === "god").at(-1);
+    expect(god.content).toContain("già stato mostrato");
+
+    // Undo takes the handouts of the turns back.
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBe(200);
+    expect((await get(log1)).status).toBe(404);
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBe(200);
+    expect((await get(letter)).status).toBe(404);
+  });
+});
+
 describe("session preparation (Riccardo, 20/12/2026)", () => {
   it("prepares before the opening, guides every turn with the current scene, and moves on with the archivist", async () => {
     const { c, m, stub } = await setup();

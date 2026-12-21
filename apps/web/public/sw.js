@@ -1,7 +1,7 @@
 // Service worker of the web app (Riccardo, 20/12/2026): it makes the app installable and opens it
 // without network from the last copy. Pages and assets: network first, then the cache. The API is on
 // another origin and is never cached: the game state always comes from the server.
-const CACHE = "aimaster-v2";
+const CACHE = "aimaster-v3";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

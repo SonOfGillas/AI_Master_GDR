@@ -1023,7 +1023,7 @@ export class CampaignDO extends DurableObject<Env> {
       )
       .toArray();
     const re = new RegExp(`${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}(?![0-9A-Za-z])`, "gi");
-    const anyLabel = /\b[A-Za-z]+\s+HANDOUT\s*#\s*\d+[A-Za-z]?/gi;
+    const anyLabel = /\b[A-Za-z]+\s+HANDOUT\s*#\s*\d+[A-Za-z]?|\bHANDOUT:\s*[A-Za-z]+\s+\d+[A-Za-z]?/gi;
     let fallback: number | null | undefined;
     for (const r of rows) {
       for (const m of r.text.matchAll(re)) {
@@ -1179,8 +1179,8 @@ export class CampaignDO extends DurableObject<Env> {
    */
   showableImages(scenarioId: string, chapterOrd: number | null) {
     return this.sql
-      .exec<{ id: string; category: ImageCategory; label: string; place: string | null; chapters: string | null; description: string | null }>(
-        `SELECT id, category, label, place, chapters, coalesce(description, caption) AS description FROM images
+      .exec<{ id: string; category: ImageCategory; label: string; place: string | null; chapters: string | null; description: string | null; text: string | null }>(
+        `SELECT id, category, label, place, chapters, coalesce(description, caption) AS description, caption AS text FROM images
           WHERE scenario_id = ? AND kind = 'player' AND approved_at IS NOT NULL AND label IS NOT NULL
             AND (? IS NULL OR chapters IS NULL OR instr(chapters, ',' || CAST(? AS INTEGER) || ',') > 0)
           ORDER BY page, ord`,

@@ -39,6 +39,8 @@ export const TurnPlanSchema = z.object({
   // PCs: the player rolls (a button). "prova" is a skill or characteristic, with difficulty and dice.
   // "chi": "tutti" asks the same roll of every PC with the actor (a corpse: Sanity; a noise: Listen).
   richieste_tiro: List(z.object({ chi: S(40), prova: S(100) }), 8),
+  // 16.8 point 4: labels from <handout> or <mappe> the players get in this turn: they see the image.
+  mostra: List(S(120), 3),
   reazioni: List(z.object({ chi: S(40), attaccante: S(60), arma: z.enum(["mischia", "fuoco"]), valore: z.coerce.number().int().min(1).max(100) }), 2),
   // Party NPCs: the server rolls for them before the narration.
   prove_png: List(z.object({ id: z.string().trim().regex(/^n\d$/), chi: S(40), prova: S(100) }), 3),
@@ -220,6 +222,7 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
     plan.non_rivelare.length ? `Non rivelare: ${plan.non_rivelare.join("; ")}` : "",
     plan.continuita.length ? `Non contraddire: ${plan.continuita.join("; ")}` : "",
     plan.richieste_tiro.length ? `Fermati al momento decisivo: il sistema chiederà ${plan.richieste_tiro.map((r) => `${r.prova} a ${r.chi}`).join(" e ")}. Non dire l'esito.` : "",
+    plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
     // An instruction, not a heading: on the 50-turn bench the narrator copied "Reazione dell'ambiente:" into the text.
     `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza: ${plan.stile.lunghezza}.`,

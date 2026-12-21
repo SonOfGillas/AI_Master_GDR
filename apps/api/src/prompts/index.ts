@@ -106,6 +106,7 @@ const PT_SCHEMA_END = ` "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"
  "png": [{"nome": "string", "obiettivo": "string", "tono": "string"}],
  "battute": [{"testo": "string", "condizione": "sempre|successo:n1|fallimento:n1"}],
  "rivela": ["string"], "non_rivelare": ["string"],
+ "mostra": ["etichetta esatta da <handout> o <mappe>"],
  "stile": {"apertura": "string", "chiusura": "string", "lunghezza": "breve|medio|lungo"}}`;
 const PT_R12 = `1. VALUTA LA GIOCATA prima di tutto, come farebbe un Master al tavolo:
    - "procedi": l'azione ha senso nella scena e il PG la può tentare.
@@ -161,7 +162,8 @@ const PT_TAIL = `5. CAMBIO SCENA: guarda <preparazione>. Se la scena in corso ha
 6. PRESENZE (<presenze>): sai sempre dove e quando si trova ogni membro del party e chi c'è intorno. Se il party è diviso, questo turno riguarda solo il gruppo del PG che agisce: gli altri non vedono e non sentono nulla di ciò che accade qui. Usa solo le persone presenti; chi entra in scena lo fai entrare esplicitamente in una battuta.
 7. Usa la complicazione in <vincoli>, se non è «nessuna», e rispetta apertura e chiusura imposte in "stile".
 8. "continuita": fatti di scenario e memoria da non contraddire. "non_rivelare": segreti vicini da proteggere.
-9. Battute brevi e telegrafiche, nell'ordine in cui accadono; niente prosa.`;
+9. Battute brevi e telegrafiche, nell'ordine in cui accadono; niente prosa.
+10. MOSTRA: quando in questo turno i PG ottengono un documento, una lettera, un'iscrizione o una mappa elencata in <handout> o <mappe> (la trovano, la leggono, gliela danno), metti la sua etichetta esatta in "mostra": i giocatori vedranno l'immagine. Segui quando lo scenario dice di darla («see Handout: …»). Mai prima che la ottengano: se serve un tiro per trovarla, la mostri nel turno in cui il tiro è riuscito. Altrimenti "mostra" resta vuoto.`;
 
 export function plannerTail(p: PlannerPhase): Prompt {
   const fullCombat = p.combat === "full";
@@ -174,7 +176,7 @@ export function plannerTail(p: PlannerPhase): Prompt {
     p.chase === "full" ? PT_CHASE_FULL : PT_CHASE_SHORT,
     PT_TAIL,
   ].join("\n");
-  return { version: `PLANNER_TAIL_V4:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
+  return { version: `PLANNER_TAIL_V5:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
 }
 
 /** Every part, as before the split: kept for the previews and the tests that read the whole task. */
@@ -381,7 +383,7 @@ export const ROLLABLES_V3: Prompt = {
  * stops and asks for the roll on a "TIRO:" line, which the server turns into a button for the player.
  */
 export const SINGLE_TAIL_V1: Prompt = {
-  version: "SINGLE_TAIL_V2",
+  version: "SINGLE_TAIL_V3",
   text: `COMPITO: scrivi la narrazione di questo turno in risposta a <azione>.
 - Se l'esito dell'azione è incerto e conta, non deciderlo: racconta fino al momento decisivo e chiedi il tiro. Il giocatore lo tira con il sistema e tu racconterai l'esito al turno dopo.
 - Per chiedere un tiro aggiungi in fondo una riga per tiro, esattamente così: TIRO: <nome del PG> | <prova>
@@ -395,12 +397,13 @@ export const SINGLE_TAIL_V1: Prompt = {
 - <fase> dice se si è in narrazione o in combattimento. Se nasce uno scontro, il combattimento comincia: stabilisci l'ordine di iniziativa come dicono <regole> e <digest_regole> e annuncialo. In combattimento procedi per round, nell'ordine di iniziativa in <stato>: chi agisce dichiara, i tiri decidono (attacco, schivata, reazione), poi tocca al prossimo. Il combattimento finisce quando una delle due parti fugge, si arrende o è sconfitta: dillo chiaramente.
 - <presenze> dice dove e quando si trova ogni membro del party e chi c'è intorno. Se il party è diviso, racconta solo il gruppo del PG che agisce. Usa solo le persone presenti; chi arriva lo fai entrare esplicitamente.
 - I PNG in <png_party> fanno parte del party e li interpreti tu: agiscono e parlano secondo la loro scheda. Se un loro esito è incerto, decidilo tu con equità.
-- Restituisci solo la narrazione e, se servono, le righe TIRO e REAZIONE.`,
+- Quando i PG ottengono un documento, una lettera, un'iscrizione o una mappa elencata in <handout> o <mappe> (la trovano, la leggono, gliela danno), aggiungi in fondo una riga, esattamente così: MOSTRA: <etichetta esatta> — i giocatori vedranno l'immagine. Segui lo scenario («see Handout: …»). Mai prima che la ottengano: se serve un tiro per trovarla, mostrala quando il tiro è riuscito. Non ricopiarne il testo nella narrazione.
+- Restituisci solo la narrazione e, se servono, le righe TIRO, REAZIONE e MOSTRA.`,
 };
 
 /** 11.4, with the ids of the PCs in <pg_coinvolti>. */
 export const ARCHIVIST_V1: Prompt = {
-  version: "ARCHIVIST_V2",
+  version: "ARCHIVIST_V4",
   text: `Sei l'archivista di una partita di gioco di ruolo. COMPITO: aggiorna la memoria della partita dopo questo turno. Restituisci SOLO un oggetto JSON valido secondo lo schema.
 {"fatti": [{"testo": "string", "entita": ["id o nome"], "parole_chiave": ["string"], "importanza": 3, "visibilita": "party|gm"}],
  "operazioni_stato": [{"op": "set|unset", "chiave": "scena.luogo", "valore": "any"}],
@@ -422,7 +425,7 @@ export const ARCHIVIST_V1: Prompt = {
 - relazioni: solo quando in questo turno è successo qualcosa che cambia come un personaggio vede un altro (PG, PNG del party o PNG). Ogni relazione ha una direzione: come «da» vede «verso», che può essere diverso da come «verso» vede «da». Riscrivi l'impressione intera partendo da quella in <relazioni_note>, articolata (40-90 parole): cosa pensa dell'altro, cosa prova, cosa vuole da lui, di cosa diffida. "episodio" è il fatto di questo turno che la cambia. La fiducia si guadagna lentamente: un gesto gentile non basta, un tradimento o una minaccia pesano subito. Al massimo 3. Usa i nomi propri come in <pg_coinvolti> e <entita_note>, non gli id. Quando due personaggi si incontrano per la prima volta o tra loro succede qualcosa di significativo (un aiuto, una lite, una bugia scoperta, una paura condivisa) e in <relazioni_note> non c'è ancora la loro relazione, creala.
 - I costi degli incantesimi (punti magia, POT, Sanità) li paga il sistema, che li scrive in <dadi>: non metterli in operazioni_personaggio né in proposte_scheda.
 - I punti ferita dei nemici e i turni di combattimento li tiene il sistema: non scrivere chiavi nemici.*, combattimento.*, scena.combattimento, scena.ordine_iniziativa, scena.round.
-- oggetti: una voce per ogni oggetto e per ogni membro del party, quando un membro del party in <pg_coinvolti> trova e tiene, raccoglie, ruba, compra, riceve o costruisce un oggetto ("prende"), oppure lo perde, lo consuma, lo rompe, lo regala o lo lascia ("perde"). Non per ciò che è solo visto, toccato o rimesso a posto; un oggetto costruito solo se la narrazione dice che è riuscito. Nome breve e concreto («lanterna a olio», «registro del culto», «proiettili .38», con la quantità). I suoi oggetti attuali sono in <stato>, alla chiave oggetti.<nome>; quelli iniziali nella scheda.
+- oggetti: una voce per ogni oggetto e per ogni membro del party, quando un membro del party in <pg_coinvolti> trova e tiene, raccoglie, ruba, compra, riceve o costruisce un oggetto ("prende"), oppure lo perde, lo consuma, lo rompe, lo regala o lo lascia ("perde"). Non per ciò che è solo visto, toccato, letto o consultato sul posto (un documento in una biblioteca, in un archivio, a casa d'altri) o rimesso a posto: è «prende» solo se il PG lo porta via. Restituire, riconsegnare, posare o lasciare un oggetto che il PG ha in oggetti.<nome> è «perde», con il nome che ha lì; un oggetto costruito solo se la narrazione dice che è riuscito. Nome breve e concreto («lanterna a olio», «registro del culto», «proiettili .38», con la quantità). I suoi oggetti attuali sono in <oggetti_in_mano> (e in <stato>, alla chiave oggetti.<nome>); quelli iniziali nella scheda. Prima di chiudere, rileggi <oggetti_in_mano> uno per uno: se <azione> o <narrazione> dicono che il PG restituisce, consegna, posa, lascia, usa fino in fondo o perde uno di quegli oggetti, metti la voce «perde».
 - morti: solo se la narrazione dice chiaramente che un membro del party in <pg_coinvolti> è morto (non ferito, non svenuto, non morente). Il sistema lo toglie dal gioco.
 - scena_preparata: se c'è <scene_preparate>, l'id della scena in cui si trova il gruppo dopo questo turno (resta uguale se non è cambiata), oppure "fuori" se il gruppo ha fatto qualcosa che nessuna scena preparata prevede.
 - Fasi: quando nella narrazione comincia uno scontro, scena.combattimento diventa true, scena.ordine_iniziativa è l'elenco dei combattenti nell'ordine annunciato dal Master e scena.round parte da 1; a ogni nuovo round aumenta scena.round. Quando lo scontro finisce (fuga, resa, sconfitta), scena.combattimento diventa false e togli (unset) scena.ordine_iniziativa e scena.round.
@@ -539,6 +542,7 @@ Operazioni possibili ("tipo"):
 - {"tipo": "fine_combattimento", "motivo": "string"}: ferma lo scontro in corso.
 - {"tipo": "inseguimento", "fuggono": [{"nome": "…", "mov": 8}], "inseguono": [{"nome": "…", "mov": 8, "des": 50, "veicolo": ""}], "luoghi": [{"nome": "…", "ostacolo": {"tipo": "pericolo|barriera", "descrizione": "…", "prova": "Dodge"}}]}: fa partire un inseguimento (qualcuno fugge e qualcun altro lo insegue): il sistema tira la velocità di tutti e, se si gioca, mette gli inseguitori a due luoghi. Da 4 a 8 luoghi del percorso, con l'eventuale ostacolo tra un luogo e il successivo; MOV di un umano a piedi 7-9, di un'auto 12-15. Per una fuga usa questa operazione, non "scontro".
 - {"tipo": "fine_inseguimento", "motivo": "string"}: ferma l'inseguimento in corso.
+- {"tipo": "mostra", "etichetta": "…"}: mostra ora ai giocatori un handout o una mappa di <handout_disponibili>, con l'etichetta esatta.
 - {"tipo": "fatto", "testo": "string", "importanza": 1-5, "visibilita": "party|gm"}: un fatto nuovo nella memoria.
 - {"tipo": "ritratta_fatto", "id": 12}: un fatto sbagliato di <fatti> esce dalla memoria.
 - {"tipo": "entita", "id": "se esiste già", "genere": "npc|place|item|faction|other", "nome": "string", "alias": [], "scheda": "string", "visibilita": "party|gm"}: crea o riscrive la scheda di un PNG, di un luogo, di un oggetto.

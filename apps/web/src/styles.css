@@ -723,3 +723,13 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .notif-btn { margin: 4px 0; width: 100%; background: #232330; border: 1px solid var(--field-border); color: #e8e6f0; border-radius: 10px; }
 .notif-btn.on { border-color: #4ade80; color: #bbf7d0; }
 .notif-hint { font-size: 12px; margin: 4px 0; }
+
+/* handouts and maps shown by the Master (16.8, Riccardo 21/12/2026) */
+.handout-card { margin: 10px 0; padding: 10px 12px; border: 1px solid #8a6d3b; border-radius: 12px; background: linear-gradient(180deg, rgba(138, 109, 59, .16), rgba(138, 109, 59, .05)); }
+.handout-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: #f5deb3; }
+.handout-head span:last-child { color: var(--muted); font-size: 13px; }
+.handout-img { display: block; padding: 0; border: 0; background: none; width: 100%; cursor: zoom-in; }
+.handout-img img { display: block; max-width: 100%; max-height: 360px; margin: 0 auto; border-radius: 6px; box-shadow: 0 4px 18px rgba(0, 0, 0, .45); }
+.handout-full { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .9); display: grid; place-items: center; padding: 12px; cursor: zoom-out; }
+.handout-full img { max-width: 100%; max-height: calc(100dvh - 70px); object-fit: contain; }
+.handout-dl { position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); right: 16px; color: #fff; background: #232330; border: 1px solid var(--field-border); border-radius: 10px; padding: 6px 12px; text-decoration: none; }

@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 
 import fitz  # PyMuPDF
 
-LABEL_RE = re.compile(r"\b([A-Za-z]+)\s+HANDOUT\s*#\s*(\d+[A-Za-z]?)\b", re.I)
+# Two printed forms: "LONDON HANDOUT #1" (Orient Express) and "Handout: Darkness 1" (Doors to Darkness).
+LABEL_RE = re.compile(r"\b([A-Za-z]+)\s+HANDOUT\s*#\s*(\d+[A-Za-z]?)\b|\bHANDOUT:\s*([A-Za-z]+)\s+(\d+[A-Za-z]?)\b", re.I)
 REF_RE = re.compile(r"\bBOOK\s+([IVX]+)\s*,\s*PAGE\s*(\d+)\b", re.I)
 # "London Players' Map", "Dreamlands Map": the page is a map of that place.
 MAP_TITLE_RE = re.compile(r"^(?:handouts book\s+|book \d+ maps\s+)*(.{3,60}?)\s+(?:Players['’]\s+)?Map$", re.I)
@@ -54,7 +55,10 @@ class Crop:
         return " · ".join(parts)[:2000]
 
 
-def normalize_label(city: str, number: str) -> str:
+def normalize_label(city: str | None, number: str | None, name: str | None = None, num: str | None = None) -> str:
+    """The label as the scenario cites it: "London Handout #1", "Handout: Darkness 1"."""
+    if name:
+        return f"Handout: {name.capitalize()} {num}"
     return f"{city.capitalize()} Handout #{number}"
 
 
