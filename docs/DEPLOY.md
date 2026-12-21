@@ -2,7 +2,7 @@
 
 Questa guida mette online AI Master GDR. Alla fine:
 
-- **la web app** è su GitHub Pages, all'indirizzo `https://sonofgillas.github.io/ai_master_gdr/`. È gratuita e si aggiorna da sola a ogni push su `main`.
+- **la web app** è su GitHub Pages, all'indirizzo `https://sonofgillas.github.io/AI_Master_GDR/`. È gratuita e si aggiorna da sola a ogni push su `main`.
 - **l'API** è un Worker Cloudflare con i Durable Objects, all'indirizzo `https://ai-master-gdr-api.sonofgillas-gdr.workers.dev`. Si aggiorna con un comando.
 
 I segreti restano solo su Cloudflare, con `wrangler secret put`: non finiscono mai nel repository né su GitHub. Il repository diventa pubblico. Il controllo della cronologia (21/12/2026) ha trovato solo segnaposto e nessun testo di gioco.
@@ -88,11 +88,11 @@ Le tabelle dei database si creano da sole alla prima richiesta, con le stesse mi
 
 ### 3.1 Creare il repository e caricare il codice (una volta sola)
 
-1. Su github.com crea un repository **pubblico** chiamato `ai_master_gdr`, vuoto: senza README né licenza.
+1. Su github.com crea un repository **pubblico** chiamato `AI_Master_GDR`, vuoto: senza README né licenza.
 2. Collega la cartella e carica il codice:
 
 ```bash
-git remote add origin https://github.com/SonOfGillas/ai_master_gdr.git
+git remote add origin https://github.com/SonOfGillas/AI_Master_GDR.git
 ```
 
 ```bash
@@ -116,7 +116,7 @@ Se dai al repository un altro nome, cambia due cose:
    È una variabile, non un segreto: l'indirizzo dell'API è comunque visibile nel sito.
 3. **Actions → «Web app su GitHub Pages» → Run workflow**.
 
-Dopo un paio di minuti il sito è su `https://sonofgillas.github.io/ai_master_gdr/`.
+Dopo un paio di minuti il sito è su `https://sonofgillas.github.io/AI_Master_GDR/`.
 
 Da qui in poi ogni push su `main` che tocca `apps/web` ripubblica il sito da solo.
 

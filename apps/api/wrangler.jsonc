@@ -45,7 +45,7 @@
         "ALLOWED_ORIGIN": "https://sonofgillas.github.io",
         "LLM_BASE_URL": "https://router.huggingface.co/v1",
         "LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash",
-        "VAPID_SUBJECT": "https://sonofgillas.github.io/ai_master_gdr/"
+        "VAPID_SUBJECT": "https://sonofgillas.github.io/AI_Master_GDR/"
       }
     }
   }
