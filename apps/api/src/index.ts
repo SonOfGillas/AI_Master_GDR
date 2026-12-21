@@ -490,6 +490,47 @@ const adminCreateInvite: Handler = async ({ env, caller, params }) => {
   return json({ invite, token, join_path: `#/join/${campaign.id}/${token}` }, 201);
 };
 
+// Custom characters (Riccardo, 21/12/2026): every player of the campaign makes their own, no approval.
+const CreationStartBody = z.object({ method: z.enum(["roll", "point_buy", "fixed_set"]), age: z.number().int().min(0).max(200).nullable().default(null) });
+const CreationChoicesBody = z.object({
+  name: z.string().max(60).optional(),
+  concept: z.string().max(80).optional(),
+  characteristics: z.record(z.string().max(40), z.number().int().min(-1000).max(1000)).optional(),
+  age_deduct: z.record(z.string().max(40), z.number().int().min(-1000).max(1000)).optional(),
+  occupation: z.string().max(80).optional(),
+  occupation_skills: z.array(z.string().max(80)).max(30).optional(),
+  occupation_points: z.record(z.string().max(80), z.number().int().min(-1000).max(1000)).optional(),
+  personal_points: z.record(z.string().max(80), z.number().int().min(-1000).max(1000)).optional(),
+  texts: z.record(z.string().max(80), z.string().max(2_000)).optional(),
+});
+
+async function creationCampaign(env: Env, caller: Caller, campaignId: string) {
+  const keyHash = requirePlayer(caller);
+  const campaign = await requireCampaignAccess(env, caller, campaignId);
+  return { keyHash, stub: campaignStub(env, campaign.id) };
+}
+
+const creationInfo: Handler = async ({ env, caller, params }) => {
+  const { keyHash, stub } = await creationCampaign(env, caller, params[0]!);
+  return json(await stub.creationInfo(keyHash));
+};
+
+const creationStart: Handler = async ({ request, env, caller, params }) => {
+  const { keyHash, stub } = await creationCampaign(env, caller, params[0]!);
+  const body = await parseBody(request, CreationStartBody);
+  return json({ draft: await stub.creationStart(keyHash, body.method, body.age) });
+};
+
+const creationPreview: Handler = async ({ request, env, caller, params }) => {
+  const { keyHash, stub } = await creationCampaign(env, caller, params[0]!);
+  return json(await stub.creationPreview(keyHash, await parseBody(request, CreationChoicesBody)));
+};
+
+const creationCreate: Handler = async ({ request, env, caller, params }) => {
+  const { keyHash, stub } = await creationCampaign(env, caller, params[0]!);
+  return json(await stub.creationCreate(keyHash, await parseBody(request, CreationChoicesBody)), 201);
+};
+
 // Copy a campaign to another server (Riccardo, 21/12/2026): tools/copy_campaign.py, local -> production.
 const CopyBeginBody = z.object({ schema_version: z.number().int().min(1) });
 const TABLE = /^[a-z][a-z0-9_]{0,40}$/;
@@ -568,6 +609,10 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", /^\/push\/subscribe$/, pushSubscribe],
   ["POST", /^\/push\/unsubscribe$/, pushUnsubscribe],
   ["PUT", new RegExp(`^/campaigns/${SEG}/me$`), setMyName],
+  ["GET", new RegExp(`^/campaigns/${SEG}/creation$`), creationInfo],
+  ["POST", new RegExp(`^/campaigns/${SEG}/creation/start$`), creationStart],
+  ["POST", new RegExp(`^/campaigns/${SEG}/creation/preview$`), creationPreview],
+  ["POST", new RegExp(`^/campaigns/${SEG}/creation$`), creationCreate],
   ["GET", /^\/campaigns$/, listCampaigns],
   ["GET", new RegExp(`^/campaigns/${SEG}$`), getCampaign],
   ["GET", new RegExp(`^/matches/${SEG}$`), getMatch],

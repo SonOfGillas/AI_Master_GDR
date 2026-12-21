@@ -19,6 +19,8 @@ import { bridgeQuery, ftsQuery, rrf, vectorRank, type GlossaryEntry } from "../r
 import { quantize, toBlob } from "../retrieval/vectors";
 import { estimateTokens, indexText, type Lang } from "../text/normalize";
 import { digestFor, offPhase, type RulesPhase } from "../match/turn";
+import { buildCharacter, parseCreationRules, startDraft, type Choices, type CreationRules, type Draft, type Method } from "../sheets/creation";
+import { cryptoRng, type Rng } from "../dice/rng";
 
 export interface CampaignInfo {
   campaign_id: string;
@@ -41,6 +43,7 @@ export type CharacterRow = {
   source_sha256: string | null;
   created_at: string;
   archived: number;
+  owner_hash?: string | null;
 };
 
 export interface PlayCharacter {
@@ -52,6 +55,8 @@ export interface PlayCharacter {
   template: SheetTemplate;
   data: SheetData;
   verified: boolean;
+  /** Custom characters: the player who made it. Nobody else takes its seat. */
+  owner_hash: string | null;
 }
 
 /** Character colours for the chat, assigned in order of import. */
@@ -2006,7 +2011,8 @@ export class CampaignDO extends DurableObject<Env> {
         const { data, report } = checkSheet(t, prev.data, prev.source_text ?? "");
         const key = (i: { path: string; code: string }) => `${i.path}|${i.code}`;
         const old = new Set((prev.report?.issues ?? []).map(key));
-        const fresh = report.issues.filter((i) => !old.has(key(i)));
+        // A character made in the app has no source text: only its own issues count, not "not in the source".
+        const fresh = report.issues.filter((i) => !old.has(key(i)) && !(prev.source_text === null && (i.code === "not_found_in_source" || i.code === "derived_not_in_source")));
         const verifiedAt = prev.verified_at && fresh.length === 0 ? prev.verified_at : null;
         if (prev.verified_at && !verifiedAt) unverified.push(this.characterRow(id).name);
         this.insertSheet(id, prev.version + 1, version, data, prev.source_text, report, verifiedAt);
@@ -2239,8 +2245,101 @@ export class CampaignDO extends DurableObject<Env> {
     return {
       id: c.id, name: c.name, concept: c.concept, color: c.color, scenario_id: c.scenario_id,
       template: this.templateVersion(sheet.template_version), data: sheet.data, verified: !!sheet.verified_at,
+      owner_hash: c.owner_hash ?? null,
     };
   }
+
+  // ======================= custom characters (Riccardo, 21/12/2026) =======================
+
+  /** The admin's rules of character creation, from the rulebook (never in the repository). */
+  creationRules(): { rules: CreationRules | null } {
+    return { rules: this.setting<CreationRules | null>("creation_rules", null) };
+  }
+
+  saveCreationRules(raw: unknown): { rules: CreationRules } {
+    const rules = parseCreationRules(raw, this.sheetTemplate().template);
+    this.setSetting("creation_rules", rules);
+    return { rules };
+  }
+
+  private creationContext() {
+    const rules = this.setting<CreationRules | null>("creation_rules", null);
+    const tpl = this.sheetTemplate();
+    const cat = this.approvedRollables();
+    if (!rules || !tpl.template || !tpl.version || !cat) {
+      throw new Error("bad_request: in questa campagna non si possono ancora creare personaggi: mancano le regole di creazione, il modello di scheda o l'elenco delle abilità approvato");
+    }
+    return { rules, template: tpl.template, version: tpl.version, catalog: cat.abilita };
+  }
+
+  private draftOf(playerHash: string): Draft | null {
+    const row = this.sql.exec<{ draft_json: string }>("SELECT draft_json FROM creation_drafts WHERE player_hash = ?", playerHash).toArray()[0];
+    return row ? (JSON.parse(row.draft_json) as Draft) : null;
+  }
+
+  /** What the creation page needs: the rules, the template, the skills with their base, the draft. */
+  creationInfo(playerHash: string) {
+    const rules = this.setting<CreationRules | null>("creation_rules", null);
+    const tpl = this.sheetTemplate();
+    const cat = this.approvedRollables();
+    const ready = !!(rules && tpl.template && cat);
+    return {
+      ready,
+      rules: ready ? rules : null,
+      template: ready ? tpl.template : null,
+      skills: ready ? cat!.abilita.map((a) => ({ nome: a.nome, nome_it: a.nome_it, base: a.base })) : [],
+      draft: this.draftOf(playerHash),
+      mine: this.sql
+        .exec<{ id: string; name: string }>("SELECT id, name FROM characters WHERE owner_hash = ? AND archived = 0 ORDER BY created_at", playerHash)
+        .toArray(),
+    };
+  }
+
+  /** Rolls every die of a new character once. A draft already started is kept: no rerolls. */
+  creationStart(playerHash: string, method: Method, age: number | null): Draft {
+    const { rules } = this.creationContext();
+    const have = this.draftOf(playerHash);
+    if (have) return have;
+    const draft = startDraft(rules, method, age, this.creationRng, now());
+    this.sql.exec("INSERT INTO creation_drafts (player_hash, draft_json, created_at) VALUES (?, ?, ?)", playerHash, JSON.stringify(draft), draft.created_at);
+    return draft;
+  }
+
+  creationRng: Rng = cryptoRng;
+
+  /** The sheet as it stands, with what is still missing or wrong. */
+  creationPreview(playerHash: string, choices: Choices) {
+    const { rules, template, catalog } = this.creationContext();
+    const draft = this.draftOf(playerHash);
+    if (!draft) throw new Error("bad_request: prima tira o scegli le caratteristiche");
+    const built = buildCharacter(rules, template, catalog, draft, choices);
+    return { ...built, render: renderSheet(template, built.data, initialState(template, built.data), { mode: "full", name: String(choices.name ?? ""), concept: choices.concept ?? null, verified: true }) };
+  }
+
+  /** Saves the character: playable at once in every match of the campaign, by its owner only. */
+  creationCreate(playerHash: string, choices: Choices): { character: CharacterRow } {
+    const { rules, template, version, catalog } = this.creationContext();
+    const draft = this.draftOf(playerHash);
+    if (!draft) throw new Error("bad_request: prima tira o scegli le caratteristiche");
+    const built = buildCharacter(rules, template, catalog, draft, choices);
+    if (built.issues.length) throw new Error(`bad_request: ${built.issues.slice(0, 5).join("; ")}`);
+    const ident = sheetIdentity(template, built.data);
+    const id = newId();
+    const created = now();
+    const count = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM characters").one().n;
+    const report: ExtractionReport = { issues: [], form_fields_used: 0, checked_at: created };
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        `INSERT INTO characters (id, name, concept, color, scenario_id, origin, sheet_version, source_name, source_sha256, created_at, owner_hash)
+         VALUES (?, ?, ?, ?, NULL, 'custom', 1, ?, NULL, ?, ?)`,
+        id, ident.name ?? `Personaggio ${count + 1}`, ident.concept, COLORS[count % COLORS.length]!, "creato nell'app", created, playerHash,
+      );
+      this.insertSheet(id, 1, version, built.data, null, report, created);
+      this.sql.exec("DELETE FROM creation_drafts WHERE player_hash = ?", playerHash);
+    });
+    return { character: this.characterRow(id) };
+  }
+
 
   // ======================= copy to another server (Riccardo, 21/12/2026) =======================
   // Production starts empty: tools/copy_campaign.py moves a whole campaign (documents, rules index with

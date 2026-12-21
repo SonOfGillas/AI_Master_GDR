@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { adminKey, api, logoutPlayer, setAdminKey, setPlayerKey } from "./api.js";
 import NotificationsToggle from "./Notifications.jsx";
+import CreateCharacterPage from "./pages/CreateCharacterPage.jsx";
 import CampaignPage from "./pages/CampaignPage.jsx";
 import ContentPage from "./pages/ContentPage.jsx";
 import HomePage from "./pages/HomePage.jsx";
@@ -70,6 +71,7 @@ export default function App() {
   if (route.name === "join") page = <JoinPage campaignId={route.params[0]} token={route.params[1]} {...ctx} />;
   else if (route.name === "campaign") page = <CampaignPage campaignId={route.params[0]} {...ctx} />;
   else if (route.name === "match") page = <MatchPage matchId={route.params[0]} {...ctx} />;
+  else if (route.name === "create") page = <CreateCharacterPage campaignId={route.params[0]} {...ctx} />;
   else if (route.name === "content") page = <ContentPage campaignId={route.params[0]} {...ctx} />;
   else page = <HomePage {...ctx} />;
 

@@ -148,6 +148,12 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
     extraction_report_json TEXT, verified_at TEXT, sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
     PRIMARY KEY (character_id, version));
   `,
+  // v6 — custom characters (Riccardo, 21/12/2026): the player who made one is its owner (nobody else takes
+  // its seat); a draft keeps the dice rolled for the character being made, one per player.
+  `
+  ALTER TABLE characters ADD COLUMN owner_hash TEXT;
+  CREATE TABLE creation_drafts (player_hash TEXT PRIMARY KEY, draft_json TEXT NOT NULL, created_at TEXT NOT NULL);
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [

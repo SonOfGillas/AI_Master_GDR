@@ -1011,3 +1011,32 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   La seconda API e i suoi dati sono stati cancellati dopo la prova.
 - **Token Cloudflare**: per la produzione va bene quello di sviluppo, in `cloudflare.env`. Legge già script Worker, sottodominio (`sonofgillas-gdr`) e Workers AI. Il permesso di scrittura si vedrà alla prima pubblicazione. La guida ora ha l'URL vero del Worker.
 - **Test**: il limite per test passa da 20 a 60 secondi. Con la suite intera, i test lunghi dei turni arrivavano a 21 secondi e fallivano a caso, e ora `npm run deploy` esegue tutti i test prima di pubblicare. 168 test verdi, due giri di fila.
+
+## Creazione dei personaggi nell'app (Riccardo, 21/12/2026)
+
+- **Pagina «Crea un personaggio»** (pulsante nella pagina della campagna, `#/create/<campagna>`). Sei passi come nel capitolo 3 del manuale:
+  1. età e metodo: tiro dei dadi, punti da distribuire o serie di valori fissi;
+  2. caratteristiche, con le correzioni per l'età: punti da togliere a scelta, prove di miglioramento di ISTR, Fortuna (ritirata due volte sotto i 20 anni);
+  3. occupazione: abilità fisse, «una a scelta tra», «N a piacere», specializzazioni da scrivere, punti dell'occupazione e Credito;
+  4. interessi personali (INT×2), con le specializzazioni da aggiungere;
+  5. nome, descrizione in una riga, retroscena ed equipaggiamento;
+  6. riepilogo: la scheda come la vedrà il Master e l'elenco delle cose da sistemare.
+
+  In fondo restano sempre i punti spesi e quanti problemi mancano.
+- **Il server tira i dadi una volta sola.** I tiri restano in una bozza per giocatore: ricaricare o ricominciare non li ritira. Il server ricalcola anche tutti i punti, i limiti, le abilità ammesse e il Credito; la pagina mostra solo la sua anteprima. La bozza si cancella quando il personaggio è salvato.
+- **Personaggi del giocatore**: si creano senza approvazione. Sono subito giocabili, già «verificati», con origine «personalizzato». Solo chi li ha creati può sceglierli: agli altri non vengono proposti, e il server rifiuta il posto con «è il personaggio di un altro giocatore».
+- **Regole di creazione nel database**, un JSON per campagna (`PUT /admin/campaigns/:c/creation-rules`, oppure dall'editor «Regole di creazione dei personaggi» nella scheda Personaggi dei contenuti). Il server controlla che i gruppi e i campi esistano nel modello di scheda. Le abilità usano i nomi dell'elenco delle prove approvato, da cui viene anche il valore base.
+- **Regole di Call of Cthulhu 7ª**: scritte dal manuale in `~/gdr-materiale/call_of_cthulhu/creation/coc7_creation_rules.json`, mai nel repository. Contengono:
+  - le 27 occupazioni dell'elenco del capitolo 3;
+  - le fasce d'età da 15 a 89;
+  - 460 punti (da 15 a 90) o la serie 40, 50, 50, 50, 60, 60, 70, 80;
+  - SAN = POT, PF e PM iniziali al massimo;
+  - Combattere (Rissa) e Schivare sempre in combattimento.
+
+  Caricate sulla campagna locale. In produzione si caricano dopo il deploy dell'API.
+- **Schema della campagna v6**: `characters.owner_hash` e tabella `creation_drafts`.
+- **Prove**:
+  - 5 test nuovi in `test/creation.test.ts`, con regole inventate;
+  - prova a mano via API con le regole vere su una copia della campagna (giornalista di 42 anni: tiri, età, 324 + 130 punti, scheda completa), poi cancellata.
+
+  Il browser di prova non era collegato: la pagina è compilata ma non ancora provata a mano. 173 test verdi.

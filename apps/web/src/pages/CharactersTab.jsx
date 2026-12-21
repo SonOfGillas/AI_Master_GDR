@@ -10,7 +10,7 @@ export default function CharactersTab({ c, fail }) {
   const [selected, setSelected] = useState(null);
   const [showArchived, setShowArchived] = useState(false);
   const loader = useCallback(
-    async () => ({ tpl: await c.sheetTemplate(), list: (await c.characters(showArchived)).characters }),
+    async () => ({ tpl: await c.sheetTemplate(), list: (await c.characters(showArchived)).characters, creation: await c.creationRules() }),
     [c, showArchived],
   );
   const [data, reload] = useLoad(loader, fail);
@@ -20,6 +20,7 @@ export default function CharactersTab({ c, fail }) {
   return (
     <>
       <TemplateSection c={c} fail={fail} tpl={data.tpl} reload={reload} />
+      <CreationRulesSection c={c} fail={fail} rules={data.creation.rules} reload={reload} />
       <section className="extension-form">
         <div className="card-title">
           <strong>Personaggi ({data.list.length})</strong>
@@ -116,6 +117,37 @@ function TemplateSection({ c, fail, tpl, reload }) {
         <button onClick={propose} disabled={busy || example.trim().length < 20}>{busy ? "Proposta in corso…" : "Proponi"}</button>
       </details>
     </section>
+  );
+}
+
+/** Custom characters (Riccardo, 21/12/2026): the rulebook's creation rules, as JSON in the database. */
+function CreationRulesSection({ c, fail, rules, reload }) {
+  const [text, setText] = useState(rules ? JSON.stringify(rules, null, 2) : "");
+  const save = act(fail, async () => {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (err) {
+      throw new Error(`JSON non valido: ${err.message}`);
+    }
+    await c.saveCreationRules(parsed);
+  }, reload);
+  return (
+    <details className="extension-form">
+      <summary className="card-title">
+        <strong>Regole di creazione dei personaggi</strong>
+        <span className="tag">{rules ? `${rules.occupations.length} occupazioni` : "nessuna"}</span>
+      </summary>
+      <p className="muted">
+        Con queste regole i giocatori creano i loro personaggi dalla pagina della campagna («Crea un personaggio»): metodi per le caratteristiche,
+        età, occupazioni con abilità, Credito e formula dei punti, interessi personali. Le abilità usano i nomi dell'elenco delle prove possibili;
+        serve anche quell'elenco approvato. Le regole restano nel database, mai nel repository.
+      </p>
+      <textarea className="log-editor" style={{ minHeight: 260 }} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
+      <div className="card-actions">
+        <button className="primary" onClick={save} disabled={!text.trim()}>Salva le regole</button>
+      </div>
+    </details>
   );
 }
 

@@ -929,14 +929,14 @@ function SeatPicker({ matchId, seats, onClose, onWatch, onDone, fail }) {
           </p>
         )}
         <div className="cards">
-          {seats.characters.map((ch) => {
-            // Once the story has begun the party is fixed: only a PC of the party can be taken back.
+          {seats.characters.filter((ch) => ch.owner !== "other" || ch.seat).map((ch) => {
+            // Someone else's custom character is not offered (Riccardo, 21/12/2026). Once the story has begun the party is fixed: only a PC of the party can be taken back.
             const taken = (ch.seat && !ch.seat.mine) || ch.party_npc || (seats.started && !ch.party_pc);
             return (
               <button key={ch.id} className="card card-btn" disabled={!!taken} onClick={() => claim(ch)} style={{ borderLeft: `4px solid ${ch.color}` }}>
                 <div className="card-title">
                   <strong>{ch.name}</strong>
-                  {ch.party_npc ? <span className="tag">PNG del party</span> : ch.seat ? <span className="tag">{ch.seat.mine ? "tuo" : ch.seat.display_name}</span> : seats.started && !ch.party_pc ? <span className="tag">non nel party</span> : <span className="tag ok">{ch.party_pc ? "da riprendere" : "libero"}</span>}
+                  {ch.party_npc ? <span className="tag">PNG del party</span> : ch.seat ? <span className="tag">{ch.seat.mine ? "tuo" : ch.seat.display_name}</span> : seats.started && !ch.party_pc ? <span className="tag">non nel party</span> : <span className="tag ok">{ch.party_pc ? "da riprendere" : ch.owner === "mine" ? "creato da te" : "libero"}</span>}
                 </div>
                 <div className="card-meta">{ch.concept || "—"}{ch.verified ? "" : " · scheda non verificata"}</div>
                 {ch.seat && !ch.seat.mine && seats.started && <div className="card-meta">È tuo? Usa il tuo link per rientrare, o chiedi all'admin di liberarlo.</div>}
@@ -1075,7 +1075,7 @@ function ChaseBar({ chase, me, colors }) {
 function FallenChoice({ seats, me, matchId, fail, onDone }) {
   const [busy, setBusy] = useState(false);
   const npcs = seats.characters.filter((ch) => ch.party_npc && !ch.fallen);
-  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_npc && !ch.fallen);
+  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_npc && !ch.fallen && ch.owner !== "other");
   const choose = async (choice, id) => {
     setBusy(true);
     try {
@@ -1138,7 +1138,7 @@ function SeatsList({ seats, isAdmin, matchId, reload, fail }) {
   // Play by post (Riccardo, 20/12/2026): a PC of the party stays a PC when nobody holds it.
   const taken = seats.characters.filter((ch) => ch.seat || ch.party_pc);
   const npcs = seats.characters.filter((ch) => ch.party_npc);
-  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_pc && !ch.party_npc && !ch.fallen);
+  const free = seats.characters.filter((ch) => !ch.seat && !ch.party_pc && !ch.party_npc && !ch.fallen && ch.owner !== "other");
   const [copied, setCopied] = useState(false);
   // The player's key in a link: opened on another device, it gives back the same PC (no accounts).
   const copyReturnLink = async () => {

@@ -361,6 +361,8 @@ export class MatchDO extends DurableObject<Env> {
           id: c.id, name: c.name, concept: c.concept, color: c.color, verified: !!c.verified_at, party_npc: npcs.has(c.id), party_pc: pcs.has(c.id),
           fallen: fallen.get(c.id) ?? null, entry: entries.get(c.id) ?? null, entry_error: entryErrors.get(c.id) ?? null,
           seat: seat ? { display_name: seat.display_name, claimed_at: seat.claimed_at, mine: seat.player_key_hash === keyHash } : null,
+          // Custom characters belong to who made them (Riccardo, 21/12/2026).
+          owner: c.owner_hash ? (c.owner_hash === keyHash ? "mine" : "other") : null,
         };
       }),
       my_character_id: keyHash ? this.seatOf(keyHash)?.character_id ?? null : null,
@@ -389,6 +391,7 @@ export class MatchDO extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       const holder = this.sql.exec<SeatRow>("SELECT * FROM seats WHERE character_id = ?", characterId).toArray()[0];
       if (holder && holder.player_key_hash !== keyHash) throw new Error(`seat_taken: ${c.name} è già di ${holder.display_name}`);
+      if (c.owner_hash && c.owner_hash !== keyHash) throw new Error(`forbidden: ${c.name} è il personaggio di un altro giocatore`);
       if (this.partyNpcIds().includes(characterId)) throw new Error(`seat_taken: ${c.name} è un PNG del party, lo interpreta il Master`);
       // Once the story has begun the party is fixed: a player takes back a PC of the party, not a new one.
       if (this.storyBegun() && !this.partyPcIds().includes(characterId)) {
