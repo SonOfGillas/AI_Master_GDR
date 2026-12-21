@@ -40,7 +40,8 @@ class Client:
 
     def call(self, method: str, path: str, body: dict | None = None, retries: int = 3):
         data = None if body is None else json.dumps(body).encode("utf-8")
-        headers = {"x-admin-key": self.key}
+        # Cloudflare refuses the default "Python-urllib" agent (error 1010, first copy to production 21/12/2026).
+        headers = {"x-admin-key": self.key, "user-agent": "ai-master-gdr-tools/1.0"}
         if data is not None:
             headers["content-type"] = "application/json"
         for attempt in range(retries + 1):

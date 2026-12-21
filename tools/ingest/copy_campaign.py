@@ -31,7 +31,8 @@ class Server:
         self.key = key
 
     def call(self, method: str, path: str, body: bytes | None = None, json_body: dict | None = None) -> str:
-        headers = {"x-admin-key": self.key}
+        # Cloudflare refuses the default "Python-urllib" agent (error 1010, first copy to production 21/12/2026).
+        headers = {"x-admin-key": self.key, "user-agent": "ai-master-gdr-tools/1.0"}
         if json_body is not None:
             body = json.dumps(json_body).encode("utf-8")
             headers["content-type"] = "application/json"
