@@ -75,6 +75,9 @@ export const GodOpSchema = z.discriminatedUnion("tipo", [
   // A director's note the Master follows at every turn until it is taken away.
   z.object({ tipo: z.literal("regia"), id: Slug, testo: z.string().trim().min(3).max(600) }),
   z.object({ tipo: z.literal("togli_regia"), id: Slug }),
+  // The long term (Riccardo, 22/12/2026): a direction for where the story goes, then the plan is redone.
+  z.object({ tipo: z.literal("piano"), id: Slug, testo: z.string().trim().min(3).max(600) }),
+  z.object({ tipo: z.literal("togli_piano"), id: Slug }),
 ]);
 export type GodOp = z.infer<typeof GodOpSchema>;
 

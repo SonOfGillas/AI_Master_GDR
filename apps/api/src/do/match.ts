@@ -4,19 +4,19 @@ import { block, render, type Block } from "../context/budget";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord } from "../llm/client";
 import {
-  DIRECTION_PREFIX, entitiesFor, factLine, findEntity, renderDirection, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
+  DIRECTION_PREFIX, LONG_DIRECTION_PREFIX, entitiesFor, factLine, findEntity, renderDirection, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
   setFactEmbedding, setWorld, applyItem, inventoryKey, renderInventory, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
 } from "../match/memory";
 import {
-  applyLocks, BUDGET_P4, BUDGET_P4_WIDE, COMBAT_QUERY, CHASE_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
+  applyLocks, BUDGET_P4, BUDGET_P4_WIDE, COMBAT_QUERY, FRONT_PREFIX, frontsFromPlan, renderFronts, renderLongTermForTurn, type Front, CHASE_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  GOD_V2, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V4, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
+  GOD_V2, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V2, SESSION_PREP_V1, MASTER_V4, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
-  currentScene, PREP_BUDGET, PREP_MIN_TURNS, prepMarkdown, PrepSchema, renderPrepForTurn, renderScenesForArchivist, SESSION_GAP_MS,
+  currentScene, LONG_BUDGET, PREP_BUDGET, PREP_EVERY_TURNS, PREP_MIN_TURNS, prepMarkdown, PrepSchema, renderPrepForTurn, renderScenesForArchivist, SESSION_GAP_MS,
   type Prep, type PrepRow, type PrepTrigger, type Scene,
 } from "../match/prep";
 
@@ -33,7 +33,7 @@ import {
   LENGTH_LIMIT, NARRATOR, PLANNER, PLAN_MODES, autoNeedsPlanner, effectApplies, narratorPlan, parseTurnPlan, pickConstraints, renderConstraints, renderPresence,
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
-import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations } from "../match/relations";
+import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
 import { applySpeed, CHASE_KEY, chaseOver, establish, moveParticipant, movementActions, renderChase, renderTrack, speedPending, startChase, type ChaseParticipant, type ChaseState } from "../match/chase";
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
@@ -97,7 +97,8 @@ const OPENING_ACTION =
 
 // Free play, without a scenario: an opening situation that fits the game and the PCs.
 /** Turns of story (not fight or chase rounds) between two periodic updates of the Master plan. */
-const PLAN_EVERY_TURNS = 15;
+/** The long term reads ~500k: besides its triggers (chapter, twist, front, deviation), every 30 turns of story. */
+const PLAN_EVERY_TURNS = 30;
 
 /** A "Non faccio nulla" declaration (play by post, Riccardo 20/12/2026). */
 function isPass(metaJson: string | null): boolean {
@@ -1805,7 +1806,7 @@ export class MatchDO extends DurableObject<Env> {
       if (!out) {
         // 10.2.5, and the fallback of 10.6 when the planner fails twice.
         const raw = await this.llm("master", `${MASTER_V4.version}+${SINGLE_TAIL_V1.version}`, MASTER_V4.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
-          maxTokens: 700, temperature: 0.95, topP: 0.95, turnId,
+          maxTokens: 2600, /* a safety net, not a length (Riccardo, 22/12/2026: "non tagliare descrizioni") */ temperature: 0.95, topP: 0.95, turnId,
         });
         if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return;
         out = { ...parseRollRequests(raw, ctx.seated), meta: {} };
@@ -2083,10 +2084,10 @@ export class MatchDO extends DurableObject<Env> {
     const showing = plan.mostra.length ? await this.resolveShows(plan.mostra) : [];
     const showingText = showing.filter((x) => x.description).map((x) => `Testo di «${x.label}» (i giocatori lo leggono nell'immagine: non ricopiarlo, non riassumerlo per intero e non contraddirlo; al massimo cita una frase): ${x.description}`).join("\n");
     // Riccardo, 21/12/2026: the planner picks the length; a new scene always gets the long one.
-    if (transition) plan.stile.lunghezza = "lunga";
+    if (transition) plan.stile.lunghezza = Math.max(plan.stile.lunghezza, 8);
     const narratorPlanText = [narratorPlan(plan, outcomes), transition, showingText].filter(Boolean).join("\n");
     // Riccardo, 20/12/2026: "TROPPI DIALOGHI durante il combattimento": in a fight the narration is short.
-    const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII MOLTO CONCISO. Una o due righe per ogni azione, non di più, e al massimo 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
+    const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII CONCISO. Una o due righe per ogni azione, di solito intorno alle 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Se agiscono in tanti, una frase per ciascuno: non saltarne nessuno e chiudi sempre la frase. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
       block(chaseScene ? "inseguimento" : "combattimento", combat.text),
       block("presenze", pick("presenze")),
       block("nemici", pick("nemici")),
@@ -2112,8 +2113,9 @@ export class MatchDO extends DurableObject<Env> {
     const waitRolls = plan.attendi_tiri && pcRolls.length > 0 && !combat.text && !transition && !plan.mostra.length && !plan.azioni_png_party.length && !plan.reazioni.length;
     const raw = waitRolls
       ? waitingForRolls(pcRolls)
-      : await this.llm("narrator", `${MASTER_V4.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V4.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione e al massimo 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
-        maxTokens: combat.text ? 260 : LENGTH_LIMIT[plan.stile.lunghezza].maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
+      : await this.llm("narrator", `${MASTER_V4.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V4.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione, di solito intorno alle 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
+        // In a fight conciseness is asked in words, not cut by tokens (Riccardo, 22/12/2026: "non tagliare descrizioni").
+        maxTokens: combat.text ? Math.max(900, LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens) : LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
       });
 
     // 5. Rolls and reactions come from the plan (the narrator's stray TIRO lines leave the text).
@@ -3803,7 +3805,7 @@ export class MatchDO extends DurableObject<Env> {
     const rulesPhase = { combat: combat || phase.combat === "full", chase: chase || /\b(scapp|fugg|fuga|insegu|rincorr|corro via|seminar)/i.test(action) };
     // Narrative turns read wide, ~150k tokens; fights and chases stay at ~30k (Riccardo, 22/12/2026).
     const wide = o.purpose === "master" && !combat && !chase;
-    const P = wide ? BUDGET_P4_WIDE : { ...BUDGET_P4, relations: 900, chapters: 0, prep: PREP_BUDGET.perTurn };
+    const P = wide ? BUDGET_P4_WIDE : { ...BUDGET_P4, relations: 900, chapters: 0, prep: PREP_BUDGET.perTurn, fronts: 400, facts: 30 };
     // Session preparation: the current scene decides which chapter and which sections the Master rereads.
     const prepNow = this.prepNow();
     // The spells the party casts in this action: their rules by heading (spell test, 20/12/2026).
@@ -3841,7 +3843,8 @@ export class MatchDO extends DurableObject<Env> {
         // (spell test, 20/12/2026: Bruno spoke last, and Ada's spells were not in the prompt).
         // Narrative turns: every PC in full (the players come third, after scenario and memory).
         if (o.full?.includes(c.id) || wide) {
-          others.push(`ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified })}`);
+          const prof = wide ? this.latestProfile(c.id)?.text : undefined;
+          others.push(`ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified })}${prof ? `\nProfilo: ${fitLines(prof.split("\n"), P.profile).text}` : ""}`);
           continue;
         }
         const short = `ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}`;
@@ -3885,7 +3888,7 @@ export class MatchDO extends DurableObject<Env> {
     if (relations.dropped) truncated.push(`relazioni: ${relations.dropped} escluse`);
     const facts = searchFacts(this.sql, {
       query, queryVec, model: embedder?.model ?? null, lang: "it", currentTurn,
-      entities: [...ents.map((e) => e.name), ...seated.map((s) => s.name)], includeGm, limit: wide ? 150 : undefined,
+      entities: [...ents.map((e) => e.name), ...seated.map((s) => s.name)], includeGm, limit: P.facts,
     });
     const memLines = [
       ...ents.map((e) => `[${e.kind}] ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}: ${e.card}${e.visibility === "gm" ? " [segreto del Master]" : ""}`),
@@ -3901,12 +3904,17 @@ export class MatchDO extends DurableObject<Env> {
     if (memory.dropped) truncated.push(`memoria: ${memory.dropped} righe escluse`);
     const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
 
-    const plan = o.purpose === "master" ? this.renderPlanForPrompt(P.masterPlan) : "";
+    // Long term → short term (Riccardo, 22/12/2026): its hints for now and the agendas of who is around, not the whole plan.
+    const longPlan = o.purpose === "master" ? this.latestPlan() : undefined;
+    const plan = longPlan
+      ? fitLines(renderLongTermForTurn(JSON.parse(longPlan.plan_json) as Record<string, unknown>, presentNames).split("\n"), P.masterPlan).text
+      : "";
     const blocks: Block[] = [
       ...game.stable,
-      block("master_plan", plan),
+      block("lungo_termine", plan),
+      block("fronti", o.purpose === "master" ? fitLines(renderFronts(world).split("\n"), P.fronts).text : ""),
       block("regia", o.purpose === "master" ? renderDirection(world) : ""),
-      block("preparazione", o.purpose === "master" && prepNow ? fitLines(renderPrepForTurn(prepNow.prep, prepNow.scene).split("\n"), P.prep).text : ""),
+      block("preparazione", o.purpose === "master" && prepNow ? fitLines(renderPrepForTurn(prepNow.prep, prepNow.scene, { wide }).split("\n"), P.prep).text : ""),
       block("scheda_pg_attivo", actorHead + sheet),
       block("profilo_pg_attivo", profile),
       block("altri_pg", others.join("\n\n")),
@@ -4018,6 +4026,7 @@ export class MatchDO extends DurableObject<Env> {
         const pn = this.prepNow();
         return pn ? renderScenesForArchivist(pn.prep, pn.scene) : "";
       })()),
+      block("fronti", renderFronts(world)),
       block("dadi", dice),
       block("effetti_applicati", appliedEffects),
       // What each party member carries, right before the action (items test, 21/12/2026: a file given
@@ -4103,6 +4112,17 @@ export class MatchDO extends DurableObject<Env> {
           setWorld(this.sql, "scena.preparata", a.scena_preparata, turnId, "archivist");
           setWorld(this.sql, "scena.fuori_piano", null, turnId, "archivist");
         } else skipped.push(`scena preparata sconosciuta: ${a.scena_preparata}`);
+      }
+      // Fronts (long term): the archivist moves them on; the steps are undone with the turn.
+      for (const f of a.fronti) {
+        const key = f.id.startsWith(FRONT_PREFIX) ? f.id : FRONT_PREFIX + f.id;
+        const old = loadWorld(this.sql)[key] as Front | undefined;
+        if (!old) {
+          skipped.push(`fronte sconosciuto: ${f.id}`);
+          continue;
+        }
+        const next = Math.max(0, Math.min(old.passi_totali, old.passi_fatti + f.passi));
+        if (next !== old.passi_fatti) setWorld(this.sql, key, { ...old, passi_fatti: next }, turnId, "archivist");
       }
       for (const e of a.schede_entita) upsertEntity(this.sql, e, turnId, "archivist");
       for (const op of a.operazioni_personaggio) {
@@ -4242,6 +4262,13 @@ export class MatchDO extends DurableObject<Env> {
    */
   private async afterArchive(turnId: number, a: Archive) {
     await this.checkPrepExhausted();
+    // A front moved on: the medium term turns it into scenes; a front at its end: the long term rethinks.
+    if (a.fronti.length) {
+      const w = loadWorld(this.sql);
+      const fronts = a.fronti.map((f) => w[f.id.startsWith(FRONT_PREFIX) ? f.id : FRONT_PREFIX + f.id] as Front | undefined).filter((f): f is Front => !!f);
+      if (fronts.some((f) => f.passi_fatti >= f.passi_totali)) await this.queuePlan("front");
+      else if (fronts.length) await this.queuePrep("fronte");
+    }
     const lastChapterEnd = this.sql.exec<{ n: number }>("SELECT coalesce(max(to_turn), 0) AS n FROM summaries WHERE kind = 'chapter'").one().n;
     const since = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", lastChapterEnd).one().n;
     if (since >= this.setting("chapter_every_turns", 15)) await this.jobs.enqueue("summarize_chapter", {});
@@ -4260,6 +4287,15 @@ export class MatchDO extends DurableObject<Env> {
         ? this.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM turns WHERE status = 'done' AND id IN (${ids.map(() => "?").join(",")})`, ...ids).one().n
         : 0;
       if (after >= this.setting("master_plan_every_turns", PLAN_EVERY_TURNS)) await this.queuePlan("periodic");
+      // Medium term: every PREP_EVERY_TURNS turns of story since the last preparation (fights and chases do not count).
+      const lastPrep = this.latestPrep()?.based_on_turn;
+      if (lastPrep !== undefined) {
+        const story = calm.filter((id) => id > lastPrep);
+        const n = story.length
+          ? this.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM turns WHERE status = 'done' AND id IN (${story.map(() => "?").join(",")})`, ...story).one().n
+          : 0;
+        if (n >= PREP_EVERY_TURNS) await this.queuePrep("periodico");
+      }
     }
     void turnId;
   }
@@ -4365,41 +4401,72 @@ export class MatchDO extends DurableObject<Env> {
     return estimateTokens(text) > budget ? text.slice(0, budget * 3) : text;
   }
 
+  /**
+   * The long term (Riccardo, 22/12/2026: "un pianificatore a medio termine ed uno a lungo termine"): the whole
+   * scenario and the whole story, ~500k tokens, reasoning on. Its clocks become the world's fronts, which the
+   * archivist moves on; the medium term (session preparation) and the turn planner get what it decides.
+   */
   private async updateMasterPlan(): Promise<void> {
     const trigger = (getMeta(this.sql, "plan_trigger") as PlanTrigger | null) ?? "periodic";
     const prev = this.latestPlan();
     const basedOn = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
     const scenarioId = getMeta(this.sql, "scenario_id");
-    const game = (await this.campaign().gameContext(scenarioId, { purpose: "plan", query: "", chapterOrd: this.currentChapterOrd(this.prepNow()) })) as unknown as { stable: Block[] };
-    const sinceTurn = prev?.based_on_turn ?? 0;
-    const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 AND coalesce(turn_id, 0) > ? ORDER BY id", sinceTurn).toArray();
-    const touched = this.sql.exec<EntityRow>("SELECT * FROM entities WHERE coalesce(updated_turn_id, 0) > ? ORDER BY name", sinceTurn).toArray();
-    const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
-    const chapter = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+    const pn = this.prepNow();
+    const chapterOrd = this.currentChapterOrd(pn);
+    const loadScenario = async (budget: number): Promise<{ blocks: Block[]; tokens: number }> => {
+      if (!scenarioId) return { blocks: [], tokens: 0 };
+      try {
+        return (await this.campaign().prepScenario(scenarioId, { chapterOrd, budget })) as unknown as { blocks: Block[]; tokens: number };
+      } catch {
+        // A scenario not loaded in full: what the turn planner sees.
+        const game = (await this.campaign().gameContext(scenarioId, { purpose: "plan", query: "", chapterOrd })) as unknown as { stable: Block[] };
+        return { blocks: game.stable, tokens: game.stable.reduce((n, b) => n + b.tokens, 0) };
+      }
+    };
+    let sc = await loadScenario(LONG_BUDGET.scenario);
+    const story = await this.storyBlocks(LONG_BUDGET);
     const locked = prev?.locked_json ? (JSON.parse(prev.locked_json) as LockedPlan) : { fields: [], items: [] };
-    const profiles = this.pcIds().map((character_id) => ({ character_id })).map((s) => {
-      const p = this.latestProfile(s.character_id);
-      return `${this.characterName(s.character_id) ?? s.character_id}: ${(p?.text ?? "").slice(0, 600)}`;
-    });
-    const user = render([
-      block("canone", render(game.stable)),
-      block("master_plan_precedente", prev ? prev.plan_json : ""),
+    const directives = this.longTermDirections();
+    const why = trigger === "deviation" ? `Il medio termine dice che la storia ha lasciato il piano: ${getMeta(this.sql, "plan_deviation") ?? ""}`
+      : trigger === "front" ? "Un fronte è arrivato alla fine: fai succedere ciò che prevedeva e ripensa il piano."
+      : trigger === "start" ? "La partita è appena cominciata: prepara il piano di tutta la campagna."
+      : `Motivo dell'aggiornamento: ${trigger}.`;
+    const build = () => render([
+      ...sc.blocks,
+      ...story,
+      block("preparazione_attuale", pn ? fitLines(prepMarkdown(pn.prep, pn.row).split("\n"), LONG_BUDGET.prep).text : ""),
+      block("master_plan_precedente", prev ? fitLines(prev.plan_json.split("\n"), LONG_BUDGET.previous).text : ""),
       block("bloccate", locked.fields.length || locked.items.length ? JSON.stringify(locked) : ""),
-      block("sinossi", synopsis),
-      block("ultimo_capitolo", chapter),
-      block("fatti_recenti", facts.map((f) => `#${f.id} (turno ${f.turn_id ?? "-"}) ${f.text}${f.visibility === "gm" ? " [gm]" : ""}`).join("\n")),
-      block("memoria", touched.map((e) => `[${e.kind}] ${e.name}: ${e.card}`).join("\n")),
-      block("stato", renderWorld(loadWorld(this.sql))),
-      block("pg", profiles.join("\n")),
+      block("indicazioni_admin", directives.map((d) => `- [${d.id}] ${d.testo}`).join("\n")),
+      block("compito", why),
     ]);
+    let user = build();
     let plan: MasterPlan | null = null;
     let error = "";
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
-      const text = await this.llm("master_plan", MASTER_PLAN_V1.version, MASTER_PLAN_V1.text, attempt ? `${user}\n\n<errore>\n${error}\n</errore>` : user, {
-        maxTokens: 900, temperature: 0.4, json: true,
-      });
+      let text: string;
       try {
-        const r = MasterPlanSchema.safeParse(extractJson(text));
+        text = await this.llm("master_plan", MASTER_PLAN_V2.version, MASTER_PLAN_V2.text, attempt ? `${user}\n\n<errore>\n${error}\n</errore>` : user, {
+          maxTokens: 12_000, temperature: 0.5, json: true, reasoning: "medium",
+        });
+      } catch (err) {
+        // A provider of the router with a smaller window refuses the long prompt: once more, with less scenario.
+        if (err instanceof LlmError && (err.code === "provider_error" || err.code === "network") && sc.tokens > LONG_BUDGET.fallbackScenario) {
+          sc = await loadScenario(LONG_BUDGET.fallbackScenario);
+          user = build();
+          attempt--;
+          continue;
+        }
+        throw err;
+      }
+      try {
+        let raw: unknown;
+        try {
+          raw = extractJson(text);
+        } catch {
+          raw = repairTruncatedJson(text);
+        }
+        const r = MasterPlanSchema.safeParse(raw);
         if (r.success) plan = r.data;
         else error = `JSON non valido: ${r.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
       } catch {
@@ -4412,11 +4479,31 @@ export class MatchDO extends DurableObject<Env> {
     const json = JSON.stringify(merged);
     // Undone meanwhile: a plan based on turns that no longer exist is dropped.
     if (this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n < basedOn) return;
-    this.sql.exec(
-      "INSERT INTO master_plans (version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      (prev?.version ?? 0) + 1, basedOn, trigger, json, valutazione ? JSON.stringify(valutazione) : null, estimateTokens(json), prev?.locked_json ?? null, now(),
-    );
-    this.sql.exec("DELETE FROM meta WHERE key = 'plan_trigger'");
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        "INSERT INTO master_plans (version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (prev?.version ?? 0) + 1, basedOn, trigger, json, valutazione ? JSON.stringify(valutazione) : null, estimateTokens(json), prev?.locked_json ?? null, now(),
+      );
+      this.syncFronts(merged);
+      this.sql.exec("DELETE FROM meta WHERE key IN ('plan_trigger', 'plan_deviation')");
+    });
+    // The medium term turns the new direction into scenes; after a deviation it does not wait.
+    await this.queuePrep("lungo_termine", trigger === "deviation" || trigger === "front" || trigger === "god");
+  }
+
+  /** The plan's clocks become world fronts (not tied to a turn); a clock gone from the plan leaves the world. */
+  private syncFronts(plan: Record<string, unknown>) {
+    const world = loadWorld(this.sql);
+    const next = frontsFromPlan((Array.isArray(plan.orologi) ? plan.orologi : []) as Record<string, unknown>[], world);
+    for (const k of Object.keys(world)) if (k.startsWith(FRONT_PREFIX) && !(k in next)) setWorld(this.sql, k, null, null, "plan");
+    for (const [k, v] of Object.entries(next)) setWorld(this.sql, k, v, null, "plan");
+  }
+
+  /** God mode directions for the long term (meta, a list of {id, testo}). */
+  private longTermDirections(): { id: string; testo: string }[] {
+    return Object.entries(loadWorld(this.sql))
+      .filter(([k]) => k.startsWith(LONG_DIRECTION_PREFIX))
+      .map(([k, v]) => ({ id: k.slice(LONG_DIRECTION_PREFIX.length), testo: String(v) }));
   }
 
   /** Admin: edit the plan (a new version) and lock fields or items the LLM must keep. */
@@ -4427,6 +4514,7 @@ export class MatchDO extends DurableObject<Env> {
       "INSERT INTO master_plans (version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?)",
       (prev?.version ?? 0) + 1, prev?.based_on_turn ?? 0, json, prev?.evaluation_json ?? null, estimateTokens(json), JSON.stringify(locked), now(),
     );
+    this.syncFronts(plan);
     return this.masterPlanView();
   }
 
@@ -4439,6 +4527,8 @@ export class MatchDO extends DurableObject<Env> {
       plan: p ? { ...p, plan: JSON.parse(p.plan_json), evaluation: p.evaluation_json ? JSON.parse(p.evaluation_json) : null, locked: p.locked_json ? JSON.parse(p.locked_json) : { fields: [], items: [] } } : null,
       versions,
       pending: !!getMeta(this.sql, "plan_trigger"),
+      // The fronts as the server counts them now (the plan's clocks moved on by the archivist).
+      fronts: Object.entries(loadWorld(this.sql)).filter(([k]) => k.startsWith(FRONT_PREFIX)).map(([k, v]) => ({ id: k.slice(FRONT_PREFIX.length), ...(v as Front) })),
       markdown: p ? planMarkdown(JSON.parse(p.plan_json), p.evaluation_json ? JSON.parse(p.evaluation_json) : null, p) : "",
     };
   }
@@ -4498,6 +4588,48 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   /**
+   * What happened, for the medium and the long term (Riccardo, 22/12/2026: "meglio riempire queste chiamate di
+   * informazioni più importanti"): synopsis, chapters played, facts, state, fronts, entities, every relation,
+   * the PCs in full with their profiles, the recent chat.
+   */
+  private async storyBlocks(B: { memory: number; facts: number; chapters: number; relations: number; entities: number; recent: number }): Promise<Block[]> {
+    const world = loadWorld(this.sql);
+    const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+    // The newest chapters first while they fit, shown in story order.
+    const chaptersPlayed = fitLines(
+      this.sql.exec<{ text: string; from_turn: number; to_turn: number }>("SELECT text, from_turn, to_turn FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC").toArray()
+        .map((c) => `Turni ${c.from_turn}–${c.to_turn}: ${c.text.replace(/\s*\n\s*/g, " ")}`),
+      B.chapters,
+    ).text.split("\n").reverse().join("\n");
+    const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY importance DESC, id DESC LIMIT ?", B.facts).toArray();
+    const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY updated_turn_id DESC, name").toArray()
+      .map((e) => `[${e.kind}] ${e.name}: ${e.card}${e.visibility === "gm" ? " [segreto]" : ""}`);
+    const relations = this.sql.exec<RelationRow>("SELECT * FROM relations ORDER BY coalesce(updated_turn_id, 0) DESC").toArray().map((r) => relationLine(r, "full"));
+    const pcs: string[] = [];
+    for (const id of this.pcIds()) {
+      try {
+        const c = await this.playable(id);
+        this.ensureState(c);
+        const profile = this.latestProfile(c.id)?.text;
+        pcs.push(`${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified })}${profile ? `\nProfilo: ${profile}` : ""}`);
+      } catch {
+        /* skip */
+      }
+    }
+    return [
+      block("sinossi", synopsis),
+      block("capitoli_giocati", chaptersPlayed),
+      block("fatti", fitLines(facts.map(factLine), B.memory).text),
+      block("stato", renderWorld(world, { skipPresence: false }).split("\n").filter((l) => !l.startsWith(FRONT_PREFIX)).join("\n")),
+      block("fronti", renderFronts(world)),
+      block("entita", fitLines(ents, B.entities).text),
+      block("relazioni", fitLines(relations, B.relations).text),
+      block("pg", pcs.join("\n\n")),
+      block("recenti", this.recentLines(null, B.recent)),
+    ];
+  }
+
+  /**
    * The rare, wide call: the scenario read ahead (up to PREP_BUDGET.scenario tokens), what happened, the
    * PCs, the Master plan and the previous preparation; reasoning on. One retry with the validation error.
    * Never throws: a failure is recorded for the admin (a job retry would pay the whole call again).
@@ -4513,37 +4645,16 @@ export class MatchDO extends DurableObject<Env> {
       };
       let sc = await loadScenario(PREP_BUDGET.scenario);
       const world = loadWorld(this.sql);
-      const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
-      const chaptersPlayed = this.sql.exec<{ text: string; from_turn: number; to_turn: number }>("SELECT text, from_turn, to_turn FROM summaries WHERE kind = 'chapter' ORDER BY from_turn").toArray()
-        .map((c) => `Turni ${c.from_turn}–${c.to_turn}: ${c.text}`);
-      const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY importance DESC, id DESC LIMIT 2000").toArray();
-      const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY kind, name").toArray()
-        .map((e) => `[${e.kind}] ${e.name}: ${e.card}${e.visibility === "gm" ? " [segreto]" : ""}`);
-      const pcs: string[] = [];
-      for (const s of this.pcIds().map((character_id) => ({ character_id }))) {
-        try {
-          const c = await this.playable(s.character_id);
-          this.ensureState(c);
-          const profile = this.latestProfile(c.id)?.text;
-          pcs.push(`${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}${profile ? `\nProfilo: ${profile}` : ""}`);
-        } catch {
-          /* skip */
-        }
-      }
+      const story = await this.storyBlocks(PREP_BUDGET);
+      const longPlan = this.latestPlan();
       const previous = prev
         ? `${prepMarkdown(prev.prep, prev.row)}\n\nScena dove è arrivato il gruppo: ${prev.scene.id}. ${prev.scene.titolo}${world["scena.fuori_piano"] ? ` (fuori dal piano da ${String(world["scena.fuori_piano"])} turni)` : ""}`
         : "";
       const buildUser = () => render([
         ...sc.blocks,
-        block("sinossi", synopsis),
-        block("capitoli_giocati", fitLines(chaptersPlayed, PREP_BUDGET.chapters).text),
-        block("fatti", fitLines(facts.map(factLine), PREP_BUDGET.memory).text),
-        block("stato", renderWorld(world)),
-        block("entita", fitLines(ents, PREP_BUDGET.entities).text),
-        block("pg", pcs.join("\n\n")),
-        block("master_plan", this.renderPlanForPrompt(4000)),
+        ...story,
+        block("lungo_termine", longPlan ? planMarkdown(JSON.parse(longPlan.plan_json) as Record<string, unknown>, null, longPlan).slice(0, PREP_BUDGET.longTerm * 3) : ""),
         block("preparazione_precedente", fitLines(previous.split("\n"), PREP_BUDGET.previous).text),
-        block("recenti", this.recentLines(null, PREP_BUDGET.recent)),
         block("note_admin", getMeta(this.sql, "prep_notes") ?? ""),
         block("compito", trigger === "inizio" ? "La partita non è ancora cominciata: la prima scena è l'apertura dello scenario." : `Motivo della preparazione: ${trigger}.`),
       ]);
@@ -4601,6 +4712,16 @@ export class MatchDO extends DurableObject<Env> {
         setWorld(this.sql, "scena.fuori_piano", null, null, "prep");
         this.sql.exec("DELETE FROM meta WHERE key IN ('prep_pending', 'prep_error', 'prep_notes')");
       });
+      // Deviations go up a level (Riccardo, 22/12/2026): the medium term says the long-term plan no longer holds,
+      // or the party left the prepared scenes twice in a row.
+      const offPlan = trigger === "fuori_piano" ? Number(getMeta(this.sql, "prep_off_plan_runs") ?? 0) + 1 : 0;
+      setMeta(this.sql, "prep_off_plan_runs", String(offPlan));
+      // A preparation made for a new long-term plan never asks for another one (no loop between the two levels).
+      if (trigger !== "lungo_termine" && (parsed.rifare_lungo_termine?.serve || offPlan >= 2)) {
+        setMeta(this.sql, "plan_deviation", (parsed.rifare_lungo_termine?.motivo || "il gruppo è uscito due volte dalle scene preparate").slice(0, 400));
+        setMeta(this.sql, "prep_off_plan_runs", "0");
+        await this.queuePlan("deviation");
+      }
       return true;
     } catch (err) {
       setMeta(this.sql, "prep_error", String(err instanceof Error ? err.message : err).slice(0, 500));
@@ -4800,6 +4921,7 @@ export class MatchDO extends DurableObject<Env> {
       block("fatti", facts.map((f) => `#${f.id} ${f.text}`).join("\n")),
       block("relazioni", rels.map((r) => `${r.from_name} → ${r.to_name}: ${r.livello}. ${r.impressione}`).join("\n")),
       block("regia", renderDirection(loadWorld(this.sql))),
+      block("indicazioni_piano", this.longTermDirections().map((d) => `- [${d.id}] ${d.testo}`).join("\n")),
       block("messaggi", msgs.map((m) => `[${m.id}] ${m.role} ${m.display_name ?? ""}: ${m.content.replace(/\s+/g, " ").slice(0, m.role === "master" ? 400 : 220)}`).join("\n")),
       block("handout_disponibili", await this.godShowable()),
       block("istruzione", instruction),
@@ -4899,6 +5021,8 @@ export class MatchDO extends DurableObject<Env> {
           this.sql.exec("UPDATE turns SET constraints_json = ? WHERE id = ?", JSON.stringify({ resume: { instruction, done, rewound } }), r.id);
         }
       });
+      // A direction for the long term: the plan is redone with it (and then the scenes).
+      if (parsed.ops.some((o) => o.tipo === "piano" || o.tipo === "togli_piano") && done.length) await this.queuePlan("god");
     } catch (err) {
       this.failTurn(turnId, err instanceof LlmError && err.code === "credits_exhausted" ? "Crediti del provider LLM esauriti" : String(err instanceof Error ? err.message : err));
     }
@@ -5116,6 +5240,14 @@ export class MatchDO extends DurableObject<Env> {
         if (loadWorld(this.sql)[`${DIRECTION_PREFIX}${op.id}`] === undefined) throw new Error(`nessuna indicazione di regia «${op.id}»`);
         setWorld(this.sql, `${DIRECTION_PREFIX}${op.id}`, null, turnId, "admin");
         return `indicazione di regia «${op.id}» tolta`;
+      }
+      case "piano":
+        setWorld(this.sql, `${LONG_DIRECTION_PREFIX}${op.id}`, op.testo, turnId, "admin");
+        return `indicazione per il piano di lungo termine «${op.id}»: ${op.testo} (il piano si aggiorna)`;
+      case "togli_piano": {
+        if (loadWorld(this.sql)[`${LONG_DIRECTION_PREFIX}${op.id}`] === undefined) throw new Error(`nessuna indicazione per il piano «${op.id}»`);
+        setWorld(this.sql, `${LONG_DIRECTION_PREFIX}${op.id}`, null, turnId, "admin");
+        return `indicazione per il piano «${op.id}» tolta (il piano si aggiorna)`;
       }
       default:
         throw new Error("operazione non gestita qui");

@@ -306,16 +306,20 @@ describe("the planner picks how long the narration is (Riccardo, 21/12/2026; reb
     if (!r.ok) throw new Error("piano non valido");
     return r.value;
   };
-  it("three lengths, medium by default, old names still read", () => {
-    expect(plan().stile.lunghezza).toBe("media");
-    expect(plan("breve").stile.lunghezza).toBe("breve");
-    expect(plan("minima").stile.lunghezza).toBe("breve");
-    expect(plan("medio").stile.lunghezza).toBe("media");
-    expect(plan("lungo").stile.lunghezza).toBe("lunga");
-    expect(plan("enorme").stile.lunghezza).toBe("media");
+  it("a scale from 1 to 10 (Riccardo, 22/12/2026), 5 by default, old names still read", () => {
+    expect(plan().stile.lunghezza).toBe(5);
+    expect(plan(1).stile.lunghezza).toBe(1);
+    expect(plan("10").stile.lunghezza).toBe(10);
+    expect(plan("breve").stile.lunghezza).toBe(3);
+    expect(plan("minima").stile.lunghezza).toBe(1);
+    expect(plan("medio").stile.lunghezza).toBe(5);
+    expect(plan("lungo").stile.lunghezza).toBe(8);
+    expect(plan(11).stile.lunghezza).toBe(5);
+    expect(plan("enorme").stile.lunghezza).toBe(5);
   });
   it("the narrator gets lines and words, the scenario's details and the rolls to come", () => {
-    expect(narratorPlan(plan("breve"), {})).toContain("Lunghezza: da 2 a 4 righe, circa 70 parole.");
+    expect(narratorPlan(plan(1), {})).toContain("Lunghezza indicativa: 1 su 10, una riga, una ventina di parole. È un'indicazione, non un limite");
+    expect(narratorPlan(plan(10), {})).toContain("Lunghezza indicativa: 10 su 10, circa 550 parole o più.");
     const r = parseTurnPlan({
       valutazione: { esito: "procedi" }, battute: [{ testo: "a", condizione: "sempre" }],
       dettagli: ["l'orologio è fermo"], richieste_tiro: [{ chi: "Ada Ferri", prova: "Law", scopo: "per trovare un appiglio legale" }],
@@ -323,6 +327,6 @@ describe("the planner picks how long the narration is (Riccardo, 21/12/2026; reb
     const text = narratorPlan(r.ok ? r.value : (null as never), {});
     expect(text).toContain("· l'orologio è fermo");
     expect(text).toContain("Ada Ferri, Law (per trovare un appiglio legale)");
-    expect(text).toContain("non descrivere il tentativo di chi deve tirare");
+    expect(text).toContain("Prima si tira, poi si racconta: non descrivere la giocata di chi deve tirare né il suo esito");
   });
 });

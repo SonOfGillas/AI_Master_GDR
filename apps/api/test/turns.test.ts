@@ -61,7 +61,7 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
       : system.startsWith("RIASSUNTO") ? "summary"
       : system.startsWith("SINOSSI") ? "synopsis"
       : system.startsWith("Scrivi il profilo") ? "profile"
-      : system.startsWith("Sei il Master che prepara") ? "master_plan"
+      : system.startsWith("Sei il Master che pensa a lungo termine") ? "master_plan"
       : user.includes("rispondi fuori gioco") ? "oog"
       : user.includes("vuole forzare un tiro") ? "push_warning"
       : user.includes("entra nella storia con quello in <nuovo_pg>") ? "entry"
@@ -596,7 +596,10 @@ describe("session preparation (Riccardo, 20/12/2026)", () => {
     expect(view.prep).toMatchObject({ version: 1, trigger: "inizio", current_scene: "s2" }); // moved by the opening's archivist
     expect(view.prep.plan.scene[0].sezioni).toEqual([0]); // §99 does not exist: dropped
     const opening = calls.find((x) => x.role === "master")!.user;
-    expect(opening).toContain("<preparazione>\nObiettivo della sessione: Scoprire chi accende la lanterna.\nScena in corso: s1. Arrivo al faro");
+    // Narrative turns (22/12/2026): where we are, the current scene, then the scenes it leads to in full.
+    expect(opening).toContain("<preparazione>\nDove siamo: ");
+    expect(opening).toContain("Obiettivo della sessione: Scoprire chi accende la lanterna.\nScena in corso: s1. Arrivo al faro");
+    expect(opening).toMatch(/Scena dopo: s2\. La scala/);
     expect(opening).toContain("[essenziale] Impronte bagnate: Spot Hidden (altrimenti: Il guardiano le nomina)");
     // The archivist moved the party to s2; the next turn is guided by s2.
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["scena.preparata"]).toBe("s2");
@@ -679,11 +682,11 @@ describe("chapters, profiles, out of game and the Master plan (9.2, 7.5, 10.3, 1
     await say(m, "Guardo la chiave");
     await drainJobs(stub);
     const oog = calls2.find((x) => x.role === "oog")!.user;
-    expect(oog).not.toContain("<master_plan>");
+    expect(oog).not.toContain("<lungo_termine>");
     expect(oog).not.toContain("spiava Ada");
     expect(oog).not.toContain("Vive nascosto in cima");
     const master = calls2.find((x) => x.role === "master")!.user;
-    expect(master).toContain("<master_plan>");
+    expect(master).toContain("<lungo_termine>");
     expect(master).toContain("spiava Ada");
     const diary = JSON.stringify((await call("GET", `/matches/${m}/diary`, undefined, as(KEY_B))).data);
     expect(diary).toContain("chiave arrugginita");
@@ -709,8 +712,10 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(narrator.user).toContain("<piano>\nIntento della scena: Entrare nel faro senza farsi sentire\n- Ada scivola dentro");
     expect(narrator.user).toContain("Tiri da fare dopo questo messaggio: Ada Ferri, Stealth");
     expect(narrator.user).toContain("Prima si tira, poi si racconta");
+    expect(narrator.user).toContain("LE REGOLE DEL TAVOLO");
+    expect(planner.user).toContain("LE REGOLE DEL TAVOLO");
     expect(narrator.user).not.toContain("<scenario");
-    expect(narrator.user).not.toContain("<master_plan>");
+    expect(narrator.user).not.toContain("<lungo_termine>");
     expect(calls.some((x) => x.role === "master")).toBe(false);
     const master = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1);
     expect(master.content).toContain("Ada spinge la porta");
@@ -2104,5 +2109,86 @@ describe("rounds of declarations and the Master resuming after a god correction 
     await call("POST", `/admin/matches/${m}/god`, { text: "va tutto bene così" });
     await drainJobs(stub);
     expect((await turns(stub)).at(-1)!.mode).toBe("god");
+  });
+});
+
+describe("three planning levels: short, medium and long term (Riccardo, 22/12/2026)", () => {
+  it("the long term reads the whole story, sets fronts the archivist moves on, and the other levels follow it", async () => {
+    const { c, m, stub } = await setup();
+    const sid = await uploadLighthouse(c);
+    await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: sid });
+    let advance = 0;
+    let deviate = false;
+    const calls = mockLlm({
+      master_plan: {
+        punto_della_storia: "I PG sono al faro", agende_png: [{ nome: "Il guardiano", agenda: "Vuole restare nascosto" }],
+        orologi: [{ nome: "Il guardiano si sveglia", passi_fatti: 0, passi_totali: 3, cosa_succede_alla_fine: "Scende la scala", avanza_quando: "i PG fanno rumore", segnali: ["passi in alto"] }],
+        fili_pg: [{ pg: "Ada Ferri", filo: "Il giornale", prossimo_aggancio: "Un vecchio articolo sul faro" }],
+        indicazioni_medio: ["La scala deve far paura"], indicazioni_turno: ["Fai sentire un passo dall'alto"], ritmo: "lento",
+      },
+      session_prep: () => (deviate ? { ...PREP, rifare_lungo_termine: { serve: true, motivo: "il guardiano è morto" } } : PREP),
+      archivist: () => ({ fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [], fronti: advance ? [{ id: "il_guardiano_si_sveglia", passi: advance, motivo: "rumore" }] : [] }),
+    });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    // The long term: the scenario and the story, more room to answer, its clocks in the world as fronts.
+    const long = calls.find((x) => x.role === "master_plan")!;
+    expect(long.user).toContain("[§2] The keeper, believed dead");
+    expect(long.user).toContain("<pg>");
+    expect(long.body.max_tokens).toBe(12_000);
+    expect(long.body.reasoning_effort).toBe("medium");
+    let world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["fronte.il_guardiano_si_sveglia"]).toMatchObject({ passi_fatti: 0, passi_totali: 3, avanza_quando: "i PG fanno rumore" });
+
+    // Short term: the hints for now, the agendas and the fronts; the archivist moves a front on (undone with the turn).
+    advance = 1;
+    await say(m, "Sbatto la porta");
+    await drainJobs(stub);
+    const turn = calls.filter((x) => x.role === "master").at(-1)!.user;
+    expect(turn).toContain("<lungo_termine>\nPunto della storia: I PG sono al faro\n- Fai sentire un passo dall'alto");
+    expect(turn).toContain("Aggancio per Ada Ferri: Un vecchio articolo sul faro");
+    expect(turn).toContain("<fronti>\n- [il_guardiano_si_sveglia] Il guardiano si sveglia: 0/3");
+    world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["fronte.il_guardiano_si_sveglia"].passi_fatti).toBe(1);
+    expect(world["fronte.il_guardiano_si_sveglia"].passi_totali).toBe(3);
+    // A front that moved on refreshes the medium term (after PREP_MIN_TURNS); the admin view shows the count.
+    expect((await call("GET", `/admin/matches/${m}/master-plan`)).data.fronts).toEqual([expect.objectContaining({ id: "il_guardiano_si_sveglia", passi_fatti: 1 })]);
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect(world["fronte.il_guardiano_si_sveglia"].passi_fatti).toBe(0);
+
+    // A front at its end: the long term rethinks, then the medium term gets the new plan at once.
+    advance = 2;
+    await say(m, "Sbatto la porta");
+    await drainJobs(stub);
+    await say(m, "Urlo verso l'alto");
+    await drainJobs(stub);
+    let plan = (await call("GET", `/admin/matches/${m}/master-plan`)).data;
+    expect(plan.versions[0].trigger).toBe("front");
+    const prepAfter = calls.filter((x) => x.role === "session_prep").at(-1)!;
+    expect(prepAfter.user).toContain("<lungo_termine>");
+    expect(prepAfter.user).toContain("La scala deve far paura");
+    expect(prepAfter.user).toContain("<fronti>");
+    expect((await call("GET", `/admin/matches/${m}/session-prep`)).data.prep.trigger).toBe("lungo_termine");
+
+    // The medium term says the story left the long-term plan: the long term is redone, once (no loop).
+    deviate = true;
+    advance = 0;
+    const before = calls.filter((x) => x.role === "master_plan").length;
+    await call("POST", `/admin/matches/${m}/session-prep`, { notes: "" });
+    await drainJobs(stub);
+    plan = (await call("GET", `/admin/matches/${m}/master-plan`)).data;
+    expect(plan.versions[0].trigger).toBe("deviation");
+    expect(calls.filter((x) => x.role === "master_plan")).toHaveLength(before + 1);
+    expect(calls.filter((x) => x.role === "master_plan").at(-1)!.user).toContain("il guardiano è morto");
+
+    // God mode speaks to the long term.
+    deviate = false;
+    vi.restoreAllMocks();
+    const calls2 = mockLlm({ god: { risposta: "Fatto.", operazioni: [{ tipo: "piano", id: "guardiano", testo: "Il guardiano deve sopravvivere fino alla fine" }] } });
+    await call("POST", `/admin/matches/${m}/god`, { text: "il guardiano non deve morire" });
+    await drainJobs(stub);
+    expect((await call("GET", `/admin/matches/${m}/master-plan`)).data.versions[0].trigger).toBe("god");
+    expect(calls2.find((x) => x.role === "master_plan")!.user).toContain("<indicazioni_admin>\n- [guardiano] Il guardiano deve sopravvivere fino alla fine");
   });
 });

@@ -330,17 +330,19 @@ describe("scenarios (16.1) kept whole or almost whole (16.7)", () => {
     expect(index.text).toMatch(/▶ 3\. Finale \(pp\. [^)]*\)\n- C2 section 0:/);
     expect(index.text).not.toContain("C0 section");
 
-    // Narrative turns read wide (Riccardo, 22/12/2026: 150k planner): the whole chapter 1 and the other
-    // chapters whole, in story order, with every chapter's sheets.
-    preview = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?chapter=1&focus=30&q=${q}&wide=1`);
-    for (const s of sections.slice(6, 36)) expect(get("capitolo_in_corso").text).toContain(s.text);
+    // Narrative turns read wider (Riccardo, 22/12/2026: ~100k planner, ~20k of pure scenario): the current
+    // chapter, then the other chapters whole while they fit, in story order (The Asylum, ~18k, does not).
+    preview = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?chapter=0&q=${q}&wide=1`);
+    for (const s of sections.slice(0, 6)) expect(get("capitolo_in_corso").text).toContain(s.text);
     const others = get("altri_capitoli").text as string;
-    expect(others.indexOf("## Capitolo 1: Arrival")).toBeLessThan(others.indexOf("## Capitolo 3: Finale"));
-    for (const s of [...sections.slice(0, 6), ...sections.slice(36)]) expect(others).toContain(s.text);
-    expect(get("schede_scenario").text).toContain("Doctor of The Asylum");
+    expect(others).toContain("## Capitolo 3: Finale");
+    for (const s of sections.slice(36)) expect(others).toContain(s.text);
+    expect(others).not.toContain("The Asylum clue");
     expect(get("schede_scenario").text).toContain("Doctor of Arrival");
-    expect(get("passi_scenario").text).toBe("");
-    expect(get("indice_campagna").tokens).toBeLessThanOrEqual(6_000);
+    expect(get("schede_scenario").text).toContain("Corrected words."); // Finale is in the prompt: its sheets too
+    expect(get("schede_scenario").text).not.toContain("Doctor of The Asylum");
+    expect(get("capitolo_in_corso").tokens + get("altri_capitoli").tokens).toBeLessThanOrEqual(20_000);
+    expect(get("indice_campagna").tokens).toBeLessThanOrEqual(3_000);
   });
 });
 

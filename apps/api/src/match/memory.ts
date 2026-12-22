@@ -78,6 +78,8 @@ export const ArchiveSchema = z.object({
   relazioni: z.array(z.unknown()).max(3).default([]),
   // The prepared scene the party is in after this turn (session preparation), or "fuori".
   scena_preparata: z.string().trim().max(20).optional(),
+  // The long-term plan's fronts moved on by this turn (Riccardo, 22/12/2026).
+  fronti: z.array(z.object({ id: z.string().trim().min(1).max(60), passi: z.coerce.number().int().min(-2).max(2).default(1), motivo: z.string().trim().max(300).default("") })).max(4).default([]),
 });
 export type Archive = z.infer<typeof ArchiveSchema>;
 
@@ -285,7 +287,7 @@ export function loadWorld(sql: SqlStorage): Record<string, unknown> {
   return out;
 }
 
-export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: number | null, source: "archivist" | "admin" | "prep") {
+export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: number | null, source: "archivist" | "admin" | "prep" | "plan") {
   const old = sql.exec<{ value_json: string }>("SELECT value_json FROM world_state WHERE key = ?", key).toArray()[0]?.value_json ?? null;
   const next = value === undefined || value === null ? null : JSON.stringify(value);
   if (old === next) return;
@@ -350,11 +352,14 @@ export function renderDirection(world: Record<string, unknown>): string {
     .join("\n");
 }
 
+/** God mode directions for the long-term plan (world keys "piano_admin.<id>", undone with the God turn). */
+export const LONG_DIRECTION_PREFIX = "piano_admin.";
+
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));
   return Object.entries(world)
-    .filter(([k]) => !k.startsWith(DIRECTION_PREFIX))
-    .filter(([k]) => !o.skipPresence || !(k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.") || k.startsWith("combattimento.") || /^(attacchi|colpi_subiti|contrattacco|prova_cos|rinuncia_attacco|cura|incantesimo)\./.test(k)))
+    .filter(([k]) => !k.startsWith(DIRECTION_PREFIX) && !k.startsWith(LONG_DIRECTION_PREFIX))
+    .filter(([k]) => !o.skipPresence || !(k.startsWith("fronte.") || k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.") || k.startsWith("combattimento.") || /^(attacchi|colpi_subiti|contrattacco|prova_cos|rinuncia_attacco|cura|incantesimo)\./.test(k)))
     .map(([k, v]) => `${k}: ${k.startsWith("oggetti.") && Array.isArray(v) ? renderInventory(v as InventoryItem[]) : Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
     .join("\n");
 }

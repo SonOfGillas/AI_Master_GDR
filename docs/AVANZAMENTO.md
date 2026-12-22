@@ -1102,17 +1102,81 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   - la god mode vede gli ultimi 60 messaggi (prima 25).
 - **Test**: 3 nuovi (prima i dadi; ritorno indietro con regia; lunghezze e piano), 177 verdi. Non ancora provato in una partita vera.
 
-## Finestre di contesto più larghe e il mestiere del Custode nel prompt (22/12/2026)
+## Tre livelli di pianificazione, contesto più largo, lunghezza da 1 a 10 (22/12/2026)
 
-Richiesta di Riccardo: pianificatore a 150k token nei turni narrativi, 30k in combattimento e fuga, preparazione della sessione a 500k. Priorità: scenario, poi fatti successi, poi giocatori, poi regole. Le regole di combattimento e fuga restano fuori dalla narrazione; lo spazio in più va alle regole utili a condurre la storia. Il modello (DeepSeek V4.1 Flash) legge circa 1M token con quasi tutti i fornitori del router.
+Richieste di Riccardo dopo la prima serata di «Genius Loci»:
+- un pianificatore a breve, uno a medio e uno a lungo termine;
+- il turno narrativo a ~100k, con poco scenario puro e molto spazio a sessione, giocatori, relazioni e fatti passati;
+- il medio termine a ~200k e il lungo termine a ~500k, con le informazioni più importanti invece dello scenario;
+- combattimento e fuga a ~30k, senza le loro regole nella narrazione;
+- più regole utili a condurre la parte narrativa;
+- la guida del Master nel prompt;
+- una lunghezza da 1 a 10;
+- come priorità massima, reagire a tutto ciò che fanno i giocatori;
+- PNG del party vivi, ma senza spoiler.
 
-- **Turni narrativi** (fuori da combattimento e inseguimento, `WIDE_BUDGET` e `BUDGET_P4_WIDE`):
-  - scenario: per le campagne lunghe il capitolo in corso intero e poi gli altri capitoli interi (prima i successivi, poi i precedenti) fino a 90k, nel blocco `<altri_capitoli>`, in ordine di storia; indice 6k, schede 8k (anche dei capitoli mostrati), passi 6k. Gli scenari brevi erano già interi;
-  - fatti successi: chat recente 14k (prima 2k), memoria 10k con fino a 150 fatti (prima 1,2k e 30), riassunti dei capitoli giocati 6k (nuovo `<capitoli_giocati>`), sinossi 2k, stato 2,5k, relazioni 3k, piano del Master 2k, scena preparata 5k;
-  - giocatori: tutti i PG con la scheda intera (prima solo il PG attivo), PNG del party fino a 1,5k;
-  - regole: fino a 7 passi e 6k token (prima 2 e 900), con una seconda ricerca sulle regole narrative (prove di abilità, difficoltà, tiro forzato, indagine, Sanità, tiri contrapposti). Il filtro per fase tiene fuori combattimento e fuga.
-- **Combattimento e inseguimento**: budget di prima, circa 30k.
-- **Preparazione della sessione**: scenario fino a 420k, fatti 30k (fino a 2000), capitoli giocati 20k, entità 15k, chat recente 20k, preparazione precedente 8k: circa 500k in tutto. Se il fornitore rifiuta il prompt (alcuni hanno una finestra di 256k), riprova una volta con 180k di scenario.
-- **Prompt del Master** `MASTER_V4`: `MASTER_V3` più la sezione «Il mestiere del Custode» presa da [GUIDA_MASTER.md](GUIDA_MASTER.md): indagine e indizi (regola dei tre indizi, indizio e pista, il mondo si muove se i PG sono bloccati), orrore e tensione, PNG (vogliono, temono, sanno; mentono e ricordano), tiri e conseguenze, il tavolo.
-- **Anteprima del contesto**: `context-preview?wide=1` mostra la lettura larga.
-- **Test**: lettura larga di una campagna lunga in `content.test.ts`.
+Il modello (DeepSeek V4.1 Flash) legge circa 1M token con quasi tutti i fornitori del router.
+
+- **Tre livelli**:
+  - **lungo termine** (`MASTER_PLAN_V2`, il vecchio piano nascosto):
+    - legge lo scenario intero e tutta la storia, fino a ~500k, con il ragionamento;
+    - decide agende dei PNG, colpi di scena, semi, fili dei PG, i «fronti» (conti alla rovescia), indicazioni per il medio termine e righe per il turno;
+    - parte all'inizio, a fine capitolo, su un fatto di importanza 5, quando un fronte arriva alla fine, quando il medio termine segnala una deviazione, con la god mode e a mano;
+    - in periodico ogni 30 turni di storia (prima 15).
+  - **medio termine** (la preparazione della sessione, `SESSION_PREP_V2`):
+    - ~200k, traduce il lungo termine in scene;
+    - in più parte ogni 10 turni di storia, quando un fronte avanza e dopo un nuovo piano di lungo termine;
+    - se la storia ha lasciato il piano (`rifare_lungo_termine`), o se il gruppo esce due volte di fila dalle scene preparate, chiede di rifare il lungo termine. Una preparazione nata da un nuovo piano non lo richiede di nuovo.
+  - **breve termine** (il pianificatore del turno, `PLANNER_TAIL_V9`) riceve:
+    - la scena in corso e quelle a cui porta, per intero;
+    - dal lungo termine, in `<lungo_termine>`, le indicazioni per adesso, le agende dei presenti e gli agganci dei PG;
+    - i fronti, con i segnali da mostrare (`<fronti>`).
+- **Fronti**:
+  - gli orologi del piano diventano chiavi `fronte.<id>` del mondo;
+  - l'archivista (`ARCHIVIST_V5`) li fa avanzare (`fronti`), e «Annulla» li riporta indietro con il turno;
+  - l'admin li vede nella pagina del Master plan, con i passi contati.
+- **God mode**:
+  - `piano` / `togli_piano` danno indicazioni al lungo termine (chiavi `piano_admin.<id>`), che si rifà subito;
+  - `regia` resta per il turno.
+- **Turno narrativo** (~100–105k con 4 PG; combattimento e inseguimento come prima, ~30k), quote massime:
+  - **scenario puro (~30k):** capitoli fino a 20k (il capitolo in corso, poi gli altri interi finché ci stanno), indice 3k, schede 4k, passi 3k;
+  - **preparazione della sessione (10k):** dove siamo, la scena in corso, le scene successive per intero, le note;
+  - **lungo termine 2k e fronti 2k;**
+  - **fatti passati:** chat recente 9k, memoria 10k con fino a 220 fatti, riassunti dei capitoli giocati 6k, sinossi 2k, stato 2,5k, relazioni 5k;
+  - **giocatori:** tutti i PG con la scheda intera e il profilo, PNG del party fino a 1,5k;
+  - **regole:** fino a 4 passi e 3,5k, con una seconda ricerca su prove di abilità, difficoltà, tiro forzato, indagine, Sanità e tiri contrapposti. Il filtro per fase tiene fuori combattimento e fuga.
+- **Medio termine (~200k):**
+  - scenario fino a 60k;
+  - fatti 40k (fino a 1.500), capitoli giocati 20k, relazioni 15k, entità 15k, chat recente 25k;
+  - PG con schede intere e profili;
+  - lungo termine 8k, preparazione precedente 5k.
+- **Lungo termine (~500k):**
+  - scenario fino a 320k;
+  - fatti 60k (fino a 4.000), capitoli giocati 30k, relazioni 20k, entità 25k, chat recente 20k;
+  - PG interi, preparazione attuale 6k, piano precedente 6k.
+  - Se il fornitore rifiuta il prompt (alcuni hanno 256k), riprova una volta con 150k di scenario.
+- **Le regole del tavolo** (`TABLE_RULES`): otto regole in un blocco unico, in cima al prompt del Master, al pianificatore, al narratore e alla chiamata singola, perché una regola in mezzo a un prompt lungo pesa meno di una in cima:
+  1. reagire a tutto ciò che fanno i giocatori;
+  2. far immedesimare, con le ruolate raccontate dentro la storia;
+  3. non correre, ma niente buio;
+  4. prima il tiro, poi il racconto;
+  5. ogni tiro chiaro, mai ignorato;
+  6. una battuta a testa, poche azioni;
+  7. PNG vivi, senza spoiler;
+  8. lunghezza adattiva, senza tagliare e senza gonfiare.
+- **Prompt del Master** (`MASTER_V4`), che aggiunge a `MASTER_V3`:
+  - le regole del tavolo, subito dopo la presentazione;
+  - in fondo, «Il mestiere del Custode», da [GUIDA_MASTER.md](GUIDA_MASTER.md).
+- **Lunghezza da 1 a 10, senza limite fisso** (`stile.lunghezza`, 5 di norma, i vecchi nomi letti ancora):
+  - il pianificatore la decide in base a quanto c'è da raccontare: la scena in corso, ciò che è appena successo, quante azioni, battute e tiri dei giocatori vanno raccontati, se la scena è nuova;
+  - riferimenti: 1–2 una o due righe, 3–4 circa 80–120 parole, 5–6 circa 160–200 (il turno normale), 7–8 circa 260–330, 9–10 da 420 in su;
+  - per il narratore è un'indicazione, non un limite: poche cose, poche righe; tante azioni, tutte raccontate. Il tetto di token è solo una rete di sicurezza (da 400 a 2.600);
+  - il cambio scena usa almeno 8;
+  - «scambi rapidi»: in un dialogo serrato o in azioni una dopo l'altra con un giocatore, risposte di 1–2 righe senza riempitivi;
+  - in combattimento la concisione è chiesta a parole (vedi sotto).
+- **Prima il tiro, poi il racconto**, nella versione rigida (Riccardo: «se un giocatore chiede di fare una giocata fagli fare il tiro e poi descrivila»): prima del tiro al massimo mezza riga che dice che il PG ci prova; dopo il tiro la giocata si racconta una volta sola, con il suo esito. `attendi_tiri` quando tutte le azioni del turno aspettano un tiro.
+- **Combattimento**: la concisione (1–2 righe per azione, intorno alle 70 parole) è chiesta a parole. Il tetto di 260 token, che poteva tagliare una frase a metà, è salito a 900 come rete di sicurezza; la chiamata singola passa da 700 a 2.600.
+- **Una battuta a testa, poche azioni**: in una risposta ogni personaggio parla una sola volta, con una sola frase, e non fa una lunga serie di azioni. Un discorso lungo si dice esplicitamente che continua, così i giocatori possono interrompere. Nel prompt del Master, nel pianificatore, nel narratore e nella chiamata singola.
+- **PNG del party vivi**: parlano, commentano, hanno opinioni e iniziative quasi a ogni turno. Ma sanno solo ciò che il loro personaggio sa in gioco: niente segreti, niente soluzioni, niente indicazioni su dove andare.
+- **Database**: migrazione v10 della partita (nuovi motivi di aggiornamento del piano).
+- **Test**: un test nuovo sui tre livelli (fronti, archivista, annulla, deviazione, god mode); lettura larga delle campagne lunghe; scala delle lunghezze; regole del tavolo nel pianificatore e nel narratore. 178 verdi.

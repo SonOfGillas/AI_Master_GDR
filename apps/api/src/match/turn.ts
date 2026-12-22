@@ -16,19 +16,24 @@ export const BUDGET_P4 = {
   masterPlan: 700,
 } as const;
 
-/** The same in narrative turns (150k planner, Riccardo 22/12/2026): what happened first, then the players. */
+/** The same in narrative turns (~100k planner, Riccardo 22/12/2026): what happened first, then the players. */
 export const BUDGET_P4_WIDE = {
   ...BUDGET_P4,
   otherPc: 1500,
+  /** Every PC's profile (what they played), not only the active one's. */
   profile: 1500,
   state: 2500,
   synopsis: 2000,
   memory: 10_000,
-  recent: 14_000,
+  facts: 220,
+  recent: 9_000,
+  /** The long-term plan's hints for now (renderLongTermForTurn). */
   masterPlan: 2000,
-  relations: 3000,
+  fronts: 2000,
+  relations: 5000,
   chapters: 6000,
-  prep: 5000,
+  /** The session preparation: current scene, the next ones in full, the others in short. */
+  prep: 10_000,
 } as const;
 
 /**
@@ -204,7 +209,11 @@ export function parseRollRequests(raw: string, seated: { id: string; name: strin
 
 // ======================= Master plan (16.6) =======================
 
-export type PlanTrigger = "start" | "periodic" | "chapter" | "twist" | "admin" | "rebuild";
+/**
+ * The long-term plan (Riccardo, 22/12/2026: short, medium and long term). "deviation": the medium term says the
+ * story left the plan; "front": a front came to its end; "god": a God mode direction for the long term.
+ */
+export type PlanTrigger = "start" | "periodic" | "chapter" | "twist" | "admin" | "rebuild" | "deviation" | "front" | "god";
 
 export type PlanRow = {
   version: number;
@@ -228,6 +237,10 @@ export const MasterPlanSchema = z.object({
   divergenze: Arr(z.object({ cosa: S, strade: Arr(S, 4) }).passthrough()),
   orologi: Arr(z.object({ nome: z.string().max(80), passi_fatti: z.coerce.number().int().min(0), passi_totali: z.coerce.number().int().min(1), cosa_succede_alla_fine: S }).passthrough()),
   ritmo: S.default(""),
+  // Long term (22/12/2026): what each PC's own story brings, and what the other two levels get.
+  fili_pg: Arr(z.object({ pg: z.string().max(80), filo: S, prossimo_aggancio: S.default("") }).passthrough(), 8),
+  indicazioni_medio: Arr(S, 8),
+  indicazioni_turno: Arr(z.string().max(300), 6),
   valutazione: z
     .object({
       contraddizioni: Arr(S),
@@ -241,6 +254,63 @@ export const MasterPlanSchema = z.object({
     .optional(),
 });
 export type MasterPlan = z.infer<typeof MasterPlanSchema>;
+
+// ======================= fronts: the plan's clocks, kept by the server =======================
+
+/** World keys "fronte.<slug>": a clock of the long-term plan that the archivist moves on, turn by turn (undoable). */
+export const FRONT_PREFIX = "fronte.";
+export type Front = { nome: string; passi_fatti: number; passi_totali: number; alla_fine: string; avanza_quando: string; segnali: string[] };
+export const frontSlug = (name: string) => normName(name).replace(/ /g, "_").slice(0, 40) || "fronte";
+
+/** The plan's clocks as world fronts: a known front keeps the steps the server counted, unless the plan moved it on. */
+export function frontsFromPlan(orologi: Record<string, unknown>[], world: Record<string, unknown>): Record<string, Front> {
+  const out: Record<string, Front> = {};
+  for (const o of orologi) {
+    const nome = String(o.nome ?? "").trim();
+    if (!nome) continue;
+    const key = FRONT_PREFIX + frontSlug(nome);
+    const old = world[key] as Front | undefined;
+    const total = Math.max(1, Math.min(12, Number(o.passi_totali) || 4));
+    const planned = Math.max(0, Number(o.passi_fatti) || 0);
+    out[key] = {
+      nome,
+      passi_fatti: Math.min(total, Math.max(planned, old?.passi_fatti ?? 0)),
+      passi_totali: total,
+      alla_fine: String(o.cosa_succede_alla_fine ?? "").slice(0, 600),
+      avanza_quando: String(o.avanza_quando ?? "").slice(0, 300),
+      segnali: (Array.isArray(o.segnali) ? o.segnali : []).map(String).slice(0, 6),
+    };
+  }
+  return out;
+}
+
+/** The fronts for the Master's prompt: where each is and the signs it shows now. */
+export function renderFronts(world: Record<string, unknown>): string {
+  return Object.entries(world)
+    .filter(([k]) => k.startsWith(FRONT_PREFIX))
+    .map(([k, v]) => {
+      const f = v as Front;
+      const done = f.passi_fatti >= f.passi_totali;
+      return `- [${k.slice(FRONT_PREFIX.length)}] ${f.nome}: ${f.passi_fatti}/${f.passi_totali}${done ? " (COMPIUTO)" : ""}. Alla fine: ${f.alla_fine}${f.avanza_quando ? `. Avanza quando: ${f.avanza_quando}` : ""}${f.segnali.length ? `. Segnali da mostrare: ${f.segnali.join("; ")}` : ""}`;
+    })
+    .join("\n");
+}
+
+/** The long-term plan's part for the turn: hints for now and the agendas of who is around (a few hundred tokens). */
+export function renderLongTermForTurn(plan: Record<string, unknown>, names: string[]): string {
+  const near = new Set(names.map(normName));
+  const lines: string[] = [];
+  if (plan.punto_della_storia) lines.push(`Punto della storia: ${String(plan.punto_della_storia)}`);
+  for (const h of (plan.indicazioni_turno as unknown[] | undefined) ?? []) lines.push(`- ${String(h)}`);
+  for (const a of (plan.agende_png as { nome?: string; agenda?: string }[] | undefined) ?? []) {
+    if (a.nome && near.has(normName(a.nome))) lines.push(`- ${a.nome} vuole: ${a.agenda ?? ""}`);
+  }
+  for (const f of (plan.fili_pg as { pg?: string; prossimo_aggancio?: string }[] | undefined) ?? []) {
+    if (f.pg && f.prossimo_aggancio && near.has(normName(f.pg))) lines.push(`- Aggancio per ${f.pg}: ${f.prossimo_aggancio}`);
+  }
+  if (plan.ritmo) lines.push(`Ritmo: ${String(plan.ritmo)}`);
+  return lines.join("\n");
+}
 
 /** What the admin locked: whole fields ("ritmo"), or single items of a list field. */
 export interface LockedPlan {
@@ -284,6 +354,9 @@ export function planMarkdown(plan: Record<string, unknown>, evaluation: Record<s
   section("Agende dei PNG", plan.agende_png);
   section("Divergenze", plan.divergenze);
   section("Orologi", plan.orologi);
+  section("Fili dei PG", plan.fili_pg);
+  section("Indicazioni per le prossime scene", plan.indicazioni_medio);
+  section("Indicazioni per il turno", plan.indicazioni_turno);
   section("Ritmo", plan.ritmo);
   if (evaluation) {
     lines.push("# Valutazione", "");

@@ -146,7 +146,7 @@ export const TurnPlanSchema = z.object({
   battute: z.array(z.object({ testo: S(400), condizione: Cond })).min(1, "almeno una battuta").transform((xs) => xs.slice(0, 10)),
   rivela: List(S(300), 5),
   non_rivelare: List(S(300), 6),
-  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.preprocess((v) => LENGTH_ALIASES[String(v)] ?? v, z.enum(["breve", "media", "lunga"])).catch("media").default("media") }).default({ apertura: "", chiusura: "", lunghezza: "media" }),
+  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.preprocess((v) => LENGTH_ALIASES[String(v).trim().toLowerCase()] ?? v, z.coerce.number().int().min(1).max(10)).catch(5).default(5) }).default({ apertura: "", chiusura: "", lunghezza: 5 }),
 });
 export type TurnPlan = z.infer<typeof TurnPlanSchema>;
 
@@ -159,17 +159,30 @@ export function parseTurnPlan(raw: unknown): { ok: true; value: TurnPlan } | { o
 // ======================= variety (10.5) =======================
 
 /**
- * The three lengths the planner picks from, with the old names it may still write. Rebuilt on
- * 22/12/2026 (Riccardo: "più descrizioni", the players must live the setting): medium by default.
+ * The length of the Master's answer, 1 to 7, chosen by the planner turn by turn (Riccardo, 22/12/2026: "in
+ * alcune sequenze servono risposte molto brevi … altre devono essere molto lunghe … un valore numerico da 1 a
+ * 7", then "metti i livelli fino a 10"). 5 by default; the old names it may still write map onto the scale.
  */
-const LENGTH_ALIASES: Record<string, string> = {
-  minima: "breve", corta: "breve", corto: "breve", short: "breve", medio: "media", medium: "media", normale: "media", lungo: "lunga", long: "lunga",
+const LENGTH_ALIASES: Record<string, number> = {
+  minima: 1, cortissima: 1, corta: 2, corto: 2, breve: 3, short: 3, media: 5, medio: 5, medium: 5, normale: 5, lunga: 8, lungo: 8, long: 8, massima: 10, lunghissima: 10,
 };
-export const LENGTH_LIMIT = {
-  breve: { text: "da 2 a 4 righe, circa 70 parole", maxTokens: 500 },
-  media: { text: "da 5 a 9 righe, circa 160 parole", maxTokens: 900 },
-  lunga: { text: "fino a 16 righe, circa 320 parole", maxTokens: 1400 },
-} as const;
+/**
+ * Not a fixed limit (Riccardo, 22/12/2026: "la cosa importante è che non vi sia un limite fisso … se ci sono poche
+ * cose narra poche cose, ma se è una scena nuova o una sequenza in cui i personaggi fanno tante cose bisogna
+ * descriverle tutte"): the words are a guide, and maxTokens only a safety net well above them.
+ */
+export const LENGTH_LIMIT: Record<number, { text: string; maxTokens: number }> = {
+  1: { text: "una riga, una ventina di parole", maxTokens: 400 },
+  2: { text: "un paio di righe, una cinquantina di parole", maxTokens: 600 },
+  3: { text: "qualche riga, circa 80 parole", maxTokens: 800 },
+  4: { text: "circa 120 parole", maxTokens: 1000 },
+  5: { text: "circa 160 parole", maxTokens: 1200 },
+  6: { text: "circa 200 parole", maxTokens: 1400 },
+  7: { text: "circa 260 parole", maxTokens: 1600 },
+  8: { text: "circa 330 parole", maxTokens: 1900 },
+  9: { text: "circa 420 parole", maxTokens: 2200 },
+  10: { text: "circa 550 parole o più", maxTokens: 2600 },
+};
 
 export const OPENINGS = ["azione in corso", "battuta di un PNG", "dettaglio sensoriale insolito", "reazione dell'ambiente", "salto temporale breve", "focus su un altro PG presente"];
 export const CLOSINGS = ["domanda aperta", "cliffhanger", "battuta di un PNG", "silenzio carico", "scelta implicita", "pressione crescente"];
@@ -240,11 +253,11 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
     plan.rivela.length ? `Si può rivelare: ${plan.rivela.join("; ")}` : "",
     plan.non_rivelare.length ? `Non rivelare: ${plan.non_rivelare.join("; ")}` : "",
     plan.continuita.length ? `Non contraddire: ${plan.continuita.join("; ")}` : "",
-    plan.richieste_tiro.length ? `Tiri da fare dopo questo messaggio: ${plan.richieste_tiro.map((r) => `${r.chi}, ${r.prova}${r.scopo ? ` (${r.scopo})` : ""}`).join("; ")}. Prima si tira, poi si racconta: non descrivere il tentativo di chi deve tirare né il suo esito; al massimo mezza riga che dice che ci prova. Lo racconterai dopo il tiro.` : "",
+    plan.richieste_tiro.length ? `Tiri da fare dopo questo messaggio: ${plan.richieste_tiro.map((r) => `${r.chi}, ${r.prova}${r.scopo ? ` (${r.scopo})` : ""}`).join("; ")}. Prima si tira, poi si racconta: non descrivere la giocata di chi deve tirare né il suo esito; al massimo mezza riga che dice che ci prova. La racconterai dopo il tiro, una volta sola.` : "",
     plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
     // An instruction, not a heading: on the 50-turn bench the narrator copied "Reazione dell'ambiente:" into the text.
-    `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza: ${LENGTH_LIMIT[plan.stile.lunghezza].text}.`,
+    `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza indicativa: ${plan.stile.lunghezza} su 10, ${LENGTH_LIMIT[plan.stile.lunghezza]!.text}. È un'indicazione, non un limite: racconta tutto ciò che il piano e le azioni dei giocatori richiedono, e niente di più.`,
   ];
   return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");
 }

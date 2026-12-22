@@ -6,17 +6,45 @@ import { z } from "zod";
 
 /** How much of the scenario the preparation reads (tokens): far more than a turn, because it is rare. */
 export const PREP_BUDGET = {
-  /** Riccardo, 22/12/2026: "Preparazione della sessione puoi espanderlo a 500k" (the model reads 1M). */
-  scenario: 420_000,
+  /**
+   * Medium term, ~200k (Riccardo, 22/12/2026: "200k … non ha tanto senso dare così spazio allo scenario …
+   * meglio riempire queste chiamate di informazioni più importanti"): the scenario from the current chapter
+   * on, then what happened, the relations and the players.
+   */
+  scenario: 60_000,
   /** When the provider refuses the long prompt (some of the router's have a 256k window). */
-  fallbackScenario: 180_000,
-  memory: 30_000,
+  fallbackScenario: 40_000,
+  memory: 40_000,
+  facts: 1500,
   chapters: 20_000,
+  relations: 15_000,
   entities: 15_000,
-  previous: 8_000,
-  recent: 20_000,
+  previous: 5_000,
+  recent: 25_000,
+  /** The long-term plan, in full. */
+  longTerm: 8_000,
   perTurn: 1_400,
 } as const;
+
+/**
+ * Long term, ~500k (Riccardo, 22/12/2026: "Preparazione della sessione puoi espanderlo a 500k", moved to the long
+ * term): the whole scenario, and the whole story as it was played.
+ */
+export const LONG_BUDGET = {
+  scenario: 320_000,
+  fallbackScenario: 150_000,
+  memory: 60_000,
+  facts: 4000,
+  chapters: 30_000,
+  relations: 20_000,
+  entities: 25_000,
+  recent: 20_000,
+  previous: 6_000,
+  prep: 6_000,
+} as const;
+
+/** Narrative turns between two medium-term refreshes, besides its other triggers. */
+export const PREP_EVERY_TURNS = 10;
 
 /** A new session: the last message is older than this, and the next narrative turn prepares again. */
 export const SESSION_GAP_MS = 6 * 60 * 60_000;
@@ -24,7 +52,8 @@ export const SESSION_GAP_MS = 6 * 60 * 60_000;
 /** Turns that must pass between two automatic preparations (a manual one is always allowed). */
 export const PREP_MIN_TURNS = 6;
 
-export type PrepTrigger = "inizio" | "nuova_sessione" | "scene_finite" | "fuori_piano" | "admin";
+/** "periodico": every PREP_EVERY_TURNS narrative turns; "lungo_termine": the long-term plan changed; "fronte": a front moved on. */
+export type PrepTrigger = "inizio" | "nuova_sessione" | "scene_finite" | "fuori_piano" | "admin" | "periodico" | "lungo_termine" | "fronte";
 
 // Too long is not wrong (Riccardo, 20/12/2026: "ritmo" over 400 characters failed an opening twice):
 // texts are shortened and lists cut, never rejected.
@@ -58,6 +87,8 @@ export const PrepSchema = z
     passaggio_capitolo: z.object({ quando: S(400), verso_capitolo: z.coerce.number().int().min(0).nullable().default(null) }).partial().optional(),
     ritmo: S(400).default(""),
     note_per_il_master: S(800).default(""),
+    // The medium term tells the long term the story left its plan (Riccardo, 22/12/2026).
+    rifare_lungo_termine: z.object({ serve: z.boolean().catch(false).default(false), motivo: S(400).default("") }).partial().optional(),
   })
   .superRefine((p, ctx) => {
     const ids = new Set(p.scene.map((s) => s.id));
@@ -93,9 +124,23 @@ export function currentScene(prep: Prep, marked: unknown): Scene {
 const bullets = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((x) => `- ${x}`)] : []);
 
 /** <preparazione> in the Master's prompt: the current scene in full, the others in a line, where to go. */
-export function renderPrepForTurn(prep: Prep, current: Scene): string {
+export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolean } = {}): string {
   const exits = (s: Scene) => s.uscite.map((u) => `se ${u.se} → ${u.verso}`).join("; ");
+  const detail = (s: Scene) => [
+    s.scopo && `Scopo: ${s.scopo}`,
+    s.cosa_succede && `Cosa succede: ${s.cosa_succede}`,
+    ...bullets("Da mostrare", s.cosa_mostrare),
+    ...bullets("Indizi", s.indizi.map((i) => `${i.essenziale ? "[essenziale] " : ""}${i.cosa}${i.come ? `: ${i.come}` : ""}${i.alternative.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}`)),
+    ...bullets("PNG", s.png.map((n) => `${n.nome}: vuole ${n.vuole || "—"}; ${n.reazioni}`)),
+    ...bullets("Segreti da non rivelare ancora", s.segreti),
+    s.tiri_probabili.length ? `Tiri probabili: ${s.tiri_probabili.join("; ")}` : "",
+  ];
+  // Narrative turns (Riccardo, 22/12/2026: "molto più spazio alle istruzioni che riceve dalla sessione"): the
+  // scenes the current one leads to, in full, so the Master can foreshadow them and move there in time.
+  const nextIds = new Set(current.uscite.map((u) => u.verso));
+  const next = o.wide ? prep.scene.filter((s) => s.id !== current.id && nextIds.has(s.id)) : [];
   const lines = [
+    o.wide && prep.dove_siamo ? `Dove siamo: ${prep.dove_siamo}` : "",
     `Obiettivo della sessione: ${prep.obiettivo_sessione || "—"}`,
     `Scena in corso: ${current.id}. ${current.titolo}${current.capitolo !== null ? ` (capitolo ${current.capitolo + 1})` : ""}`,
     current.scopo && `Scopo: ${current.scopo}`,
@@ -106,12 +151,14 @@ export function renderPrepForTurn(prep: Prep, current: Scene): string {
     ...bullets("Segreti da non rivelare ancora", current.segreti),
     current.tiri_probabili.length ? `Tiri probabili: ${current.tiri_probabili.join("; ")}` : "",
     exits(current) && `Uscite: ${exits(current)}`,
+    ...next.flatMap((s) => ["", `Scena dopo: ${s.id}. ${s.titolo}${s.capitolo !== null ? ` (capitolo ${s.capitolo + 1})` : ""}`, ...detail(s), exits(s) && `Uscite: ${exits(s)}`]),
     "",
     "Altre scene preparate:",
-    ...prep.scene.filter((s) => s.id !== current.id).map((s) => `- ${s.id}. ${s.titolo}: ${s.scopo}${exits(s) ? ` [${exits(s)}]` : ""}`),
+    ...prep.scene.filter((s) => s.id !== current.id && !next.includes(s)).map((s) => `- ${s.id}. ${s.titolo}: ${s.scopo}${exits(s) ? ` [${exits(s)}]` : ""}`),
     ...bullets("Se i giocatori…", prep.reazioni_previste.map((r) => `${r.se} → ${r.allora}`)),
     prep.passaggio_capitolo?.quando ? `Passaggio al capitolo successivo: ${prep.passaggio_capitolo.quando}` : "",
     prep.ritmo && `Ritmo: ${prep.ritmo}`,
+    o.wide && prep.note_per_il_master ? `Note per il Master: ${prep.note_per_il_master}` : "",
   ];
   return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");
 }

@@ -313,4 +313,15 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   `
   CREATE TABLE shown_images (image_id TEXT PRIMARY KEY, label TEXT NOT NULL, description TEXT, turn_id INTEGER, shown_at TEXT NOT NULL);
   `,
+  // v10 — three planning levels (Riccardo, 22/12/2026): the long-term plan is also redone when the medium term
+  // says the story left it ('deviation'), when a front comes to its end ('front') and on a God mode direction ('god').
+  `
+  CREATE TABLE master_plans_v10 (
+    version INTEGER PRIMARY KEY, based_on_turn INTEGER NOT NULL,
+    trigger TEXT NOT NULL CHECK (trigger IN ('start','periodic','chapter','twist','admin','rebuild','deviation','front','god')),
+    plan_json TEXT NOT NULL, evaluation_json TEXT, tokens INTEGER NOT NULL, locked_json TEXT, created_at TEXT NOT NULL);
+  INSERT INTO master_plans_v10 SELECT version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at FROM master_plans;
+  DROP TABLE master_plans;
+  ALTER TABLE master_plans_v10 RENAME TO master_plans;
+  `,
 ];

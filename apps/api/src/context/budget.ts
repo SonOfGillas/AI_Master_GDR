@@ -37,21 +37,22 @@ export const BUDGET = {
 
 /**
  * Narrative turns (Riccardo, 22/12/2026: "porta il Pianificatore a 150K token per le chiamate narrative",
- * 30k in fights and chases, which keep BUDGET). Priority: 1. scenario, 2. what happened, 3. the players,
- * 4. rules. The model reads 1M tokens; the scenario part is in the cached prefix.
+ * then "abbassa il turno narrativo a 100k" and "abbassa lo spazio occupato dallo scenario puro e lascia molto più
+ * spazio alle istruzioni che riceve dalla sessione, ai giocatori, alle relazioni ed ai fatti passati"; 30k in fights
+ * and chases, which keep BUDGET). The pure scenario is ~30k; the rest goes to BUDGET_P4_WIDE. The model reads 1M tokens; the scenario part is in the cached prefix.
  */
 export const WIDE_BUDGET = {
   /**
    * Long campaigns: the current chapter, then the next and previous ones whole while they fit (a campaign
    * up to this size enters whole). Short scenarios (≤ scenarioFullMax) are always whole.
    */
-  chapters: 90_000,
-  index: 6_000,
-  references: 8_000,
-  passages: 6_000,
-  passagesMax: 8,
-  rulesChunks: 6_000,
-  rulesChunksMax: 7,
+  chapters: 20_000,
+  index: 3_000,
+  references: 4_000,
+  passages: 3_000,
+  passagesMax: 4,
+  rulesChunks: 3_500,
+  rulesChunksMax: 4,
 } as const;
 
 /**

@@ -5,11 +5,12 @@ import { api } from "../api.js";
 // Admin only (9.5, 16.6, 12.2): the match's live memory, editable; sheet proposals; the turns with
 // their backstage; the Master plan with its locks; chapter, rebuild and settings.
 
-const PLAN_LISTS = ["semi", "colpi_di_scena", "agende_png", "divergenze", "orologi"];
+const PLAN_LISTS = ["semi", "colpi_di_scena", "agende_png", "divergenze", "orologi", "fili_pg", "indicazioni_medio", "indicazioni_turno"];
 const PLAN_FIELDS = ["punto_della_storia", ...PLAN_LISTS, "ritmo"];
 const PLAN_IT = {
   punto_della_storia: "Punto della storia", semi: "Semi", colpi_di_scena: "Colpi di scena", agende_png: "Agende dei PNG",
-  divergenze: "Divergenze", orologi: "Orologi", ritmo: "Ritmo",
+  divergenze: "Divergenze", orologi: "Orologi (fronti)", ritmo: "Ritmo",
+  fili_pg: "Fili dei PG", indicazioni_medio: "Indicazioni per le prossime scene", indicazioni_turno: "Indicazioni per il turno",
 };
 
 export default function MemoryPanel({ matchId, seats, refreshKey, fail, onChanged }) {
@@ -538,6 +539,19 @@ function Plan({ mem, fail, refreshKey }) {
         Versione {p.plan.version} · {p.plan.trigger} · dopo il turno {p.plan.based_on_turn} · {p.plan.tokens} token{p.pending ? " · aggiornamento in corso…" : ""}.
         Il piano non va mai ai giocatori. Le voci con il lucchetto restano uguali a ogni aggiornamento.
       </p>
+      {p.fronts?.length > 0 && (
+        <div className="plan-field">
+          <div className="card-title"><strong>Fronti, come li conta il server ora</strong></div>
+          <ul>
+            {p.fronts.map((f) => (
+              <li key={f.id}>
+                <strong>{f.nome}</strong>: {f.passi_fatti}/{f.passi_totali}{f.passi_fatti >= f.passi_totali ? " (compiuto)" : ""}. Alla fine: {f.alla_fine}
+                {f.avanza_quando ? <> · avanza quando: {f.avanza_quando}</> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {draft === null ? (
         PLAN_FIELDS.map((f) => (
           <div key={f} className="plan-field">
