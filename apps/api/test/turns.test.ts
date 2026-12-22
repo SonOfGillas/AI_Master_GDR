@@ -707,7 +707,8 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(planner.user).toContain("Bruno Neri è il PG di un altro giocatore");
     expect(narrator.body.temperature).toBe(0.9);
     expect(narrator.user).toContain("<piano>\nIntento della scena: Entrare nel faro senza farsi sentire\n- Ada scivola dentro");
-    expect(narrator.user).toContain("Fermati al momento decisivo: il sistema chiederà Stealth a Ada Ferri");
+    expect(narrator.user).toContain("Tiri da fare dopo questo messaggio: Ada Ferri, Stealth");
+    expect(narrator.user).toContain("Prima si tira, poi si racconta");
     expect(narrator.user).not.toContain("<scenario");
     expect(narrator.user).not.toContain("<master_plan>");
     expect(calls.some((x) => x.role === "master")).toBe(false);
@@ -1754,6 +1755,100 @@ describe("god mode (Riccardo, 20/12/2026): the admin changes anything with words
     expect(await sheetOf(ada)).toEqual(adaBefore);
     const seats2 = await call("GET", `/matches/${m}/seats`, undefined, as(KEY_A));
     expect(seats2.data.characters.find((c: any) => c.id === bruno).fallen).toBeFalsy();
+  });
+});
+
+describe("dice first, then the story (Riccardo, 22/12/2026)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  it("asks the rolls with what they are for, narrates nothing before, and every result after", async () => {
+    const { m, stub } = await setup("always");
+    mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    const calls = mockLlm({
+      planner: { ...PLAN, attendi_tiri: true, richieste_tiro: [{ chi: "Ada Ferri", prova: "Stealth", scopo: "per entrare senza farsi sentire" }] },
+      narrator: "Questo non va scritto.",
+      archivist: quiet,
+    });
+    await say(m, "Entro piano nel faro");
+    await say(m, "Aspetto fuori", KEY_B);
+    await drainJobs(stub);
+    expect(calls.some((x) => x.role === "narrator")).toBe(false);
+    const asked = (await log(m)).messages.findLast((x: any) => x.role === "master");
+    expect(asked.content).toBe("Prima i dadi, poi il racconto.\n- Ada Ferri: Stealth, per entrare senza farsi sentire.");
+    expect(asked.meta.roll_requests).toEqual([expect.objectContaining({ args: "Stealth", purpose: "per entrare senza farsi sentire" })]);
+    const after = mockLlm({ planner: { ...PLAN, richieste_tiro: [] }, narrator: "Ada scivola dentro senza un rumore.", archivist: quiet });
+    const roll = (await say(m, "/roll Stealth")).data.messages[0].roll;
+    if (roll.status === "pending") await call("POST", `/matches/${m}/rolls/${roll.id}`, { choice: "accept" }, as(KEY_A));
+    await drainJobs(stub);
+    const rolled = (await log(m)).messages.find((x: any) => x.role === "system" && x.content.startsWith("Tiro di Ada Ferri"));
+    expect(rolled.content).toContain("per entrare senza farsi sentire");
+    expect(after.find((x) => x.role === "planner")!.user).toContain("nessun tiro resta senza una conseguenza visibile");
+  });
+});
+
+describe("god mode goes back in time and leaves director's notes (Riccardo, 22/12/2026)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  const turns = (stub: DurableObjectStub) => runInDurableObject(stub, async (_i: unknown, state: DurableObjectState) =>
+    state.storage.sql.exec("SELECT id, mode, status FROM turns ORDER BY id").toArray() as { id: number; mode: string; status: string }[]);
+  it("rewinds to a message, the Master rewrites from there and follows the note at every turn", async () => {
+    const { m, stub } = await setup("always");
+    mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet });
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    const opening = (await log(m)).messages.findLast((x: any) => x.role === "master");
+    const plan = { ...PLAN, richieste_tiro: [] };
+    mockLlm({ planner: plan, narrator: "Ada sale le scale di corsa e trova subito il guardiano morto.", archivist: quiet });
+    await say(m, "Salgo le scale");
+    await say(m, "Resto di guardia", KEY_B);
+    await drainJobs(stub);
+    mockLlm({ planner: plan, narrator: "Il guardiano si alza: è il culto. Fine del capitolo.", archivist: quiet });
+    await say(m, "Lo esamino");
+    await say(m, "Lo copro", KEY_B);
+    await drainJobs(stub);
+    expect((await turns(stub)).filter((t) => t.status === "done").length).toBe(3);
+
+    const calls = mockLlm({
+      god: JSON.stringify({
+        risposta: "Torno all'apertura e chiedo al Master di andare piano.",
+        operazioni: [
+          { tipo: "regia", id: "Ritmo", testo: "Più lento: descrivi il faro prima di far trovare il guardiano." },
+          { tipo: "torna_a", messaggio: opening.id },
+        ],
+      }),
+      master: "Il vento fischia tra le imposte del faro; sulle scale c'è sabbia bagnata. Cosa fate?",
+      archivist: quiet,
+    });
+    expect((await call("POST", `/admin/matches/${m}/god`, { text: "riscrivi dall'apertura, più lento" })).status).toBe(202);
+    await drainJobs(stub);
+    const god = calls.find((x) => x.role === "god")!;
+    expect(god.user).toContain(`[${opening.id}] master`);
+    const ts = await turns(stub);
+    expect(ts.map((t) => t.status)).toEqual(["done", "undone", "undone", "done", "done"]);
+    const visible = (await log(m)).messages;
+    expect(visible.some((x: any) => /guardiano/.test(x.content) && x.role === "master")).toBe(false);
+    expect(visible.some((x: any) => x.content === "Salgo le scale")).toBe(false);
+    const card = visible.findLast((x: any) => x.meta?.event?.kind === "god");
+    expect(card.content).toContain(`storia riportata al messaggio ${opening.id}: 2 turni annullati`);
+    const resume = calls.find((x) => x.role === "master")!;
+    expect(resume.user).toContain("riportato la storia indietro");
+    expect(resume.user).toContain("<regia>\n- [ritmo] Più lento");
+    expect(visible.at(-1)).toMatchObject({ role: "master", content: expect.stringContaining("sabbia bagnata") });
+
+    // The note stays for the next turns; a rewind cannot be undone; the note can be taken away.
+    const next = mockLlm({ planner: plan, narrator: "Ada sale piano, gradino dopo gradino.", archivist: quiet });
+    await say(m, "Salgo piano");
+    await say(m, "La seguo", KEY_B);
+    await drainJobs(stub);
+    expect(next.find((x) => x.role === "planner")!.user).toContain("[ritmo] Più lento");
+    expect(next.find((x) => x.role === "narrator")!.user).toContain("[ritmo] Più lento");
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBe(200);
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBe(200); // the resume
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBe(400); // the rewind
+    mockLlm({ god: JSON.stringify({ risposta: "Tolgo l'indicazione.", operazioni: [{ tipo: "togli_regia", id: "ritmo" }] }), master: "Il faro tace.", archivist: quiet });
+    await call("POST", `/admin/matches/${m}/god`, { text: "togli l'indicazione sul ritmo" });
+    await drainJobs(stub);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.world["regia.ritmo"]).toBeUndefined();
   });
 });
 

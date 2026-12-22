@@ -4,7 +4,7 @@ import { block, render, type Block } from "../context/budget";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord } from "../llm/client";
 import {
-  entitiesFor, factLine, findEntity, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
+  DIRECTION_PREFIX, entitiesFor, factLine, findEntity, renderDirection, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
   setFactEmbedding, setWorld, applyItem, inventoryKey, renderInventory, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
 } from "../match/memory";
 import {
@@ -12,7 +12,7 @@ import {
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  GOD_V1, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V2, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
+  GOD_V2, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V3, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
@@ -136,8 +136,23 @@ export function castSpellNamed(action: string, sheet: string): string | null {
   return null;
 }
 
+/** The Master's message when the story waits for the dice (Riccardo, 22/12/2026: "prima fai tirare il dado e poi descrivi"). */
+export function waitingForRolls(rolls: { chi: string; prova: string; scopo?: string }[]): string {
+  const lines = rolls.map((r) => `- ${r.chi}: ${r.prova}${r.scopo ? `, ${r.scopo}` : ""}.`);
+  return `Prima i dadi, poi il racconto.\n${lines.join("\n")}`;
+}
+
+/** After a roll (Riccardo, 22/12/2026: "spesso non si è capito cosa è successo"): every result has a visible consequence. */
+const ROLL_CLARITY = "Per ogni tiro qui sopra, racconta in modo chiaro, nominando il PG, cosa tentava, com'è andata e cosa comporta: nessun tiro resta senza una conseguenza visibile. Il tentativo non era ancora stato raccontato: raccontalo ora, una volta sola, con il suo esito.";
+
 /** God mode (Riccardo, 20/12/2026): "ogni volta che faccio una modifica il master deve prendere atto del nuovo contesto e riprendere la narrazione da lì". */
-function resumeAction(r: { instruction?: string; done?: string[] } | undefined): string {
+function resumeAction(r: { instruction?: string; done?: string[]; rewound?: boolean } | undefined): string {
+  // Back in time (Riccardo, 22/12/2026): the story goes on from the last message left, the new way.
+  if (r?.rewound) return [
+    "Il Master della partita ha riportato la storia indietro: tutto ciò che non è più in <recenti> non è mai successo, e nessuno lo ricorda.",
+    r.instruction ? `Indicazione per riscrivere il seguito: «${r.instruction}».` : "",
+    "Riprendi la narrazione dall'ultimo messaggio rimasto in <recenti>, seguendo questa indicazione e quelle in <regia>, come un turno normale. Non nominare correzioni, errori o il God mode. Non far agire né parlare i PG dei giocatori: chiudi con una situazione aperta che li inviti a dire cosa fanno.",
+  ].filter(Boolean).join("\n");
   return [
     "Il Master della partita ha appena corretto lo stato del gioco dietro le quinte.",
     r?.instruction ? `Correzione chiesta: «${r.instruction}».` : "",
@@ -625,7 +640,7 @@ export class MatchDO extends DurableObject<Env> {
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < 2 && !j; attempt++) {
         try {
-          const raw = await this.llm("entry", `${MASTER_V2.version}+${ENTRY_V1.version}`, MASTER_V2.text, `${user}\n\n${ENTRY_V1.text}`, {
+          const raw = await this.llm("entry", `${MASTER_V3.version}+${ENTRY_V1.version}`, MASTER_V3.text, `${user}\n\n${ENTRY_V1.text}`, {
             maxTokens: 2500, temperature: 0.7, json: true, reasoning: "low",
           });
           const parsed = extractJson(raw) as { arrivo?: unknown; luogo?: unknown; momento?: unknown };
@@ -850,7 +865,9 @@ export class MatchDO extends DurableObject<Env> {
           throw new Error(`roll_not_requested: il Master ti ha chiesto ${all.map((r) => r.args).join(" o ")}, non ${roll[1]!.replace(/#.*$/, "").trim()}. Tira quello che ti ha chiesto.`);
         }
       }
-      const msg = await this.roll(seat, roll[1]!.trim());
+      // What the roll was for goes with the result, typed by hand too (Riccardo, 22/12/2026).
+      const given = roll[1]!.trim();
+      const msg = await this.roll(seat, open?.purpose && !given.includes("#") ? `${given} # ${open.purpose}` : given);
       if (open) this.closeRollRequest(open);
       return { messages: [msg], turn: this.turnStatus() };
     }
@@ -1726,7 +1743,7 @@ export class MatchDO extends DurableObject<Env> {
       text: [
         "Giro di azioni: i giocatori hanno detto tutti cosa fanno i loro PG. Rispondi a ognuno, in un solo racconto, nell'ordine che ha più senso nella scena: nessuna azione resta senza risposta, e le azioni di uno possono cambiare quelle degli altri.",
         ...said.map((m) => `${name(m.character_id, m.display_name)}: ${m.content}`),
-        rolls.length ? `Tiri appena fatti, che hai chiesto tu:\n${rolls.map((r) => `- ${r.content}`).join("\n")}` : "",
+        rolls.length ? `Tiri appena fatti, che hai chiesto tu:\n${rolls.map((r) => `- ${r.content}`).join("\n")}\n${ROLL_CLARITY}` : "",
       ].filter(Boolean).join("\n"),
     };
   }
@@ -1764,9 +1781,9 @@ export class MatchDO extends DurableObject<Env> {
       const actors = new Set([actor.id, ...(told?.actors ?? [])]);
       const action =
         turn.mode === "opening" ? (getMeta(this.sql, "scenario_id") ? OPENING_ACTION : OPENING_FREE)
-        : turn.mode === "resume" ? resumeAction((JSON.parse(turn.constraints_json ?? "{}") as { resume?: { instruction?: string; done?: string[] } }).resume)
+        : turn.mode === "resume" ? resumeAction((JSON.parse(turn.constraints_json ?? "{}") as { resume?: { instruction?: string; done?: string[]; rewound?: boolean } }).resume)
         : told ? told.text
-        : turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}`
+        : turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}\n${ROLL_CLARITY}`
         : `${actor.name}: ${trigger?.content ?? ""}`;
       const ctx = await this.masterContext(actor, action, trigger?.id ?? null, { purpose: "master", turnId, mode: turn.mode, full: [...actors] });
       this.sql.exec("UPDATE turns SET step = 'narrate', context_json = ? WHERE id = ?", JSON.stringify(ctx.meta), turnId);
@@ -1787,7 +1804,7 @@ export class MatchDO extends DurableObject<Env> {
       if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return; // undone or failed meanwhile
       if (!out) {
         // 10.2.5, and the fallback of 10.6 when the planner fails twice.
-        const raw = await this.llm("master", `${MASTER_V2.version}+${SINGLE_TAIL_V1.version}`, MASTER_V2.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
+        const raw = await this.llm("master", `${MASTER_V3.version}+${SINGLE_TAIL_V1.version}`, MASTER_V3.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
           maxTokens: 700, temperature: 0.95, topP: 0.95, turnId,
         });
         if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return;
@@ -1907,7 +1924,7 @@ export class MatchDO extends DurableObject<Env> {
     let error = "";
     const retried: string[] = [];
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
-      const text = await this.llm("planner", `${MASTER_V2.version}+${tail.version}`, MASTER_V2.text,
+      const text = await this.llm("planner", `${MASTER_V3.version}+${tail.version}`, MASTER_V3.text,
         attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`,
         { maxTokens: PLANNER.maxTokens, temperature: PLANNER.temperature, json: true, turnId });
       if (!running()) return null;
@@ -2076,18 +2093,30 @@ export class MatchDO extends DurableObject<Env> {
       block("stato", pick("stato")),
       block("relazioni", ctx.blocks.find((b) => b.name === "relazioni")?.text.split("\n").filter((l) => !l.startsWith("  ")).join("\n") ?? ""),
       block("pg_presenti", [...ctx.seated.map((x) => `${x.name} (PG di un giocatore)`), ...ctx.npcs.map((x) => `${x.name} (PNG del party)`)].join("\n")),
-      block("recenti", this.recentLines(turn.trigger_message_id, 900)),
+      // Riccardo, 22/12/2026, "più descrizioni": the narrator sees the scene, the director's notes and the sheets.
+      block("regia", pick("regia")),
+      block("scena", combat.text ? "" : pick("preparazione")),
+      block("scheda_pg_attivo", combat.text ? "" : pick("scheda_pg_attivo")),
+      block("altri_pg", combat.text ? "" : pick("altri_pg")),
+      block("png_party", combat.text ? "" : pick("png_party")),
+      block("recenti", this.recentLines(turn.trigger_message_id, combat.text ? 900 : 2500)),
       block("non_ripetere", style.join("\n")),
       block("piano", narratorPlanText),
       block("dadi", diceLines.join("\n")),
       block("azione", action),
     ]);
-    const raw = await this.llm("narrator", `${MASTER_V2.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V2.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione e al massimo 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
-      maxTokens: combat.text ? 260 : LENGTH_LIMIT[plan.stile.lunghezza].maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
-    });
+    // Dice first, then the story (Riccardo, 22/12/2026): when every action of the turn waits for its roll
+    // and nothing else happens, no narration now: the rolls are asked, the story comes after them.
+    const isNpc = (name: string) => !!findByName(ctx.npcs, name);
+    const pcRolls = plan.richieste_tiro.filter((r) => !isNpc(r.chi));
+    const waitRolls = plan.attendi_tiri && pcRolls.length > 0 && !combat.text && !transition && !plan.mostra.length && !plan.azioni_png_party.length && !plan.reazioni.length;
+    const raw = waitRolls
+      ? waitingForRolls(pcRolls)
+      : await this.llm("narrator", `${MASTER_V3.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V3.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione e al massimo 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
+        maxTokens: combat.text ? 260 : LENGTH_LIMIT[plan.stile.lunghezza].maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
+      });
 
     // 5. Rolls and reactions come from the plan (the narrator's stray TIRO lines leave the text).
-    const isNpc = (name: string) => !!findByName(ctx.npcs, name);
     await this.askConRolls(plan, ctx, turnId);
     const hard = plan.valutazione.esito === "difficile";
     const lines = [
@@ -2095,7 +2124,7 @@ export class MatchDO extends DurableObject<Env> {
         // Only what /roll understands: "Psicologia (base 10) contrapposta" → "Psicologia".
         const prova = r.prova.replace(/\((?=[^)]*(\d|base|contrapp|oppost|vs))[^)]*\)/gi, " ").replace(/\b(contrapposta|contrapposto|opposta|opposto|opposed|vs\.?.*)$/i, " ").replace(/\s+/g, " ").trim() || r.prova;
         const extreme = hard && !/estrem|extreme/i.test(prova) ? `${prova.replace(/\b(difficile|hard)\b/i, "").replace(/\s+/g, " ").trim()} estrema` : prova;
-        return `TIRO: ${r.chi} | ${extreme}`;
+        return `TIRO: ${r.chi} | ${extreme}${r.scopo ? ` # ${r.scopo.replace(/#/g, "")}` : ""}`;
       }),
       ...plan.reazioni.filter((r) => !isNpc(r.chi)).map((r) => `REAZIONE: ${r.chi} | ${r.attaccante} | ${r.arma} | ${r.valore}`),
       ...plan.mostra.map((l) => `MOSTRA: ${l}`),
@@ -3264,15 +3293,15 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   /** The open roll request of a character in the Master's last message, if any. */
-  private openRollRequest(characterId: string): { messageId: number; index: number; args: string } | null {
+  private openRollRequest(characterId: string): { messageId: number; index: number; args: string; purpose?: string } | null {
     return this.openRollRequests(characterId)[0] ?? null;
   }
 
-  private openRollRequests(characterId: string): { messageId: number; index: number; args: string }[] {
+  private openRollRequests(characterId: string): { messageId: number; index: number; args: string; purpose?: string }[] {
     const m = this.sql.exec<{ id: number; meta_json: string | null }>("SELECT id, meta_json FROM messages WHERE role = 'master' AND hidden = 0 ORDER BY id DESC LIMIT 1").toArray()[0];
     if (!m?.meta_json) return [];
     const reqs = (JSON.parse(m.meta_json) as { roll_requests?: (RollRequest & { done?: boolean })[] }).roll_requests ?? [];
-    return reqs.flatMap((r, index) => (r.character_id === characterId && !r.done ? [{ messageId: m.id, index, args: r.args }] : []));
+    return reqs.flatMap((r, index) => (r.character_id === characterId && !r.done ? [{ messageId: m.id, index, args: r.args, purpose: r.purpose }] : []));
   }
 
   private closeRollRequest(r: { messageId: number; index: number }) {
@@ -3672,7 +3701,7 @@ export class MatchDO extends DurableObject<Env> {
     this.sql.exec("UPDATE turns SET step = 'scene' WHERE id = ?", turnId);
     let lines: string[] = [];
     try {
-      const raw = await this.llm("scene_change", `${MASTER_V2.version}+${SCENE_CHANGE_V1.version}`, MASTER_V2.text,
+      const raw = await this.llm("scene_change", `${MASTER_V3.version}+${SCENE_CHANGE_V1.version}`, MASTER_V3.text,
         `${prompt}\n\n${render([
           block("scena_successiva", renderPrepForTurn(pn.prep, target)),
           block("piano_turno", JSON.stringify({ intento: plan.intento_scena, battute: plan.battute.map((b) => b.testo), motivo_cambio: plan.cambio_scena.motivo })),
@@ -3867,6 +3896,7 @@ export class MatchDO extends DurableObject<Env> {
     const blocks: Block[] = [
       ...game.stable,
       block("master_plan", plan),
+      block("regia", o.purpose === "master" ? renderDirection(world) : ""),
       block("preparazione", o.purpose === "master" && prepNow ? fitLines(renderPrepForTurn(prepNow.prep, prepNow.scene).split("\n"), PREP_BUDGET.perTurn).text : ""),
       block("scheda_pg_attivo", actorHead + sheet),
       block("profilo_pg_attivo", profile),
@@ -4577,6 +4607,7 @@ export class MatchDO extends DurableObject<Env> {
     const t = this.lastTurn();
     if (!t) throw new Error("bad_request: nessun turno da annullare");
     if (t.status === "running") throw new Error("turn_in_progress: aspetta che il Master finisca");
+    if (getMeta(this.sql, `god_rewind:${t.id}`) !== null) throw new Error("bad_request: un ritorno indietro del God mode non si può annullare");
     this.checkTurnOwner(t, keyHash);
     this.ctx.storage.transactionSync(() => {
       undoTurnRows(this.sql, t.id);
@@ -4736,7 +4767,7 @@ export class MatchDO extends DurableObject<Env> {
     const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id DESC LIMIT 80").toArray().reverse();
     const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY kind, name").toArray();
     const rels = this.sql.exec<{ from_name: string; to_name: string; livello: string; impressione: string }>("SELECT from_name, to_name, livello, impressione FROM relations ORDER BY from_name").toArray();
-    const msgs = this.sql.exec<MessageRow>("SELECT * FROM messages WHERE hidden = 0 ORDER BY id DESC LIMIT 25").toArray().reverse();
+    const msgs = this.sql.exec<MessageRow>("SELECT * FROM messages WHERE hidden = 0 ORDER BY id DESC LIMIT 60").toArray().reverse();
     return render([
       block("personaggi", pcs.join("\n\n")),
       block("modello_scheda", [...templates.values()].join("\n\n")),
@@ -4744,7 +4775,8 @@ export class MatchDO extends DurableObject<Env> {
       block("entita", ents.map((e) => `${e.id} [${e.kind}${e.visibility === "gm" ? ", gm" : ""}] ${e.name}: ${e.card}`).join("\n")),
       block("fatti", facts.map((f) => `#${f.id} ${f.text}`).join("\n")),
       block("relazioni", rels.map((r) => `${r.from_name} → ${r.to_name}: ${r.livello}. ${r.impressione}`).join("\n")),
-      block("messaggi", msgs.map((m) => `[${m.id}] ${m.role} ${m.display_name ?? ""}: ${m.content.replace(/\s+/g, " ").slice(0, 300)}`).join("\n")),
+      block("regia", renderDirection(loadWorld(this.sql))),
+      block("messaggi", msgs.map((m) => `[${m.id}] ${m.role} ${m.display_name ?? ""}: ${m.content.replace(/\s+/g, " ").slice(0, m.role === "master" ? 400 : 220)}`).join("\n")),
       block("handout_disponibili", await this.godShowable()),
       block("istruzione", instruction),
     ]);
@@ -4765,7 +4797,7 @@ export class MatchDO extends DurableObject<Env> {
     try {
       const instruction = (JSON.parse(t.constraints_json ?? "{}") as { instruction?: string }).instruction ?? "";
       this.sql.exec("UPDATE turns SET step = 'god' WHERE id = ?", turnId);
-      const raw = await this.llm("god", GOD_V1.version, GOD_V1.text, await this.godContext(instruction), { maxTokens: 4000, temperature: 0.1, json: true, turnId });
+      const raw = await this.llm("god", GOD_V2.version, GOD_V2.text, await this.godContext(instruction), { maxTokens: 4000, temperature: 0.1, json: true, turnId });
       const parsed = parseGod(raw);
       if (!parsed.ops.length && !parsed.risposta) throw new Error(`Il God mode non ha capito: ${parsed.invalid.join("; ") || "risposta vuota"}`);
       const roster = await this.godRoster();
@@ -4816,6 +4848,8 @@ export class MatchDO extends DurableObject<Env> {
       for (const op of parsed.ops) {
         if (op.tipo === "mostra") op.image = (await this.resolveShows([op.etichetta]))[0];
       }
+      // Back in time first: the other changes of the same correction apply to the story as it was then.
+      parsed.ops.sort((a, b) => Number(b.tipo === "torna_a") - Number(a.tipo === "torna_a"));
       this.ctx.storage.transactionSync(() => {
         for (const op of parsed.ops) {
           if (op.tipo === "scheda" || op.tipo === "scheda_lista") continue;
@@ -4837,7 +4871,8 @@ export class MatchDO extends DurableObject<Env> {
         const actor = done.length && this.storyBegun() ? this.resumeActor() : null;
         if (actor) {
           const r = this.startTurn("resume", actor, null);
-          this.sql.exec("UPDATE turns SET constraints_json = ? WHERE id = ?", JSON.stringify({ resume: { instruction, done } }), r.id);
+          const rewound = parsed.ops.some((o) => o.tipo === "torna_a");
+          this.sql.exec("UPDATE turns SET constraints_json = ? WHERE id = ?", JSON.stringify({ resume: { instruction, done, rewound } }), r.id);
         }
       });
     } catch (err) {
@@ -5048,12 +5083,53 @@ export class MatchDO extends DurableObject<Env> {
         undo.hidden.push(op.id);
         return `messaggio ${op.id} tolto: «${m.content.replace(/\s+/g, " ").slice(0, 60)}…»`;
       }
+      case "torna_a":
+        return this.rewindTo(op.messaggio, turnId);
+      case "regia":
+        setWorld(this.sql, `${DIRECTION_PREFIX}${op.id}`, op.testo, turnId, "admin");
+        return `indicazione di regia «${op.id}»: ${op.testo}`;
+      case "togli_regia": {
+        if (loadWorld(this.sql)[`${DIRECTION_PREFIX}${op.id}`] === undefined) throw new Error(`nessuna indicazione di regia «${op.id}»`);
+        setWorld(this.sql, `${DIRECTION_PREFIX}${op.id}`, null, turnId, "admin");
+        return `indicazione di regia «${op.id}» tolta`;
+      }
       default:
         throw new Error("operazione non gestita qui");
     }
   }
 
   /** Undo of a god turn, for what undoTurnRows does not cover. Sheets go back in a job (campaign RPC). */
+  /**
+   * God mode "torna_a" (Riccardo, 22/12/2026): the story goes back to a message. Every turn answered after
+   * it is undone, newest first, like "Annulla" one by one (facts, world, character state, relations, deaths,
+   * handouts); every later message leaves the chat, rolls included. It cannot itself be undone.
+   */
+  private rewindTo(messageId: number, godTurnId: number): string {
+    const keep = messageId <= 0 ? 0 : this.sql.exec<{ t: number | null }>(
+      "SELECT max(turn_id) AS t FROM messages WHERE id <= ? AND turn_id IS NOT NULL AND role IN ('master','system')", messageId,
+    ).one().t ?? 0;
+    const turns = this.sql.exec<{ id: number }>(
+      "SELECT id FROM turns WHERE id > ? AND id <> ? AND status IN ('done','failed') ORDER BY id DESC", keep, godTurnId,
+    ).toArray().map((r) => r.id);
+    for (const id of turns) {
+      undoTurnRows(this.sql, id);
+      this.undoExtras(id);
+    }
+    const hidden = this.sql.exec<{ n: number }>(
+      `SELECT count(*) AS n FROM messages WHERE hidden = 0 AND (id > ? OR turn_id IN (SELECT id FROM turns WHERE id > ? AND id <> ? AND status = 'undone'))`, messageId, keep, godTurnId,
+    ).one().n;
+    this.sql.exec(
+      "UPDATE messages SET hidden = 1 WHERE hidden = 0 AND (id > ? OR turn_id IN (SELECT id FROM turns WHERE id > ? AND id <> ? AND status = 'undone'))", messageId, keep, godTurnId,
+    );
+    for (const r of this.sql.exec<{ id: number }>("SELECT id FROM rolls WHERE message_id > ? AND status IN ('pending','push_requested')", messageId).toArray()) {
+      this.sql.exec("UPDATE rolls SET status = 'final', rev = ? WHERE id = ?", this.nextRev(), r.id);
+    }
+    setMeta(this.sql, `god_rewind:${godTurnId}`, String(messageId));
+    return messageId <= 0
+      ? `storia azzerata: ${turns.length} turni annullati, ${hidden} messaggi tolti (non si può annullare)`
+      : `storia riportata al messaggio ${messageId}: ${turns.length} turni annullati, ${hidden} messaggi tolti (non si può annullare)`;
+  }
+
   private undoGod(turnId: number) {
     const raw = getMeta(this.sql, `god_undo:${turnId}`);
     if (!raw) return;
@@ -5084,7 +5160,7 @@ export class MatchDO extends DurableObject<Env> {
     const c = await this.playable(q.character_id);
     const ctx = await this.masterContext(c, q.content, messageId, { purpose: "oog", turnId: null });
     // No Master plan, no secrets: the scenario is only the approved excerpt (test: oog prompt).
-    const answer = (await this.llm("oog", `${MASTER_V2.version}+${OOG_TAIL_V1.version}`, MASTER_V2.text, `${ctx.prompt}\n\n${OOG_TAIL_V1.text}`, {
+    const answer = (await this.llm("oog", `${MASTER_V3.version}+${OOG_TAIL_V1.version}`, MASTER_V3.text, `${ctx.prompt}\n\n${OOG_TAIL_V1.text}`, {
       maxTokens: 500, temperature: 0.4,
     })).trim();
     this.sql.exec(
@@ -5097,7 +5173,7 @@ export class MatchDO extends DurableObject<Env> {
   private async pushWarning(label: string, total: number, target: number | null, reason: string): Promise<string> {
     try {
       const recent = this.recentLines(null, 1200);
-      const text = (await this.llm("push_warning", `${MASTER_V2.version}+${PUSH_WARNING_V1.version}`, MASTER_V2.text,
+      const text = (await this.llm("push_warning", `${MASTER_V3.version}+${PUSH_WARNING_V1.version}`, MASTER_V3.text,
         render([block("recenti", recent), block("tiro", `${label} ${target ?? ""}: uscito ${total}, fallito`), block("forzatura", reason)]) + `\n\n${PUSH_WARNING_V1.text}`,
         { maxTokens: 120, temperature: 0.7 })).trim();
       if (text) return text.slice(0, 400);

@@ -337,9 +337,23 @@ export function renderInventory(list: InventoryItem[]): string {
   return [held.length ? held.join(", ") : "niente", gone.length ? `non ha più: ${gone.join(", ")}` : ""].filter(Boolean).join("; ");
 }
 
+/**
+ * Director's notes from the god mode (Riccardo, 22/12/2026: "i due comandi di god mode sono stati ignorati"):
+ * world keys "regia.<n>", shown to the planner and the narrator at every turn until removed. Being world
+ * keys, an undo of their god turn or a rewind takes them away like any other change.
+ */
+export const DIRECTION_PREFIX = "regia.";
+export function renderDirection(world: Record<string, unknown>): string {
+  return Object.entries(world)
+    .filter(([k]) => k.startsWith(DIRECTION_PREFIX))
+    .map(([k, v]) => `- [${k.slice(DIRECTION_PREFIX.length)}] ${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .join("\n");
+}
+
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));
   return Object.entries(world)
+    .filter(([k]) => !k.startsWith(DIRECTION_PREFIX))
     .filter(([k]) => !o.skipPresence || !(k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.") || k.startsWith("combattimento.") || /^(attacchi|colpi_subiti|contrattacco|prova_cos|rinuncia_attacco|cura|incantesimo)\./.test(k)))
     .map(([k, v]) => `${k}: ${k.startsWith("oggetti.") && Array.isArray(v) ? renderInventory(v as InventoryItem[]) : Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
     .join("\n");

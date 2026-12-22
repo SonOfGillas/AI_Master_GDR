@@ -300,22 +300,29 @@ describe("a spell cast in the player's words (spell test, 20/12/2026)", () => {
   });
 });
 
-describe("the planner picks how long the narration is (Riccardo, 21/12/2026)", () => {
+describe("the planner picks how long the narration is (Riccardo, 21/12/2026; rebuilt 22/12/2026)", () => {
   const plan = (lunghezza?: unknown) => {
     const r = parseTurnPlan({ valutazione: { esito: "procedi" }, battute: [{ testo: "a", condizione: "sempre" }], ...(lunghezza === undefined ? {} : { stile: { lunghezza } }) });
     if (!r.ok) throw new Error("piano non valido");
     return r.value;
   };
-  it("three lengths, short by default, old names still read", () => {
-    expect(plan().stile.lunghezza).toBe("breve");
-    expect(plan("minima").stile.lunghezza).toBe("minima");
-    expect(plan("lunga").stile.lunghezza).toBe("lunga");
-    expect(plan("medio").stile.lunghezza).toBe("breve");
+  it("three lengths, medium by default, old names still read", () => {
+    expect(plan().stile.lunghezza).toBe("media");
+    expect(plan("breve").stile.lunghezza).toBe("breve");
+    expect(plan("minima").stile.lunghezza).toBe("breve");
+    expect(plan("medio").stile.lunghezza).toBe("media");
     expect(plan("lungo").stile.lunghezza).toBe("lunga");
-    expect(plan("enorme").stile.lunghezza).toBe("breve");
+    expect(plan("enorme").stile.lunghezza).toBe("media");
   });
-  it("the narrator gets lines and words, not a bare word", () => {
-    expect(narratorPlan(plan("minima"), {})).toContain("Lunghezza: 1–2 righe, al massimo 40 parole, non di più.");
-    expect(narratorPlan(plan("lunga"), {})).toContain("fino a 12 righe");
+  it("the narrator gets lines and words, the scenario's details and the rolls to come", () => {
+    expect(narratorPlan(plan("breve"), {})).toContain("Lunghezza: da 2 a 4 righe, circa 70 parole.");
+    const r = parseTurnPlan({
+      valutazione: { esito: "procedi" }, battute: [{ testo: "a", condizione: "sempre" }],
+      dettagli: ["l'orologio è fermo"], richieste_tiro: [{ chi: "Ada Ferri", prova: "Law", scopo: "per trovare un appiglio legale" }],
+    });
+    const text = narratorPlan(r.ok ? r.value : (null as never), {});
+    expect(text).toContain("· l'orologio è fermo");
+    expect(text).toContain("Ada Ferri, Law (per trovare un appiglio legale)");
+    expect(text).toContain("non descrivere il tentativo di chi deve tirare");
   });
 });

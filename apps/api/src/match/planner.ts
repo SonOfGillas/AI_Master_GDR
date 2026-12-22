@@ -38,7 +38,12 @@ export const TurnPlanSchema = z.object({
   regole: List(z.object({ tema: S(80), decisione: S(300) }), 4),
   // PCs: the player rolls (a button). "prova" is a skill or characteristic, with difficulty and dice.
   // "chi": "tutti" asks the same roll of every PC with the actor (a corpse: Sanity; a noise: Listen).
-  richieste_tiro: List(z.object({ chi: S(40), prova: S(100) }), 8),
+  // "scopo": what the roll decides (Riccardo, 22/12/2026: "devi essere chiaro su cosa ogni tiro comporta").
+  richieste_tiro: List(z.object({ chi: S(40), prova: S(100), scopo: S(120).optional() }), 8),
+  /** Every action of this turn waits for its roll: the Master asks the rolls first and narrates after (22/12/2026). */
+  attendi_tiri: z.boolean().catch(false).default(false),
+  /** Concrete details of the place and the moment, from the scenario, for the narrator (22/12/2026). */
+  dettagli: List(S(300), 8),
   // 16.8 point 4: labels from <handout> or <mappe> the players get in this turn: they see the image.
   mostra: List(S(120), 3),
   reazioni: List(z.object({ chi: S(40), attaccante: S(60), arma: z.enum(["mischia", "fuoco"]), valore: z.coerce.number().int().min(1).max(100) }), 2),
@@ -141,7 +146,7 @@ export const TurnPlanSchema = z.object({
   battute: z.array(z.object({ testo: S(400), condizione: Cond })).min(1, "almeno una battuta").transform((xs) => xs.slice(0, 10)),
   rivela: List(S(300), 5),
   non_rivelare: List(S(300), 6),
-  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.preprocess((v) => LENGTH_ALIASES[String(v)] ?? v, z.enum(["minima", "breve", "lunga"])).catch("breve").default("breve") }).default({ apertura: "", chiusura: "", lunghezza: "breve" }),
+  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.preprocess((v) => LENGTH_ALIASES[String(v)] ?? v, z.enum(["breve", "media", "lunga"])).catch("media").default("media") }).default({ apertura: "", chiusura: "", lunghezza: "media" }),
 });
 export type TurnPlan = z.infer<typeof TurnPlanSchema>;
 
@@ -153,12 +158,17 @@ export function parseTurnPlan(raw: unknown): { ok: true; value: TurnPlan } | { o
 
 // ======================= variety (10.5) =======================
 
-/** The three lengths the planner picks from (Riccardo, 21/12/2026), with the old names it may still write. */
-const LENGTH_ALIASES: Record<string, string> = { medio: "breve", medium: "breve", corto: "minima", corta: "minima", lungo: "lunga", long: "lunga", short: "minima" };
+/**
+ * The three lengths the planner picks from, with the old names it may still write. Rebuilt on
+ * 22/12/2026 (Riccardo: "più descrizioni", the players must live the setting): medium by default.
+ */
+const LENGTH_ALIASES: Record<string, string> = {
+  minima: "breve", corta: "breve", corto: "breve", short: "breve", medio: "media", medium: "media", normale: "media", lungo: "lunga", long: "lunga",
+};
 export const LENGTH_LIMIT = {
-  minima: { text: "1–2 righe, al massimo 40 parole", maxTokens: 300 },
-  breve: { text: "da 3 a 5 righe, al massimo 100 parole", maxTokens: 450 },
-  lunga: { text: "fino a 12 righe, al massimo 230 parole", maxTokens: 700 },
+  breve: { text: "da 2 a 4 righe, circa 70 parole", maxTokens: 500 },
+  media: { text: "da 5 a 9 righe, circa 160 parole", maxTokens: 900 },
+  lunga: { text: "fino a 16 righe, circa 320 parole", maxTokens: 1400 },
 } as const;
 
 export const OPENINGS = ["azione in corso", "battuta di un PNG", "dettaglio sensoriale insolito", "reazione dell'ambiente", "salto temporale breve", "focus su un altro PG presente"];
@@ -223,17 +233,18 @@ const holds = (cond: string, outcomes: CheckOutcomes) => {
 export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
   const lines = [
     plan.intento_scena && `Intento della scena: ${plan.intento_scena}`,
+    plan.dettagli.length ? `Dettagli concreti da usare (dallo scenario):\n${plan.dettagli.map((d) => `  · ${d}`).join("\n")}` : "",
     ...plan.battute.filter((b) => holds(b.condizione, outcomes)).map((b) => `- ${b.testo}`),
     ...plan.azioni_png_party.map((a) => `- ${a.chi} (PNG del party): ${a.cosa_fa}`),
     plan.png.length ? `PNG: ${plan.png.map((n) => `${n.nome}${n.obiettivo ? `, vuole ${n.obiettivo}` : ""}${n.tono ? `, tono ${n.tono}` : ""}`).join("; ")}` : "",
     plan.rivela.length ? `Si può rivelare: ${plan.rivela.join("; ")}` : "",
     plan.non_rivelare.length ? `Non rivelare: ${plan.non_rivelare.join("; ")}` : "",
     plan.continuita.length ? `Non contraddire: ${plan.continuita.join("; ")}` : "",
-    plan.richieste_tiro.length ? `Fermati al momento decisivo: il sistema chiederà ${plan.richieste_tiro.map((r) => `${r.prova} a ${r.chi}`).join(" e ")}. Non dire l'esito.` : "",
+    plan.richieste_tiro.length ? `Tiri da fare dopo questo messaggio: ${plan.richieste_tiro.map((r) => `${r.chi}, ${r.prova}${r.scopo ? ` (${r.scopo})` : ""}`).join("; ")}. Prima si tira, poi si racconta: non descrivere il tentativo di chi deve tirare né il suo esito; al massimo mezza riga che dice che ci prova. Lo racconterai dopo il tiro.` : "",
     plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
     // An instruction, not a heading: on the 50-turn bench the narrator copied "Reazione dell'ambiente:" into the text.
-    `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza: ${LENGTH_LIMIT[plan.stile.lunghezza].text}, non di più.`,
+    `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza: ${LENGTH_LIMIT[plan.stile.lunghezza].text}.`,
   ];
   return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");
 }

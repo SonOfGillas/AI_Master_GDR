@@ -8,7 +8,7 @@ import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
 import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
 import {
-  CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V2,
+  CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V3,
   ROLLABLES_V3, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V3, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
 } from "../prompts";
 import { checkSheet, type ExtractionReport } from "../sheets/checks";
@@ -1725,7 +1725,7 @@ export class CampaignDO extends DurableObject<Env> {
     const conversion = block("conversione", this.approvedConversion(scenarioId) ?? "", this.playLang());
     rules.splice(rules.findIndex((b) => b.name === "digest_regole") + 1, 0, conversion, this.rollablesBlock());
     const action = block("azione", opts.query, this.playLang());
-    const system = block("system", MASTER_V2.text, "it");
+    const system = block("system", MASTER_V3.text, "it");
     const { version } = this.requireScenario(scenarioId);
     const chapters = this.isLong(version) ? this.chaptersOf(scenarioId, version.version) : [];
     const current = chapters.length ? Math.min(Math.max(opts.chapterOrd ?? 0, 0), chapters.length - 1) : null;

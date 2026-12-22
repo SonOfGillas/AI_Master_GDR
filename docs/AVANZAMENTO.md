@@ -1057,3 +1057,47 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   - in combattimento e inseguimento resta il suo limite di 70 parole, con 1–2 righe per azione.
 - **Prompt del Master** (`MASTER_V2`): al posto di «di norma 120–220 parole» ci sono le tre misure e «non essere prolisso». Anche la modalità a chiamata singola (`SINGLE_TAIL_V4`) ha la stessa regola. `MASTER_V1` resta nel codice, non più usato.
 - **Test**: 2 nuovi in `test/planner.test.ts`, 175 verdi. Non ancora provato in una partita vera.
+
+## Dopo la prima serata di «Genius Loci»: narrazione, dadi, god mode (Riccardo, 22/12/2026)
+
+- **Guida** `docs/GUIDA_MASTER.md`: come fare il Master di Call of Cthulhu, da più fonti (Chaosium, la community, Pelgrane, The Alexandrian) e dai difetti visti al tavolo. Da lì vengono le regole nuove.
+- **Difetti visti nella partita** (messaggi letti dalla produzione, tra parentesi gli id):
+  - tiri senza esito: Istruzione in treno (23–25), Potere all'ingresso, anche il tiro forzato di David (27–35), Psicologia estrema di Melissa (60);
+  - tiri senza uno scopo detto;
+  - doppia narrazione: Legge di Stephen raccontata, poi tirata, poi raccontata di nuovo (75–77);
+  - risposte ripetute dopo un tiro (61);
+  - storia che corre;
+  - i due comandi di god mode respinti con «non posso riscrivere la sessione» (38, 41).
+- **Prompt del Master** (`MASTER_V3`):
+  - immedesimazione e luoghi presentati con cura;
+  - le ruolate dei giocatori raccontate dentro la storia;
+  - «non correre», ma niente vicoli ciechi: gli indizi necessari arrivano anche con un tiro fallito, con un costo;
+  - vita nello scenario: persone, animali, rumori, piccoli fatti coerenti con lo scenario;
+  - una sezione DADI: prima il tiro poi il racconto, ogni tiro con uno scopo, ogni risultato visibile.
+- **Pianificatore** (`PLANNER_TAIL_V7`):
+  - `richieste_tiro[].scopo`;
+  - `attendi_tiri`;
+  - `dettagli` (da 2 a 6 dettagli concreti dello scenario per il narratore);
+  - regole su tiri senza scopo, «prima il tiro», una battuta per ogni tiro dopo il risultato;
+  - cambio scena solo quando i PG se ne vanno;
+  - ritmo e vita (12), dettagli (13), ruolate (14).
+- **Lunghezza rifatta**, al posto di quella del 21/12:
+  - breve, 2–4 righe (circa 70 parole);
+  - media, 5–9 righe (circa 160), è il valore predefinito;
+  - lunga, fino a 16 righe (circa 320).
+
+  I limiti di token sono 500, 900 e 1400. Il combattimento resta conciso.
+- **Narratore** (`NARRATOR_TAIL_V3`):
+  - vede anche la scena preparata, la regia, la scheda del PG attivo, gli altri PG, i PNG del party e le ultime ~2.500 parole di chat (prima 900);
+  - da circa 5.000 token di contesto passa a circa 10.000.
+- **Prima i dadi, poi il racconto**: se `attendi_tiri` è vero e non succede altro, il narratore non viene chiamato. Il Master scrive «Prima i dadi, poi il racconto.» con l'elenco dei tiri e del loro scopo.
+- **Scopo dei tiri, dal piano alla chat**:
+  - ogni tiro chiesto porta il suo scopo (`RollRequest.purpose`, e `TIRO: chi | prova # scopo` nella modalità a chiamata singola);
+  - il pulsante mostra «🎲 Tira Law — per…» e il risultato riporta lo scopo, anche con un `/roll` scritto a mano;
+  - dopo un tiro, l'azione per il Master chiede di raccontare per ciascuno cosa tentava, com'è andata e cosa comporta.
+- **God mode** (`GOD_V2`):
+  - `torna_a` (messaggio): annulla, dal più recente, ogni turno successivo come «Annulla» (fatti, mondo, stato dei PG, relazioni, morti, handout). Toglie i messaggi successivi e chiude i tiri in attesa; con 0 azzera tutta la storia. Poi il Master riscrive il seguito con l'istruzione. Non si annulla: «Annulla» risponde 400;
+  - `regia` / `togli_regia`: indicazioni nel mondo (`regia.<nome>`), che il pianificatore e il narratore ricevono a ogni turno nel blocco `<regia>`;
+  - il prompt vieta di rispondere «non posso cambiare la narrazione»;
+  - la god mode vede gli ultimi 60 messaggi (prima 25).
+- **Test**: 3 nuovi (prima i dadi; ritorno indietro con regia; lunghezze e piano), 177 verdi. Non ancora provato in una partita vera.

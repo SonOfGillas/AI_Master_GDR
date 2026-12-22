@@ -311,11 +311,11 @@ function Transcript({ messages, colors, mine, myName, luck, matchId, onDecided, 
                   r.character_id === mine && r.modes?.length ? (
                     <FireModes key={r.args} request={r} onPick={(mode, targets) => onTurn(() => api.attackMode(matchId, mode, targets))} />
                   ) : r.character_id === mine ? (
-                    <button key={r.args} className="primary" onClick={() => onTurn(() => api.postMessage(matchId, `/roll ${r.args}`))}>
-                      🎲 Tira {r.args}
+                    <button key={r.args} className="primary" title={r.purpose || undefined} onClick={() => onTurn(() => api.postMessage(matchId, `/roll ${r.args}${r.purpose ? ` # ${r.purpose}` : ""}`))}>
+                      🎲 Tira {r.args}{r.purpose ? ` — ${r.purpose}` : ""}
                     </button>
                   ) : (
-                    <span key={r.args} className="tag">Tiro per {r.character_name}: {r.args}</span>
+                    <span key={r.args} className="tag">Tiro per {r.character_name}: {r.args}{r.purpose ? ` — ${r.purpose}` : ""}</span>
                   ),
                 )}
               </div>

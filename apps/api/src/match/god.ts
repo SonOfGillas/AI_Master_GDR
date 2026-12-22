@@ -15,6 +15,9 @@ const Key = z.preprocess((v) => {
   return k.split(".").map((part, i) => (i === 0 ? part.toLowerCase() : part.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "_").replace(/[^A-Za-z0-9_-]/g, ""))).join(".");
 }, z.string().regex(/^[a-z][a-z0-9_]*(\.[A-Za-z0-9_-]+){0,3}$/).max(80));
 
+/** The name of a director's note: "ritmo", "descrizioni"… */
+const Slug = z.preprocess((v) => String(v ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "nota", z.string().min(1));
+
 export const GodOpSchema = z.discriminatedUnion("tipo", [
   // A dynamic value of a PC or party NPC (HP, Sanity, Luck, magic points…).
   z.object({ tipo: z.literal("stato_pg"), chi: Who, campo: z.string().max(100), valore: z.unknown(), motivo: z.string().max(200).default("God mode") }),
@@ -66,6 +69,12 @@ export const GodOpSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("uccidi"), chi: Who, causa: z.string().trim().min(3).max(200) }),
   // A Master message that was wrong, out of the chat and of the Master's memory of the scene.
   z.object({ tipo: z.literal("nascondi_messaggio"), id: z.coerce.number().int() }),
+  // Riccardo, 22/12/2026: "la god mode deve poter resettare la chat, riscrivere la sequenza narrativa
+  // tornando indietro". Every turn after this message is undone; 0 takes the whole story back.
+  z.object({ tipo: z.literal("torna_a"), messaggio: z.coerce.number().int().min(0) }),
+  // A director's note the Master follows at every turn until it is taken away.
+  z.object({ tipo: z.literal("regia"), id: Slug, testo: z.string().trim().min(3).max(600) }),
+  z.object({ tipo: z.literal("togli_regia"), id: Slug }),
 ]);
 export type GodOp = z.infer<typeof GodOpSchema>;
 

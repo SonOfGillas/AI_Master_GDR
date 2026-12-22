@@ -97,6 +97,8 @@ export interface RollRequest {
   modes?: string[];
   /** Full auto (p. 113): the bullets of a volley, the rounds left, the targets in reach of the fire. */
   fire?: { volley: number; colpi: number; bersaglio: string; bersagli: string[]; metri: number; raffica_fissa: number };
+  /** What the roll decides, shown to the player and written in the result (Riccardo, 22/12/2026). */
+  purpose?: string;
   /** Rolled: a request is answered once (Riccardo, 20/12/2026: the Master asks for the rolls). */
   done?: boolean;
 }
@@ -170,8 +172,11 @@ export function parseRollRequests(raw: string, seated: { id: string; name: strin
       continue;
     }
     const pc = findPc(m[1]!);
-    const args = m[2]!.replace(/^\/(roll|tira)\s+/i, "").replace(/[*_`]/g, "").trim().slice(0, 100);
-    if (pc && args && requests.length < 8) requests.push({ character_id: pc.id, character_name: pc.name, args });
+    // "TIRO: Ada | Persuade # per convincere l'infermiera": what the roll is for (Riccardo, 22/12/2026).
+    const [rawArgs, ...why] = m[2]!.split("#");
+    const args = rawArgs!.replace(/^\/(roll|tira)\s+/i, "").replace(/[*_`]/g, "").trim().slice(0, 100);
+    const purpose = why.join("#").replace(/[*_`]/g, "").trim().slice(0, 120);
+    if (pc && args && requests.length < 8) requests.push({ character_id: pc.id, character_name: pc.name, args, ...(purpose ? { purpose } : {}) });
   }
   return { text: kept.join("\n").trim(), requests, reactions, shows };
 }
