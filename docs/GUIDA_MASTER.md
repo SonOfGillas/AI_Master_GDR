@@ -1,6 +1,6 @@
 # Come essere un buon Master di Call of Cthulhu
 
-Guida scritta il 22/12/2026, dopo la prima serata di «Genius Loci». Raccoglie consigli da più fonti, riassunti con parole mie, e i difetti visti al tavolo. Da qui vengono le regole dei prompt `MASTER_V3`, `PLANNER_TAIL_V7`, `NARRATOR_TAIL_V3`, `SINGLE_TAIL_V5` e `GOD_V2`.
+Guida scritta il 22/12/2026, dopo la prima serata di «Genius Loci». Raccoglie consigli da più fonti, riassunti con parole mie, e i difetti visti al tavolo. Da qui vengono le regole dei prompt `MASTER_V3` e `MASTER_V4` (che contiene un riassunto di questa guida), `PLANNER_TAIL_V7`, `NARRATOR_TAIL_V3`, `SINGLE_TAIL_V5` e `GOD_V2`.
 
 Per ogni principio indico cosa fa il Master dell'app.
 

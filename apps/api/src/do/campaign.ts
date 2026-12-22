@@ -6,9 +6,9 @@ import { CAMPAIGN_MIGRATIONS } from "../db/migrations";
 import { embedderFor, llmConfig, type Env } from "../env";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
-import { BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
+import { BUDGET, WIDE_BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
 import {
-  CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V3,
+  CHAPTER_EXTRACT_V1, CONVERSION_V1, DIGEST_MAP_V1, DIGEST_REDUCE_V2, DIGEST_SHORTEN_V2, EXCERPT_V1, MASTER_V4,
   ROLLABLES_V3, SHEET_EXTRACT_V1, SHEET_TEMPLATE_V3, TEMPLATE_SCHEMA_EXAMPLE, type Prompt,
 } from "../prompts";
 import { checkSheet, type ExtractionReport } from "../sheets/checks";
@@ -18,7 +18,7 @@ import { initialState, parseTemplate, sheetIdentity, type SheetData, type SheetT
 import { bridgeQuery, ftsQuery, rrf, vectorRank, type GlossaryEntry } from "../retrieval/search";
 import { quantize, toBlob } from "../retrieval/vectors";
 import { estimateTokens, indexText, type Lang } from "../text/normalize";
-import { digestFor, offPhase, type RulesPhase } from "../match/turn";
+import { digestFor, NARRATIVE_QUERY, offPhase, type RulesPhase } from "../match/turn";
 import { buildCharacter, parseCreationRules, startDraft, type Choices, type CreationRules, type Draft, type Method } from "../sheets/creation";
 import { cryptoRng, type Rng } from "../dice/rng";
 
@@ -1489,7 +1489,7 @@ export class CampaignDO extends DurableObject<Env> {
    * Scenario part of the planner prompt. Short scenario: the whole original text. Long campaign:
    * index + reference sheets + current chapter (original) + passages found by search.
    */
-  async scenarioContext(scenarioId: string, opts: { chapterOrd?: number; focusSectionOrd?: number; query?: string }): Promise<{
+  async scenarioContext(scenarioId: string, opts: { chapterOrd?: number; focusSectionOrd?: number; query?: string; wide?: boolean }): Promise<{
     mode: "full" | "long";
     blocks: Block[];
     sourceText: string;
@@ -1505,6 +1505,9 @@ export class CampaignDO extends DurableObject<Env> {
     const chapters = this.chaptersOf(scenarioId, version.version);
     const current = Math.min(Math.max(opts.chapterOrd ?? 0, 0), chapters.length - 1);
     const playLang = this.playLang();
+    const B = opts.wide
+      ? { index: WIDE_BUDGET.index, chapter: WIDE_BUDGET.chapters, references: WIDE_BUDGET.references, passages: WIDE_BUDGET.passages, passagesMax: WIDE_BUDGET.passagesMax }
+      : { index: BUDGET.index, chapter: BUDGET.chapter, references: BUDGET.references, passages: BUDGET.passages, passagesMax: BUDGET.passagesMax };
     const heads = chapters.map(
       (c) => `${c.ord === current ? "▶ " : ""}${c.ord + 1}. ${c.title}${c.page_from ? ` (pp. ${c.page_from}–${c.page_to ?? c.page_from})` : ""}`,
     );
@@ -1517,12 +1520,12 @@ export class CampaignDO extends DurableObject<Env> {
         const text = chapters[ord]?.index_text;
         if (!text) continue;
         let kept = text;
-        if (indexUsed + estimateTokens(text, playLang) > BUDGET.index) {
+        if (indexUsed + estimateTokens(text, playLang) > B.index) {
           if (ord !== current) continue;
           const lines: string[] = [];
           for (const line of text.split("\n")) {
             const t = estimateTokens(line, playLang) + 1;
-            if (indexUsed + t > BUDGET.index) break;
+            if (indexUsed + t > B.index) break;
             indexUsed += t;
             lines.push(line);
           }
@@ -1538,17 +1541,37 @@ export class CampaignDO extends DurableObject<Env> {
     let chosen = rows;
     // Each section also costs its "### heading [p. n]" line in the joined text.
     const cost = (r: SectionRow) => r.tokens + estimateTokens(`### ${r.heading_path} [p. ${r.page_from ?? ""}]`, lang) + 1;
-    if (rows.reduce((n, r) => n + cost(r), 0) > BUDGET.chapter) {
+    if (rows.reduce((n, r) => n + cost(r), 0) > B.chapter) {
       const focus = Math.max(0, rows.findIndex((r) => r.ord === opts.focusSectionOrd));
       let lo = focus;
       let hi = focus;
       let used = cost(rows[focus]!);
       // What comes next in the story first, then what came just before.
-      while (hi + 1 < rows.length && used + cost(rows[hi + 1]!) <= BUDGET.chapter) used += cost(rows[++hi]!);
-      while (lo > 0 && used + cost(rows[lo - 1]!) <= BUDGET.chapter) used += cost(rows[--lo]!);
+      while (hi + 1 < rows.length && used + cost(rows[hi + 1]!) <= B.chapter) used += cost(rows[++hi]!);
+      while (lo > 0 && used + cost(rows[lo - 1]!) <= B.chapter) used += cost(rows[--lo]!);
       chosen = rows.slice(lo, hi + 1);
     }
     const chapterText = CampaignDO.joinSections(chosen);
+
+    // Narrative turns (150k planner, Riccardo 22/12/2026): the other chapters whole, the next ones first,
+    // then the previous ones, while they fit; shown in story order.
+    const others: { ord: number; rows: SectionRow[] }[] = [];
+    if (opts.wide) {
+      let used = chosen.reduce((n, r) => n + cost(r), 0);
+      for (let d = 1; d < chapters.length; d++) {
+        for (const ord of [current + d, current - d]) {
+          if (ord < 0 || ord >= chapters.length) continue;
+          const rs = this.chapterSections(scenarioId, version.version, ord);
+          const c = rs.reduce((n, r) => n + cost(r), 0) + 10;
+          if (used + c > B.chapter) continue;
+          used += c;
+          others.push({ ord, rows: rs });
+        }
+      }
+      others.sort((a, b) => a.ord - b.ord);
+    }
+    const othersText = others.map((o) => `## Capitolo ${o.ord + 1}: ${chapters[o.ord]!.title}\n\n${CampaignDO.joinSections(o.rows)}`).join("\n\n");
+    const inPrompt = [...chosen, ...others.flatMap((o) => o.rows)];
 
     // Reference sheets: current chapter first, then sheets from other chapters named in the query.
     const allRefs = this.sql
@@ -1561,9 +1584,10 @@ export class CampaignDO extends DurableObject<Env> {
     const named = allRefs.filter((r) => r.chapter_ord !== current && q && q.includes(r.name.toLowerCase()));
     // A sheet of the current chapter whose page is inside the text already chosen would repeat it.
     const pages = new Set<number>();
-    for (const r of chosen) for (let pg = r.page_from ?? 0; pg && pg <= (r.page_to ?? r.page_from ?? 0); pg++) pages.add(pg);
-    const outside = allRefs.filter((r) => r.chapter_ord === current && !(r.page !== null && pages.has(r.page)));
-    const refs = fit([...named, ...outside], BUDGET.references);
+    for (const r of inPrompt) for (let pg = r.page_from ?? 0; pg && pg <= (r.page_to ?? r.page_from ?? 0); pg++) pages.add(pg);
+    const shown = new Set([current, ...others.map((o) => o.ord)]);
+    const outside = allRefs.filter((r) => shown.has(r.chapter_ord) && !(r.page !== null && pages.has(r.page)));
+    const refs = fit([...named.filter((r) => !shown.has(r.chapter_ord)), ...outside.filter((r) => r.chapter_ord === current), ...outside.filter((r) => r.chapter_ord !== current)], B.references);
     const refText = refs.map((r) => `[${r.kind}] ${r.name}${r.page ? ` (p. ${r.page})` : ""}: ${r.text}`).join("\n");
 
     // Passages from the rest of the campaign.
@@ -1573,9 +1597,9 @@ export class CampaignDO extends DurableObject<Env> {
         kind: "scenario",
         scenarioId,
         k: 10,
-        excludeIds: chosen.map((r) => r.id),
+        excludeIds: inPrompt.map((r) => r.id),
       });
-      passages = fit(found.results, BUDGET.passages, BUDGET.passagesMax)
+      passages = fit(found.results, B.passages, B.passagesMax)
         .map((r) => `### ${r.heading_path}${r.page_from ? ` [p. ${r.page_from}]` : ""}\n${r.text}`)
         .join("\n\n");
     }
@@ -1585,10 +1609,11 @@ export class CampaignDO extends DurableObject<Env> {
       blocks: [
         block("indice_campagna", index, playLang),
         block("capitolo_in_corso", chapterText, lang),
+        block("altri_capitoli", othersText, lang),
         block("schede_scenario", refText, lang),
         block("passi_scenario", passages, lang),
       ],
-      sourceText: `${chapterText}\n${refText}\n${passages}`,
+      sourceText: `${chapterText}\n${othersText}\n${refText}\n${passages}`,
     };
   }
 
@@ -1628,16 +1653,24 @@ export class CampaignDO extends DurableObject<Env> {
     return { id: family.id, score: 1, vector_rank: null, vector_score: null, lexical_rank: null, heading_path: family.heading_path, page_from: family.page_from, page_to: family.page_to, doc_title: family.doc_title, tokens: family.tokens, text: family.text } as SearchResult;
   }
 
-  async rulesContext(query: string, sourceText: string, sourceLang: Lang, focus?: string, named: string[] = [], phase?: RulesPhase): Promise<Block[]> {
+  async rulesContext(query: string, sourceText: string, sourceLang: Lang, focus?: string, named: string[] = [], phase?: RulesPhase, wide = false): Promise<Block[]> {
     const playLang = this.playLang();
     const digest = phase ? digestFor(this.approvedDigest() ?? "", phase) : this.approvedDigest() ?? "";
-    const found = await this.search(query, { kind: "rules", k: 8 });
+    const RB = wide ? { chunks: WIDE_BUDGET.rulesChunks, max: WIDE_BUDGET.rulesChunksMax } : { chunks: BUDGET.rulesChunks, max: BUDGET.rulesChunksMax };
+    const found = await this.search(query, { kind: "rules", k: wide ? 12 : 8 });
     // The chapters of a phase not in play stay out (in a fight, not the chase's).
     if (phase) found.results = found.results.filter((r) => !offPhase(r.heading_path, phase));
     // Relevant: semantically close, or the best keyword match (glossary-bridged across languages).
     const isRelevant = (r: (typeof found.results)[number]) => (r.vector_score ?? 0) >= RULES_MIN_COSINE || r.lexical_rank === 1;
     let relevant = found.results.filter(isRelevant);
-    let chunks = fit(relevant, BUDGET.rulesChunks, BUDGET.rulesChunksMax);
+    // Narrative turns (Riccardo, 22/12/2026: "metti piuttosto più regole che possono aiutarti a masterare la
+    // parte narrativa"): after the action's own rules, those of investigation, skills, pushing and Sanity.
+    if (wide) {
+      const more = (await this.search(NARRATIVE_QUERY, { kind: "rules", k: 10 })).results
+        .filter((r) => !(phase && offPhase(r.heading_path, phase)) && !relevant.some((x) => x.id === r.id));
+      relevant = [...relevant, ...more];
+    }
+    let chunks = fit(relevant, RB.chunks, RB.max);
     // The player's own words first (spell test, 20/12/2026): in a fight the combat words of the query
     // buried the rules of the spell being cast. Their best chunk comes first, with room for one more.
     if (focus && focus !== query) {
@@ -1649,12 +1682,12 @@ export class CampaignDO extends DurableObject<Env> {
       const best = (await this.search(focus, { kind: "rules", k: 3 })).results.find((r) => isRelevant(r) || ((r.lexical_rank ?? 99) <= 3 && named(r)));
       if (best && !chunks.some((c) => c.id === best.id)) {
         relevant = [best, ...relevant.filter((r) => r.id !== best.id)];
-        chunks = fit(relevant, BUDGET.rulesChunks + BUDGET.rulesFocus, BUDGET.rulesChunksMax + 1);
+        chunks = fit(relevant, RB.chunks + BUDGET.rulesFocus, RB.max + 1);
       }
     }
     // Named rules (the spells cast in this turn) come before everything else.
     const byName = named.map((n) => this.headingChunk(n)).filter((r): r is SearchResult => !!r && !chunks.some((c) => c.id === r.id));
-    if (byName.length) chunks = fit([...byName, ...chunks.filter((c) => !byName.some((b) => b.id === c.id))], BUDGET.rulesChunks + BUDGET.rulesFocus * byName.length, BUDGET.rulesChunksMax + byName.length);
+    if (byName.length) chunks = fit([...byName, ...chunks.filter((c) => !byName.some((b) => b.id === c.id))], RB.chunks + BUDGET.rulesFocus * byName.length, RB.max + byName.length);
     const rulesText = chunks
       .map((r) => `### ${r.doc_title} › ${r.heading_path}${r.page_from ? ` [p. ${r.page_from}]` : ""}\n${r.text}`)
       .join("\n\n");
@@ -1672,7 +1705,7 @@ export class CampaignDO extends DurableObject<Env> {
    * - oog: no scenario text, only the approved narrator excerpt (no secrets), plus the rules.
    * - plan: the scenario only (the Master plan's canon), no rules.
    */
-  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; focus?: string; named?: string[]; phase?: RulesPhase; chapterOrd?: number; focusSectionOrd?: number }): Promise<{
+  async gameContext(scenarioId: string | null, opts: { purpose: "master" | "oog" | "plan"; query: string; focus?: string; named?: string[]; phase?: RulesPhase; chapterOrd?: number; focusSectionOrd?: number; wide?: boolean }): Promise<{
     stable: Block[];
     variable: Block[];
     warnings: string[];
@@ -1692,7 +1725,7 @@ export class CampaignDO extends DurableObject<Env> {
       stable.push(block("scenario_pubblico", excerpt, playLang));
     } else {
       sourceLang = latest.scenario.lang;
-      const sc = await this.scenarioContext(scenarioId!, { chapterOrd: opts.chapterOrd, focusSectionOrd: opts.focusSectionOrd, query: opts.purpose === "master" ? opts.query : undefined });
+      const sc = await this.scenarioContext(scenarioId!, { chapterOrd: opts.chapterOrd, focusSectionOrd: opts.focusSectionOrd, query: opts.purpose === "master" ? opts.query : undefined, wide: opts.purpose === "master" && opts.wide });
       sourceText = sc.sourceText;
       for (const b of sc.blocks) (b.name === "passi_scenario" ? variable : stable).push(b);
       if (opts.purpose === "master") {
@@ -1702,7 +1735,7 @@ export class CampaignDO extends DurableObject<Env> {
       }
     }
     if (opts.purpose !== "plan") {
-      const rules = await this.rulesContext(opts.query, sourceText, sourceLang, opts.focus, opts.named, opts.phase);
+      const rules = await this.rulesContext(opts.query, sourceText, sourceLang, opts.focus, opts.named, opts.phase, opts.purpose === "master" && !!opts.wide);
       const digest = rules.find((b) => b.name === "digest_regole")!;
       if (!digest.text) warnings.push("Digest delle regole non approvato");
       stable.push(digest);
@@ -1717,15 +1750,15 @@ export class CampaignDO extends DurableObject<Env> {
    * Phase 2 measurement: the planner prompt without character, state, memory and Master plan (they
    * arrive in Phases 3–5). Order follows 16.7 point 5: stable prefix first.
    */
-  async plannerContextPreview(scenarioId: string, opts: { chapterOrd?: number; focusSectionOrd?: number; query: string }) {
+  async plannerContextPreview(scenarioId: string, opts: { chapterOrd?: number; focusSectionOrd?: number; query: string; wide?: boolean }) {
     const { scenario } = this.requireScenario(scenarioId);
     const sc = await this.scenarioContext(scenarioId, opts);
-    const rules = await this.rulesContext(opts.query, sc.sourceText, scenario.lang);
+    const rules = await this.rulesContext(opts.query, sc.sourceText, scenario.lang, undefined, [], undefined, !!opts.wide);
     // 16.9: right after <digest_regole>, only for scenarios of another edition.
     const conversion = block("conversione", this.approvedConversion(scenarioId) ?? "", this.playLang());
     rules.splice(rules.findIndex((b) => b.name === "digest_regole") + 1, 0, conversion, this.rollablesBlock());
     const action = block("azione", opts.query, this.playLang());
-    const system = block("system", MASTER_V3.text, "it");
+    const system = block("system", MASTER_V4.text, "it");
     const { version } = this.requireScenario(scenarioId);
     const chapters = this.isLong(version) ? this.chaptersOf(scenarioId, version.version) : [];
     const current = chapters.length ? Math.min(Math.max(opts.chapterOrd ?? 0, 0), chapters.length - 1) : null;

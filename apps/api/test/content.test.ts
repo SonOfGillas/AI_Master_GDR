@@ -329,6 +329,18 @@ describe("scenarios (16.1) kept whole or almost whole (16.7)", () => {
     expect(index.text).toContain("1. Arrival");
     expect(index.text).toMatch(/▶ 3\. Finale \(pp\. [^)]*\)\n- C2 section 0:/);
     expect(index.text).not.toContain("C0 section");
+
+    // Narrative turns read wide (Riccardo, 22/12/2026: 150k planner): the whole chapter 1 and the other
+    // chapters whole, in story order, with every chapter's sheets.
+    preview = await call("GET", `/admin/campaigns/${c}/scenarios/${sid}/context-preview?chapter=1&focus=30&q=${q}&wide=1`);
+    for (const s of sections.slice(6, 36)) expect(get("capitolo_in_corso").text).toContain(s.text);
+    const others = get("altri_capitoli").text as string;
+    expect(others.indexOf("## Capitolo 1: Arrival")).toBeLessThan(others.indexOf("## Capitolo 3: Finale"));
+    for (const s of [...sections.slice(0, 6), ...sections.slice(36)]) expect(others).toContain(s.text);
+    expect(get("schede_scenario").text).toContain("Doctor of The Asylum");
+    expect(get("schede_scenario").text).toContain("Doctor of Arrival");
+    expect(get("passi_scenario").text).toBe("");
+    expect(get("indice_campagna").tokens).toBeLessThanOrEqual(6_000);
   });
 });
 

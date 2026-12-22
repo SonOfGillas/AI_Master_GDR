@@ -1101,3 +1101,18 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   - il prompt vieta di rispondere «non posso cambiare la narrazione»;
   - la god mode vede gli ultimi 60 messaggi (prima 25).
 - **Test**: 3 nuovi (prima i dadi; ritorno indietro con regia; lunghezze e piano), 177 verdi. Non ancora provato in una partita vera.
+
+## Finestre di contesto più larghe e il mestiere del Custode nel prompt (22/12/2026)
+
+Richiesta di Riccardo: pianificatore a 150k token nei turni narrativi, 30k in combattimento e fuga, preparazione della sessione a 500k. Priorità: scenario, poi fatti successi, poi giocatori, poi regole. Le regole di combattimento e fuga restano fuori dalla narrazione; lo spazio in più va alle regole utili a condurre la storia. Il modello (DeepSeek V4.1 Flash) legge circa 1M token con quasi tutti i fornitori del router.
+
+- **Turni narrativi** (fuori da combattimento e inseguimento, `WIDE_BUDGET` e `BUDGET_P4_WIDE`):
+  - scenario: per le campagne lunghe il capitolo in corso intero e poi gli altri capitoli interi (prima i successivi, poi i precedenti) fino a 90k, nel blocco `<altri_capitoli>`, in ordine di storia; indice 6k, schede 8k (anche dei capitoli mostrati), passi 6k. Gli scenari brevi erano già interi;
+  - fatti successi: chat recente 14k (prima 2k), memoria 10k con fino a 150 fatti (prima 1,2k e 30), riassunti dei capitoli giocati 6k (nuovo `<capitoli_giocati>`), sinossi 2k, stato 2,5k, relazioni 3k, piano del Master 2k, scena preparata 5k;
+  - giocatori: tutti i PG con la scheda intera (prima solo il PG attivo), PNG del party fino a 1,5k;
+  - regole: fino a 7 passi e 6k token (prima 2 e 900), con una seconda ricerca sulle regole narrative (prove di abilità, difficoltà, tiro forzato, indagine, Sanità, tiri contrapposti). Il filtro per fase tiene fuori combattimento e fuga.
+- **Combattimento e inseguimento**: budget di prima, circa 30k.
+- **Preparazione della sessione**: scenario fino a 420k, fatti 30k (fino a 2000), capitoli giocati 20k, entità 15k, chat recente 20k, preparazione precedente 8k: circa 500k in tutto. Se il fornitore rifiuta il prompt (alcuni hanno una finestra di 256k), riprova una volta con 180k di scenario.
+- **Prompt del Master** `MASTER_V4`: `MASTER_V3` più la sezione «Il mestiere del Custode» presa da [GUIDA_MASTER.md](GUIDA_MASTER.md): indagine e indizi (regola dei tre indizi, indizio e pista, il mondo si muove se i PG sono bloccati), orrore e tensione, PNG (vogliono, temono, sanno; mentono e ricordano), tiri e conseguenze, il tavolo.
+- **Anteprima del contesto**: `context-preview?wide=1` mostra la lettura larga.
+- **Test**: lettura larga di una campagna lunga in `content.test.ts`.

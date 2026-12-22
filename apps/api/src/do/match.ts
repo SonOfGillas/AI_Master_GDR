@@ -8,11 +8,11 @@ import {
   setFactEmbedding, setWorld, applyItem, inventoryKey, renderInventory, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
 } from "../match/memory";
 import {
-  applyLocks, BUDGET_P4, COMBAT_QUERY, CHASE_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
+  applyLocks, BUDGET_P4, BUDGET_P4_WIDE, COMBAT_QUERY, CHASE_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  GOD_V2, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V3, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
+  GOD_V2, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V1, SESSION_PREP_V1, MASTER_V4, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
@@ -640,7 +640,7 @@ export class MatchDO extends DurableObject<Env> {
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < 2 && !j; attempt++) {
         try {
-          const raw = await this.llm("entry", `${MASTER_V3.version}+${ENTRY_V1.version}`, MASTER_V3.text, `${user}\n\n${ENTRY_V1.text}`, {
+          const raw = await this.llm("entry", `${MASTER_V4.version}+${ENTRY_V1.version}`, MASTER_V4.text, `${user}\n\n${ENTRY_V1.text}`, {
             maxTokens: 2500, temperature: 0.7, json: true, reasoning: "low",
           });
           const parsed = extractJson(raw) as { arrivo?: unknown; luogo?: unknown; momento?: unknown };
@@ -1804,7 +1804,7 @@ export class MatchDO extends DurableObject<Env> {
       if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return; // undone or failed meanwhile
       if (!out) {
         // 10.2.5, and the fallback of 10.6 when the planner fails twice.
-        const raw = await this.llm("master", `${MASTER_V3.version}+${SINGLE_TAIL_V1.version}`, MASTER_V3.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
+        const raw = await this.llm("master", `${MASTER_V4.version}+${SINGLE_TAIL_V1.version}`, MASTER_V4.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
           maxTokens: 700, temperature: 0.95, topP: 0.95, turnId,
         });
         if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return;
@@ -1924,7 +1924,7 @@ export class MatchDO extends DurableObject<Env> {
     let error = "";
     const retried: string[] = [];
     for (let attempt = 0; attempt < 2 && !plan; attempt++) {
-      const text = await this.llm("planner", `${MASTER_V3.version}+${tail.version}`, MASTER_V3.text,
+      const text = await this.llm("planner", `${MASTER_V4.version}+${tail.version}`, MASTER_V4.text,
         attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`,
         { maxTokens: PLANNER.maxTokens, temperature: PLANNER.temperature, json: true, turnId });
       if (!running()) return null;
@@ -2112,7 +2112,7 @@ export class MatchDO extends DurableObject<Env> {
     const waitRolls = plan.attendi_tiri && pcRolls.length > 0 && !combat.text && !transition && !plan.mostra.length && !plan.azioni_png_party.length && !plan.reazioni.length;
     const raw = waitRolls
       ? waitingForRolls(pcRolls)
-      : await this.llm("narrator", `${MASTER_V3.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V3.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione e al massimo 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
+      : await this.llm("narrator", `${MASTER_V4.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V4.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione e al massimo 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
         maxTokens: combat.text ? 260 : LENGTH_LIMIT[plan.stile.lunghezza].maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
       });
 
@@ -3701,7 +3701,7 @@ export class MatchDO extends DurableObject<Env> {
     this.sql.exec("UPDATE turns SET step = 'scene' WHERE id = ?", turnId);
     let lines: string[] = [];
     try {
-      const raw = await this.llm("scene_change", `${MASTER_V3.version}+${SCENE_CHANGE_V1.version}`, MASTER_V3.text,
+      const raw = await this.llm("scene_change", `${MASTER_V4.version}+${SCENE_CHANGE_V1.version}`, MASTER_V4.text,
         `${prompt}\n\n${render([
           block("scena_successiva", renderPrepForTurn(pn.prep, target)),
           block("piano_turno", JSON.stringify({ intento: plan.intento_scena, battute: plan.battute.map((b) => b.testo), motivo_cambio: plan.cambio_scena.motivo })),
@@ -3755,7 +3755,7 @@ export class MatchDO extends DurableObject<Env> {
   private recentLines(beforeOrAt: number | null, budget: number): string {
     const rows = this.sql
       .exec<MessageRow & { meta_json: string | null }>(
-        `SELECT id, role, character_id, display_name, content FROM messages WHERE hidden = 0 AND role IN ('player','master','system') ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT 60`,
+        `SELECT id, role, character_id, display_name, content FROM messages WHERE hidden = 0 AND role IN ('player','master','system') ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT ${Math.max(60, Math.ceil(budget / 40))}`,
         ...(beforeOrAt ? [beforeOrAt] : []),
       )
       .toArray();
@@ -3801,6 +3801,9 @@ export class MatchDO extends DurableObject<Env> {
     // Each phase its own rules (Riccardo, 20/12/2026): the fight's when it is on or looks near, the chase's in a chase.
     const phase = this.plannerPhase(action, "");
     const rulesPhase = { combat: combat || phase.combat === "full", chase: chase || /\b(scapp|fugg|fuga|insegu|rincorr|corro via|seminar)/i.test(action) };
+    // Narrative turns read wide, ~150k tokens; fights and chases stay at ~30k (Riccardo, 22/12/2026).
+    const wide = o.purpose === "master" && !combat && !chase;
+    const P = wide ? BUDGET_P4_WIDE : { ...BUDGET_P4, relations: 900, chapters: 0, prep: PREP_BUDGET.perTurn };
     // Session preparation: the current scene decides which chapter and which sections the Master rereads.
     const prepNow = this.prepNow();
     // The spells the party casts in this action: their rules by heading (spell test, 20/12/2026).
@@ -3815,7 +3818,7 @@ export class MatchDO extends DurableObject<Env> {
       }
     }
     const game = (await this.campaign().gameContext(scenarioId, {
-      purpose: o.purpose, query: rulesQuery, focus: action.slice(0, 1000), named: named.slice(0, 2), phase: rulesPhase, chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0],
+      purpose: o.purpose, query: rulesQuery, focus: action.slice(0, 1000), named: named.slice(0, 2), phase: rulesPhase, chapterOrd: this.currentChapterOrd(prepNow), focusSectionOrd: prepNow?.scene.sezioni[0], wide,
     })) as unknown as { stable: Block[]; variable: Block[]; warnings: string[] };
     const warnings = [...game.warnings];
     const truncated: string[] = [];
@@ -3836,12 +3839,13 @@ export class MatchDO extends DurableObject<Env> {
         seated.push({ id: c.id, name: c.name });
         // In a round every PC who declared an action is in full, spells and magic points included
         // (spell test, 20/12/2026: Bruno spoke last, and Ada's spells were not in the prompt).
-        if (o.full?.includes(c.id)) {
+        // Narrative turns: every PC in full (the players come third, after scenario and memory).
+        if (o.full?.includes(c.id) || wide) {
           others.push(`ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified })}`);
           continue;
         }
         const short = `ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}`;
-        others.push(fitLines(short.split("\n"), BUDGET_P4.otherPc).text);
+        others.push(fitLines(short.split("\n"), P.otherPc).text);
       } catch {
         /* a character no longer playable is left out */
       }
@@ -3854,7 +3858,7 @@ export class MatchDO extends DurableObject<Env> {
       this.ensureState(c);
       npcs.push({ id: c.id, name: c.name });
       const short = `ID ${c.id} — PNG del party, lo interpreti tu\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}`;
-      npcSheets.push(fitLines(short.split("\n"), BUDGET_P4.otherPc).text);
+      npcSheets.push(fitLines(short.split("\n"), P.otherPc).text);
     }
     const presence = renderPresence(world, [...seated.map((x) => ({ name: x.name, npc: false })), ...npcs.map((x) => ({ name: x.name, npc: true }))], actor.name);
     const profile = this.latestProfile(actor.id)?.text ?? "";
@@ -3870,34 +3874,39 @@ export class MatchDO extends DurableObject<Env> {
         warnings.push("Ricerca nella memoria solo per parole chiave: embedding non disponibile");
       }
     }
-    const recent = this.recentLines(triggerId, BUDGET_P4.recent);
+    const recent = this.recentLines(triggerId, P.recent);
     const currentTurn = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns").one().n;
     const ents = entitiesFor(this.sql, `${action}\n${recent}`, present, includeGm);
     const presentNames = [
       ...seated.map((x) => x.name), ...npcs.map((x) => x.name), ...present, ...ents.map((e) => e.name),
       ...Object.entries(world).filter(([k]) => k.startsWith("intorno.")).flatMap(([, v]) => (Array.isArray(v) ? v.map((x) => (x as { nome?: string }).nome).filter((n): n is string => !!n) : [])),
     ];
-    const relations = fitLines(relationsAmong(this.sql, presentNames).map((r) => relationLine(r, o.purpose === "master" ? "full" : "short")), 900);
+    const relations = fitLines(relationsAmong(this.sql, presentNames).map((r) => relationLine(r, o.purpose === "master" ? "full" : "short")), P.relations);
     if (relations.dropped) truncated.push(`relazioni: ${relations.dropped} escluse`);
     const facts = searchFacts(this.sql, {
       query, queryVec, model: embedder?.model ?? null, lang: "it", currentTurn,
-      entities: [...ents.map((e) => e.name), ...seated.map((s) => s.name)], includeGm,
+      entities: [...ents.map((e) => e.name), ...seated.map((s) => s.name)], includeGm, limit: wide ? 150 : undefined,
     });
     const memLines = [
       ...ents.map((e) => `[${e.kind}] ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}: ${e.card}${e.visibility === "gm" ? " [segreto del Master]" : ""}`),
       ...facts.map(factLine),
     ];
     const lastChapter = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text;
-    const memory = fitLines(memLines, BUDGET_P4.memory - (lastChapter ? Math.min(400, estimateTokens(lastChapter)) : 0));
+    const memory = fitLines(memLines, P.memory - (lastChapter ? Math.min(400, estimateTokens(lastChapter)) : 0));
+    // Narrative turns: the summaries of the chapters already played, the newest first while they fit.
+    const played = P.chapters
+      ? fitLines(this.sql.exec<{ text: string; from_turn: number; to_turn: number }>("SELECT text, from_turn, to_turn FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC LIMIT 40 OFFSET 1").toArray()
+        .map((c) => `Turni ${c.from_turn}–${c.to_turn}: ${c.text.replace(/\s*\n\s*/g, " ")}`), P.chapters).text.split("\n").reverse().join("\n")
+      : "";
     if (memory.dropped) truncated.push(`memoria: ${memory.dropped} righe escluse`);
     const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
 
-    const plan = o.purpose === "master" ? this.renderPlanForPrompt() : "";
+    const plan = o.purpose === "master" ? this.renderPlanForPrompt(P.masterPlan) : "";
     const blocks: Block[] = [
       ...game.stable,
       block("master_plan", plan),
       block("regia", o.purpose === "master" ? renderDirection(world) : ""),
-      block("preparazione", o.purpose === "master" && prepNow ? fitLines(renderPrepForTurn(prepNow.prep, prepNow.scene).split("\n"), PREP_BUDGET.perTurn).text : ""),
+      block("preparazione", o.purpose === "master" && prepNow ? fitLines(renderPrepForTurn(prepNow.prep, prepNow.scene).split("\n"), P.prep).text : ""),
       block("scheda_pg_attivo", actorHead + sheet),
       block("profilo_pg_attivo", profile),
       block("altri_pg", others.join("\n\n")),
@@ -3908,8 +3917,9 @@ export class MatchDO extends DurableObject<Env> {
       block("fase", o.purpose === "master" ? this.combatPhase(world, actor.name, o.mode ?? "narrative") ?? this.chasePhase(world, actor.name, o.mode ?? "narrative") ?? phaseText(world) : ""),
       block("presenze", presence.text),
       block("nemici", renderEnemies(world)),
-      block("stato", fitLines(renderWorld(world, { skipPresence: true }).split("\n"), BUDGET_P4.state).text),
-      block("sinossi", synopsis),
+      block("stato", fitLines(renderWorld(world, { skipPresence: true }).split("\n"), P.state).text),
+      block("sinossi", fitLines(synopsis.split("\n"), P.synopsis).text),
+      block("capitoli_giocati", played),
       block("relazioni", o.purpose === "master" ? relations.text : ""),
       block("memoria", [lastChapter ? `Ultimo capitolo: ${lastChapter}` : "", memory.text].filter(Boolean).join("\n")),
       // 16.8: handouts the players already have, with their text: answers about them must match.
@@ -4347,12 +4357,12 @@ export class MatchDO extends DurableObject<Env> {
     return this.sql.exec<PlanRow>("SELECT * FROM master_plans ORDER BY version DESC LIMIT 1").toArray()[0];
   }
 
-  private renderPlanForPrompt(): string {
+  private renderPlanForPrompt(budget: number = BUDGET_P4.masterPlan): string {
     const p = this.latestPlan();
     if (!p) return "";
     const plan = JSON.parse(p.plan_json) as Record<string, unknown>;
     const text = JSON.stringify(plan);
-    return estimateTokens(text) > BUDGET_P4.masterPlan ? text.slice(0, BUDGET_P4.masterPlan * 3) : text;
+    return estimateTokens(text) > budget ? text.slice(0, budget * 3) : text;
   }
 
   private async updateMasterPlan(): Promise<void> {
@@ -4498,14 +4508,15 @@ export class MatchDO extends DurableObject<Env> {
       if (!scenarioId) return false;
       const prev = this.prepNow();
       const chapterOrd = this.currentChapterOrd(prev);
-      const sc = (await this.campaign().prepScenario(scenarioId, { chapterOrd, budget: PREP_BUDGET.scenario })) as unknown as {
+      const loadScenario = async (budget: number) => (await this.campaign().prepScenario(scenarioId, { chapterOrd, budget })) as unknown as {
         mode: string; title: string; blocks: Block[]; chapters: { ord: number; title: string }[]; sections: number[]; tokens: number;
       };
+      let sc = await loadScenario(PREP_BUDGET.scenario);
       const world = loadWorld(this.sql);
       const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
       const chaptersPlayed = this.sql.exec<{ text: string; from_turn: number; to_turn: number }>("SELECT text, from_turn, to_turn FROM summaries WHERE kind = 'chapter' ORDER BY from_turn").toArray()
         .map((c) => `Turni ${c.from_turn}–${c.to_turn}: ${c.text}`);
-      const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY importance DESC, id DESC LIMIT 200").toArray();
+      const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY importance DESC, id DESC LIMIT 2000").toArray();
       const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY kind, name").toArray()
         .map((e) => `[${e.kind}] ${e.name}: ${e.card}${e.visibility === "gm" ? " [segreto]" : ""}`);
       const pcs: string[] = [];
@@ -4522,26 +4533,39 @@ export class MatchDO extends DurableObject<Env> {
       const previous = prev
         ? `${prepMarkdown(prev.prep, prev.row)}\n\nScena dove è arrivato il gruppo: ${prev.scene.id}. ${prev.scene.titolo}${world["scena.fuori_piano"] ? ` (fuori dal piano da ${String(world["scena.fuori_piano"])} turni)` : ""}`
         : "";
-      const user = render([
+      const buildUser = () => render([
         ...sc.blocks,
         block("sinossi", synopsis),
-        block("capitoli_giocati", fitLines(chaptersPlayed, 4000).text),
+        block("capitoli_giocati", fitLines(chaptersPlayed, PREP_BUDGET.chapters).text),
         block("fatti", fitLines(facts.map(factLine), PREP_BUDGET.memory).text),
         block("stato", renderWorld(world)),
-        block("entita", fitLines(ents, 2500).text),
+        block("entita", fitLines(ents, PREP_BUDGET.entities).text),
         block("pg", pcs.join("\n\n")),
-        block("master_plan", this.renderPlanForPrompt()),
-        block("preparazione_precedente", fitLines(previous.split("\n"), 3000).text),
-        block("recenti", this.recentLines(null, 2500)),
+        block("master_plan", this.renderPlanForPrompt(4000)),
+        block("preparazione_precedente", fitLines(previous.split("\n"), PREP_BUDGET.previous).text),
+        block("recenti", this.recentLines(null, PREP_BUDGET.recent)),
         block("note_admin", getMeta(this.sql, "prep_notes") ?? ""),
         block("compito", trigger === "inizio" ? "La partita non è ancora cominciata: la prima scena è l'apertura dello scenario." : `Motivo della preparazione: ${trigger}.`),
       ]);
+      let user = buildUser();
       let parsed: Prep | null = null;
       let error = "";
       for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
-        const text = await this.llm("session_prep", SESSION_PREP_V1.version, SESSION_PREP_V1.text,
-          attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Restituiscilo corretto e completo.\n</errore>`,
-          { maxTokens: 16_000, temperature: 0.6, json: true, turnId, reasoning: "medium" });
+        let text: string;
+        try {
+          text = await this.llm("session_prep", SESSION_PREP_V1.version, SESSION_PREP_V1.text,
+            attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Restituiscilo corretto e completo.\n</errore>`,
+            { maxTokens: 16_000, temperature: 0.6, json: true, turnId, reasoning: "medium" });
+        } catch (err) {
+          // A provider of the router with a smaller window refuses the 500k prompt: once more, with less scenario.
+          if (err instanceof LlmError && (err.code === "provider_error" || err.code === "network") && sc.tokens > PREP_BUDGET.fallbackScenario) {
+            sc = await loadScenario(PREP_BUDGET.fallbackScenario);
+            user = buildUser();
+            attempt--;
+            continue;
+          }
+          throw err;
+        }
         let raw: unknown;
         try {
           raw = extractJson(text);
@@ -5160,7 +5184,7 @@ export class MatchDO extends DurableObject<Env> {
     const c = await this.playable(q.character_id);
     const ctx = await this.masterContext(c, q.content, messageId, { purpose: "oog", turnId: null });
     // No Master plan, no secrets: the scenario is only the approved excerpt (test: oog prompt).
-    const answer = (await this.llm("oog", `${MASTER_V3.version}+${OOG_TAIL_V1.version}`, MASTER_V3.text, `${ctx.prompt}\n\n${OOG_TAIL_V1.text}`, {
+    const answer = (await this.llm("oog", `${MASTER_V4.version}+${OOG_TAIL_V1.version}`, MASTER_V4.text, `${ctx.prompt}\n\n${OOG_TAIL_V1.text}`, {
       maxTokens: 500, temperature: 0.4,
     })).trim();
     this.sql.exec(
@@ -5173,7 +5197,7 @@ export class MatchDO extends DurableObject<Env> {
   private async pushWarning(label: string, total: number, target: number | null, reason: string): Promise<string> {
     try {
       const recent = this.recentLines(null, 1200);
-      const text = (await this.llm("push_warning", `${MASTER_V3.version}+${PUSH_WARNING_V1.version}`, MASTER_V3.text,
+      const text = (await this.llm("push_warning", `${MASTER_V4.version}+${PUSH_WARNING_V1.version}`, MASTER_V4.text,
         render([block("recenti", recent), block("tiro", `${label} ${target ?? ""}: uscito ${total}, fallito`), block("forzatura", reason)]) + `\n\n${PUSH_WARNING_V1.text}`,
         { maxTokens: 120, temperature: 0.7 })).trim();
       if (text) return text.slice(0, 400);

@@ -36,6 +36,25 @@ export const BUDGET = {
 } as const;
 
 /**
+ * Narrative turns (Riccardo, 22/12/2026: "porta il Pianificatore a 150K token per le chiamate narrative",
+ * 30k in fights and chases, which keep BUDGET). Priority: 1. scenario, 2. what happened, 3. the players,
+ * 4. rules. The model reads 1M tokens; the scenario part is in the cached prefix.
+ */
+export const WIDE_BUDGET = {
+  /**
+   * Long campaigns: the current chapter, then the next and previous ones whole while they fit (a campaign
+   * up to this size enters whole). Short scenarios (≤ scenarioFullMax) are always whole.
+   */
+  chapters: 90_000,
+  index: 6_000,
+  references: 8_000,
+  passages: 6_000,
+  passagesMax: 8,
+  rulesChunks: 6_000,
+  rulesChunksMax: 7,
+} as const;
+
+/**
  * Minimum cosine for a rules chunk to enter the prompt (16.7 point 3). bge-m3 cosines between
  * unrelated texts sit around 0.3–0.4; to be calibrated on tools/eval/rules_questions.jsonl.
  */

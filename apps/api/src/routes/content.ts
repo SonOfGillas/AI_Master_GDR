@@ -329,6 +329,7 @@ export const contentRoutes: [string, string, ContentHandler][] = [
           query: q,
           chapterOrd: chapter === null ? undefined : intParam(chapter, "Capitolo"),
           focusSectionOrd: focus === null ? undefined : intParam(focus, "Sezione"),
+          wide: url.searchParams.get("wide") === "1",
         }),
       );
     },

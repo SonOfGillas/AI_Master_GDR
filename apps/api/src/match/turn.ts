@@ -16,11 +16,32 @@ export const BUDGET_P4 = {
   masterPlan: 700,
 } as const;
 
+/** The same in narrative turns (150k planner, Riccardo 22/12/2026): what happened first, then the players. */
+export const BUDGET_P4_WIDE = {
+  ...BUDGET_P4,
+  otherPc: 1500,
+  profile: 1500,
+  state: 2500,
+  synopsis: 2000,
+  memory: 10_000,
+  recent: 14_000,
+  masterPlan: 2000,
+  relations: 3000,
+  chapters: 6000,
+  prep: 5000,
+} as const;
+
 /**
  * Narration and combat (Riccardo, 20/12/2026). In combat the rules search adds these words, in Italian
  * and as the English rulebooks write them (capitalized words cross languages in bridgeQuery).
  */
 export const COMBAT_QUERY = "combattimento round ordine di iniziativa attacco schivare reagire danno Combat Round DEX Order Initiative Fighting Dodge Fight Back";
+
+/**
+ * Narrative turns: the rules that help to run the story (Riccardo, 22/12/2026), searched after the action's own,
+ * Italian and English as for the combat query.
+ */
+export const NARRATIVE_QUERY = "prove di abilità difficoltà tiro forzato conseguenze del fallimento indagine indizi Sanità follia interazione sociale Skill Rolls Difficulty Levels Pushing Rolls Sanity Insanity Investigation Clues Opposed Rolls";
 
 /** In a chase, the same for the rules of chapter 7. */
 export const CHASE_QUERY = "inseguimento fuga tiro di velocità azioni di movimento pericolo barriera Chase Speed Roll Movement Actions Hazards Barriers MOV";

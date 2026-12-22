@@ -5,7 +5,18 @@
 import { z } from "zod";
 
 /** How much of the scenario the preparation reads (tokens): far more than a turn, because it is rare. */
-export const PREP_BUDGET = { scenario: 70_000, memory: 6_000, perTurn: 1_400 } as const;
+export const PREP_BUDGET = {
+  /** Riccardo, 22/12/2026: "Preparazione della sessione puoi espanderlo a 500k" (the model reads 1M). */
+  scenario: 420_000,
+  /** When the provider refuses the long prompt (some of the router's have a 256k window). */
+  fallbackScenario: 180_000,
+  memory: 30_000,
+  chapters: 20_000,
+  entities: 15_000,
+  previous: 8_000,
+  recent: 20_000,
+  perTurn: 1_400,
+} as const;
 
 /** A new session: the last message is older than this, and the next narrative turn prepares again. */
 export const SESSION_GAP_MS = 6 * 60 * 60_000;
