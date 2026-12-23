@@ -1511,7 +1511,7 @@ L'API va pubblicata **prima** del sito: le pagine nuove mandano all'arena campi 
 
 ## Pokérole: correzioni dalla partita di prova (23/12/2026)
 
-**Stato:** scritte e provate; token approvati. Da pubblicare. La fase 8 resta a parte, non ancora finita.
+**Stato:** scritte e provate; token approvati. Pubblicate il 23/12/2026.
 
 ### Che cosa non andava
 
@@ -1530,7 +1530,7 @@ L'API va pubblicata **prima** del sito: le pagine nuove mandano all'arena campi 
 
 ## Pokérole, fase 8: mosse, abilità e strumenti tutti automatici (23/12/2026)
 
-**Stato:** scritta e provata, non pubblicata. Riccardo la pubblicherà insieme alla fase 9.
+**Stato:** scritta e provata; API pubblicata il 23/12/2026 (versione `8a1de3ff-342d-4f8d-9e0e-8fb73c9703e3`) insieme alla fase 9. Le 56 icone sono nel gioco vero.
 
 | | prima | adesso |
 |---|---|---|
@@ -1576,7 +1576,7 @@ Prima l'API, poi il push della pagina, poi le 56 icone nel gioco vero: `python -
 
 ## Pokérole: personaggi del mondo e fase 9 (23/12/2026)
 
-**Stato:** scritti e provati in locale; distribuzione dei token approvata da Riccardo il 23/12/2026. Non pubblicati. Regole e scelte sono nei capitoli 12, 13 e 14 di `PIANO_POKEROLE.md`.
+**Stato:** scritti e provati in locale; distribuzione dei token approvata da Riccardo il 23/12/2026. API pubblicata il 23/12/2026 (versione `8a1de3ff-342d-4f8d-9e0e-8fb73c9703e3`); nel gioco vero ci sono i 492 personaggi con i loro sprite. Regole e scelte sono nei capitoli 12, 13 e 14 di `PIANO_POKEROLE.md`.
 
 ### Che cosa c'è di nuovo
 
