@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { choiceOf, byRound, diceText, effect, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
+import { aimOf, choiceOf, byRound, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
 import { capital, TYPE_COLORS } from "./data.js";
 import { HpBar, PkImage, TypeTag } from "./parts.jsx";
 import { battleWeather, blows, placeClass } from "./scene.js";
@@ -65,6 +65,10 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
   const [kind, setKind] = useState("wild");
   const [rank, setRank] = useState(usable[0]?.rank ?? "principiante");
   const [size, setSize] = useState(1);
+  const [slots, setSlots] = useState(1);
+  const [inside, setInside] = useState(false);
+  const [challenge, setChallenge] = useState("");
+  const [cover, setCover] = useState(0);
   const [species, setSpecies] = useState("");
   const [picked, setPicked] = useState(usable.map((p) => p.id));
   const [ability, setAbility] = useState({});
@@ -75,7 +79,7 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
       className="pk-create"
       onSubmit={(e) => {
         e.preventDefault();
-        onStart({ kind, rank, size: kind === "wild" ? 1 : size, species: species || null, team: picked.map((id) => ({ id, ability: ability[id] ?? null })), reactions });
+        onStart({ kind, rank, size, species: species || null, team: picked.map((id) => ({ id, ability: ability[id] ?? null })), reactions, slots: Math.min(slots, picked.length), inside: inside && kind === "wild", place: { challenges: challenge ? [challenge] : [], cover } });
       }}
     >
       <h2>Arena di prova</h2>
@@ -103,13 +107,11 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
         <legend>Avversario</legend>
         <div className="pk-arena-form">
           <label className="pk-field"><span>Chi è</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value)}><option value="wild">Un Pokémon selvatico</option><option value="trainer">Un altro allenatore</option></select>
+            <select value={kind} onChange={(e) => setKind(e.target.value)}><option value="wild">Pokémon selvatici</option><option value="trainer">Un altro allenatore</option></select>
           </label>
-          {kind === "trainer" && (
-            <label className="pk-field"><span>Quanti Pokémon ha</span>
-              <select value={size} onChange={(e) => setSize(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</select>
-            </label>
-          )}
+          <label className="pk-field"><span>{kind === "wild" ? "Quanti sono" : "Quanti Pokémon ha"}</span>
+            <select value={size} onChange={(e) => setSize(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}{kind === "wild" && n > 1 ? ", tutti insieme" : ""}</option>)}</select>
+          </label>
           <label className="pk-field"><span>Rango</span>
             <select value={rank} onChange={(e) => setRank(e.target.value)}>{RANKS.map((r) => <option key={r} value={r}>{capital(r)}</option>)}</select>
           </label>
@@ -121,12 +123,41 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
           </label>
         </div>
       </fieldset>
+      <fieldset className="pk-points">
+        <legend>Come si lotta</legend>
+        <SlotsFields able={picked.length} slots={slots} setSlots={setSlots} inside={inside} setInside={setInside} wild={kind === "wild"} both={kind === "trainer"} />
+        <div className="pk-arena-form">
+          <label className="pk-field"><span>Il posto</span>
+            <select value={challenge} onChange={(e) => setChallenge(e.target.value)}><option value="">Normale</option>{PLACES.map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select>
+          </label>
+          <label className="pk-field"><span>Ripari</span>
+            <select value={cover} onChange={(e) => setCover(Number(e.target.value))}>{["Nessuno", "Leggeri", "Buoni", "Robusti"].map((name, n) => <option key={n} value={n}>{name}</option>)}</select>
+          </label>
+        </div>
+      </fieldset>
       <ReactionSelect value={reactions} onChange={setReactions} />
       <div className="pk-bar">
         <p>{picked.length ? "" : "Scegli almeno un Pokémon."}</p>
         <div className="row-actions"><button className="primary" disabled={busy || !picked.length}>{busy ? "Preparo la lotta…" : "Comincia la lotta"}</button></div>
       </div>
     </form>
+  );
+}
+
+const PLACES = [["nebbia", "Nebbia"], ["fango", "Fango"], ["sottacqua", "Sott'acqua"], ["incendio", "In fiamme"], ["scariche", "Scariche elettriche"], ["fiori", "Fiori incantevoli"], ["discarica", "Discarica"], ["mine", "Trappole nascoste"], ["piattaforme", "Piattaforme elevate"], ["sorgente", "Una sorgente"], ["cimitero", "Luogo spaventoso"], ["irrigatori", "Irrigatori"], ["distorto", "Spazio distorto"], ["prova", "Prova di forza"]];
+
+/** How many together, and whether one goes in too: for the arena and for an encounter of the story. */
+export function SlotsFields({ able, slots, setSlots, inside, setInside, wild, both = false }) {
+  return (
+    <>
+      {able > 1 && (
+        <label className="pk-field"><span>Quanti ne mandi insieme</span>
+          <select value={Math.min(slots, able)} onChange={(e) => setSlots(Number(e.target.value))}>{[1, 2, 3].filter((n) => n <= able).map((n) => <option key={n} value={n}>{n}</option>)}</select>
+          <small>{slots > 2 ? "In tre è difficile farsi sentire: ogni ordine chiede un tiro di Percezione." : both ? "Anche l'altro ne manda altrettanti." : slots > 1 ? "Le tue azioni da allenatore restano le stesse." : "Gli altri aspettano il loro turno."}</small>
+        </label>
+      )}
+      {wild && <label className="check"><input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} /> Scendi in campo anche tu: puoi agire, ma anche essere ferito</label>}
+    </>
   );
 }
 
@@ -155,17 +186,25 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
   useEffect(() => {
     if (shown.current === b.seq) return;
     shown.current = b.seq;
+    // A companion's move: nothing jumps while one waits.
+    if (b.waits) return;
     top.current?.scrollIntoView({ block: "start" });
     top.current?.focus({ preventScroll: true });
-  }, [b.seq]);
+  }, [b.seq, b.waits]);
   const flip = () => {
     setEffects(!effects);
     try {
       localStorage.setItem(EFFECTS_KEY, effects ? "off" : "on");
     } catch { /* private window */ }
   };
-  const mine = b.me.mons.find((m) => m.id === b.me.active) ?? null;
-  const news = latest(b.log, b.seq);
+  const { mine: ours, human, foes, allies } = field(b);
+  const [picked, setPicked] = useState(null);
+  const aim = foes.some((f) => f.id === picked) ? picked : (foes[0]?.id ?? null);
+  const mine = ours.find((m) => m.id === b.ask?.mon) ?? ours[0] ?? null;
+  const news = latest(b.log, b.since ?? b.seq);
+  const now = latest(b.log, b.seq);
+  const near = ours.length + (human ? 1 : 0) + allies.reduce((n, a) => n + a.mons.length, 0);
+  const foeTitle = b.foe.trainer ? `${b.foe.name} · ancora in piedi ${b.foe.left} su ${b.foe.total}` : foes.length > 1 ? "" : "Selvatico";
   const send = (choice) => act(() => table.arenaChoose(b.seq, choice));
   return (
     <div className={`pk-battle ${effects ? "lively" : ""}`} aria-busy={busy}>
@@ -178,10 +217,23 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
           {b.order.length > 1 && !b.over && <span className="muted">Ordine: {b.order.map((m) => m.name).join(" → ")}</span>}
         </div>
         <div className="pk-sides">
-          <Fighter m={b.foe.active} news={news} campaignId={campaignId} caught={!!b.over?.caught} field={b.foe.field} title={b.foe.trainer ? `${b.foe.name} · ancora in piedi ${b.foe.left} su ${b.foe.total}` : "Selvatico"} foe />
-          <Fighter m={mine} news={news} campaignId={campaignId} field={b.me.field} title={b.me.name} />
+          <div className={`pk-group foes ${foes.length > 1 ? "many" : ""}`}>
+            {foes.length > 1
+              ? foes.map((m, i) => <Fighter key={m.id} m={m} news={now} campaignId={campaignId} field={i ? [] : b.foe.field} title={i ? "" : foeTitle} foe turn={b.ask?.play?.by === m.id} aimed={b.ask?.kind === "act" && aim === m.id} />)
+              : <Fighter m={foes[0]} news={now} campaignId={campaignId} caught={!!b.over?.caught} field={b.foe.field} title={foeTitle} foe />}
+          </div>
+          <div className={`pk-group ${near > 1 ? "many" : ""}`}>
+            {near > 1
+              ? <>
+                  {ours.map((m, i) => <Fighter key={m.id} m={m} news={now} campaignId={campaignId} field={i ? [] : b.me.field} title={b.me.name} turn={b.ask?.mon === m.id} />)}
+                  {human && <Fighter m={human} news={now} campaignId={campaignId} field={[]} title="In campo" turn={b.ask?.mon === human.id} />}
+                  {allies.map((a) => a.mons.map((m) => <Fighter key={m.id} m={m} news={now} campaignId={campaignId} field={[]} title={a.name} part />))}
+                </>
+              : <Fighter m={ours[0] ?? human ?? allies[0]?.mons[0]} news={now} campaignId={campaignId} field={b.me.field} title={ours.length || human ? b.me.name : (allies[0]?.name ?? b.me.name)} part={!ours.length && !human && !!allies.length} />}
+          </div>
         </div>
       </div>
+      {b.place?.map((p) => <p key={p.id} className="pk-note">{p.text}.</p>)}
       {story && <Tale key={b.tells.at(-1)?.round ?? 0} t={b.tells.at(-1)} over={!!b.over} />}
       <section className="pk-news" aria-live="polite" aria-label="Cosa è successo">
         {news.length ? news.map((x, i) => <Line key={i} x={x} />) : <p className="muted">La lotta comincia.</p>}
@@ -193,20 +245,24 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
           {!watching && b.over.balls?.length > 0 && (
             <>
               <p>Puoi ancora provare a catturarlo, ma da svenuto è più difficile: niente aiuti per le ferite, e all&apos;inizio non si fiderà di te.</p>
-              <div className="pk-moves">{b.over.balls.map((o) => <BallButton key={o.item} o={o} busy={busy} send={() => act(() => table.ballAfter(b.seq, o.item))} />)}</div>
+              <div className="pk-moves">{b.over.balls.flatMap((o) => (o.foes ?? [null]).map((f) => <BallButton key={`${o.item}/${f?.id}`} o={{ ...o, ...f }} on={f && (o.foes.length > 1) ? b.names?.[f.id] : null} busy={busy} send={() => act(() => table.ballAfter(b.seq, o.item, f?.id))} />))}</div>
             </>
           )}
           {!watching && <button className="primary" disabled={busy} onClick={() => act(() => table.arenaClose(b.seq))}>{story ? "Torna alla storia" : "Nuova lotta"}</button>}
         </div>
-      ) : b.ask && <Choices key={b.seq} b={b} mine={mine} busy={busy} send={send} />}
+      ) : b.ask ? <Choices key={b.seq} b={b} mine={mine} busy={busy} send={send} aim={aim} onAim={setPicked} foes={foes} />
+        : b.waits && <p className="pk-turn" role="status">{b.auto ? "Il gioco sceglie per te. " : ""}Tocca a {b.waits}: la lotta va avanti appena sceglie.</p>}
       {!watching && <div className="pk-battle-tools">
         {!b.over && <ReactionSelect value={b.reactions} disabled={busy} onChange={(r) => act(() => table.arenaReactions(r))} />}
+        {story && !b.over && b.seats?.length > 1 && (
+          <label className="check"><input type="checkbox" checked={!!b.auto} disabled={busy} onChange={(e) => act(() => table.auto(e.target.checked))} /> Devo andare: scegli tu per me. Non usa i tuoi strumenti e non scappa.</label>
+        )}
         <div className="row-actions">
           <button disabled={busy || !b.can_undo} onClick={() => act(() => table.arenaUndo(b.seq))}>↶ Annulla l&apos;ultima scelta</button>
           <button aria-pressed={effects} onClick={flip}>Effetti: {effects ? "sì" : "no"}</button>
         </div>
       </div>}
-      {mine && <Details m={mine} />}
+      {ours.map((m) => <Details key={m.id} m={m} />)}
       <details className="pk-log">
         <summary>Diario della lotta</summary>
         {byRound(b.log).map((r) => <div key={r.round}><h4>Round {r.round}</h4>{b.tells?.some((t) => t.round === r.round) && <p><em>{b.tells.find((t) => t.round === r.round).text}</em></p>}{r.lines.map((x, i) => <Line key={i} x={x} />)}</div>)}
@@ -241,14 +297,15 @@ function Line({ x }) {
   );
 }
 
-function Fighter({ m: active, news, campaignId, field, title, caught = false, foe = false }) {
+/** `part`: of a companion too only the bar is seen, as of an opponent. */
+function Fighter({ m: active, news, campaignId, field, title, caught = false, foe = false, part = foe, turn = false, aimed = false }) {
   const before = useRef(null);
   const last = useRef(null);
   if (active) last.current = active;
   // Who has just fallen is still there, on the ground, until somebody takes its place.
   const fallen = !active && last.current && news.some((x) => x.kind === "faint" && x.mon === last.current.id);
-  const m = active ?? (fallen ? { ...last.current, hp: foe ? 0 : { ...last.current.hp, now: 0 }, badges: [] } : null);
-  const hp = m ? (foe ? m.hp : m.hp.now) : 0;
+  const m = active ?? (fallen ? { ...last.current, hp: part ? 0 : { ...last.current.hp, now: 0 }, badges: [] } : null);
+  const hp = m ? (part ? m.hp : m.hp.now) : 0;
   const was = before.current;
   // What fell on it since the last choice, shown over it: how much, and the colour of the blow.
   const now = m ? blows(news, m.id) : null;
@@ -258,22 +315,23 @@ function Fighter({ m: active, news, campaignId, field, title, caught = false, fo
   }, [m, hp]);
   if (!m) return <div className={`pk-fighter-card card ${foe ? "foe" : ""}`}><span className="pk-stand gone">{caught ? <i className="pk-ball" aria-hidden="true" /> : <span />}</span><div><small className="muted">{title}</small><p className={caught ? "" : "muted"}>{caught ? <strong>Catturato!</strong> : "Nessuno in campo."}</p></div></div>;
   return (
-    <div className={`pk-fighter-card card ${foe ? "foe" : ""} ${hp <= 0 ? "out" : ""}`}>
+    <div className={`pk-fighter-card card ${foe ? "foe" : ""} ${hp <= 0 ? "out" : ""} ${turn ? "turn" : ""} ${aimed ? "aimed" : ""}`}>
       <span key={`${m.id}/${hp}`} className={`pk-stand ${entered ? "in" : ""} ${now.lost ? "hit" : ""} ${hp <= 0 ? "out" : ""}`} style={now.type ? { "--type": TYPE_COLORS[now.type] } : undefined}>
-        <PkImage campaignId={campaignId} sha={m.portrait} alt={m.name} type={m.types[0]} />
+        {m.human ? <span className="pk-person" aria-hidden="true">{m.name.slice(0, 1)}</span> : <PkImage campaignId={campaignId} sha={m.portrait} alt={m.name} type={m.types[0]} />}
         {now.lost > 0 && <><i aria-hidden="true" /><b aria-hidden="true">−{now.lost}</b></>}
         {!now.lost && now.healed > 0 && <b className="up" aria-hidden="true">+{now.healed}</b>}
       </span>
       <div>
-        <small className="muted">{title}</small>
+        {title && <small className="muted">{title}</small>}
         <strong>{m.name}</strong>
         <span className="pk-types">{m.types.map((t) => <TypeTag key={t} type={t} />)}</span>
-        {foe ? <FoeBar p={m.hp} /> : <HpBar hp={m.hp} />}
-        {!foe && <small>Volontà {m.will.now}/{m.will.max}{m.pain ? ` · il dolore toglie ${m.pain} ${m.pain === 1 ? "successo" : "successi"}` : ""}</small>}
+        {part ? <FoeBar p={m.hp} /> : <HpBar hp={m.hp} />}
+        {!part && !m.human && <small>Volontà {m.will.now}/{m.will.max}{m.pain ? ` · il dolore toglie ${m.pain} ${m.pain === 1 ? "successo" : "successi"}` : ""}</small>}
         <span className="pk-acts" role="img" aria-label={`azioni usate: ${m.acts} su ${MAX_ACTIONS}`}>{Array.from({ length: MAX_ACTIONS }, (_, i) => <i key={i} className={i < m.acts ? "on" : ""} />)}</span>
-        {(m.badges.length > 0 || field.length > 0) && (
+        {(m.badges.length > 0 || field.length > 0 || m.guard) && (
           <span className="pk-badges">
             {m.badges.map((x) => <span key={x.text} className={x.kind}>{x.text}</span>)}
+            {m.guard && <span className="good">difende {m.guard}</span>}
             {field.map((x) => <span key={x} className="info">{x}</span>)}
           </span>
         )}
@@ -296,13 +354,14 @@ function Details({ m }) {
 
 const TITLES = { act: (m) => `Cosa fa ${m?.name}?`, react: (m) => `Come risponde ${m?.name}?`, late: (m) => `${m?.name} può rispondere adesso`, send: () => "Chi mandi in campo?" };
 
-function Choices({ b, mine, busy, send }) {
+function Choices({ b, mine, busy, send, aim, onAim, foes }) {
   const { ask } = b;
   const g = groupOptions(ask);
   const [panel, setPanel] = useState(null);
   const [leaving, setLeaving] = useState(false);
-  const who = b.me.mons.find((m) => m.id === ask.mon) ?? mine;
-  const nameOf = (id) => b.me.mons.find((m) => m.id === id)?.name ?? id;
+  const who = [...b.me.mons, b.me.human].find((m) => m && m.id === ask.mon) ?? mine;
+  const nameOf = (id) => b.me.mons.find((m) => m.id === id)?.name ?? b.names?.[id] ?? id;
+  const aiming = ask.kind === "act" && foes.length > 1 && (g.balls.some((o) => o.foes) || g.moves.some((o) => o.targets?.some((t) => t.id === aim) && (o.max ?? 1) < 2));
   const tool = (k, name, list) => list.length > 0 && <button aria-expanded={panel === k} onClick={() => setPanel(panel === k ? null : k)}>{name}</button>;
   return (
     <section className="pk-choices">
@@ -331,12 +390,19 @@ function Choices({ b, mine, busy, send }) {
       )}
       {ask.kind === "send" ? <Bench list={g.switches} b={b} busy={busy} send={send} /> : (
         <>
-          <div className="pk-moves">{g.moves.map((o) => <MoveButton key={`${o.type}-${o.move}`} o={o} busy={busy} send={send} />)}</div>
+          {aiming && (
+            <fieldset className="pk-aim">
+              <legend>Contro chi</legend>
+              {foes.map((f) => <button key={f.id} type="button" aria-pressed={f.id === aim} onClick={() => onAim(f.id)}>{f.name}</button>)}
+            </fieldset>
+          )}
+          <div className="pk-moves">{g.moves.map((o) => <MoveButton key={`${o.type}-${o.move}`} o={o} busy={busy} send={send} aim={aim} nameOf={nameOf} />)}</div>
           <div className="row-actions pk-tools">
             {g.pace.map((o) => <button key={o.type} disabled={busy} onClick={() => send(choiceOf(o))}>{o.type === "hold" ? "Aspetta" : "Finisci il round"}</button>)}
             {tool("bench", "Cambia", g.switches)}
             {tool("balls", "Lancia una Ball", g.balls)}
             {tool("bag", "Strumenti", g.items)}
+            {tool("extras", "Manovre", g.extras)}
             {tool("will", "Volontà", g.wills)}
             {tool("exit", "Fuga o resa", g.exits)}
           </div>
@@ -347,10 +413,18 @@ function Choices({ b, mine, busy, send }) {
       {panel === "balls" && (
         <>
           <p className="muted">Costa un&apos;azione dell&apos;allenatore. Più il Pokémon è indebolito, più è facile: metà PS, 1 PS, problemi di stato.</p>
-          <div className="pk-moves">{g.balls.map((o) => <BallButton key={o.item} o={o} busy={busy} send={() => send(choiceOf(o))} />)}</div>
+          <div className="pk-moves">{g.balls.map((o) => { const f = o.foes?.find((x) => x.id === aim); return <BallButton key={o.item} o={{ ...o, ...f }} on={f && foes.length > 1 ? nameOf(f.id) : null} busy={busy} send={() => send(choiceOf(o, f ? { target: f.id } : {}))} />; })}</div>
         </>
       )}
       {panel === "bag" && g.items.map((o) => <ItemRow key={o.item} o={o} nameOf={nameOf} busy={busy} send={send} />)}
+      {panel === "extras" && (
+        <div className="pk-moves">
+          {g.extras.flatMap((o) => (o.targets ?? [null]).map((t) => {
+            const [name, what] = extraText(o, t ? nameOf(t) : "");
+            return <button key={`${o.type}/${t}`} className="pk-choice" disabled={busy || !!o.why} onClick={() => send(choiceOf(o, t ? { target: t } : {}))}><strong>{name}</strong><small>{o.why ? capital(o.why) : what}</small></button>;
+          }))}
+        </div>
+      )}
       {panel === "will" && (
         <div className="pk-moves">{g.wills.map((o) => <button key={o.use} className="pk-choice" disabled={busy} onClick={() => send(choiceOf(o))}><strong>{WILLS[o.use][0]}</strong><small>{WILLS[o.use][1]}. Costa 1 punto Volontà.</small></button>)}</div>
       )}
@@ -368,29 +442,51 @@ function Choices({ b, mine, busy, send }) {
   );
 }
 
-function BallButton({ o, busy, send }) {
+function BallButton({ o, on = null, busy, send }) {
   return (
     <button className="pk-choice" disabled={busy} onClick={send}>
-      <strong>{o.name} <small>×{o.qty}</small></strong>
+      <strong>{o.name}{on ? ` su ${on}` : ""} <small>×{o.qty}</small></strong>
       {o.need > 0 && <small>Lancio: {diceText(o.dice)}, {o.need === 1 ? "serve" : "servono"} {needText(o.need)}</small>}
       <small>{sealText(o)}</small>
     </button>
   );
 }
 
-function MoveButton({ o, busy, send }) {
+function MoveButton({ o, busy, send, aim, nameOf }) {
   const [hits, setHits] = useState(1);
-  const e = o.category === "supporto" ? { text: "" } : effect(o.eff);
+  const way = aimOf(o, aim);
+  const [own, setOwn] = useState(null);
+  const at = own ?? way.at;
+  // What is shown is for the one it goes at.
+  const seen = way.targets.find((t) => t.id === at?.[0]) ?? o;
+  const e = o.category === "supporto" ? { text: "" } : effect(seen.eff);
+  const flip = (id) => setOwn(at.includes(id) ? at.filter((x) => x !== id) : [...at, id]);
   const name = o.type === "clash" ? `Contrasta con ${o.name}` : o.type === "ice" ? `Rompi il ghiaccio con ${o.name}` : o.name;
   return (
     <div className={`pk-choice move ${o.why ? "off" : ""}`}>
-      <button disabled={busy || !!o.why} onClick={() => send(choiceOf(o, o.hits > 1 ? { hits } : {}))}>
+      <button disabled={busy || !!o.why || at?.length === 0} onClick={() => send(choiceOf(o, { ...(o.hits > 1 ? { hits } : {}), ...(at ? { at } : {}) }))}>
         <span className="pk-choice-head"><strong>{name}</strong><TypeTag type={o.move_type} /></span>
-        <small>{o.type === "ice" ? `${diceText(o.dice)} di danno al ghiaccio` : rollText(o)}{o.damage ? ` · danno circa ${diceText(o.damage)}` : ""}{o.level ? ` · reazione ${o.level}` : ""}</small>
-        {e.text && !o.why && <small className={`pk-eff ${e.kind}`}>{e.text}</small>}
+        <small>{o.type === "ice" ? `${diceText(o.dice)} di danno al ghiaccio` : rollText(o)}{seen.damage ? ` · danno circa ${diceText(seen.damage)}` : ""}{o.level ? ` · reazione ${o.level}` : ""}</small>
+        {o.random && <small>Colpisce uno a caso</small>}
+        {e.text && !o.why && way.pick !== "many" && <small className={`pk-eff ${e.kind}`}>{e.text}</small>}
         {o.why && <small className="pk-why">{capital(o.why)}</small>}
         {o.coverage === "parziale" && <small className="pk-why">In parte da applicare a mano: {o.manual.join(". ")}</small>}
       </button>
+      {way.pick === "one" && !o.why && way.targets.length > 1 && (
+        <label className="pk-targets">Su chi
+          <select value={at[0]} onChange={(ev) => setOwn([ev.target.value])}>{way.targets.map((t) => <option key={t.id} value={t.id}>{nameOf(t.id)}{t.ally ? " (con te)" : ""}</option>)}</select>
+        </label>
+      )}
+      {way.pick === "many" && !o.why && way.targets.length > 1 && (
+        <div className="pk-targets" role="group" aria-label={`Bersagli di ${o.name}`}>
+          {way.targets.map((t) => (
+            <label key={t.id} className="check">
+              <input type="checkbox" checked={at.includes(t.id)} disabled={!at.includes(t.id) && at.length >= o.max} onChange={() => flip(t.id)} />
+              <span>{nameOf(t.id)}{t.ally ? " (con te!)" : ""}{t.damage ? ` · ${diceText(t.damage)}` : ""}{o.category !== "supporto" && effect(t.eff).text ? ` · ${effect(t.eff).text.toLowerCase()}` : ""}</span>
+            </label>
+          ))}
+        </div>
+      )}
       {o.hits > 1 && !o.why && (
         <label className="pk-hits">Colpi
           <select value={hits} onChange={(ev) => setHits(Number(ev.target.value))} aria-label={`Quanti colpi con ${o.name}`}>{Array.from({ length: o.hits }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select>

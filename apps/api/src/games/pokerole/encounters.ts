@@ -32,10 +32,27 @@ export function foeRank(team: Pick<Pokemon, "rank" | "hp">[], level: Level): Ran
   const best = Math.max(0, ...(able.length ? able : team).map((p) => rankIndex(p.rank)));
   return RANKS[Math.min(RANKS.length - 1, Math.max(0, best + STEP[level]))]!;
 }
+/**
+ * For players who fight together: from the one with the least strong team, so that nobody is there only to fall.
+ * A pack that outnumbers them is of weaker ones: the numbers are already the hard part.
+ */
+export function groupRank(teams: Pick<Pokemon, "rank" | "hp">[][], level: Level, outnumbered = false): Rank {
+  const least = Math.min(...teams.map((t) => rankIndex(foeRank(t, level))));
+  return RANKS[Math.max(0, least - (outnumbered ? 1 : 0))]!;
+}
 /** How many the other trainer has: about as many as the player can send in; a hard one brings one more. */
 export function foeCount(able: number, asked: number, level: Level): number {
   const most = Math.max(1, able + (rankLevel(level) >= 2 ? 1 : 0));
   return Math.min(6, Math.max(1, Math.min(asked, most)));
+}
+/**
+ * A pack in the wild. The rulebook goes by numbers: fewer than the players is easy, as many is even, more is hard
+ * (p. 70). Ours are of a lower rank when they are more (`groupRank`): one more than the players when it is easy,
+ * twice as many otherwise, one on top when it is demanding. The hard ones are as strong as the team: few are enough.
+ */
+export function hordeCount(players: number, able: number, asked: number, level: Level): number {
+  const most = Math.min(6, level === "facile" || rankLevel(level) > 2 ? players + 1 : players * 2 + (level === "impegnativo" ? 1 : 0), able + 1 + (rankLevel(level) >= 2 ? 1 : 0));
+  return Math.max(1, Math.min(asked, most));
 }
 const rankLevel = (l: Level) => LEVELS.indexOf(l);
 

@@ -399,7 +399,7 @@ describe("the bench, the bag, the end", () => {
     while (f.ask.side !== 0) f.do({ type: "finish" });
     f.do({ type: "switch", to: "a", when: "end" });
     f.do({ type: "finish" }, [2]);
-    expect(f.e.b.sides[0].active).toBe("a");
+    expect(f.e.b.teams[0]!.active).toEqual(["a"]);
     expect(f.e.b.round).toBe(3);
   });
 
@@ -421,7 +421,7 @@ describe("the bench, the bag, the end", () => {
     expect(f.option("item")).toMatchObject({ item: "ampolla", max: 3, targets: ["a"] });
     f.do({ type: "item", item: "ampolla", target: "a", qty: 3 }, ones(1, 3));
     expect(f.mon("a")).toMatchObject({ hp: 5, acts: 1 });
-    expect(f.e.b.sides[0].bag).toEqual([{ id: "ampolla", qty: 1, doses: 1 }]);
+    expect(f.e.b.teams[0]!.bag).toEqual([{ id: "ampolla", qty: 1, doses: 1 }]);
     f.do({ type: "finish" });
     expect(f.option("item")).toBeUndefined();
   });

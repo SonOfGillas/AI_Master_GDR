@@ -1,5 +1,5 @@
 import { newId } from "../../auth";
-import { Engine, makeBook, randomDice, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Choice, type Event, type Mon, type MonInput, type Option, type Side } from "./battle";
+import { CHALLENGES, Engine, makeBook, randomDice, SCUFFLE, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side } from "./battle";
 import { SCENE, type Stat, type Status } from "./effects";
 import { gapOf } from "./growth";
 import { decide, ordered, type Order } from "./opponent";
@@ -30,16 +30,28 @@ export interface ArenaSetup {
   species: string | null;
   team: { id: string; ability: string | null }[];
   reactions: Order;
+  /** How many each side fields together; the trainer in the field too; what the place adds. */
+  slots?: number;
+  inside?: boolean;
+  place?: Place | null;
 }
+
+/** One of those who fight on the same side, with what they bring. */
+export interface Fighter {
+  id: string; trainer: Trainer; team: { id: string; pokemon: Pokemon }[]; bag: { id: string; qty: number; doses: number | null }[];
+  order: { id: string; ability: string | null }[]; reactions: Order; slots?: number; inside?: boolean;
+}
+/** Most Pokémon one player fields together; past two they may not make out the orders. */
+export const MOST_SLOTS = 3;
 
 const bad = (text: string) => new Error(`bad_request: ${text}`);
 const now = () => new Date().toISOString();
 
-interface BattleRow extends Record<string, SqlStorageValue> { id: string; trainer_id: string; reactions: Order; book_json: string; meta_json: string | null; created_at: string; ended_at: string | null }
-interface StepRow extends Record<string, SqlStorageValue> { seq: number; state_json: string | null; events_json: string }
+interface BattleRow extends Record<string, SqlStorageValue> { id: string; trainer_id: string; team: number; reactions: Order; auto: number; book_json: string; meta_json: string | null; created_at: string; ended_at: string | null }
+interface StepRow extends Record<string, SqlStorageValue> { seq: number; state_json: string | null; events_json: string; trainer_id: string | null }
 
 /** What a Pokémon does by itself; the rest is up to its trainer. */
-const ITS_OWN = new Set<string>(["move", "hold", "finish", "flames", "ice", "will", "take", "dodge", "clash"]);
+const ITS_OWN = new Set<string>(["move", "hold", "finish", "flames", "ice", "will", "take", "dodge", "clash", "hide", "spring"]);
 
 /** The ranks at which one usually meets the species a rank can face. */
 export const facing = (rank: Rank) => RANKS.slice(0, rankIndex(rank) + 1);
@@ -60,10 +72,30 @@ export class PokeroleArena {
   constructor(private sql: SqlStorage, private tx: <T>(f: () => T) => T, private rng: () => number = Math.random, private kind: "arena" | "story" = "arena") {}
 
   private battle(trainerId: string): BattleRow | null {
-    return this.sql.exec<BattleRow>("SELECT * FROM pk_battles WHERE trainer_id = ? AND kind = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", trainerId, this.kind).toArray()[0] ?? null;
+    return this.sql.exec<BattleRow>("SELECT b.id, b.trainer_id, b.book_json, b.meta_json, b.created_at, b.ended_at, p.team, p.reactions, p.auto FROM pk_battles b JOIN pk_battle_players p ON p.battle_id = b.id WHERE p.trainer_id = ? AND b.kind = ? ORDER BY b.created_at DESC, b.rowid DESC LIMIT 1", trainerId, this.kind).toArray()[0] ?? null;
   }
   private step(id: string): StepRow {
-    return this.sql.exec<StepRow>("SELECT seq, state_json, events_json FROM pk_battle_steps WHERE battle_id = ? ORDER BY seq DESC LIMIT 1", id).one();
+    return this.sql.exec<StepRow>("SELECT seq, state_json, events_json, trainer_id FROM pk_battle_steps WHERE battle_id = ? ORDER BY seq DESC LIMIT 1", id).one();
+  }
+
+  private players(battleId: string) {
+    return this.sql.exec<{ trainer_id: string; team: number; reactions: Order; auto: number }>("SELECT trainer_id, team, reactions, auto FROM pk_battle_players WHERE battle_id = ? ORDER BY team", battleId).toArray();
+  }
+  private engine(row: BattleRow, step: StepRow): Engine {
+    return new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng));
+  }
+  /** Everyone in the same battle as this one, and which team is whose. */
+  company(trainerId: string): { id: string; team: number; auto: boolean }[] {
+    const row = this.battle(trainerId);
+    return row ? this.players(row.id).map((p) => ({ id: p.trainer_id, team: p.team, auto: !!p.auto })) : [];
+  }
+  /** Who has to choose now; once it is over, any of them can close it. */
+  waiting(trainerId: string): string[] {
+    const row = this.battle(trainerId);
+    if (!row) return [];
+    const { b } = this.engine(row, this.step(row.id));
+    const all = this.players(row.id);
+    return all.filter((p) => b.over || b.ask?.team === p.team).map((p) => p.trainer_id);
   }
 
   /** What to ask the campaign for, once the opponents' species are known. */
@@ -86,20 +118,24 @@ export class PokeroleArena {
     });
   }
 
-  start(trainerId: string, trainer: Trainer, team: { id: string; pokemon: Pokemon }[], bag: { id: string; qty: number; doses: number | null }[], opponents: string[], setup: ArenaSetup, dex: Dex, settings: PokeroleSettings, story: StoryFight | null = null) {
-    const mine: MonInput[] = setup.team.map(({ id, ability }) => {
-      const x = team.find((y) => y.id === id);
-      if (!x) throw bad("in squadra non c'è questo Pokémon");
-      const s = dex.species[x.pokemon.species];
-      if (!s) throw bad(`${x.pokemon.nickname || x.pokemon.species}: la sua specie non è più nei dati di gioco`);
-      if (ability !== null && !s.abilities.includes(ability)) throw bad(`${s.full_name} non ha questa abilità`);
-      // In the arena they are at full health; in the story as they are.
-      const real = story ? { hp: x.pokemon.hp, will: x.pokemon.will, status: x.pokemon.status as Status[] } : {};
-      return { id, pokemon: x.pokemon, species: s, ability: ability ?? abilityOf(x.pokemon, s), held: x.pokemon.held, gap: gapOf(trainer.rank, x.pokemon.rank), ...real };
-    });
-    if (!mine.length) throw bad("scegli almeno un Pokémon");
-    if (new Set(setup.team.map((x) => x.id)).size !== setup.team.length) throw bad("un Pokémon è ripetuto");
-    if (story && !mine.some((m) => m.hp! > 0)) throw bad("nessuno della squadra è in grado di lottare: servono delle cure");
+  start(fighters: Fighter[], opponents: string[], setup: Pick<ArenaSetup, "kind" | "rank" | "place"> & { foes?: number }, dex: Dex, settings: PokeroleSettings, story: StoryFight | null = null) {
+    const input = (f: Fighter): MonInput[] => {
+      const mine = f.order.map(({ id, ability }): MonInput => {
+        const x = f.team.find((y) => y.id === id);
+        if (!x) throw bad("in squadra non c'è questo Pokémon");
+        const s = dex.species[x.pokemon.species];
+        if (!s) throw bad(`${x.pokemon.nickname || x.pokemon.species}: la sua specie non è più nei dati di gioco`);
+        if (ability !== null && !s.abilities.includes(ability)) throw bad(`${s.full_name} non ha questa abilità`);
+        // In the arena they are at full health; in the story as they are.
+        const real = story ? { hp: x.pokemon.hp, will: x.pokemon.will, status: x.pokemon.status as Status[] } : {};
+        return { id, pokemon: x.pokemon, species: s, ability: ability ?? abilityOf(x.pokemon, s), held: x.pokemon.held, gap: gapOf(f.trainer.rank, x.pokemon.rank), ...real };
+      });
+      if (!mine.length) throw bad("scegli almeno un Pokémon");
+      if (new Set(f.order.map((x) => x.id)).size !== f.order.length) throw bad("un Pokémon è ripetuto");
+      if (story && !mine.some((m) => m.hp! > 0)) throw bad("nessuno della squadra è in grado di lottare: servono delle cure");
+      return mine;
+    };
+    const mine = fighters.map(input);
     const theirs: MonInput[] = (story?.foes ?? this.foes(opponents, setup.rank, dex)).map((f, i) => {
       const s = dex.species[f.species];
       if (!s) throw bad("questo avversario non è nei dati di gioco");
@@ -108,31 +144,52 @@ export class PokeroleArena {
     if (!theirs.length) throw bad("non ci sono avversari adatti nei dati di gioco");
 
     // Only what this battle uses.
-    const uses = new Set([...mine, ...theirs].flatMap((m) => m.pokemon.moves));
+    const uses = new Set([...mine.flat(), ...theirs].flatMap((m) => m.pokemon.moves));
     const book = makeBook({ ...dex, moves: Object.fromEntries(Object.entries(dex.moves).filter(([id]) => uses.has(id))) });
-    const st = trainerStats(trainer, settings);
+    const ours = fighters.map((f, i) => {
+      const st = trainerStats(f.trainer, settings);
+      const body: Body = {
+        rank: f.trainer.rank, nature: f.trainer.nature, hp: story ? f.trainer.hp : st.hp, max: st.hp, initiative: st.initiative, defense: st.defense, special_defense: st.special_defense, evasion: st.evasion,
+        attributes: st.attributes as Record<string, number>, social: st.social as Record<string, number>, skills: st.skills as Record<string, number>,
+      };
+      return {
+        name: f.trainer.name, side: 0 as const, slots: Math.min(MOST_SLOTS, Math.max(1, f.slots ?? 1)), inside: !!f.inside && setup.kind === "wild", mons: mine[i]!,
+        trainer: { name: f.trainer.name, medicine: st.social.acume! + (st.skills.medicina ?? 0), athletics: st.attributes.destrezza! + (st.skills.atletica ?? 0), throwing: Math.max(st.attributes.destrezza!, st.attributes.forza!) + (st.skills.lancio ?? 0), body },
+        bag: f.bag.filter((x) => book.items[x.id]?.remedy || (story && book.items[x.id]?.seal)).map((x) => ({ ...x })),
+      };
+    });
+    const [first, ...rest] = ours;
     const e = Engine.start(setup.kind, [
-      { name: trainer.name, trainer: { name: trainer.name, medicine: st.social.acume! + (st.skills.medicina ?? 0), athletics: st.attributes.destrezza! + (st.skills.atletica ?? 0), throwing: Math.max(st.attributes.destrezza!, st.attributes.forza!) + (st.skills.lancio ?? 0) }, mons: mine, bag: bag.filter((i) => book.items[i.id]?.remedy || (story && book.items[i.id]?.seal)).map((i) => ({ ...i })) },
-      { name: setup.kind === "wild" ? theirs[0]!.species.full_name : (story?.opponent ?? "L'altro allenatore"), trainer: setup.kind === "wild" ? null : { name: "", medicine: 2, athletics: 2 }, mons: theirs },
-    ], book, settings, randomDice(this.rng), story?.dark ?? 0);
-    this.advance(e, setup.reactions);
+      first!,
+      { name: setup.kind === "wild" ? theirs[0]!.species.full_name : (story?.opponent ?? "L'altro allenatore"), side: 1, slots: setup.kind === "wild" ? theirs.length : Math.max(1, setup.foes ?? 1), trainer: setup.kind === "wild" ? null : { name: "", medicine: 2, athletics: 2 }, mons: theirs },
+      ...rest,
+    ], book, settings, randomDice(this.rng), story?.dark ?? 0, setup.place ?? null);
+    const seats = fighters.map((f, i) => ({ trainer_id: f.id, team: i === 0 ? 0 : i + 1, reactions: f.reactions, auto: 0 }));
+    this.advance(e, seats);
 
     const id = newId();
     this.tx(() => {
-      this.remove(trainerId);
-      this.sql.exec("INSERT INTO pk_battles (id, trainer_id, kind, reactions, book_json, meta_json, created_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, trainerId, this.kind, setup.reactions, JSON.stringify(book), story && JSON.stringify({ ...story.meta, foes: story.foes }), now(), e.b.over ? now() : null);
-      this.save(id, 1, e);
+      for (const f of fighters) this.remove(f.id);
+      this.sql.exec("INSERT INTO pk_battles (id, trainer_id, kind, reactions, book_json, meta_json, created_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, fighters[0]!.id, this.kind, fighters[0]!.reactions, JSON.stringify(book), story && JSON.stringify({ ...story.meta, foes: story.foes }), now(), e.b.over ? now() : null);
+      for (const x of seats) this.sql.exec("INSERT INTO pk_battle_players (battle_id, trainer_id, team, reactions) VALUES (?, ?, ?, ?)", id, x.trainer_id, x.team, x.reactions);
+      this.save(id, 1, e, null);
     });
   }
 
   /** The server answers for the opponent, for whoever does not listen, and for the player where a standing order is enough. */
-  private advance(e: Engine, reactions: Order) {
+  private advance(e: Engine, seats: { team: number; reactions: Order; auto: number }[]) {
     while (e.b.ask) {
-      const { side, kind, unruly } = e.b.ask;
-      const c = side === 1 ? decide(e, e.b.ask, this.rng) : unruly ? (kind === "act" ? null : this.itsOwn(e)) : ordered(e, e.b.ask, reactions);
+      const { side, team, kind, unruly } = e.b.ask;
+      const who = seats.find((x) => x.team === team);
+      const c = side === 1 || !who ? decide(e, e.b.ask, this.rng) : unruly ? (kind === "act" && !who.auto ? null : this.itsOwn(e)) : who.auto ? this.forThem(e) : ordered(e, e.b.ask, who.reactions);
       if (!c) return;
-      e.choose(side, c);
+      e.choose(team, c);
     }
+  }
+  /** For a companion who is away: their Pokémon fight on, but nothing of theirs is spent and nobody walks out. */
+  private forThem(e: Engine): Choice {
+    const ask = e.b.ask!;
+    return decide(e, { ...ask, options: ask.options.filter((o) => ITS_OWN.has(o.type) || o.type === "switch") }, this.rng);
   }
 
   /** What one that does not listen does by itself: it never swaps, uses items or runs away for its trainer. */
@@ -142,23 +199,25 @@ export class PokeroleArena {
   }
 
   /** The trainer's choice. With one that does not listen: what a trainer does alone, or "let": it does as it likes. */
-  private take(e: Engine, choice: Choice | { type: "let" }) {
-    const unruly = e.b.ask?.side === 0 && e.b.ask.kind === "act" && e.b.ask.unruly;
+  private take(e: Engine, team: number, choice: Choice | { type: "let" }) {
+    const mine = () => e.b.ask?.team === team && e.b.ask.kind === "act";
+    const unruly = mine() && e.b.ask!.unruly;
     if (choice.type !== "let") {
       if (unruly && ITS_OWN.has(choice.type)) throw bad("non ti ascolta: per questo round fa di testa sua");
-      e.choose(0, choice);
+      e.choose(team, choice);
       return;
     }
     if (!unruly) throw bad("ti ascolta: dagli un ordine");
     // Will spent by itself comes before what it does with it.
-    for (let c: Choice | null = null; (!c || c.type === "will") && e.b.ask?.side === 0 && e.b.ask.kind === "act";) {
+    const who = e.b.ask!.mon;
+    for (let c: Choice | null = null; (!c || c.type === "will") && mine() && e.b.ask!.mon === who;) {
       c = this.itsOwn(e);
-      e.choose(0, c);
+      e.choose(team, c);
     }
   }
 
-  private save(id: string, seq: number, e: Engine) {
-    this.sql.exec("INSERT INTO pk_battle_steps (battle_id, seq, state_json, events_json) VALUES (?, ?, ?, ?)", id, seq, JSON.stringify(e.b), JSON.stringify(e.events));
+  private save(id: string, seq: number, e: Engine, by: string | null) {
+    this.sql.exec("INSERT INTO pk_battle_steps (battle_id, seq, state_json, events_json, trainer_id) VALUES (?, ?, ?, ?, ?)", id, seq, JSON.stringify(e.b), JSON.stringify(e.events), by);
     this.sql.exec("UPDATE pk_battle_steps SET state_json = NULL WHERE battle_id = ? AND seq = ?", id, seq - KEEP - 1);
   }
 
@@ -174,18 +233,19 @@ export class PokeroleArena {
   choose(trainerId: string, seq: number, choice: Choice | { type: "let" }) {
     const { row, step } = this.at(trainerId, seq);
     const e = new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng));
-    this.take(e, choice);
-    this.advance(e, row.reactions);
+    this.take(e, row.team, choice);
+    this.advance(e, this.players(row.id));
     this.tx(() => {
-      this.save(row.id, seq + 1, e);
+      this.save(row.id, seq + 1, e, trainerId);
       if (e.b.over) this.sql.exec("UPDATE pk_battles SET ended_at = ? WHERE id = ?", now(), row.id);
     });
   }
 
   /** Back to before the last choice. */
   undo(trainerId: string, seq: number) {
-    const { row } = this.at(trainerId, seq);
-    const before = this.sql.exec<StepRow>("SELECT seq, state_json, events_json FROM pk_battle_steps WHERE battle_id = ? AND seq = ?", row.id, seq - 1).toArray()[0];
+    const { row, step } = this.at(trainerId, seq);
+    if (step.trainer_id && step.trainer_id !== trainerId) throw bad("l'ultima scelta è di un compagno: può annullarla solo chi l'ha fatta");
+    const before = this.sql.exec<StepRow>("SELECT seq, state_json, events_json, trainer_id FROM pk_battle_steps WHERE battle_id = ? AND seq = ?", row.id, seq - 1).toArray()[0];
     if (!before?.state_json) throw bad("non si può tornare più indietro di così");
     this.tx(() => {
       this.sql.exec("DELETE FROM pk_battle_steps WHERE battle_id = ? AND seq = ?", row.id, seq);
@@ -196,32 +256,43 @@ export class PokeroleArena {
 
   /** How its Pokémon reacts by itself: counts from now, also for a question already on the table. */
   react(trainerId: string, reactions: Order) {
+    this.standing(trainerId, "reactions", reactions);
+  }
+  /** The server plays for them, until they are back. */
+  auto(trainerId: string, on: boolean) {
+    this.standing(trainerId, "auto", on ? 1 : 0);
+  }
+  private standing(trainerId: string, what: "reactions" | "auto", value: string | number) {
     const row = this.battle(trainerId);
     if (!row) throw new Error("not_found: non c'è nessuna lotta");
-    this.sql.exec("UPDATE pk_battles SET reactions = ? WHERE id = ?", reactions, row.id);
+    this.sql.exec(`UPDATE pk_battle_players SET ${what} = ? WHERE battle_id = ? AND trainer_id = ?`, value, row.id, trainerId);
     const step = this.step(row.id);
-    const e = new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng));
-    if (e.b.ask?.side !== 0 || !ordered(e, e.b.ask, reactions)) return;
-    this.advance(e, reactions);
+    const e = this.engine(row, step);
+    if (e.b.ask?.team !== row.team) return;
+    this.advance(e, this.players(row.id));
+    if (!e.events.length) return;
     this.tx(() => {
-      this.save(row.id, step.seq + 1, e);
+      this.save(row.id, step.seq + 1, e, trainerId);
       if (e.b.over) this.sql.exec("UPDATE pk_battles SET ended_at = ? WHERE id = ?", now(), row.id);
     });
   }
 
+  /** The whole battle goes, for everyone in it. */
   remove(trainerId: string) {
-    for (const t of ["pk_battle_steps", "pk_battle_tells"]) this.sql.exec(`DELETE FROM ${t} WHERE battle_id IN (SELECT id FROM pk_battles WHERE trainer_id = ? AND kind = ?)`, trainerId, this.kind);
-    this.sql.exec("DELETE FROM pk_battles WHERE trainer_id = ? AND kind = ?", trainerId, this.kind);
+    for (const { id } of this.sql.exec<{ id: string }>("SELECT b.id FROM pk_battles b JOIN pk_battle_players p ON p.battle_id = b.id WHERE p.trainer_id = ? AND b.kind = ?", trainerId, this.kind).toArray()) {
+      for (const t of ["pk_battle_steps", "pk_battle_tells", "pk_battle_players"]) this.sql.exec(`DELETE FROM ${t} WHERE battle_id = ?`, id);
+      this.sql.exec("DELETE FROM pk_battles WHERE id = ?", id);
+    }
   }
 
   // ---------- the story's battles ----------
 
   /** The battle as it stands, for whoever settles it or tells it. */
-  open(trainerId: string): { id: string; seq: number; engine: Engine; meta: Record<string, unknown> } | null {
+  open(trainerId: string): { id: string; seq: number; engine: Engine; meta: Record<string, unknown>; team: number } | null {
     const row = this.battle(trainerId);
     if (!row) return null;
     const step = this.step(row.id);
-    return { id: row.id, seq: step.seq, engine: new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng)), meta: JSON.parse(row.meta_json ?? "{}") as Record<string, unknown> };
+    return { id: row.id, seq: step.seq, engine: new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng)), meta: JSON.parse(row.meta_json ?? "{}") as Record<string, unknown>, team: row.team };
   }
 
   /** It ends here, unless it has already. Returns the last step. */
@@ -233,23 +304,23 @@ export class PokeroleArena {
     if (e.b.over) return step.seq;
     e.halt();
     this.tx(() => {
-      this.save(row.id, step.seq + 1, e);
+      this.save(row.id, step.seq + 1, e, null);
       this.sql.exec("UPDATE pk_battles SET ended_at = ? WHERE id = ?", now(), row.id);
     });
     return step.seq + 1;
   }
 
   /** A Ball on the wild one already down: one more step, that can be taken back like the others. */
-  ballAfter(trainerId: string, seq: number, item: string) {
+  ballAfter(trainerId: string, seq: number, item: string, target?: string) {
     const { row, step } = this.at(trainerId, seq);
     const e = new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng));
-    e.sealFallen(item);
-    this.tx(() => this.save(row.id, seq + 1, e));
+    e.sealFallen(item, row.team, target);
+    this.tx(() => this.save(row.id, seq + 1, e, trainerId));
   }
 
   /** What happened after a step, line by line. */
   eventsSince(battleId: string, seq: number): (Event & { step: number })[] {
-    return this.sql.exec<StepRow>("SELECT seq, NULL AS state_json, events_json FROM pk_battle_steps WHERE battle_id = ? AND seq > ? ORDER BY seq", battleId, seq).toArray().flatMap((s) => (JSON.parse(s.events_json) as Event[]).map((x) => ({ ...x, step: s.seq })));
+    return this.sql.exec<StepRow>("SELECT seq, NULL AS state_json, events_json, trainer_id FROM pk_battle_steps WHERE battle_id = ? AND seq > ? ORDER BY seq", battleId, seq).toArray().flatMap((s) => (JSON.parse(s.events_json) as Event[]).map((x) => ({ ...x, step: s.seq })));
   }
 
   tells(battleId: string): { round: number; seq: number; text: string }[] {
@@ -265,10 +336,13 @@ export class PokeroleArena {
     const row = this.battle(trainerId);
     if (!row) return null;
     const step = this.step(row.id);
-    const steps = this.sql.exec<StepRow>("SELECT seq, NULL AS state_json, events_json FROM pk_battle_steps WHERE battle_id = ? ORDER BY seq DESC LIMIT 40", row.id).toArray().reverse();
+    const steps = this.sql.exec<StepRow>("SELECT seq, NULL AS state_json, events_json, trainer_id FROM pk_battle_steps WHERE battle_id = ? ORDER BY seq DESC LIMIT 40", row.id).toArray().reverse();
     const log = steps.flatMap((s) => (JSON.parse(s.events_json) as Event[]).map((x) => ({ ...x, step: s.seq }))).filter((x) => x.only === undefined || x.only === 0).slice(-LINES);
     const back = this.sql.exec("SELECT 1 FROM pk_battle_steps WHERE battle_id = ? AND seq = ? AND state_json IS NOT NULL", row.id, step.seq - 1).toArray().length > 0;
-    return { id: row.id, seq: step.seq, reactions: row.reactions, can_undo: back, tells: this.kind === "story" ? this.tells(row.id) : [], ...battleView(new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng))), log };
+    const seats = this.players(row.id);
+    // With companions in it: everything since one's own last choice, not only the last step.
+    const since = seats.length > 1 ? (steps.filter((s) => s.trainer_id === trainerId).at(-1)?.seq ?? 1) : step.seq;
+    return { id: row.id, seq: step.seq, since, reactions: row.reactions, auto: !!row.auto, can_undo: back && (!step.trainer_id || step.trainer_id === trainerId), seats: seats.map((x) => ({ team: x.team, auto: !!x.auto })), tells: this.kind === "story" ? this.tells(row.id) : [], ...battleView(this.engine(row, step), row.team), log };
   }
 }
 
@@ -315,39 +389,57 @@ function fieldOf(b: Battle, side: Side): string[] {
  * The battle as the player on side 0 sees it: of the opponent only what shows, that is species, types, how
  * full its bar is, what is happening to it. Not its HP in numbers, its values, moves, ability or item.
  */
-export function battleView(e: Engine) {
+export function battleView(e: Engine, team = 0) {
   const { b, book } = e;
-  const seen = (m: Mon) => ({ id: m.id, name: m.name, species: m.species, types: m.types, portrait: m.portrait, sprite: m.sprite, rank: m.rank, acts: m.acts, done: m.done, badges: badges(m, book) });
-  const foe = e.active(1);
-  const mine = Object.values(b.mons).filter((m) => m.side === 0);
-  const theirs = Object.values(b.mons).filter((m) => m.side === 1);
+  const own = b.teams[team]!;
+  const seen = (m: Mon) => ({
+    id: m.id, name: m.name, species: m.species, types: m.types, portrait: m.portrait, sprite: m.sprite, rank: m.rank, acts: m.acts, done: m.done, human: !!m.human, badges: badges(m, book),
+    guard: m.guard ? e.mon(m.guard).name : null,
+  });
+  const bar = (m: Mon) => Math.ceil((m.hp / m.max) * 20) * 5;
+  const all = Object.values(b.mons);
+  const mine = all.filter((m) => m.team === team && !m.human);
+  const theirs = all.filter((m) => m.side === 1);
+  const full = (m: Mon) => ({
+    ...seen(m), gap: m.gap ?? 0, hp: { now: m.hp, max: m.max }, will: { now: m.will, max: m.will_max }, pain: m.hp > 0 ? e.pain(m) : 0,
+    ability: m.ability ? { name: book.abilities[m.ability]?.name ?? m.ability, effect: book.abilities[m.ability]?.effect ?? "", auto: !!book.abilities[m.ability]?.fx } : null,
+    held: m.held ? { name: book.items[m.held]?.name ?? m.held, effect: book.items[m.held]?.effect ?? "", auto: !!book.items[m.held]?.fx || !!book.items[m.held]?.berry } : null,
+  });
   const move = (id: string) => {
     const m = book.moves[id]!;
-    return { name: m.name, move_type: m.type, category: m.category, effect: m.effect, coverage: m.coverage, manual: m.fx.manual, repeat: m.fx.repeat };
+    return { name: m.name, move_type: m.type, category: m.category, effect: m.effect, coverage: m.coverage, manual: m.fx.manual, repeat: m.fx.repeat, area: m.fx.area, random: m.fx.many === "random" };
   };
-  const ball = (o: Extract<Option, { type: "ball" }>) => ({ ...o, name: book.items[o.item]!.name, qty: b.sides[0].bag.find((i) => i.id === o.item)?.qty ?? 0 });
-  const option = (o: Option) => ("move" in o ? { ...o, ...move(o.move) } : o.type === "item" ? { ...o, name: book.items[o.item]!.name, effect: book.items[o.item]!.effect, doses: b.sides[0].bag.find((i) => i.id === o.item)?.doses ?? null, qty: b.sides[0].bag.find((i) => i.id === o.item)?.qty ?? 0 } : o.type === "ball" ? ball(o) : o);
-  const ask = b.ask?.side === 0 ? {
+  const slot = (id: string) => own.bag.find((i) => i.id === id);
+  const ball = (o: Extract<Option, { type: "ball" }>) => ({ ...o, name: book.items[o.item]!.name, qty: slot(o.item)?.qty ?? 0 });
+  const option = (o: Option) => ("move" in o ? { ...o, ...move(o.move) } : o.type === "item" ? { ...o, name: book.items[o.item]!.name, effect: book.items[o.item]!.effect, doses: slot(o.item)?.doses ?? null, qty: slot(o.item)?.qty ?? 0 } : o.type === "ball" ? ball(o) : o);
+  const ask = b.ask?.team === team ? {
     kind: b.ask.kind, mon: b.ask.mon, unruly: !!b.ask.unruly, options: b.ask.unruly ? [{ type: "let" as const }, ...b.ask.options.filter((o) => !ITS_OWN.has(o.type)).map(option)] : b.ask.options.map(option),
-    ...(b.ask.play ? { play: { ...b.ask.play, by_name: e.mon(b.ask.play.by).name, name: book.moves[b.ask.play.move]!.name, move_type: book.moves[b.ask.play.move]!.type, category: book.moves[b.ask.play.move]!.category, effect: book.moves[b.ask.play.move]!.effect } } : {}),
+    ...(b.ask.play ? { play: { ...b.ask.play, by_name: e.mon(b.ask.play.by).name, name: book.moves[b.ask.play.move]!.name, move_type: book.moves[b.ask.play.move]!.type, category: book.moves[b.ask.play.move]!.category, effect: b.ask.play.move === SCUFFLE ? "" : book.moves[b.ask.play.move]!.effect } } : {}),
   } : null;
+  const actives = own.active.map((id) => e.mon(id)).filter((m) => !m.human);
+  const human = all.find((m) => m.human && m.team === team);
+  // The one talked about: who has to choose, or the first in the field.
+  const now = actives.find((m) => m.id === b.ask?.mon) ?? actives[0];
+  const against = e.field(1);
+  const facing = against.find((m) => m.id === b.ask?.play?.by || m.id === b.ask?.mon) ?? against[0];
   return {
-    kind: b.kind, round: b.round,
+    kind: b.kind, round: b.round, team,
     weather: b.weather && { kind: b.weather.kind, name: WEATHER_NAME[b.weather.kind], left: b.weather.left < SCENE ? b.weather.left : null },
     terrain: b.terrain && { kind: b.terrain.kind, name: TERRAIN_NAME[b.terrain.kind], left: b.terrain.left < SCENE ? b.terrain.left : null },
-    order: e.order().map((m) => ({ id: m.id, name: m.name, side: m.side })),
+    place: b.place ? b.place.challenges.map((c) => ({ id: c, text: CHALLENGES[c] })) : [],
+    order: e.order().map((m) => ({ id: m.id, name: m.name, side: m.side, mine: m.team === team })),
+    // Whose choice it is, when it is not this player's.
+    waits: b.ask && b.ask.team !== team && b.ask.side === 0 ? b.teams[b.ask.team]!.name : null,
     me: {
-      name: b.sides[0].name, active: b.sides[0].active, field: fieldOf(b, 0),
-      mons: mine.map((m) => ({
-        ...seen(m), gap: m.gap ?? 0, hp: { now: m.hp, max: m.max }, will: { now: m.will, max: m.will_max }, pain: m.hp > 0 ? e.pain(m) : 0,
-        ability: m.ability ? { name: book.abilities[m.ability]?.name ?? m.ability, effect: book.abilities[m.ability]?.effect ?? "", auto: !!book.abilities[m.ability]?.fx } : null,
-        held: m.held ? { name: book.items[m.held]?.name ?? m.held, effect: book.items[m.held]?.effect ?? "", auto: !!book.items[m.held]?.fx || !!book.items[m.held]?.berry } : null,
-      })),
+      name: own.name, active: now?.id ?? null, actives: actives.map((m) => m.id), field: fieldOf(b, 0), mons: mine.map(full), gone: !!own.gone,
+      human: human ? { ...full(human), inside: own.active.includes(human.id), cover: human.cover?.level ?? 0, step: own.step ?? null } : null,
     },
+    allies: b.teams.flatMap((t, i) => (t.side === 0 && i !== team ? [{ team: i, name: t.name, gone: !!t.gone, left: all.filter((m) => m.team === i && !m.human && m.hp > 0).length, mons: t.active.map((id) => ({ ...seen(e.mon(id)), hp: bar(e.mon(id)) })) }] : [])),
     foe: {
-      name: b.sides[1].name, trainer: b.sides[1].trainer !== null, left: theirs.filter((m) => m.hp > 0).length, total: theirs.length, field: fieldOf(b, 1),
-      active: foe && { ...seen(foe), hp: Math.ceil((foe.hp / foe.max) * 20) * 5 },
+      name: b.teams[1]!.name, trainer: b.teams[1]!.trainer !== null, left: theirs.filter((m) => m.hp > 0 && !m.gone).length, total: theirs.length, field: fieldOf(b, 1),
+      active: facing ? { ...seen(facing), hp: bar(facing) } : null, actives: against.map((m) => ({ ...seen(m), hp: bar(m) })),
     },
-    ask, over: b.over && { result: b.over.winner === 0 ? "won" : b.over.winner === 1 ? "lost" : "even", why: b.over.why, caught: !!b.caught, balls: e.afterBalls().map(ball) },
+    names: Object.fromEntries(all.filter((m) => m.side === 0 || against.includes(m) || m.hp <= 0 || m.gone).map((m) => [m.id, m.name])),
+    ask, over: b.over && { result: b.over.winner === 0 ? "won" : b.over.winner === 1 ? "lost" : "even", why: b.over.why, caught: !!b.caught?.length, balls: e.afterBalls(team).map(ball) },
   };
 }

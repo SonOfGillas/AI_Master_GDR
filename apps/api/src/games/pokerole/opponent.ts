@@ -1,4 +1,4 @@
-import type { Ask, BookMove, Choice, Engine, Mon, Option } from "./battle";
+import type { Aim, Ask, BookMove, Choice, Engine, Mon, Option } from "./battle";
 import type { Op } from "./effects";
 import { rankIndex } from "./rules";
 
@@ -62,7 +62,7 @@ function worth(e: Op, me: Mon, foe: Mon, engine: Engine): number {
     case "weather": return b.weather?.kind === e.kind ? 0 : 0.6;
     case "terrain": return b.terrain?.kind === e.kind ? 0 : 0.6;
     case "screen": return b.sides[me.side].screens[e.kind] ? 0 : 1;
-    case "hazard": return b.sides[foe.side].hazards[e.kind] ? 0 : engine.bench(foe.side).length ? 1 : 0;
+    case "hazard": return b.sides[foe.side].hazards[e.kind] ? 0 : engine.bench(foe.team).length ? 1 : 0;
     case "trap": return foe.marks.trap ? 0 : 2;
     case "leech": return foe.marks.leech || me.will < 1 || foe.types.includes("erba") ? 0 : 2.4;
     case "curse": return foe.marks.curse ? 0 : me.hp > me.max / 2 ? 1.2 : 0;
@@ -107,6 +107,27 @@ function moveValue(engine: Engine, me: Mon, foe: Mon, o: Extract<Option, { type:
   return { value, hits: count };
 }
 
+const HELPFUL = new Set<Op["op"]>(["boost", "heal", "cure", "each_round", "status"]);
+/** The best way to aim a move: at whom, and what it is worth. */
+function aimed(engine: Engine, me: Mon, foe: Mon, o: Extract<Option, { type: "move" }>): { value: number; hits: number; at?: string[]; eff: number | null; damage: number | null } {
+  const fx = engine.book.moves[o.move]!.fx;
+  const { targets } = o;
+  if (!targets) return { ...moveValue(engine, me, foe, o), eff: o.eff, damage: o.damage };
+  const max = o.max ?? 1;
+  const on = (t: Aim) => {
+    const x = engine.mon(t.id);
+    // Of a move for friends, what it gives; a person in the field is left alone as long as there is something else.
+    if (fx.target !== "foe") return { t, hits: 1, value: hits(o) * fx.effects.reduce((n, e) => n + (HELPFUL.has(e.op) && "who" in e ? worth({ ...e, who: "self" } as Op, x, foe, engine) : 0), 0.05) };
+    const v = moveValue(engine, me, x, { ...o, damage: t.damage, eff: t.eff });
+    return { t, hits: v.hits, value: v.value * (x.human ? 0.6 : 1) };
+  };
+  const rated = targets.map(on);
+  if (fx.many === "random") return { ...rated.reduce((a, x) => ({ value: a.value + x.value / rated.length, hits: Math.max(a.hits, x.hits) }), { value: 0, hits: 1 }), eff: o.eff, damage: o.damage };
+  const chosen = fx.area ? rated.slice(0, max) : rated.filter((x) => fx.target !== "foe" || !x.t.ally).sort((x, y) => y.value - x.value).slice(0, max);
+  const strong = [...chosen].sort((x, y) => (y.t.eff ?? -9) - (x.t.eff ?? -9))[0];
+  return { value: chosen.reduce((n, x) => n + (fx.target === "foe" && x.t.ally ? -1.2 : 1) * x.value, 0), hits: Math.max(1, ...chosen.map((x) => x.hits)), at: fx.area ? undefined : chosen.map((x) => x.t.id), eff: strong?.t.eff ?? null, damage: strong?.t.damage ?? null };
+}
+
 /** The opponent's answer. `rng` gives it the mistakes of its rank. */
 export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
   const b = engine.b;
@@ -130,14 +151,14 @@ export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
 
   const wild = noise(me);
   const care = CAREFUL.has(me.nature) ? 0.25 : BOLD.has(me.nature) ? -0.15 : 0;
-  const rated = usable.flatMap((o) => (o.type === "move" ? [{ o, ...moveValue(engine, me, foe, o) }] : []))
+  const rated = usable.flatMap((o) => (o.type === "move" ? [{ o, ...aimed(engine, me, foe, o) }] : []))
     .map((x) => ({ ...x, value: x.value * (1 + (rng() * 2 - 1) * wild) })).sort((x, y) => y.value - x.value);
   const best = rated[0];
   const flames = usable.find((o) => o.type === "flames");
   if (flames && me.acts < 3 && me.status.bruciatura && me.hp > 0 && (!best || best.value < me.status.bruciatura.n * 1.2) && rng() > 0.3) return { type: "flames" };
   // Nothing it knows can hurt who stands in front: someone else goes in, a wild one walks away, a trainer in the end gives up.
-  if (me.acts === 0 && !rated.some((x) => x.o.damage !== null && x.o.eff !== null && (x.o.eff ?? 0) > -2)) {
-    const able = engine.bench(me.side).filter((m) => m.moves.some((id) => engine.book.moves[id]!.category !== "supporto" && (engine.against(m, foe, engine.book.moves[id]!, { seen: true }) ?? -3) > -2));
+  if (me.acts === 0 && !rated.some((x) => x.damage !== null && x.eff !== null && x.eff > -2)) {
+    const able = engine.bench(me.team).filter((m) => m.moves.some((id) => engine.book.moves[id]!.category !== "supporto" && (engine.against(m, foe, engine.book.moves[id]!, { seen: true }) ?? -3) > -2));
     const to = usable.find((o) => o.type === "switch" && o.when === "end" && able.some((m) => m.id === o.to));
     if (to?.type === "switch" && rng() > wild * 0.5) return { type: "switch", to: to.to, when: "end" };
     if (b.round > 3 && usable.some((o) => o.type === "flee") && b.kind === "wild" && me.side === 1) return { type: "flee" };
@@ -148,7 +169,7 @@ export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
   // An action kept for a reaction is worth something too, more for the careful ones.
   const floor = me.acts === 0 ? 0.001 : 0.3 + 0.12 * me.acts + care;
   if (!best || best.value < floor) return { type: "finish" };
-  return { type: "move", move: best.o.move, hits: best.hits };
+  return { type: "move", move: best.o.move, hits: best.hits, ...(best.at?.length ? { at: best.at } : {}) };
 }
 
 const noise = (m: Mon) => Math.max(0.1, 0.7 - rankIndex(m.rank) * 0.1);

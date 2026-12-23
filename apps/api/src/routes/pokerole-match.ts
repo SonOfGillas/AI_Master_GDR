@@ -1,11 +1,14 @@
 import { SCRIPT_MAX } from "../games/pokerole/direction";
 import { z } from "zod";
 
-import { campaignStub, directory, type Env } from "../env";
+import { campaignStub, directory, matchStub, type Env } from "../env";
 import {
   AGES, GOALS_MAX, HUMAN, NATURES, PointsSchema, POKEMON_SKILLS, PokemonDraft, RANK_POINTS, SOCIAL, START_MONEY, TEAM_SIZE, TRAINER_ATTRIBUTES, TRAINER_SKILLS, TrainerDraft,
 } from "../games/pokerole/rules";
 import { HARDEST } from "../games/pokerole/growth";
+import { MOST_SLOTS } from "../games/pokerole/arena";
+import { CHALLENGE_IDS } from "../games/pokerole/battle";
+import type { Pack } from "../games/pokerole/table";
 import { ORDERS } from "../games/pokerole/opponent";
 import { RANKS } from "../games/pokerole/settings";
 import { LASTING } from "../games/pokerole/story";
@@ -37,6 +40,7 @@ const CreateBody = z.object({
   pokemon: PokemonDraft,
   purchases: z.array(z.object({ item: z.string().max(80), qty: z.number().int().min(1).max(50) })).max(40).default([]),
 });
+const BringBody = z.object({ match: z.string().max(80) }).strict();
 const PokemonBody = z.object({
   place: z.enum(["team", "box"]).optional(),
   index: z.number().int().min(0).max(1_000).optional(),
@@ -67,12 +71,15 @@ const ArenaBody = z.object({
   species: z.string().max(80).nullable().default(null),
   team: z.array(z.object({ id: z.string().max(80), ability: z.string().max(80).nullable().default(null) })).min(1).max(TEAM_SIZE),
   reactions: z.enum(ORDERS).default("chiedi"),
+  slots: z.number().int().min(1).max(MOST_SLOTS).optional(), inside: z.boolean().optional(),
+  place: z.object({ challenges: z.array(z.enum(CHALLENGE_IDS)).max(2).default([]), cover: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).default(0) }).nullable().optional(),
 }).strict();
 const Seq = z.number().int().min(1);
 const Choice = z.object({
-    type: z.enum(["ball", "move", "hold", "finish", "switch", "item", "flames", "ice", "flee", "leave", "take", "dodge", "clash", "will"]),
+    type: z.enum(["ball", "move", "hold", "finish", "switch", "item", "flames", "ice", "flee", "leave", "take", "dodge", "clash", "will", "help", "guard", "search", "hide", "spring", "step"]),
     move: z.string().max(80).optional(), hits: z.number().int().min(1).max(5).optional(), to: z.string().max(80).optional(), when: z.enum(["now", "end"]).optional(),
     item: z.string().max(80).optional(), target: z.string().max(80).optional(), qty: z.number().int().min(1).max(20).optional(), use: z.enum(["pain", "luck", "fate"]).optional(),
+    at: z.array(z.string().max(80)).max(12).optional(), way: z.enum(["in", "out"]).optional(),
   }).strict();
 /** "let": for one that does not listen, let it do as it likes. */
 const Chosen = z.union([z.object({ type: z.literal("let") }).strict(), Choice]);
@@ -103,17 +110,18 @@ const TurnActs = [z.object({ do: z.literal("undo") }), z.object({ do: z.literal(
 const StoryBody = z.discriminatedUnion("do", [
   z.object({ do: z.literal("say"), text: Said }), z.object({ do: z.literal("pass") }), z.object({ do: z.literal("ask"), text: Said }),
   z.object({ do: z.literal("roll"), check: Id, will: z.boolean().default(false) }), ...TurnActs, TrainBody,
-  z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi") }),
+  z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi"), slots: z.number().int().min(1).max(MOST_SLOTS).default(1), inside: z.boolean().default(false), now: z.boolean().default(false) }),
+  z.object({ do: z.literal("join"), encounter: Id }),
   z.object({ do: z.literal("center") }),
   z.object({ do: z.literal("treat"), item: Id, pokemon: Id }),
   z.object({ do: z.literal("trade"), action: z.enum(["buy", "sell"]), item: Id, qty: z.number().int().min(1).max(99), pocket: Pocket.optional() }),
 ]);
 const AdminBody = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("stop"), trainer: Id }), z.object({ do: z.literal("direct"), text: Said.max(600) }), ...TurnActs,
+  z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("stop"), trainer: Id }), z.object({ do: z.literal("auto"), trainer: Id, on: z.boolean() }), z.object({ do: z.literal("direct"), text: Said.max(600) }), ...TurnActs,
 ]);
 const BattleBody = z.discriminatedUnion("do", [
   z.object({ do: z.literal("choose"), seq: Seq, choice: Chosen }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),
-  z.object({ do: z.literal("ball"), seq: Seq, item: Id }), z.object({ do: z.literal("close"), seq: Seq }),
+  z.object({ do: z.literal("ball"), seq: Seq, item: Id, target: Id.optional() }), z.object({ do: z.literal("auto"), on: z.boolean() }), z.object({ do: z.literal("close"), seq: Seq }),
 ]);
 /** The last message the page already has. */
 const after = (request: Request) => Math.max(0, Number(new URL(request.url).searchParams.get("after")) || 0);
@@ -148,6 +156,35 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
       const body = await parseBody(request, CreateBody);
       const name = (await directory(env).myNames(key)).find((x) => x.campaign_id === campaignId)?.display_name;
       return text(await stub.pkCreate(key, name ?? "Giocatore", body.trainer, body.pokemon, body.purchases), 201);
+    },
+  ],
+  [
+    // One's own trainers of the other matches of this game.
+    "GET",
+    "/matches/:id/pokerole/trainer/old",
+    async ({ env, params, keyHash, campaignId }) => {
+      const key = player(keyHash);
+      const others = (await directory(env).listMatches(campaignId)).filter((m) => m.id !== params[0]);
+      const packs = await Promise.all(others.map(async (m) => ({ m, x: JSON.parse(await matchStub(env, m.id).pkPack(key)) as Pack | null })));
+      return text(JSON.stringify({
+        trainers: packs.flatMap(({ m, x }) => (x ? [{
+          match: m.id, title: m.title, name: x.trainer.name, rank: x.trainer.rank, badges: x.trainer.badges.length, money: x.trainer.money,
+          team: x.pokemon.filter((p) => p.place === "team").map((p) => p.pokemon.nickname || p.pokemon.species), box: x.pokemon.filter((p) => p.place === "box").length,
+        }] : [])),
+      }));
+    },
+  ],
+  [
+    "POST",
+    "/matches/:id/pokerole/trainer/old",
+    async ({ request, env, stub, params, keyHash, campaignId }) => {
+      const key = player(keyHash);
+      const { match } = await parseBody(request, BringBody);
+      const from = (await directory(env).listMatches(campaignId)).find((m) => m.id === match && m.id !== params[0]);
+      const pack = from ? await matchStub(env, from.id).pkPack(key) : "null";
+      if (!from || pack === "null") throw notFound("In quella partita non hai un allenatore");
+      const name = (await directory(env).myNames(key)).find((x) => x.campaign_id === campaignId)?.display_name;
+      return text(await stub.pkBring(key, name ?? "Giocatore", from.title, pack), 201);
     },
   ],
   ["DELETE", "/matches/:id/pokerole/trainer", async ({ stub, keyHash }) => text(await stub.pkRemove(player(keyHash), null))],

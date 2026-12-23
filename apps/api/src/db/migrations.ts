@@ -379,4 +379,13 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   CREATE TABLE pk_story (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
   CREATE TABLE pk_snapshots (turn_id INTEGER PRIMARY KEY, data_json TEXT NOT NULL);
   `,
+  // v14 — Pokérole's group battles (docs/PIANO_POKEROLE.md, phase 7): who plays in each, with their own standing order
+  // ("auto": the server plays for them), and who made each step, so that one takes back only one's own.
+  `
+  CREATE TABLE pk_battle_players (
+    battle_id TEXT NOT NULL, trainer_id TEXT NOT NULL, team INTEGER NOT NULL, reactions TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (battle_id, trainer_id));
+  CREATE INDEX pk_battle_players_by_trainer ON pk_battle_players (trainer_id);
+  INSERT INTO pk_battle_players (battle_id, trainer_id, team, reactions) SELECT id, trainer_id, 0, reactions FROM pk_battles;
+  ALTER TABLE pk_battle_steps ADD COLUMN trainer_id TEXT;
+  `,
 ];

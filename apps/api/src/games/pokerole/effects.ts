@@ -56,7 +56,12 @@ export interface Bonus {
 
 export interface MoveFx {
   target: "foe" | "self" | "ally" | "field";
+  /** Everyone within reach, friends too: nobody chooses who (rulebook p. 73). */
   area: boolean;
+  /** More than one target, or one nobody chooses; null = the one it is aimed at. As many as the user's rank allows. */
+  many: "foes" | "random" | "party" | "allies" | null;
+  /** Aimed at itself or, if it prefers, at a companion. */
+  or_ally: boolean;
   ranged: boolean;
   tags: string[];
   low: number;
@@ -130,10 +135,15 @@ const num = (s: string | undefined) => (s === undefined ? undefined : Number(s))
 type Rule = [RegExp, (m: RegExpExecArray, fx: MoveFx) => Op | Op[] | void];
 const RULES: Rule[] = [
   // ---- target, reach, kind ----
-  [/^(bersaglio singolo|bersaglia avversario casuale|bersaglio casuale)$/, () => {}],
-  [/^(su s[eé] stesso|su s[eé] stesso \/ bersaglia un alleato|bersaglia l'utilizzatore e gli alleati (a tiro|a portata|entro portata)|bersaglia il lato dell'utilizzatore)$/, (_, fx) => { fx.target = "self"; }],
+  [/^bersaglio singolo$/, () => {}],
+  [/^(bersaglia avversario casuale|bersaglio casuale)$/, (_, fx) => { fx.many = "random"; }],
+  [/^(su s[eé] stesso|bersaglia il lato dell'utilizzatore)$/, (_, fx) => { fx.target = "self"; }],
+  [/^\*?(su s[eé] stesso \/ bersaglia un alleato|bersaglia un alleato o l'utilizzatore)$/, (_, fx) => { fx.target = "self"; fx.or_ally = true; }],
+  [/^bersaglia l'utilizzatore e gli alleati (a tiro|a portata|entro portata)$/, (_, fx) => { fx.target = "self"; fx.many = "party"; }],
   [/^bersagli?[ao] un alleato$/, (_, fx) => { fx.target = "ally"; }],
-  [/^(bersagli?[ao] tutti gli avversari a portata|bersaglia il lato dell'avversario)$/, () => {}],
+  [/^bersaglia (tutti )?gli alleati (a tiro|a portata)$/, (_, fx) => { fx.target = "ally"; fx.many = "allies"; }],
+  [/^bersagli?[ao] tutti gli avversari (a tiro|a portata)$/, (_, fx) => { fx.many = "foes"; }],
+  [/^bersaglia il lato dell'avversario$/, () => {}],
   [/^(bersaglia )?il campo di lotta$/, (_, fx) => { fx.target = "field"; }],
   [/^mossa ad area$/, (_, fx) => { fx.area = true; }],
   [/^a distanza$/, (_, fx) => { fx.ranged = true; }],
@@ -408,7 +418,7 @@ function sentences(text: string): string[] {
 
 export function moveFx(m: Pick<MoveEntry, "effect" | "category" | "power" | "accuracy" | "name" | "type">): MoveFx {
   const fx: MoveFx = {
-    target: "foe", area: false, ranged: m.category.startsWith("speciale"), tags: [], low: 0, sharp: false, sure: false, lethal: false, reaction: null, late: null, only_reaction: false,
+    target: "foe", area: false, many: null, or_ally: false, ranged: m.category.startsWith("speciale"), tags: [], low: 0, sharp: false, sure: false, lethal: false, reaction: null, late: null, only_reaction: false,
     repeat: 1, charge: null, finds: [], recharge: false, frenzy: false, recoil: false, ignore_defence: false, ignore_shield: false, shield: null, fixed: null, neutral: false, dice: null,
     uses_defence: false, always_super: false, super_on: [], always_crit: false, spares: false, bonus: [], first_round: false, asleep: false, again: 1, needs: null, miss_dice: 0, rounds: 0,
     effects: [], manual: [],

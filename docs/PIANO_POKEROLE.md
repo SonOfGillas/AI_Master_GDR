@@ -129,7 +129,7 @@ Fonte: manuale Pokérole v3.0 in italiano (657 pagine), in `~/gdr-materiale/poke
 | Campo | Meteo, terreni, campi di forza, trappole all'entrata, sfide ambientali |
 | Volontà | Ignorare il dolore, ritentare i dadi falliti, successo automatico, attivare le cure |
 | Allenatore | Ordini, strumenti, mandare in campo o richiamare (due volte gratis per round, poi costa un'azione), ripararsi, entrare in campo, fuggire |
-| Più combattenti | 2 contro 2, gruppo contro orda, alleati del party |
+| Più combattenti | 2 contro 2, gruppo contro orda, alleati del party. Le scelte fatte dove il manuale lascia spazio sono in [AVANZAMENTO.md](AVANZAMENTO.md), fase 7 |
 
 ### 4.4 Mosse e abilità come dati
 

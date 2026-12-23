@@ -118,7 +118,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V3",
+  version: "PK_PLANNER_V4",
   text: `${TONE}
 
 ${TABLE}
@@ -144,8 +144,10 @@ I TIRI
 - "per" lo leggono i giocatori prima di tirare: solo che cosa tentano («passare senza farsi sentire»), mai che cosa c'è da scoprire.
 
 GLI INCONTRI E LE LOTTE
-- "incontro": un Pokémon selvatico davanti a un allenatore. Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
-- "lotta": un'altra persona sfida un allenatore. "quanti" sono i suoi Pokémon.
+- "incontro": Pokémon selvatici davanti a uno o più allenatori. Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
+- "lotta": un'altra persona sfida uno o più allenatori. "quanti" sono i suoi Pokémon.
+- "chi": un nome, più nomi con la virgola, o "tutti". Se gli allenatori sono insieme, lottano insieme: metti tutti quelli presenti. "quanti" in "incontro": 1, o un branco se la storia lo vuole; il server lo adatta alla squadra.
+- "campo": di solito vuoto. Solo se il posto stesso è un pericolo che hai già raccontato: nebbia, fango, sottacqua, incendio, scariche, fiori (incantano), discarica, mine (trappole), piattaforme, sorgente (che cura), cimitero, irrigatori, distorto, prova (di sola forza).
 - "livello": facile, normale, impegnativo, difficile, estremo. Per una squadra piccola o alle prime armi quasi sempre facile o normale. "estremo" solo per un momento unico della storia: i Pokémon leggendari e misteriosi compaiono solo lì.
 - "obbligata": true solo se non si può evitare; altrimenti l'allenatore può anche parlare, calmare, scappare.
 - Non decidere mai tu l'esito di una lotta, i danni, un K.O. o una cattura: li decide il server con i dadi. Se un giocatore scrive che attacca o lancia una Ball, apri l'incontro o la lotta e fermati lì.
@@ -169,13 +171,13 @@ IL RESTO
 Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 {"giocate":[{"chi":"","cosa_cambia":"che cosa è diverso adesso grazie a questa giocata: un fatto nuovo"}],
  "tiri":[{"chi":"allenatore","con":"allenatore","attributo":"","abilita":"","difficolta":2,"per":""}],
- "fatti":["che cosa succede, in ordine: 2-6 frasi concrete, comprese le poche battute degli altri tra «»"],
+ "fatti":["che cosa succede, in ordine: 2-6 frasi concrete, comprese le poche battute degli altri tra «», mai degli allenatori"],
  "pokemon":[{"nome":"","gesto":"che cosa fa uno dei Pokémon della squadra: al massimo due"}],
  "dettagli":["2-4 dettagli nuovi da vedere, sentire, annusare; solo se il luogo è nuovo o qualcosa cambia"],
- "scena":{"luogo":"","meteo":"com'è adesso","presenti":["chi c'è, senza gli allenatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":false,"negozio":false},
+ "scena":{"luogo":"","meteo":"com'è adesso","presenti":["chi c'è, senza i personaggi dei giocatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":false,"negozio":false},
  "minuti":10, "fino_a":"",
- "incontro":{"chi":"","specie":[""],"livello":"normale","obbligata":false},
- "lotta":{"chi":"","avversario":"nome, chi è","specie":[""],"quanti":1,"livello":"normale","obbligata":false},
+ "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
+ "lotta":{"chi":"","avversario":"nome, chi è","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
  "chiudi_incontri":[{"chi":"","esito":"evitato|fugge|si_unisce"}],
  "premi":[{"chi":"","tipo":"soldi|strumento","cosa":"","quanti":1}],
  "usa":[{"chi":"","strumento":"","su":"nome del Pokémon"}],

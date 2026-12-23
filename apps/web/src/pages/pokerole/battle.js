@@ -51,13 +51,13 @@ export function sealText(o) {
 /** What may be chosen, sorted for the page. */
 export function groupOptions(ask) {
   const of = (...types) => (ask?.options ?? []).filter((o) => types.includes(o.type));
-  return { own: of("let"), moves: of("move", "clash", "ice"), simple: of("take", "dodge", "flames"), pace: of("hold", "finish"), switches: of("switch"), items: of("item"), balls: of("ball"), wills: of("will"), exits: of("flee", "leave") };
+  return { own: of("let"), moves: of("move", "clash", "ice"), simple: of("take", "dodge", "flames"), pace: of("hold", "finish"), switches: of("switch"), items: of("item"), balls: of("ball"), wills: of("will"), exits: of("flee", "leave"), extras: of("help", "guard", "search", "hide", "spring", "step") };
 }
 
 /** The choice to send: only what the server reads. */
 export function choiceOf(o, extra = {}) {
   const c = { type: o.type };
-  for (const k of ["move", "to", "when", "item", "use"]) if (o[k] !== undefined) c[k] = o[k];
+  for (const k of ["move", "to", "when", "item", "use", "way"]) if (o[k] !== undefined) c[k] = o[k];
   return { ...c, ...extra };
 }
 
@@ -71,8 +71,39 @@ export function byRound(log) {
   return out;
 }
 
-/** What has happened since the last choice. */
-export const latest = (log, seq) => log.filter((x) => x.step === seq && x.kind !== "round");
+/** What has happened since the last choice: with companions, since one's own. */
+export const latest = (log, seq) => log.filter((x) => x.step >= seq && x.kind !== "round");
+
+/** Who is in the field, on each side. A server of before the group battles names only one each. */
+export function field(b) {
+  const mine = (b.me.actives ?? [b.me.active]).map((id) => b.me.mons.find((m) => m.id === id)).filter(Boolean);
+  return { mine, human: b.me.human?.inside ? b.me.human : null, foes: b.foe.actives ?? (b.foe.active ? [b.foe.active] : []), allies: (b.allies ?? []).filter((a) => a.mons.length) };
+}
+
+/**
+ * Who a move goes at, given the one picked for all of them. `pick`: it wants its own choice, among allies or
+ * among several (a blow can fall on a friend too, but nobody is asked that at every move). Without `targets` there is nothing to choose.
+ */
+export function aimOf(o, aim) {
+  const targets = o.targets ?? [];
+  if (!targets.length) return { targets, pick: null, at: null };
+  if ((o.max ?? 1) > 1) return { targets, pick: "many", at: targets.filter((t) => !t.ally).slice(0, o.max).map((t) => t.id) };
+  if (targets.some((t) => t.id === aim)) return { targets, pick: o.category === "supporto" && targets.some((t) => t.ally) ? "one" : null, at: [aim] };
+  return { targets, pick: "one", at: [targets[0].id] };
+}
+
+const COVER = { 1: "riparo leggero", 2: "riparo buono", 3: "riparo robusto", 4: "riparo completo" };
+/** The things a body can do besides moves, in words. */
+export function extraText(o, name = "") {
+  switch (o.type) {
+    case "help": return [`Aiuta ${name}`, `${diceText(o.dice)}: ogni 6 è un dado in più alla sua prossima Precisione`];
+    case "guard": return [`Difendi ${name}`, `Volontà: ${diceText(o.dice)}, ${o.need === 1 ? "serve" : "servono"} ${needText(o.need)}. I colpi arrivano a te fino al tuo prossimo turno`];
+    case "search": return ["Cerca un riparo", `${diceText(o.dice)}, ${o.need === 1 ? "serve" : "servono"} ${needText(o.need)}`];
+    case "hide": return ["Mettiti al riparo", `${COVER[o.level]?.replace(/^./, (c) => c.toUpperCase()) ?? "Riparo"}: regge 3 colpi`];
+    case "spring": return ["Usa la sorgente", "Recupera PS, una volta sola in tutta la lotta"];
+    default: return o.way === "in" ? ["Entra in campo", "Lotti anche tu accanto ai tuoi Pokémon, e puoi essere ferito"] : ["Esci dal campo", "A fine round torni al sicuro"];
+  }
+}
 
 export const WILLS = {
   pain: ["Stringi i denti", "Il dolore toglie 1 successo in meno in questo round"],

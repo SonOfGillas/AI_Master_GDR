@@ -298,6 +298,32 @@ describe("trainers and teams in a match", () => {
     });
   });
 
+  it("nobody is at a new table by themselves: a player brings a trainer of another match, or makes one", async () => {
+    const g = await game();
+    const first = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
+    await call("POST", `/admin${g.base}/trainers/${first.id}/give`, { money: 500 });
+    const second = (await call("POST", `/admin/campaigns/${g.c}/matches`, { title: "Seconda" })).data.match;
+    const there = `/matches/${second.id ?? second.match_id}/pokerole`;
+    expect((await call("GET", there, undefined, g.a)).data.trainers).toEqual([]);
+    const old = (await call("GET", `${there}/trainer/old`, undefined, g.a)).data.trainers;
+    expect(old).toEqual([expect.objectContaining({ match: g.m, name: "Ada Ferri", team: ["Fumo"], box: 0 })]);
+    // Only one's own.
+    expect((await call("GET", `${there}/trainer/old`, undefined, g.b)).data.trainers).toEqual([]);
+    expect((await call("POST", `${there}/trainer/old`, { match: g.m }, g.b)).status).toBe(404);
+    expect((await call("POST", `${there}/trainer/old`, { match: "nonesiste" }, g.a)).status).toBe(404);
+    const now = await call("POST", `${there}/trainer/old`, { match: g.m }, g.a);
+    expect(now.status, JSON.stringify(now.data)).toBe(201);
+    const here = (await call("GET", g.base, undefined, g.a)).data.trainers[0];
+    const copy = now.data.trainers[0];
+    expect([copy.mine, copy.name, copy.money, copy.bag, copy.team[0].name]).toEqual([true, "Ada Ferri", here.money, here.bag, "Fumo"]);
+    expect(copy.id).not.toBe(here.id);
+    expect(copy.team[0].id).not.toBe(here.team[0].id);
+    expect((await call("POST", `${there}/trainer/old`, { match: g.m }, g.a)).data.error).toBe("already_seated");
+    // What happens here does not touch the other.
+    await call("PATCH", `/admin${there}/pokemon/${copy.team[0].id}`, { hp: 1 });
+    expect((await call("GET", g.base, undefined, g.a)).data.trainers[0].team[0].hp.now).toBe(here.team[0].hp.now);
+  });
+
   it("a Cthulhu match has no trainers", async () => {
     const r = await call("POST", "/admin/campaigns", { title: "Punta Nera" });
     expect((await call("GET", `/matches/${r.data.match.id}/pokerole`)).data.error).toBe("wrong_game");
@@ -308,6 +334,19 @@ describe("trainers and teams in a match", () => {
 describe("the practice arena", () => {
   const start = (id: string, over = {}) => ({ kind: "wild", rank: "principiante", species: "granchione", team: [{ id, ability: "passofelpato" }], reactions: "chiedi", ...over });
   type Opt = { type: string; why?: string; move?: string; targets?: string[]; item?: string; to?: string; when?: string; use?: string };
+
+  it("against a pack, going in too, in a place of its own; without the new fields it is one against one", async () => {
+    const g = await game();
+    const t = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
+    const one = await call("POST", `${g.base}/arena`, start(t.team[0].id, { size: 4 }), g.a);
+    expect(one.data.battle.foe.total).toBe(1);
+    await call("DELETE", `${g.base}/arena`, undefined, g.a);
+    const r = await call("POST", `${g.base}/arena`, start(t.team[0].id, { size: 3, slots: 1, inside: true, place: { challenges: ["nebbia"], cover: 2 } }), g.a);
+    expect(r.status, JSON.stringify(r.data)).toBe(201);
+    const b = r.data.battle;
+    expect([b.foe.actives.length, b.me.human.name, b.me.human.inside, b.me.mons.length, b.place.map((x: { id: string }) => x.id), b.waits]).toEqual([3, "Ada Ferri", true, 1, ["nebbia"], null]);
+    expect((await call("POST", `${g.base}/arena`, start(t.team[0].id, { slots: 4 }), g.a)).status).toBe(400);
+  });
   const first = (v: { ask: { options: Opt[] } }) => {
     const o = v.ask.options.find((x) => x.type === "move" && !x.why) ?? v.ask.options.find((x) => ["finish", "take", "hold"].includes(x.type))!;
     return { type: o.type, ...(o.move ? { move: o.move } : {}) };

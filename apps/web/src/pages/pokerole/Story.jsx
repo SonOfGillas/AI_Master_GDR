@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Battle, ReactionSelect } from "./Arena.jsx";
+import { Battle, ReactionSelect, SlotsFields } from "./Arena.jsx";
 import { chance, diceText, needText } from "./battle.js";
 import { money, search } from "./data.js";
 import { EvolutionScene } from "./Growth.jsx";
@@ -14,6 +14,8 @@ import "./scene.css";
 
 const SLOW_MS = 5_000;
 const FAST_MS = 1_500;
+/** A companion is choosing: their move should not take long to be seen. */
+const SHARED_MS = 2_500;
 
 /**
  * The story (docs/PIANO_POKEROLE.md, phase 5): what the Master tells, what the players do, the dice, who is met.
@@ -51,10 +53,11 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
   useEffect(() => {
     load().catch(fail);
   }, [load, fail]);
+  const pace = running || telling ? FAST_MS : battle?.waits ? SHARED_MS : SLOW_MS;
   useEffect(() => {
-    const t = setInterval(() => document.visibilityState === "visible" && !working.current && load().catch(() => {}), running || telling ? FAST_MS : SLOW_MS);
+    const t = setInterval(() => document.visibilityState === "visible" && !working.current && load().catch(() => {}), pace);
     return () => clearInterval(t);
-  }, [load, running, telling]);
+  }, [load, pace]);
   // A turn may have changed teams, money and bags.
   const done = v?.turn && !running ? `${v.turn.id}/${v.turn.status}` : "";
   const known = useRef(null);
@@ -95,7 +98,8 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
     arenaChoose: async (seq, choice) => setBattle((await table.storyBattleDo({ do: "choose", seq, choice })).battle),
     arenaUndo: async (seq) => setBattle((await table.storyBattleDo({ do: "undo", seq })).battle),
     arenaReactions: async (reactions) => setBattle((await table.storyBattleDo({ do: "react", reactions })).battle),
-    ballAfter: async (seq, item) => setBattle((await table.storyBattleDo({ do: "ball", seq, item })).battle),
+    ballAfter: async (seq, item, target) => setBattle((await table.storyBattleDo({ do: "ball", seq, item, ...(target ? { target } : {}) })).battle),
+    auto: async (on) => setBattle((await table.storyBattleDo({ do: "auto", on })).battle),
     arenaClose: async (seq) => {
       await table.storyBattleDo({ do: "close", seq });
       onChange();
@@ -126,7 +130,13 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
         </div>
       )}
       {canPlay && checks.map((c) => <Check key={c.id} c={c} me={me} busy={busy} onRoll={(will) => send({ do: "roll", check: c.id, will })} />)}
-      {canPlay && mine && !checks.length && <Meeting e={mine} scene={v.scene} me={me} campaignId={campaignId} busy={busy} openDex={openDex} onFight={(team, reactions) => send({ do: "fight", team, reactions }).then((ok) => ok && onChange())} />}
+      {canPlay && mine && !checks.length && <Meeting e={mine} scene={v.scene} me={me} campaignId={campaignId} busy={busy} openDex={openDex} onFight={(setup) => send({ do: "fight", ...setup }).then((ok) => ok && onChange())} />}
+      {canPlay && !mine && v.encounters.filter((e) => e.can_join).map((e) => (
+        <section key={e.id} className="pk-ask" aria-label={`Incontro di ${e.trainer}`}>
+          <p>{e.trainer} ha davanti {e.count > 1 ? `${e.count} Pokémon selvatici` : `${e.name} selvatico`}.</p>
+          <div className="row-actions"><button disabled={busy} onClick={() => send({ do: "join", encounter: e.id })}>Affiancati nella lotta</button></div>
+        </section>
+      ))}
       {canPlay && (v.scene.center || v.scene.shop) && <Services scene={v.scene} me={me} table={table} busy={busy} send={(b) => send(b).then((ok) => ok && onChange())} fail={fail} />}
       {status && <p className={`pk-status ${running ? "thinking" : ""}`} role="status">{status}</p>}
       {canPlay && !checks.length && (training
@@ -160,7 +170,7 @@ function Begin({ trainers, me, isAdmin, busy, notice, onStart }) {
           </details>
           <div className="row-actions"><button className="primary" disabled={busy || !trainers.length}>{busy ? "Comincio…" : "Comincia la storia"}</button></div>
         </form>
-      ) : <p className="muted">{me ? "Sei pronto. La storia comincia quando la avvia l'admin." : "Crea il tuo allenatore, poi l'admin avvia la storia."} Intanto puoi provare una lotta nell&apos;Arena.</p>}
+      ) : <p className="muted">{me ? "Sei pronto. La storia comincia quando la avvia l'admin." : "Scegli o crea il tuo allenatore, poi l'admin avvia la storia."} {me && "Intanto puoi provare una lotta nell'Arena."}</p>}
     </div>
   );
 }
@@ -266,27 +276,44 @@ function Check({ c, me, busy, onRoll }) {
 
 function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
   const able = me.team.filter((p) => p.hp.now > 0);
-  const [first, setFirst] = useState(able[0]?.id ?? "");
+  const [first, setFirst] = useState([]);
+  const [slots, setSlots] = useState(1);
+  const [inside, setInside] = useState(false);
   const [reactions, setReactions] = useState("chiedi");
+  const party = e.party ?? [];
+  const together = party.length > 1;
+  const ready = !!party.find((p) => p.id === me.id)?.ready;
+  const missing = party.filter((p) => p.id !== me.id && !p.ready).map((p) => p.name);
+  // One place each: who is picked twice leaves the other place to the next in the team.
+  const places = Math.min(e.kind === "wild" ? slots : 1, able.length);
+  const going = [];
+  for (let i = 0; i < places; i++) going.push(able.some((p) => p.id === first[i]) && !going.includes(first[i]) ? first[i] : able.find((p) => !going.includes(p.id)).id);
+  const go = (now) => onFight({ team: going, reactions, ...(e.party ? { slots: places || 1, inside: inside && e.kind === "wild", now } : {}) });
   return (
     <section className="pk-ask" aria-label="Incontro">
       <div className={`pk-place pk-meeting ${placeClass(scene)}`}>
         <Weather text={scene.weather} />
         {e.look && <span className="pk-stand"><PkImage campaignId={campaignId} sha={e.look.portrait} alt={e.name} type={e.look.types[0]} /></span>}
         <div>
-          <h3>{e.kind === "wild" ? `${e.name} selvatico` : `${e.name} ti sfida`}</h3>
+          <h3>{e.kind === "wild" ? (e.count > 1 ? `Un branco: ${e.count} Pokémon selvatici` : `${e.name} selvatico`) : `${e.name} ${together ? "vi" : "ti"} sfida`}</h3>
           {e.look && <span className="pk-types">{e.look.types.map((t) => <TypeTag key={t} type={t} />)}</span>}
         </div>
       </div>
-      <p>{e.forced ? "Non c'è modo di evitarlo." : e.kind === "wild" ? "Puoi lottare, per batterlo o catturarlo. Oppure scrivi che cosa fai: avvicinarti piano, offrirgli da mangiare, andartene." : "Puoi accettare la sfida, oppure scrivere che cosa fai."}{e.kind === "trainer" ? ` Ha ${e.count} Pokémon.` : ""}</p>
+      <p>{e.forced ? (e.count > 1 && e.kind === "wild" ? "Non c'è modo di evitarli." : "Non c'è modo di evitarlo.") : e.kind === "wild" ? e.count > 1 ? "Potete lottare, per batterli o catturarli. Oppure scrivi che cosa fai: avvicinarti piano, offrire da mangiare, andartene." : "Puoi lottare, per batterlo o catturarlo. Oppure scrivi che cosa fai: avvicinarti piano, offrirgli da mangiare, andartene." : "Puoi accettare la sfida, oppure scrivere che cosa fai."}{e.kind === "trainer" ? ` Ha ${e.count} Pokémon.` : ""}</p>
+      {e.challenge && <p className="pk-note">{e.challenge}.</p>}
+      {together && <p>Siete insieme: {party.map((p) => p.name).join(", ")}. {ready ? `Sei pronto. ${missing.length ? `Si aspetta ${missing.join(", ")}.` : ""}` : "La lotta comincia quando ognuno ha detto chi manda."}</p>}
       {able.length ? (
         <>
-          <label className="pk-field"><span>Chi mandi per primo</span>
-            <select value={first} onChange={(x) => setFirst(x.target.value)}>{able.map((p) => <option key={p.id} value={p.id}>{p.name} (PS {p.hp.now}/{p.hp.max})</option>)}</select>
-          </label>
+          {e.party && <SlotsFields able={e.kind === "wild" ? able.length : 1} slots={slots} setSlots={setSlots} inside={inside} setInside={setInside} wild={e.kind === "wild"} />}
+          {going.map((id, i) => (
+            <label key={i} className="pk-field"><span>{i ? "E insieme" : "Chi mandi per primo"}</span>
+              <select value={id} onChange={(x) => { const next = [...going]; next[i] = x.target.value; setFirst(next); }}>{able.filter((p) => p.id === id || !going.includes(p.id)).map((p) => <option key={p.id} value={p.id}>{p.name} (PS {p.hp.now}/{p.hp.max})</option>)}</select>
+            </label>
+          ))}
           <ReactionSelect value={reactions} onChange={setReactions} />
           <div className="row-actions">
-            <button className="primary" disabled={busy} onClick={() => onFight([first], reactions)}>Comincia la lotta</button>
+            <button className="primary" disabled={busy} onClick={() => go(false)}>{!together || !missing.length ? "Comincia la lotta" : ready ? "Cambia la mia scelta" : "Sono pronto"}</button>
+            {ready && missing.length > 0 && <button disabled={busy} onClick={() => go(true)}>Comincia senza aspettare</button>}
             {e.species && <button onClick={() => openDex(e.species)}>Guarda nel Pokédex</button>}
           </div>
         </>
@@ -401,6 +428,9 @@ function Tools({ v, busy, me, isAdmin, send, admin, onChange }) {
       {sure && <p className="muted">Torna a prima dell&apos;ultima giocata, con i suoi tiri, la lotta e gli acquisti fatti dopo, per tutti.</p>}
       {isAdmin && v.encounters.filter((e) => e.fighting).map((e) => (
         <button key={e.id} disabled={busy} onClick={() => window.confirm(`La lotta di ${e.trainer} finisce qui, senza vincitori. PS e strumenti restano come sono adesso. Va bene?`) && admin({ do: "stop", trainer: e.trainer_id }).then((ok) => ok && onChange())}>Interrompi la lotta di {e.trainer}</button>
+      ))}
+      {isAdmin && v.encounters.filter((e) => e.fighting && e.party?.length > 1).flatMap((e) => e.party).map((p) => (
+        <label key={p.id} className="check"><input type="checkbox" checked={p.auto} disabled={busy} onChange={(x) => admin({ do: "auto", trainer: p.id, on: x.target.checked })} /> In questa lotta il gioco sceglie per {p.name}</label>
       ))}
       {isAdmin && (
         <form onSubmit={(e) => { e.preventDefault(); admin({ do: "direct", text: note }).then((ok) => ok && setNote("")); }}>

@@ -45,7 +45,6 @@
 .pk-choice small.pk-eff.bad, .pk-choice small.pk-why { color: #f0b429; }
 .pk-hits { display: flex; align-items: center; gap: 8px; padding: 0 12px 8px; font-size: 13px; }
 .pk-tools button { flex: 1 1 auto; min-height: 44px; }
-.pk-battle select { min-height: 40px; }
 .pk-over { border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; background: #1d1d28; }
 .pk-over.won { border-color: #37704a; }
 .pk-over.lost { border-color: #7a3a3f; }
@@ -74,3 +73,14 @@
   .pk-moves { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
   .pk-tools button { flex: 0 1 auto; }
 }
+
+/* Several in the field: smaller cards, side by side. */
+.pk-group { display: grid; gap: 8px; min-width: 0; }
+.pk-group.many { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); align-items: end; }
+.pk-aim { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 0; padding: 0; margin: 0; }
+.pk-aim legend { padding: 0; margin-bottom: 6px; font-size: 14px; }
+.pk-aim button { min-height: 44px; border-radius: 10px; padding: 6px 12px; background: #232330; color: inherit; border: 1px solid var(--field-border); }
+.pk-aim button[aria-pressed="true"] { background: #4a2a33; border-color: #e08a72; box-shadow: inset 0 0 0 1px #e08a72; font-weight: 600; }
+.pk-targets { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 10px; font-size: 13px; }
+.pk-targets label.check { min-height: 36px; }
+.pk-turn { background: #211f36; border: 1px solid #4a4480; border-radius: 10px; padding: 10px 12px; }

@@ -44,6 +44,13 @@ export const pocketOf = (i: ItemEntry): Pocket =>
 /** What a Pokémon can carry: held items, and berries (p. 123). */
 export const canHold = (i: ItemEntry) => i.held || i.id.startsWith("bacca");
 
+/** A trainer with everything of theirs. */
+export interface Pack {
+  trainer: Trainer;
+  pokemon: { place: Place; ord: number; pokemon: Pokemon }[];
+  bag: { item: string; pocket: Pocket; qty: number; doses: number | null }[];
+}
+
 export class PokeroleTable {
   constructor(private sql: SqlStorage, private tx: <T>(f: () => T) => T) {}
 
@@ -300,6 +307,37 @@ export class PokeroleTable {
       this.addPokemon(id, p, s, rank, "iniziale", settings);
     });
     return { id, message: `${player} gioca ${t.name}, con ${p.nickname ? `${p.nickname} (${s.full_name})` : s.full_name}.` };
+  }
+
+  /** One's own trainer whole, to bring it into another match of the same game. */
+  pack(keyHash: string): Pack | null {
+    const id = this.trainerOf(keyHash);
+    if (!id) return null;
+    return {
+      trainer: this.trainer(id),
+      pokemon: this.rows(id).map((r) => ({ place: r.place, ord: r.ord, pokemon: JSON.parse(r.data_json) as Pokemon })),
+      bag: this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ?", id).toArray().map((r) => ({ item: r.item_id, pocket: r.pocket, qty: r.qty, doses: r.doses })),
+    };
+  }
+
+  /** A trainer of another match sits down here: a copy, rested. The one left behind stays as it was. */
+  bring(keyHash: string, player: string, from: string, x: Pack, dex: Dex, settings: PokeroleSettings): { id: string; message: string } {
+    const id = newId();
+    const at = now();
+    const st = trainerStats(x.trainer, settings);
+    this.tx(() => {
+      if (this.sql.exec("SELECT 1 FROM seats WHERE player_key_hash = ?", keyHash).toArray().length) throw new Error("already_seated: hai già un allenatore in questa partita");
+      this.sql.exec("INSERT INTO pk_trainers (id, data_json, created_at, updated_at) VALUES (?, ?, ?, ?)", id, JSON.stringify({ ...x.trainer, hp: st.hp, will: st.will } satisfies Trainer), at, at);
+      this.sql.exec("INSERT INTO seats (character_id, player_key_hash, display_name, claimed_at, last_seen_at) VALUES (?, ?, ?, ?, ?)", id, keyHash, player, at, at);
+      for (const { place, ord, pokemon: p } of x.pokemon) {
+        const s = dex.species[p.species];
+        const stats = s ? pokemonStats(p, s, settings) : null;
+        this.sql.exec("INSERT INTO pk_pokemon (id, trainer_id, place, ord, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)", newId(), id, place, ord, JSON.stringify({ ...p, hp: stats?.hp ?? p.hp, will: stats?.will ?? p.will, status: [] } satisfies Pokemon), at);
+        this.met(p.species, true);
+      }
+      for (const i of x.bag) this.sql.exec("INSERT INTO pk_bag (trainer_id, item_id, pocket, qty, doses) VALUES (?, ?, ?, ?, ?)", id, i.item, i.pocket, i.qty, i.doses);
+    });
+    return { id, message: `${player} gioca ${x.trainer.name}, che arriva da «${from}» con la sua squadra.` };
   }
 
   /** A new Pokémon goes to the team, or to the box when the team is full. */
@@ -676,9 +714,9 @@ export class PokeroleTable {
   }
 
   /** What a battle leaves: HP, will, problems, what they carried, the bag. */
-  afterBattle(trainerId: string, o: { mons: { id: string; hp: number; will: number; status: string[]; held: string | null; training: number }[]; bag: { id: string; qty: number; doses: number | null }[]; carried: string[]; won: boolean; money: number }, settings: PokeroleSettings) {
+  afterBattle(trainerId: string, o: { mons: { id: string; hp: number; will: number; status: string[]; held: string | null; training: number }[]; bag: { id: string; qty: number; doses: number | null }[]; carried: string[]; won: boolean; money: number; hp?: number }, settings: PokeroleSettings) {
     const t = this.trainer(trainerId);
-    this.saveTrainer(trainerId, { ...t, money: t.money + o.money, will: o.won ? Math.max(t.will, Math.min(trainerStats(t, settings).will, t.will + 1)) : t.will });
+    this.saveTrainer(trainerId, { ...t, ...(o.hp === undefined ? {} : { hp: o.hp }), money: t.money + o.money, will: o.won ? Math.max(t.will, Math.min(trainerStats(t, settings).will, t.will + 1)) : t.will });
     for (const m of o.mons) {
       const r = this.sql.exec<PokemonRow>("SELECT * FROM pk_pokemon WHERE id = ? AND trainer_id = ?", m.id, trainerId).toArray()[0];
       if (!r) continue;

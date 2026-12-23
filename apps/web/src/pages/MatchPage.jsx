@@ -257,6 +257,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
       {picking && !spectator && (
         <SeatPicker
           matchId={matchId}
+          campaignId={info.match.campaign_id}
           seats={seats}
           onClose={mine ? () => setPicking(false) : null}
           onWatch={isAdmin ? () => { setPicking(false); setWatch(true); } : null}
@@ -907,32 +908,43 @@ function MatchItems({ items }) {
   );
 }
 
-function SeatPicker({ matchId, seats, onClose, onWatch, onDone, fail }) {
+/**
+ * Who one plays (Riccardo, 23/12/2026: the characters of the game are not all at the table by themselves).
+ * A menu with those one may take, or a new one. Nobody sits down until it is chosen.
+ */
+function SeatPicker({ matchId, campaignId, seats, onClose, onWatch, onDone, fail }) {
   const [name, setName] = useState(localStorage.getItem(NAME_KEY) ?? "");
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
   const mine = seats.my_character_id;
-  const claim = async (ch) => {
+  // Someone else's custom character is not offered (21/12/2026). Once the story has begun the party is fixed: only a PC of the party can be taken back.
+  const free = seats.characters.filter((ch) => ch.id !== mine && !ch.seat && !ch.party_npc && !ch.fallen && ch.owner !== "other" && (!seats.started || ch.party_pc));
+  const groups = [["Da riprendere", free.filter((ch) => ch.party_pc)], ["Creati da te", free.filter((ch) => !ch.party_pc && ch.owner === "mine")], ["Già pronti", free.filter((ch) => !ch.party_pc && ch.owner !== "mine")]].filter(([, list]) => list.length);
+  const ch = free.find((x) => x.id === picked);
+  const held = seats.characters.filter((x) => x.seat && !x.seat.mine);
+  const claim = async (e) => {
+    e.preventDefault();
+    if (!ch) return;
     if (!name.trim()) return fail(new Error("Scrivi il tuo nome"));
     if (mine && !window.confirm(`Lasci il tuo personaggio attuale per ${ch.name}?`)) return;
     localStorage.setItem(NAME_KEY, name.trim());
+    setBusy(true);
     try {
       onDone(await api.claimSeat(matchId, ch.id, name.trim(), !!mine));
     } catch (err) {
       fail(err);
+    } finally {
+      setBusy(false);
     }
   };
   return (
     <div className="modal-backdrop">
-      <div className="modal">
+      <div className="modal seat-picker">
         <div className="card-title">
-          <h2>Scegli il tuo personaggio</h2>
+          <h2>Chi giochi?</h2>
           {onWatch && <button onClick={onWatch}>Guarda da spettatore</button>}
           {onClose && <button onClick={onClose}>Chiudi</button>}
         </div>
-        <label className="field-row">
-          <span>Il tuo nome</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Come ti vedono gli altri" maxLength={40} />
-        </label>
-        {seats.characters.length === 0 && <p className="muted">Nessun personaggio disponibile: l'admin deve importarli.</p>}
         {/* Play by post: the browser's key is the player. Incognito or another device is a new player. */}
         {seats.started && !mine && (
           <p className="picker-hint">
@@ -940,22 +952,32 @@ function SeatPicker({ matchId, seats, onClose, onWatch, onDone, fail }) {
             questo browser non ti riconosce: apri il tuo <strong>«Link per rientrare»</strong>, oppure chiedi all'admin di liberare il posto.
           </p>
         )}
-        <div className="cards">
-          {seats.characters.filter((ch) => ch.owner !== "other" || ch.seat).map((ch) => {
-            // Someone else's custom character is not offered (Riccardo, 21/12/2026). Once the story has begun the party is fixed: only a PC of the party can be taken back.
-            const taken = (ch.seat && !ch.seat.mine) || ch.party_npc || (seats.started && !ch.party_pc);
-            return (
-              <button key={ch.id} className="card card-btn" disabled={!!taken} onClick={() => claim(ch)} style={{ borderLeft: `4px solid ${ch.color}` }}>
-                <div className="card-title">
-                  <strong>{ch.name}</strong>
-                  {ch.party_npc ? <span className="tag">PNG del party</span> : ch.seat ? <span className="tag">{ch.seat.mine ? "tuo" : ch.seat.display_name}</span> : seats.started && !ch.party_pc ? <span className="tag">non nel party</span> : <span className="tag ok">{ch.party_pc ? "da riprendere" : ch.owner === "mine" ? "creato da te" : "libero"}</span>}
-                </div>
-                <div className="card-meta">{ch.concept || "—"}{ch.verified ? "" : " · scheda non verificata"}</div>
-                {ch.seat && !ch.seat.mine && seats.started && <div className="card-meta">È tuo? Usa il tuo link per rientrare, o chiedi all'admin di liberarlo.</div>}
-              </button>
-            );
-          })}
-        </div>
+        <form onSubmit={claim}>
+          <label className="picker-field">
+            <span>Il tuo nome</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Come ti vedono gli altri" maxLength={40} />
+          </label>
+          {groups.length > 0 ? (
+            <>
+              <label className="picker-field">
+                <span>Un personaggio che esiste già</span>
+                <select value={ch ? picked : ""} onChange={(e) => setPicked(e.target.value)}>
+                  <option value="">Scegli…</option>
+                  {groups.map(([label, list]) => <optgroup key={label} label={label}>{list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>)}
+                </select>
+              </label>
+              {ch && <p className="picker-who" style={{ borderLeftColor: ch.color }}><strong>{ch.name}</strong>{ch.concept ? `, ${ch.concept}` : ""}{ch.verified ? "" : " · scheda non verificata"}</p>}
+              <button className="primary" disabled={!ch || busy}>{ch ? `Gioca ${ch.name}` : "Gioca questo personaggio"}</button>
+            </>
+          ) : <p className="muted">{seats.started ? "Nessun personaggio del gruppo è rimasto senza giocatore." : "Non ci sono personaggi liberi."}</p>}
+        </form>
+        {!seats.started && (
+          <div className="picker-new">
+            <p>{groups.length > 0 ? "Oppure inventane" : "Inventane"} uno tuo: lo giocherai solo tu.</p>
+            <button onClick={() => go(`/create/${campaignId}/${matchId}`)}>Crea un personaggio nuovo</button>
+          </div>
+        )}
+        {held.length > 0 && <p className="muted">Già al tavolo: {held.map((x) => `${x.name} (${x.seat.display_name})`).join(", ")}.</p>}
       </div>
     </div>
   );

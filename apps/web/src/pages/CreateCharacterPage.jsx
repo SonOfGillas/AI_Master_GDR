@@ -44,7 +44,9 @@ function baseValue(skills, name, chars) {
   return m[2] === "/" ? Math.floor(v / Number(m[3])) : m[2] === "*" ? v * Number(m[3]) : v;
 }
 
-export default function CreateCharacterPage({ campaignId, fail }) {
+export default function CreateCharacterPage({ campaignId, matchId = null, fail }) {
+  // From a match one goes back to it, to sit down with the new character.
+  const back = matchId ? `/match/${matchId}` : `/campaign/${campaignId}`;
   const [info, setInfo] = useState(null);
   const [step, setStep] = useState(0);
   const [ch, setCh] = useState({ occupation_points: {}, personal_points: {}, texts: {}, age_deduct: {}, characteristics: {} });
@@ -108,7 +110,7 @@ export default function CreateCharacterPage({ campaignId, fail }) {
         <div className="empty-state">
           <h2>{done.name} è pronto</h2>
           <p>Lo trovi tra i personaggi liberi di ogni partita di questa campagna. Solo tu puoi giocarlo.</p>
-          <button className="primary" onClick={() => go(`/campaign/${campaignId}`)}>Torna alla campagna</button>
+          <button className="primary" onClick={() => go(back)}>{matchId ? "Torna alla partita" : "Torna alla campagna"}</button>
         </div>
       </div>
     );
@@ -119,7 +121,7 @@ export default function CreateCharacterPage({ campaignId, fail }) {
         <div className="empty-state">
           <h2>Creazione non ancora disponibile</h2>
           <p>Per questa campagna mancano le regole di creazione dei personaggi. Chiedi all'admin.</p>
-          <button onClick={() => go(`/campaign/${campaignId}`)}>Torna alla campagna</button>
+          <button onClick={() => go(back)}>{matchId ? "Torna alla partita" : "Torna alla campagna"}</button>
         </div>
       </div>
     );
@@ -172,7 +174,7 @@ export default function CreateCharacterPage({ campaignId, fail }) {
           <p>Segui i passi del manuale. I dadi li tira il server, una volta sola: ricaricare la pagina non li ritira.</p>
         </div>
         <div className="head-actions">
-          <button onClick={() => go(`/campaign/${campaignId}`)}>Torna alla campagna</button>
+          <button onClick={() => go(back)}>{matchId ? "Torna alla partita" : "Torna alla campagna"}</button>
         </div>
       </div>
 

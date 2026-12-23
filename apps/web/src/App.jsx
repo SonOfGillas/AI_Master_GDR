@@ -75,7 +75,7 @@ export default function App() {
   if (route.name === "join") page = <JoinPage campaignId={route.params[0]} token={route.params[1]} {...ctx} />;
   else if (route.name === "campaign") page = <CampaignPage campaignId={route.params[0]} {...ctx} />;
   else if (route.name === "match") page = <MatchPage matchId={route.params[0]} {...ctx} />;
-  else if (route.name === "create") page = <CreateCharacterPage campaignId={route.params[0]} {...ctx} />;
+  else if (route.name === "create") page = <CreateCharacterPage campaignId={route.params[0]} matchId={route.params[1] ?? null} {...ctx} />;
   else if (route.name === "content") page = <ContentPage campaignId={route.params[0]} {...ctx} />;
   else if (route.name === "pokedex") page = <Suspense fallback={<div className="panel"><p className="muted">Carico…</p></div>}><PokedexAdmin key={route.params[0]} campaignId={route.params[0]} {...ctx} /></Suspense>;
   else page = <HomePage {...ctx} />;

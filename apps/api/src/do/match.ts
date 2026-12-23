@@ -38,7 +38,7 @@ import { facing, PokeroleArena, type ArenaSetup } from "../games/pokerole/arena"
 import { PokeroleStory, type BattleAct, type Host as StoryHost, type StoryAct } from "../games/pokerole/story";
 import type { Choice } from "../games/pokerole/battle";
 import type { Order } from "../games/pokerole/opponent";
-import { PokeroleTable, type Dex, type Pocket, type PokemonFix } from "../games/pokerole/table";
+import { PokeroleTable, type Dex, type Pocket, type PokemonFix, type Pack } from "../games/pokerole/table";
 import { pushConfigured, sendPush, type PushPayload } from "../push";
 import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
@@ -815,6 +815,16 @@ export class MatchDO extends DurableObject<Env> {
       return { hash: seat.player_key_hash, payload };
     });
     this.ctx.waitUntil(this.sendPushes(sends).catch((err) => console.warn("push", err)));
+  }
+
+  /** Pokérole, a battle fought together: the choice has passed to someone who may not be looking. */
+  private pushBattleTurn(trainerId: string, round: number): void {
+    if (!pushConfigured(this.env)) return;
+    const seat = this.sql.exec<{ player_key_hash: string }>("SELECT player_key_hash FROM seats WHERE character_id = ?", trainerId).toArray()[0];
+    if (!seat) return;
+    const matchId = getMeta(this.sql, "match_id") ?? "";
+    const payload: PushPayload = { title: `Tocca a te, ${this.characterName(trainerId) ?? ""}`, body: `${getMeta(this.sql, "title") ?? "Partita"}, lotta, round ${round}.`, url: `#/match/${matchId}`, tag: `match-${matchId}` };
+    this.ctx.waitUntil(this.sendPushes([{ hash: seat.player_key_hash, payload }]).catch((err) => console.warn("push", err)));
   }
 
   // ---------- the daily reminder (Riccardo, 23/12/2026) ----------
@@ -5727,6 +5737,21 @@ export class MatchDO extends DurableObject<Env> {
     return this.pkView(keyHash);
   }
 
+  /** This player's trainer here, for another match of the same game (JSON), or null. */
+  async pkPack(keyHash: string): Promise<string> {
+    await this.pkSettings();
+    return JSON.stringify(this.pk.pack(keyHash));
+  }
+
+  async pkBring(keyHash: string, player: string, from: string, pack: string): Promise<string> {
+    const settings = await this.pkSettings();
+    const x = JSON.parse(pack) as Pack;
+    const dex = await this.pkData({ species: [...new Set(x.pokemon.map((p) => p.pokemon.species))] });
+    const { id, message } = this.pk.bring(keyHash, player, from, x, dex, settings);
+    this.systemMessage(message, id);
+    return this.pkView(keyHash);
+  }
+
   /** Before the story begins a player may start over; afterwards only the admin removes a trainer. */
   async pkRemove(keyHash: string | null, trainerId: string | null): Promise<string> {
     await this.pkSettings();
@@ -5844,11 +5869,12 @@ export class MatchDO extends DurableObject<Env> {
     const settings = await this.pkSettings();
     const id = this.pkMine(keyHash)!;
     const { trainer, team, bag } = this.pk.fighters(id);
-    const size = setup.kind === "wild" ? 1 : setup.size;
+    // Without `slots` it is a page of before the group battles: a wild one always came alone.
+    const size = setup.kind === "wild" && setup.slots === undefined ? 1 : setup.size;
     const foes = setup.species ? Array.from({ length: size }, () => setup.species!) : await this.campaign().pkSomeSpecies(facing(setup.rank), size);
     const { species } = await this.pkData({ species: [...team.map((x) => x.pokemon.species), ...foes] });
     const dex = await this.pkData(this.arena.needs(team, species, foes, setup.rank, bag));
-    this.arena.start(id, trainer, team, bag, foes, setup, { ...dex, species }, settings);
+    this.arena.start([{ id, trainer, team, bag, order: setup.team, reactions: setup.reactions, slots: setup.slots, inside: setup.inside }], foes, { ...setup, foes: setup.slots }, { ...dex, species }, settings);
     return this.pkArena(keyHash);
   }
 
@@ -5921,7 +5947,7 @@ export class MatchDO extends DurableObject<Env> {
       meet: (q) => this.campaign().pkMeet(q), named: (kind, names) => this.campaign().pkNamed(kind, names),
       family: async (id) => JSON.parse(await this.campaign().pkLine(id)) as SpeciesEntry[], teachable: (types, power) => this.campaign().pkTeachable(types, power), shop: async () => this.campaign().pkShop(),
       running: () => this.runningTurn(), fail: (id, error) => this.failTurn(id, error), turnInfo: () => this.turnStatus(),
-      notify: (text, checks, challenged) => this.pushAfterMaster(text, checks, challenged), remind: () => void this.armReminder(false),
+      notify: (text, checks, challenged) => this.pushAfterMaster(text, checks, challenged), turnOf: (id, round) => this.pushBattleTurn(id, round), remind: () => void this.armReminder(false),
     };
   }
   /** Tests replace the dice. */
@@ -5959,7 +5985,9 @@ export class MatchDO extends DurableObject<Env> {
       case "again": this.story.again(who()); break;
       case "retry": this.story.retry(); break;
       case "train": await this.story.train(mine(), act); break;
-      case "fight": await this.story.fight(mine(), { team: act.team, reactions: act.reactions }); break;
+      case "fight": await this.story.fight(mine(), act); break;
+      case "join": this.story.join(mine(), act.encounter); break;
+      case "auto": this.story.auto(act.trainer, act.on); break;
       case "center": await this.story.center(mine()); break;
       case "treat": await this.story.treat(mine(), act.item, act.pokemon); break;
       case "trade": await this.story.trade(mine(), act); break;
@@ -5992,7 +6020,8 @@ export class MatchDO extends DurableObject<Env> {
       case "choose": this.story.choose(id, act.seq, act.choice); break;
       case "undo": this.fights.undo(id, act.seq); break;
       case "react": this.story.react(id, act.reactions); break;
-      case "ball": this.story.ballAfter(id, act.seq, act.item); break;
+      case "ball": this.story.ballAfter(id, act.seq, act.item, act.target); break;
+      case "auto": this.story.auto(id, act.on); break;
       case "close": await this.story.close(id, act.seq); break;
     }
     return this.pkStoryBattle(keyHash, null);

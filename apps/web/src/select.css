@@ -1,0 +1,60 @@
+/* Every drop-down of the app, in one place. The closed one looks the same everywhere; the open list is drawn
+   too where the browser allows it (base-select), and elsewhere it is the system's, in dark.
+   `:root` in front: it has to win over the single pages, whose styles arrive later. */
+
+:root select:not([multiple]) {
+  appearance: none;
+  color-scheme: dark;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 38px 8px 12px;
+  color: #e8e6f0;
+  background-color: #1d1d29;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23c4b5fd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 13px center;
+  background-size: 12px 8px;
+  border: 1px solid #45455a;
+  border-radius: 10px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s, box-shadow .15s;
+}
+:root select:not([multiple]):hover:enabled { border-color: var(--accent-text); background-color: #242433; }
+:root select:not([multiple]):focus-visible { outline: none; border-color: var(--accent-text); box-shadow: 0 0 0 3px rgb(109 91 208 / .45); }
+:root select:not([multiple]):disabled { opacity: .5; cursor: not-allowed; }
+:root select option, :root select optgroup { background-color: #1d1d29; color: #e8e6f0; }
+
+@media (min-width: 900px) {
+  :root select:not([multiple]) { min-height: 38px; padding-block: 6px; }
+}
+
+@supports (appearance: base-select) {
+  :root select:not([multiple]), :root select:not([multiple])::picker(select) { appearance: base-select; }
+  :root select:not([multiple]) { background-image: none; padding-right: 12px; align-items: center; gap: 10px; text-align: left; }
+  :root select:not([multiple])::picker-icon {
+    content: ""; flex: none; width: 8px; height: 8px; margin: -4px 3px 0 auto;
+    border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s, margin .15s;
+  }
+  :root select:not([multiple]):open { border-color: var(--accent-text); }
+  :root select:not([multiple]):open::picker-icon { transform: rotate(225deg); margin-top: 4px; }
+
+  :root select:not([multiple])::picker(select) {
+    margin-block: 6px; padding: 6px; min-width: anchor-size(width); max-width: min(92vw, 460px); max-height: min(50dvh, 380px); overflow-y: auto;
+    color: #e8e6f0; background: #1d1d29; border: 1px solid #45455a; border-radius: 12px; box-shadow: 0 14px 40px rgb(0 0 0 / .55);
+    scrollbar-width: thin; scrollbar-color: #45455a transparent;
+  }
+  :root select option { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 8px 10px; border-radius: 8px; background: none; white-space: normal; overflow-wrap: anywhere; }
+  :root select option:hover:enabled, :root select option:focus-visible { background: #2f2c4a; outline: none; }
+  :root select option:checked { background: rgb(109 91 208 / .3); color: #fff; font-weight: 600; }
+  :root select option:disabled { opacity: .45; }
+  :root select option::checkmark { content: "✓"; order: 1; margin-left: auto; color: var(--accent-text); }
+  @media (min-width: 900px) { :root select option { min-height: 34px; padding-block: 6px; } }
+}
+@media (prefers-reduced-motion: reduce) { :root select:not([multiple]), :root select:not([multiple])::picker-icon { transition: none; } }
+
+@supports (appearance: base-select) {
+  :root select optgroup { background: none; padding: 6px 4px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  :root select optgroup option { font-size: 15px; }
+}

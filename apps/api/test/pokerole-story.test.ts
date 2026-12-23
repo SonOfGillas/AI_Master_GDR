@@ -7,7 +7,7 @@ import { Engine, makeBook, type Dice, type Option } from "../src/games/pokerole/
 import { seal, sealBonus, sealDice } from "../src/games/pokerole/capture";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
 import { foeCount, foeRank, outcomeOf, trainingPoints, typesOf } from "../src/games/pokerole/encounters";
-import { inWords, onlyFacts, parse, PlanSchema, staysDown, wrong } from "../src/games/pokerole/plan";
+import { inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong } from "../src/games/pokerole/plan";
 import type { PokemonDraft, TrainerDraft } from "../src/games/pokerole/rules";
 import { PokeroleSettingsSchema } from "../src/games/pokerole/settings";
 import { told } from "../src/match/repeats";
@@ -188,6 +188,12 @@ describe("rules of the story", () => {
     expect(wrong(r.value, ["Ada Ferri"], told(["La botola cede e scopre una scala di pietra."]), false)).toContain("lascia la scena com'era");
   });
 
+  it("a telling cut by its limit ends at a whole sentence", () => {
+    expect(whole("Granchione arretra. «Ancora!» E alla fine Bru")).toBe("Granchione arretra. «Ancora!»");
+    expect(whole("Granchione arretra. Poi sorride.")).toBe("Granchione arretra. Poi sorride.");
+    expect(whole("Granchione arretra e")).toBe("Granchione arretra e");
+  });
+
   it("nobody is told as down, or caught, when it is not so", () => {
     const text = "Fumo scatta in avanti. Granchione sviene sulla sabbia! La Ball si chiude con uno scatto. Il vento cala.";
     expect(onlyFacts(text, ["Fumo", "Granchione"], false)).toBe("Fumo scatta in avanti. Il vento cala.");
@@ -211,18 +217,18 @@ describe("rules of the story", () => {
     let e = fight("iniziale", () => 6);
     expect(mine(e)).toMatchObject({ item: "sfera", dice: 3, need: 1, seal: 4, wants: 3, bonus: 0 });
     e.choose(0, { type: "ball", item: "sfera" });
-    expect(e.b.caught).toEqual({ mon: "w", item: "sfera", fainted: false });
+    expect(e.b.caught).toEqual([{ mon: "w", item: "sfera", fainted: false, team: 0 }]);
     expect(e.b.over!.winner).toBe(0);
-    expect(e.b.sides[0].bag[0]!.qty).toBe(1);
+    expect(e.b.teams[0]!.bag[0]!.qty).toBe(1);
     // Four successes on eight: it breaks. All misses: it is only to be picked up.
     e = fight("avanzato", () => 6);
     mine(e);
     e.choose(0, { type: "ball", item: "sfera" });
-    expect([e.b.caught, e.b.sides[0].thrown, e.b.sides[0].bag[0]!.qty]).toEqual([undefined, undefined, 1]);
+    expect([e.b.caught, e.b.teams[0]!.thrown, e.b.teams[0]!.bag[0]!.qty]).toEqual([undefined, undefined, 1]);
     e = fight("iniziale", () => 1);
     mine(e);
     e.choose(0, { type: "ball", item: "sfera" });
-    expect([e.b.caught, e.b.sides[0].thrown]).toEqual([undefined, ["sfera"]]);
+    expect([e.b.caught, e.b.teams[0]!.thrown]).toEqual([undefined, ["sfera"]]);
   });
 });
 
@@ -352,6 +358,96 @@ describe("the story in a match", () => {
     const back = await s.table();
     expect([back.team.length, back.bag.find((i: any) => i.id === "sfera").qty]).toEqual([1, 2]);
     expect((await s.view()).encounters).toEqual([]);
+  });
+
+  it("two players against a pack: each says how they go in, answers in their own time, and it is settled for both", async () => {
+    let step = 0;
+    const both = ["Ada Ferri", "Bruno Neri"];
+    const s = await story({ planner: () => (++step === 2 ? plan({ incontro: { chi: "tutti", specie: ["Granchione"], quanti: 6, livello: "facile", campo: "nebbia" } }, both) : plan({}, both)) }, true);
+    await s.act({ do: "say", text: "Cerco qualcuno tra gli scogli" });
+    let v = await s.turn("Vado con lei", s.b);
+    // Two able Pokémon: never more than three, whatever was asked.
+    expect(v.encounters).toHaveLength(1);
+    expect(v.encounters[0]).toMatchObject({ mine: true, trainer: "Ada Ferri e Bruno Neri", kind: "wild", count: 3, challenge: expect.stringContaining("Si vede poco") });
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("3 Granchione selvatici");
+    const tb = (await s.table(s.b)).id;
+    // One is ready: it does not start yet.
+    expect((await s.act({ do: "fight", team: [], reactions: "incassa" })).status).toBe(200);
+    v = await s.view(s.b);
+    expect([v.fight, v.encounters[0].party.map((p: any) => p.ready)]).toEqual([null, [true, false]]);
+    expect((await s.act({ do: "fight", team: [], reactions: "incassa" }, s.b)).status).toBe(200);
+    const see = async (key: string) => (await call("GET", `${s.base}/story/battle`, undefined, key)).data.battle;
+    const act = (key: string, b: object) => call("POST", `${s.base}/story/battle`, b, key);
+    let [a, b] = [await see(s.a), await see(s.b)];
+    expect([a.id === b.id, a.foe.actives.length, a.allies.map((x: any) => x.name), b.allies.map((x: any) => x.name)]).toEqual([true, 3, ["Bruno Neri"], ["Ada Ferri"]]);
+    // Of a companion's only the bar.
+    expect(typeof a.allies[0].mons[0].hp).toBe("number");
+    // Only one of them is asked, and the story waits for that one alone.
+    expect([a, b].filter((x) => x.ask)).toHaveLength(1);
+    const [now, other] = a.ask ? [s.a, s.b] : [s.b, s.a];
+    const [me, you] = a.ask ? [a, b] : [b, a];
+    expect(you.waits).toBe(a.ask ? "Ada Ferri" : "Bruno Neri");
+    expect((await s.view()).round).toMatchObject({ phase: "lotta", waiting: [you.waits] });
+    expect((await act(other, { do: "choose", seq: you.seq, choice: { type: "finish" } })).status).toBe(400);
+    // One takes back only one's own.
+    const next = (await act(now, { do: "choose", seq: me.seq, choice: { type: "finish" } })).data.battle;
+    expect(next.can_undo).toBe(true);
+    expect((await act(other, { do: "undo", seq: next.seq })).data.message).toContain("di un compagno");
+    // Bruno has to go: the server plays for him, and Ada goes on alone until the end.
+    expect((await s.admin({ do: "auto", trainer: tb, on: true })).status).toBe(200);
+    for (let i = 0; i < 200; i++) {
+      a = await see(s.a);
+      if (a.over) break;
+      expect([a.waits, !!a.ask]).toEqual([null, true]);
+      const o = a.ask.options.find((x: any) => ["move", "take"].includes(x.type) && !x.why) ?? a.ask.options.find((x: any) => ["finish", "switch"].includes(x.type));
+      expect((await act(s.a, { do: "choose", seq: a.seq, choice: { type: o.type, ...(o.move ? { move: o.move } : {}), ...(o.to ? { to: o.to, when: o.when } : {}) } })).status).toBe(200);
+    }
+    expect(a.over).toBeTruthy();
+    await s.drain();
+    const round = s.asked.filter((x) => x.role === "battle").at(-1)!;
+    expect(round.system.length + round.user.length).toBeLessThan(6_000);
+    // Whoever closes it closes it for both, once.
+    expect((await act(s.b, { do: "close", seq: (await see(s.b)).seq })).status).toBe(200);
+    expect((await act(s.a, { do: "close", seq: a.seq })).status).not.toBe(200);
+    await s.drain();
+    v = await s.view();
+    expect([v.encounters, v.fight]).toEqual([[], null]);
+    const told = v.messages.filter((m: any) => m.meta?.battle);
+    expect(told).toHaveLength(1);
+    expect(told[0].content).toContain("Lotta di Ada Ferri e Bruno Neri contro 3 Granchione selvatici");
+    expect(told[0].meta.battle.trained.map((t: any) => t.name).sort()).toEqual(["Cenere", "Fumo"]);
+    expect(s.asked.filter((x) => x.role === "planner").at(-1)!.user).toContain("Ada Ferri e Bruno Neri contro");
+  });
+
+  it("the players' characters are never among the Master's own people", async () => {
+    const both = ["Ada Ferri", "Bruno Neri"];
+    const s = await story({ planner: () => plan({ scena: { luogo: "Molo", ambiente: "acqua", presenti: ["Bruno Neri", "Orsola", "Elio Ferri"] }, persone: [{ nome: "Bruno", scheda: "un pescatore" }, { nome: "Elio Ferri", scheda: "il nonno" }] }, both) }, true);
+    for (let i = 0; i < 2; i++) {
+      await s.act({ do: "say", text: "Guardo il mare" });
+      await s.turn("Aspetto", s.b);
+    }
+    const told = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(told).toContain("Presenti: Orsola, Elio Ferri.");
+    expect(told).toContain("Personaggi dei giocatori: Ada Ferri, Bruno Neri.");
+    expect(told).toContain("- Elio Ferri: il nonno");
+    expect(told).not.toContain("un pescatore");
+  });
+
+  it("a companion may step in; whoever does not answer is not waited for", async () => {
+    let step = 0;
+    const both = ["Ada Ferri", "Bruno Neri"];
+    const s = await story({ planner: () => (++step === 2 ? plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }, both) : plan({}, both)) }, true);
+    await s.act({ do: "say", text: "Cerco qualcuno tra gli scogli" });
+    const v = await s.turn("Resto sul molo", s.b);
+    expect(v.encounters[0]).toMatchObject({ mine: false, can_join: true });
+    expect((await s.act({ do: "join", encounter: v.encounters[0].id }, s.b)).status).toBe(200);
+    expect((await s.act({ do: "join", encounter: v.encounters[0].id }, s.b)).status).toBe(400);
+    await s.act({ do: "fight", team: [] });
+    expect((await s.view()).fight).toBeNull();
+    expect((await s.act({ do: "fight", team: [], now: true })).status).toBe(200);
+    expect([!!(await s.view()).fight, !!(await s.view(s.b)).fight]).toEqual([true, false]);
+    // Left out of it, he plays on.
+    expect((await s.act({ do: "say", text: "Guardo la lotta" }, s.b)).status).toBe(200);
   });
 
   it("a battle left half-way: the admin stops it, what has happened in it stays, and the story goes on", async () => {

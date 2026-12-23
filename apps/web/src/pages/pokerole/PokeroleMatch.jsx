@@ -5,6 +5,7 @@ import { go, useRoute } from "../../router.js";
 import AdminGifts from "./AdminGifts.jsx";
 import PokemonSheet from "./PokemonSheet.jsx";
 import SettingsSummary from "./SettingsSummary.jsx";
+import { capital } from "./data.js";
 import { Bag, Companions, Dex, Team, TrainerSheet } from "./Table.jsx";
 import TrainerCreate from "./TrainerCreate.jsx";
 import "./pokedex.css";
@@ -16,6 +17,37 @@ const DexPage = lazy(() => import("./DexPage.jsx"));
 const Direction = lazy(() => import("./Direction.jsx"));
 const Story = lazy(() => import("./Story.jsx"));
 const REFRESH_MS = 20_000;
+
+/** One who has no trainer here yet: a new one, or one of theirs from another match of this game. */
+function Welcome({ table, onNew, onBring }) {
+  const [old, setOld] = useState([]);
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    // A server of before does not know the question: then one can only create.
+    table.oldTrainers().then((d) => setOld(d.trainers), () => {});
+  }, [table]);
+  const t = old.find((x) => x.match === picked);
+  return (
+    <div className="pk-welcome">
+      <h2>Chi porti al tavolo?</h2>
+      {old.length > 0 && (
+        <div className="pk-old">
+          <label className="pk-field"><span>Un allenatore che hai già</span>
+            <select value={picked} onChange={(e) => setPicked(e.target.value)}>
+              <option value="">Scegli…</option>
+              {old.map((x) => <option key={x.match} value={x.match}>{x.name} · {x.title}</option>)}
+            </select>
+          </label>
+          {t && <p>Rango {t.rank}{t.badges ? `, ${t.badges === 1 ? "1 medaglia" : `${t.badges} medaglie`}` : ""}. In squadra: {t.team.map(capital).join(", ")}{t.box ? `, più ${t.box} nel Box` : ""}. Arriva riposato, con borsa e soldi. Nell&apos;altra partita resta com&apos;è.</p>}
+          <button className="primary" disabled={!t || busy} onClick={async () => { setBusy(true); await onBring(t.match); setBusy(false); }}>{busy ? "Arriva…" : `Gioca con ${t?.name ?? "questo allenatore"}`}</button>
+        </div>
+      )}
+      <p>{old.length > 0 ? "Oppure creane uno nuovo: scegli" : "Crea il tuo allenatore: scegli"} chi sei e con quale Pokémon parti. Bastano pochi minuti, e puoi interrompere quando vuoi: le scelte restano su questo dispositivo.</p>
+      <button className={old.length > 0 ? "" : "primary"} onClick={onNew}>Crea un nuovo allenatore</button>
+    </div>
+  );
+}
 
 /**
  * A Pokérole match (docs/PIANO_POKEROLE.md, 3.2 and 3.3). The story comes first; then the trainer, the
@@ -103,11 +135,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
         </div>
       </div>
       {!me && !asAdmin && (
-        <div className="pk-welcome">
-          <h2>Crea il tuo allenatore</h2>
-          <p>Scegli chi sei e con quale Pokémon parti. Bastano pochi minuti, e puoi interrompere quando vuoi: le scelte restano su questo dispositivo.</p>
-          <button className="primary" onClick={() => go(`${base}/crea`)}>Comincia</button>
-        </div>
+        <Welcome table={table} onNew={() => go(`${base}/crea`)} onBring={(match) => run((t) => t.bring(match))} />
       )}
       {asAdmin && <p className="pk-note">Guardi la partita come admin: per giocare entra con un link d'invito.</p>}
       <div className="tabs pk-tabs" role="tablist" ref={bar}>

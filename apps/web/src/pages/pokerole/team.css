@@ -108,3 +108,7 @@ button.chip.chosen { background: #3a2f6b !important; border-color: #a78bfa !impo
     linear-gradient(90deg, #101018 40%, transparent) 0 0 / 40px 100% no-repeat local, linear-gradient(270deg, #101018 40%, transparent) 100% 0 / 40px 100% no-repeat local,
     linear-gradient(90deg, rgba(167, 139, 250, .32), transparent) 0 0 / 16px 100% no-repeat scroll, linear-gradient(270deg, rgba(167, 139, 250, .32), transparent) 100% 0 / 16px 100% no-repeat scroll;
 }
+
+.pk-old { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; width: 100%; max-width: 480px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.pk-old .pk-field { width: 100%; }
+.pk-welcome button:not(.primary) { min-height: 44px; padding: 8px 16px; border-radius: 10px; background: #232330; color: inherit; border: 1px solid var(--field-border); }

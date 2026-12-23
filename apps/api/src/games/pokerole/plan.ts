@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { coverage, isRepeat, repeatedIn, samePerson, type Told } from "../../match/repeats";
 import { clip } from "../../match/prep";
+import { CHALLENGE_IDS } from "./battle";
 import { LEVELS, PLACES } from "./encounters";
 
 // What the planner answers (prompts.ts), read with patience: too long is shortened, unknown fields are ignored, a
@@ -15,6 +16,7 @@ const List = <T extends z.ZodTypeAny>(item: T, max: number) =>
 const Text = (n: number) => S(n).pipe(z.string().min(1));
 const maybe = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => (v && typeof v === "object" && Object.keys(v).length ? v : null), t.nullable().catch(null));
 const Level = z.enum(LEVELS).catch("normale");
+const Challenge = z.enum(CHALLENGE_IDS).nullable().catch(null).default(null);
 const Bool = z.boolean().catch(false).default(false);
 const Bond = z.coerce.number().catch(0).transform((n) => Math.sign(Math.round(n))).default(0);
 
@@ -32,8 +34,8 @@ export const PlanSchema = z.object({
   minuti: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.coerce.number().nullable().catch(null).transform((n) => (n === null ? null : Math.max(0, Math.round(n))))).default(null),
   fino_a: S(20).catch("").default(""),
   ore: z.coerce.number().catch(0).transform((n) => Math.min(24 * 14, Math.max(0, Math.round(n)))).default(0),
-  incontro: maybe(z.object({ chi: Text(60), specie: List(Text(60), 3), livello: Level, obbligata: Bool })),
-  lotta: maybe(z.object({ chi: Text(60), avversario: Text(120), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool })),
+  incontro: maybe(z.object({ chi: Text(160), specie: List(Text(60), 3), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge })),
+  lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge })),
   chiudi_incontri: List(z.object({ chi: Text(60), esito: z.enum(["evitato", "fugge", "si_unisce"]).catch("evitato") }), 4),
   /** Medicines used in the telling, and a stop at the Center: the server does them for real. */
   usa: List(z.object({ chi: Text(60), strumento: Text(80), su: S(60).default("") }), 6),
@@ -131,4 +133,11 @@ export function staysDown(text: string, fallen: string[]): string {
 export function onlyFacts(text: string, standing: string[], caught: boolean): string {
   const sentences = text.match(/[^.!?…\n]+(?:[.!?…]+[»"”]?|(?=\n)|$)\s*/g) ?? [];
   return sentences.filter((s) => !(DOWN.test(s) && standing.some((n) => s.toLowerCase().includes(n.toLowerCase()))) && !(!caught && CAUGHT.test(s) && !/\b(non|libera|scappa|manca|evita|quasi)\b/i.test(s))).join("").replace(/[ \t]+/g, " ").trim();
+}
+
+/** A telling cut short by its limit ends at the last whole sentence. */
+export function whole(text: string): string {
+  const t = text.trim();
+  if (/[.!?…][»"”*]*$/.test(t)) return t;
+  return /^[\s\S]*[.!?…][»"”*]*(?=\s)/.exec(t)?.[0] ?? t;
 }

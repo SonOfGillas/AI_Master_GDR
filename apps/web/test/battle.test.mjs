@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { byRound, choiceOf, effect, groupOptions, latest, rollText } from "../src/pages/pokerole/battle.js";
+import { aimOf, byRound, choiceOf, effect, extraText, field, groupOptions, latest, rollText } from "../src/pages/pokerole/battle.js";
 
 assert.equal(rollText({ dice: 5, need: 1, minus: 0 }), "5 dadi · serve 1 successo");
 assert.equal(rollText({ dice: 1, need: 2, minus: 1 }), "1 dado · servono 2 successi · −1 successo di penalità");
@@ -19,4 +19,19 @@ assert.deepEqual(choiceOf({ type: "item", item: "i", targets: ["a"], max: 3 }, {
 const log = [{ round: 1, kind: "round", step: 1 }, { round: 1, kind: "roll", text: "x", step: 1 }, { round: 1, kind: "hit", text: "y", step: 2 }, { round: 2, kind: "round", step: 2 }];
 assert.deepEqual(byRound(log).map((r) => [r.round, r.lines.length]), [[2, 0], [1, 2]]);
 assert.deepEqual(latest(log, 2).map((x) => x.text), ["y"]);
+
+// One target picked for all the moves; allies and moves on several have their own choice.
+assert.deepEqual(aimOf({}, "f1"), { targets: [], pick: null, at: null });
+const two = [{ id: "f1" }, { id: "f2" }];
+assert.deepEqual([aimOf({ targets: two }, "f2").at, aimOf({ targets: two }, "f2").pick], [["f2"], null]);
+assert.deepEqual([aimOf({ targets: [{ id: "a", ally: true }] }, "f2").at, aimOf({ targets: [{ id: "a", ally: true }] }, "f2").pick], [["a"], "one"]);
+assert.deepEqual([aimOf({ targets: [...two, { id: "a", ally: true }], max: 3 }, "f1").at, aimOf({ targets: two, max: 2 }, "f1").pick], [["f1", "f2"], "many"]);
+assert.equal(aimOf({ category: "fisica", targets: [...two, { id: "a", ally: true }], max: 1 }, "f1").pick, null);
+assert.equal(aimOf({ category: "supporto", targets: [...two, { id: "a", ally: true }], max: 1 }, "f1").pick, "one");
+// A view of before the group battles still opens.
+const old = field({ me: { active: "x", mons: [{ id: "x" }, { id: "y" }] }, foe: { active: { id: "f" } } });
+assert.deepEqual([old.mine.length, old.foes.length, old.allies.length, old.human], [1, 1, 0, null]);
+assert.deepEqual(choiceOf({ type: "step", way: "in" }), { type: "step", way: "in" });
+assert.equal(extraText({ type: "help", dice: 3 }, "Fumo")[0], "Aiuta Fumo");
+assert.deepEqual(latest(log, 1).length, 2);
 console.log("battle: ok");

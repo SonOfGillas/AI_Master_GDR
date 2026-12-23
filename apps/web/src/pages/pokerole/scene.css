@@ -90,3 +90,15 @@
 @keyframes pk-blow { 0% { opacity: 0; transform: scale(.2); } 35% { opacity: .95; transform: scale(1); } 100% { opacity: 0; transform: scale(1.35); } }
 @keyframes pk-number { 0% { opacity: 0; transform: translate(-50%, 24px) scale(.6); } 25% { opacity: 1; transform: translate(-50%, 0) scale(1.15); } 100% { opacity: 1; transform: translate(-50%, 0); } }
 @keyframes pk-out { 0% { transform: none; filter: none; } 100% { transform: translateY(12%) rotate(8deg); filter: grayscale(1) brightness(.75); } }
+
+/* Groups on the stage. */
+.pk-stage .pk-group.many .pk-fighter-card { flex-direction: column; align-items: center; gap: 4px; --stand: 72px; }
+.pk-stage .pk-group.many .pk-fighter-card > div { width: 100%; padding: 6px 8px; font-size: 14px; }
+.pk-stage .pk-group.many .pk-types { display: none; }
+.pk-stage .pk-fighter-card.turn > div { border-color: #ffd873; box-shadow: 0 0 0 1px #ffd873; }
+.pk-stage .pk-fighter-card.aimed > div { border-color: #ff9b7e; box-shadow: 0 0 0 1px #ff9b7e; }
+.pk-stand > .pk-person { display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 50%; font-size: 30px; font-weight: 700; background: #4a4286; box-shadow: 0 0 0 3px #a9a3dc; position: relative; }
+@media (min-width: 700px) {
+  .pk-stage .pk-group.many .pk-fighter-card, .pk-stage .pk-group.many .pk-fighter-card.foe { --stand: 104px; }
+  .pk-stage .pk-group.foes { order: 2; align-self: start; }
+}

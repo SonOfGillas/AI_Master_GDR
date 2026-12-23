@@ -1450,8 +1450,8 @@ Round di lotta (450–690 in entrata, limite in uscita 220), scenario, master pl
 
 ### Che cosa resta, in ordine di importanza
 
-1. Caricare i dati del manuale in produzione: senza, a Pokérole non si gioca sul sito vero.
-2. Lotte di gruppo (fase 7): oggi ognuno lotta per conto suo.
+1. ~~Caricare i dati del manuale in produzione~~: fatto il 23/12/2026, con la pubblicazione dell'API della fase 6.
+2. ~~Lotte di gruppo (fase 7)~~: fatte, vedi sotto.
 3. Rivale, bande e capipalestra con agende attive, come i PNG di Call of Cthulhu. Sono chiamate nuove: prima serve la tabella dei token.
 4. Copertura delle mosse (fase 8): 603 su 851 automatiche, 162 in parte, 86 no. Contando quante specie le conoscono, è automatico l'88%; ai primi due ranghi il 96%.
 5. Scambi tra giocatori e liberazione di un Pokémon: oggi mancano, e lo scambio serve anche ad alcune evoluzioni.
@@ -1460,3 +1460,51 @@ Round di lotta (450–690 in entrata, limite in uscita 220), scenario, master pl
 8. Aggiornamenti in tempo reale al posto delle richieste ripetute ogni pochi secondi (piano, capitolo 8).
 9. Correzione dei valori dentro una lotta in corso: oggi l'admin può solo interromperla, e il giocatore annullare le scelte.
 10. Riordino del codice: `battle.ts` e `story.ts` sono lunghi e vanno divisi. Sposta codice esistente: serve prima l'ok di Riccardo.
+
+## Pokérole, fase 7: lotte di gruppo; menu a tendina e scelta del personaggio (23/12/2026)
+
+### Lotte di gruppo
+
+- **Più in campo**: fino a 3 Pokémon per giocatore, branchi fino a 6, più giocatori dalla stessa parte. Un tiro solo per le mosse su più bersagli, poi ognuno reagisce per sé. Le mosse ad area prendono anche i compagni.
+- **Ognuno coi suoi tempi**: la lotta aspetta solo chi deve scegliere, e gli manda la notifica «Tocca a te». Gli altri vedono di chi è il turno. Si annulla solo la propria ultima scelta.
+- **Chi è assente**: «Devo andare: scegli tu per me», anche dall'admin. Il server fa lottare i suoi Pokémon, non spende i suoi strumenti e non scappa.
+- **Incontri nella storia**: il Master può mettere un branco o uno sfidante davanti a più allenatori. Ognuno dice chi manda, e la lotta comincia quando tutti sono pronti, o senza aspettare. Un compagno può affiancarsi. Chi chiude, chiude per tutti: un messaggio solo, premi e catture a ciascuno.
+- **Allenatore in campo**: agisce, cerca riparo, può essere ferito. I suoi PS restano quelli anche dopo.
+- **Aiuta, difendi un alleato, ripari, 14 sfide ambientali** (nebbia, fango, incendio, sorgente…).
+- **Forza dei branchi**: conta il giocatore con la squadra meno forte, e un branco più numeroso è fatto di creature più deboli. Simulate 60 lotte per caso, due giocatori con uno o due Pokémon: facile si vince 75–100 volte su 100, normale 77–97, impegnativo 47–77, difficile 8–57. Prima, con il rango del più forte, si perdeva quasi sempre.
+
+### Altre richieste di Riccardo
+
+- **Menu a tendina**: un solo stile per tutta l'app (`select.css`), righe alte per il dito, scelta evidenziata. Dove il browser non sa disegnare la lista aperta (oggi soprattutto iPhone e Firefox) si vede quella del sistema, in scuro.
+- **Chi è al tavolo**: nessun personaggio è al tavolo da solo. In Call of Cthulhu, entrando, un menu offre quelli da riprendere, i propri e i già pronti, oppure se ne crea uno e si torna alla partita. In Pokérole si crea un allenatore o se ne porta uno da un'altra partita dello stesso gioco, in copia.
+- **Difetto corretto**: con due giocatori il Master metteva battute in bocca al secondo. Finiva tra i «presenti» della scena: ora il server lo toglie, e ogni chiamata sa per nome chi è dei giocatori.
+
+### Token per chiamata
+
+Misurati con il modello vero su 9 piani e 4 round di gruppo; il limite di 320 è arrivato dopo, per un round rimasto tronco, e non è ancora stato misurato.
+
+| Chiamata | Quando | Entrata, valore centrale | Massimo visto | Aggiunti ora | Uscita media | Uscita, limite | Costo medio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Piano del turno | ogni turno | 17.250 | 17.900 | 210 | 760 | 1.500, invariato | 0,24 centesimi di $ |
+| Round di lotta, uno contro uno | a ogni round | 450–690 | 690 | nessuno | 160 | 220, invariato | 0,03 |
+| Round di lotta, di gruppo | a ogni round | 610 | 820 | un round con più fatti | 180 | 220 → 320 | 0,03 |
+| Racconto | ogni turno | 5.200 | 5.400 | 40 | 420 | 750, invariato | 0,12 |
+
+Il resto dell'aumento del piano è la storia di prova più lunga. Le altre chiamate non cambiano.
+
+### Scelte da confermare, dove il manuale lascia spazio
+
+- «aiuta» e «difendi un alleato» si fanno nel proprio turno, non come reazione;
+- un riparo regge 3 colpi; piattaforme: servono 2 successi per non cadere;
+- se l'allenatore in campo sviene, la sua squadra esce dalla lotta e i compagni continuano;
+- con 3 Pokémon insieme ogni ordine chiede un tiro di Percezione;
+- «Afferrare» non c'è ancora (fase 8); la «giungla fitta» non ha effetti in lotta e non è tra le sfide.
+
+### Prove
+
+- Due giocatori dalle pagine e dalle chiamate vere, a 390 e 1280 di larghezza: un branco di quattro perso, e uno vinto nella nebbia, con risposte alternate. Non provato su un telefono vero, né la notifica «Tocca a te».
+- **Test**: 355 verdi sul server, 7 file nel sito, con creature inventate.
+
+### Per pubblicare
+
+L'API va pubblicata **prima** del sito: le pagine nuove mandano all'arena campi che l'API vecchia rifiuta.
