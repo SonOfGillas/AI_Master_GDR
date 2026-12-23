@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api.js";
+import { gameName, gameOf } from "../games.js";
 import { absoluteLink, go } from "../router.js";
 
 export default function CampaignPage({ campaignId, isAdmin, fail }) {
@@ -35,9 +36,12 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
   if (loadError) return <div className="empty-state"><h2>Gioco non disponibile</h2><p>{loadError}</p></div>;
   if (!data) return <div className="empty-state"><p>Caricamento…</p></div>;
 
+  // Investigators, scenarios and rulebooks are Cthulhu's; Pokérole gets its own pages (docs/PIANO_POKEROLE.md).
+  const cthulhu = gameOf(data.campaign) === "coc7";
+
   const createMatch = async (e) => {
     e.preventDefault();
-    if (!matchTitle.trim() || !matchScenario) return;
+    if (!matchTitle.trim() || (cthulhu && !matchScenario)) return;
     try {
       await api.createMatch(campaignId, matchTitle.trim(), matchScenario);
       setMatchTitle("");
@@ -72,12 +76,12 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
       <div className="panel-head">
         <div>
           <h2>{data.campaign.title}</h2>
-          <p>Partite di questo gioco. Ogni partita ha la sua storia e i suoi posti.</p>
+          <p>{!cthulhu && <>{gameName(gameOf(data.campaign))}. </>}Partite di questo gioco. Ogni partita ha la sua storia e i suoi posti.</p>
         </div>
-          <div className="head-actions">
+        {cthulhu && <div className="head-actions">
           <button onClick={() => go(`/create/${campaignId}`)}>Crea un personaggio</button>
           {isAdmin && <button className="primary" onClick={() => go(`/content/${campaignId}`)}>Manuali e scenari</button>}
-        </div>
+        </div>}
       </div>
 
       <div className="cards">
@@ -86,8 +90,8 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
             <button className="card-btn plain" onClick={() => go(`/match/${m.id}`)}>
               <div className="card-title"><strong>{m.title}</strong></div>
               <div className="card-meta">
-                {m.scenario ? <>Scenario: <strong>{m.scenario.title}</strong></> : <span className="danger-text">Nessuno scenario</span>}
-                {" · "}creata il {new Date(m.created_at).toLocaleDateString("it-IT")}
+                {!cthulhu ? null : m.scenario ? <>Scenario: <strong>{m.scenario.title}</strong></> : <span className="danger-text">Nessuno scenario</span>}
+                {cthulhu ? " · creata il" : "Creata il"} {new Date(m.created_at).toLocaleDateString("it-IT")}
               </div>
             </button>
             {isAdmin && <button className="danger-text" onClick={() => setDeleting(m)}>Elimina</button>}
@@ -99,14 +103,16 @@ export default function CampaignPage({ campaignId, isAdmin, fail }) {
       {isAdmin && (
         <>
           <form className="upload-box" onSubmit={createMatch}>
-            <select value={matchScenario} onChange={(e) => setMatchScenario(e.target.value)} aria-label="Scenario" required>
-              <option value="">Scenario…</option>
-              {scenarios.map((sc) => <option key={sc.id} value={sc.id}>{sc.title}</option>)}
-            </select>
+            {cthulhu && (
+              <select value={matchScenario} onChange={(e) => setMatchScenario(e.target.value)} aria-label="Scenario" required>
+                <option value="">Scenario…</option>
+                {scenarios.map((sc) => <option key={sc.id} value={sc.id}>{sc.title}</option>)}
+              </select>
+            )}
             <input className="grow-input" value={matchTitle} onChange={(e) => setMatchTitle(e.target.value)} placeholder="Titolo della partita (per esempio il gruppo o la serata)" aria-label="Titolo nuova partita" maxLength={120} />
-            <button className="primary" type="submit" disabled={!matchTitle.trim() || !matchScenario}>Nuova partita</button>
+            <button className="primary" type="submit" disabled={!matchTitle.trim() || (cthulhu && !matchScenario)}>Nuova partita</button>
           </form>
-          {scenarios.length === 0 && <p className="muted">Carica prima uno scenario in «Manuali e scenari»: ogni partita ne gioca uno.</p>}
+          {cthulhu && scenarios.length === 0 && <p className="muted">Carica prima uno scenario in «Manuali e scenari»: ogni partita ne gioca uno.</p>}
 
           <div className="extension-form">
             <div className="card-title">

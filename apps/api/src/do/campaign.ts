@@ -4,6 +4,7 @@ import { newId, sha256Hex } from "../auth";
 import { getMeta, migrate, setMeta } from "../db/migrate";
 import { CAMPAIGN_MIGRATIONS } from "../db/migrations";
 import { embedderFor, llmConfig, type Env } from "../env";
+import { asGame, DEFAULT_GAME, type GameId } from "../games";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
 import { BUDGET, WIDE_BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
@@ -28,6 +29,9 @@ export interface CampaignInfo {
   created_at: string;
   schema_version: number;
   play_lang: Lang;
+  game: GameId;
+  /** The choices made when the campaign was created; null for a game that has none. */
+  game_settings: Record<string, unknown> | null;
 }
 
 export type CharacterRow = {
@@ -237,7 +241,7 @@ export class CampaignDO extends DurableObject<Env> {
 
   // ======================= identity & settings =======================
 
-  init(campaignId: string, title: string): CampaignInfo {
+  init(campaignId: string, title: string, game: GameId = DEFAULT_GAME, gameSettings: Record<string, unknown> | null = null): CampaignInfo {
     const existing = getMeta(this.sql, "campaign_id");
     if (existing && existing !== campaignId) throw new Error("CampaignDO already bound to another campaign");
     if (!existing) {
@@ -245,6 +249,8 @@ export class CampaignDO extends DurableObject<Env> {
         setMeta(this.sql, "campaign_id", campaignId);
         setMeta(this.sql, "title", title);
         setMeta(this.sql, "created_at", now());
+        setMeta(this.sql, "game", game);
+        if (gameSettings) this.setSetting("game_settings", gameSettings);
       });
     }
     return this.info();
@@ -259,6 +265,8 @@ export class CampaignDO extends DurableObject<Env> {
       created_at: getMeta(this.sql, "created_at") ?? "",
       schema_version: Number(getMeta(this.sql, "schema_version") ?? 0),
       play_lang: this.playLang(),
+      game: asGame(getMeta(this.sql, "game")),
+      game_settings: this.setting<Record<string, unknown> | null>("game_settings", null),
     };
   }
 
@@ -2380,11 +2388,12 @@ export class CampaignDO extends DurableObject<Env> {
   // with the same ids inside the campaign. Matches, players, jobs and usage are not copied.
 
   /** Tables to copy, in creation order (referenced tables first), with their row counts. */
-  copyManifest(): { title: string; schema_version: number; pending_jobs: number; tables: { name: string; fts: boolean; rows: number }[] } {
+  copyManifest(): { title: string; game: GameId; schema_version: number; pending_jobs: number; tables: { name: string; fts: boolean; rows: number }[] } {
     const info = this.info();
     const pending = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','running')").one().n;
     return {
       title: info.title,
+      game: info.game,
       schema_version: info.schema_version,
       pending_jobs: pending,
       tables: this.copyTables().map((t) => ({ ...t, rows: this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM "${t.name}"`).one().n })),
@@ -2431,8 +2440,9 @@ export class CampaignDO extends DurableObject<Env> {
   }
 
   /** Opens an import: only into a campaign with no content yet, or one whose import is still open. */
-  copyBegin(sourceSchema: number): "ok" | "not_empty" | "schema_mismatch" {
+  copyBegin(sourceSchema: number, sourceGame: GameId): "ok" | "not_empty" | "schema_mismatch" | "wrong_game" {
     const info = this.info();
+    if (sourceGame !== info.game) return "wrong_game";
     if (sourceSchema !== info.schema_version) return "schema_mismatch";
     if (getMeta(this.sql, "import_open") === "1") return "ok";
     const used = ["documents", "scenarios", "characters", "images"].some((tb) => this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${tb}`).one().n > 0);

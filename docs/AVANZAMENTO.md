@@ -1204,3 +1204,17 @@ Riccardo: «il Master non deve mai spoilerare cose che non sono successe». In �
 - **Come**: gratis, con le notifiche push già attive e l'alarm del Durable Object della partita (`match/reminder.ts`, `remindIfDue` in `do/match.ts`). L'ora sta in `meta` (`remind_at`, `remind_count`), nessuna migrazione.
 - **Limite**: arriva solo a chi ha attivato le notifiche sul proprio dispositivo.
 - **Test**: due nuovi. 183 verdi.
+
+## Pokérole, fase 1: due giochi (23/12/2026)
+
+Piano: [PIANO_POKEROLE.md](PIANO_POKEROLE.md), approvato da Riccardo il 23/12/2026 con le scelte consigliate.
+
+- **Tipo di gioco**: ogni campagna e ogni partita dice se è di Cthulhu (`coc7`) o di Pokérole (`pokerole3`). Quelle esistenti sono di Cthulhu: migrazione v4 dell'elenco, e valore predefinito dove manca. Il gioco non si cambia dopo la creazione.
+- **Scelte di Pokérole alla creazione**: regione, rango di partenza (Principiante), Difesa Speciale (Percezione), danno letale (spento). Le controlla il server.
+- **Pagina iniziale**: si sceglie il gioco quando lo si crea; l'elenco è diviso per gioco.
+- **Partita di Pokérole**: si crea e si invitano gli amici, ma non si gioca ancora. La pagina lo dice.
+- **Protezione**: in una partita di Pokérole il Master di Cthulhu non parte mai (posti, apertura, turni, god mode, piani, riassunti: errore `game_not_ready`). Le schede degli investigatori non sono disponibili (`wrong_game`).
+- **Copia tra server**: `copy_campaign.py` porta anche il tipo di gioco e rifiuta una campagna di arrivo di un altro gioco. Prima va pubblicata la stessa versione su entrambi i server.
+- **Punti di aggancio**: in `match.ts` c'è solo quello che ferma la partita. Quelli per tiri, effetti, stato e annulla arrivano con il motore che li usa (fasi 3 e 4).
+- **Codice**: `apps/api/src/games/`, `apps/web/src/games.js`, `apps/web/src/pages/pokerole/`. Il codice di Cthulhu non è stato spostato.
+- **Test**: `games.test.ts`, 6 nuovi; i 183 di prima passano senza modifiche. 189 verdi. Pagine provate con Chrome su un server locale vuoto, a larghezza di computer e di telefono; migrazione provata su una copia dell'elenco locale.

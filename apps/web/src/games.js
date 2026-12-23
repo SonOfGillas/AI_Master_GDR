@@ -1,0 +1,13 @@
+// The games of the app (docs/PIANO_POKEROLE.md, 3.1). Ids as in apps/api/src/games.
+export const GAMES = [
+  { id: "coc7", name: "Call of Cthulhu", hint: "Indagini e orrore. Il Master segue uno scenario caricato da te." },
+  { id: "pokerole3", name: "Pokérole", hint: "Allenatori e Pokémon, con lotte a turni. In costruzione: per ora si può creare il gioco e invitare gli amici." },
+];
+
+/** A server not updated yet sends no game: it is Cthulhu. */
+export const gameOf = (x) => x?.game ?? "coc7";
+export const gameName = (id) => GAMES.find((g) => g.id === id)?.name ?? id;
+
+/** The campaigns by game, in the order above, without the empty ones. */
+export const byGame = (campaigns) =>
+  GAMES.map((g) => ({ ...g, campaigns: campaigns.filter((c) => gameOf(c) === g.id) })).filter((g) => g.campaigns.length);

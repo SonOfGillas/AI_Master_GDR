@@ -4,12 +4,14 @@ import { newId } from "../auth";
 import { migrate } from "../db/migrate";
 import { DIRECTORY_MIGRATIONS } from "../db/migrations";
 import type { Env } from "../env";
+import { DEFAULT_GAME, type GameId } from "../games";
 
 export type CampaignRow = {
   id: string;
   title: string;
   created_at: string;
   archived: number;
+  game: GameId;
 };
 
 export type MatchRow = {
@@ -46,13 +48,14 @@ export class DirectoryDO extends DurableObject<Env> {
 
   // ---------- campaigns ----------
 
-  createCampaign(title: string): CampaignRow {
-    const row: CampaignRow = { id: newId(), title, created_at: now(), archived: 0 };
+  createCampaign(title: string, game: GameId = DEFAULT_GAME): CampaignRow {
+    const row: CampaignRow = { id: newId(), title, created_at: now(), archived: 0, game };
     this.sql.exec(
-      "INSERT INTO campaigns (id, title, created_at, archived) VALUES (?, ?, ?, 0)",
+      "INSERT INTO campaigns (id, title, created_at, archived, game) VALUES (?, ?, ?, 0, ?)",
       row.id,
       row.title,
       row.created_at,
+      row.game,
     );
     return row;
   }

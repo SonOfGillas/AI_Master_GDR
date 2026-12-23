@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { api, playerKey } from "../api.js";
+import { gameOf } from "../games.js";
 import { absoluteLink, go } from "../router.js";
 import { suggest } from "../rollSuggest.js";
 import CharacterSheet from "./CharacterSheet.jsx";
 import Diary from "./Diary.jsx";
 import MemoryPanel from "./MemoryPanel.jsx";
 import RollCard from "./RollCard.jsx";
+
+// Loaded only by who opens a Pokérole match.
+const PokeroleMatch = lazy(() => import("./pokerole/PokeroleMatch.jsx"));
 
 // Seats (7.6), messages and /roll, the own sheet; Phase 4: the Master's turn with its lock, the rolls
 // it asks for, undo and regenerate, out of game, the diary. Until the WebSocket of Phase 6 the
@@ -109,7 +113,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   }, [matchId, mine, fail]);
 
   useEffect(() => {
-    if (info) loadSeats();
+    if (info && gameOf(info.match) === "coc7") loadSeats();
   }, [info, loadSeats]);
   const running = turn?.status === "running";
   // Once the story has begun the Master asks for the rolls (the server refuses the others).
@@ -133,6 +137,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   }, [seats, mine, spectator]);
 
   if (error) return <div className="empty-state"><h2>Partita non disponibile</h2><p>{error}</p></div>;
+  if (info && gameOf(info.match) === "pokerole3") return <Suspense fallback={<div className="empty-state"><p>Caricamento…</p></div>}><PokeroleMatch info={info} /></Suspense>;
   if (!info || !seats) return <div className="empty-state"><p>Caricamento…</p></div>;
 
   const myChar = seats.characters.find((ch) => ch.id === mine);

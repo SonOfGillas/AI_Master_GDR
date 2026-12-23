@@ -32,6 +32,10 @@ export const DIRECTORY_MIGRATIONS: readonly Migration[] = [
   CREATE TABLE push_subs (endpoint TEXT PRIMARY KEY, player_hash TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL);
   CREATE INDEX push_subs_player ON push_subs (player_hash);
   `,
+  // v4 — a second game (docs/PIANO_POKEROLE.md, 23/12/2026): the campaigns made so far are Cthulhu.
+  `
+  ALTER TABLE campaigns ADD COLUMN game TEXT NOT NULL DEFAULT 'coc7' CHECK (game IN ('coc7','pokerole3'));
+  `,
 ];
 
 export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [

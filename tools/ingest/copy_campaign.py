@@ -87,10 +87,10 @@ def main() -> None:
 
     into = args.into
     if not into:
-        created = json.loads(dst.call("POST", "/admin/campaigns", json_body={"title": manifest["title"]}))
+        created = json.loads(dst.call("POST", "/admin/campaigns", json_body={"title": manifest["title"], "game": manifest["game"]}))
         into = created["campaign"]["id"]
         print(f"Creata la campagna di arrivo {into}. Se la copia si interrompe, rilancia con --into {into}")
-    dst.call("POST", f"/admin/campaigns/{into}/copy/begin", json_body={"schema_version": manifest["schema_version"]})
+    dst.call("POST", f"/admin/campaigns/{into}/copy/begin", json_body={"schema_version": manifest["schema_version"], "game": manifest["game"]})
 
     done = 0
     for t in manifest["tables"]:

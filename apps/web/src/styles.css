@@ -769,3 +769,22 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .create-issues ul { margin: 6px 0 0; padding-left: 18px; }
 .create-render { white-space: pre-wrap; background: var(--field); border: 1px solid var(--field-border); border-radius: 8px; padding: 10px; font-size: 12px; max-height: 50vh; overflow: auto; }
 .create-status { position: sticky; bottom: 0; display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 12px; margin-top: 10px; background: var(--panel); border-top: 1px solid var(--line); font-size: 13px; }
+
+/* ---------------------------------------------------------------- two games (docs/PIANO_POKEROLE.md) */
+
+.list-group { margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.list-group:first-child { margin-top: 0; }
+.game-section h3 { margin: 0 0 8px; font-size: 14px; }
+/* One column on phones, two from 620px: auto-fit columns here leave an empty band below. */
+.game-choice { display: grid; gap: 10px; }
+.game-option { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.game-option.chosen { border-color: var(--accent); background: #262334; }
+.game-option:focus-within { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.game-option small { display: block; margin-top: 4px; color: var(--muted); line-height: 1.4; }
+.pk-settings { border: 1px solid var(--field-border); border-radius: 8px; padding: 10px 12px 12px; margin: 0; min-width: 0; display: grid; gap: 12px; align-items: start; }
+@media (min-width: 620px) { .game-choice, .pk-settings { grid-template-columns: 1fr 1fr; } }
+.pk-settings legend { padding: 0 6px; font-size: 13px; color: var(--muted); }
+.pk-settings label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; min-width: 0; }
+.pk-settings small { color: var(--muted); line-height: 1.4; }
+.pk-settings label.check { flex-direction: row; align-items: center; gap: 8px; }
+.extension-form input[type="radio"], .extension-form input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 1px 0 0; padding: 0; accent-color: var(--accent); }

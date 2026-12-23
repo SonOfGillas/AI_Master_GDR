@@ -21,7 +21,7 @@ CORS: sono ammesse solo le origini in `ALLOWED_ORIGIN` (in locale `http://localh
 | `GET /campaigns` | giocatore, admin | `{ campaigns }`: il giocatore vede solo le campagne in cui è entrato, l'admin tutte |
 | `GET /campaigns/:id` | membro, admin | `{ campaign, matches }`; 403 se non sei membro |
 | `GET /matches/:id` | membro, admin | `{ match, campaign }`: il MatchDO legge la sua campagna via RPC |
-| `POST /admin/campaigns` | admin | Corpo `{ title, first_match_title? }` → 201 `{ campaign, match }` ("Nuovo gioco") |
+| `POST /admin/campaigns` | admin | Corpo `{ title, first_match_title?, game?, game_settings? }` → 201 `{ campaign, match }` ("Nuovo gioco"). `game` è `coc7` (predefinito) o `pokerole3`; `game_settings` solo per Pokérole: `{ special_defense: "percezione" \| "vitalita", lethal, region, starting_rank }`. Finché Pokérole non è giocabile, le azioni di gioco rispondono 409 `game_not_ready` e le schede degli investigatori 409 `wrong_game` |
 | `POST /admin/campaigns/:id/matches` | admin | Corpo `{ title, scenario_id? }` → 201 `{ match }` |
 | `POST /admin/campaigns/:id/invites` | admin | 201 `{ invite, token, join_path }`. Il token si vede **solo ora**. |
 | `GET /admin/campaigns/:id/invites` | admin | `{ invites }` (senza token) |

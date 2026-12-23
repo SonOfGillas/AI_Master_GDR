@@ -28,6 +28,7 @@ import { cryptoRng, type Rng } from "../dice/rng";
 import { getMeta, migrate, setMeta } from "../db/migrate";
 import { MATCH_MIGRATIONS } from "../db/migrations";
 import { campaignStub, directory, embedderFor, llmConfig, type Env } from "../env";
+import { asGame, DEFAULT_GAME, GAMES, type GameId } from "../games";
 import { pushConfigured, sendPush, type PushPayload } from "../push";
 import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
@@ -233,6 +234,7 @@ export interface MatchInfo {
   plan_mode: string;
   narrator_temperature: number;
   created_at: string;
+  game: GameId;
 }
 
 /**
@@ -258,7 +260,7 @@ export class MatchDO extends DurableObject<Env> {
     });
   }
 
-  init(matchId: string, campaignId: string, title: string, scenarioId: string | null): MatchInfo {
+  init(matchId: string, campaignId: string, title: string, scenarioId: string | null, game: GameId = DEFAULT_GAME): MatchInfo {
     const existing = getMeta(this.sql, "match_id");
     if (existing && existing !== matchId) throw new Error("MatchDO already bound to another match");
     if (existing && getMeta(this.sql, "campaign_id") !== campaignId) {
@@ -269,6 +271,7 @@ export class MatchDO extends DurableObject<Env> {
         setMeta(this.sql, "match_id", matchId);
         setMeta(this.sql, "campaign_id", campaignId);
         setMeta(this.sql, "title", title);
+        setMeta(this.sql, "game", game);
         if (scenarioId) setMeta(this.sql, "scenario_id", scenarioId);
         // Phase 5: two calls for every player message (Riccardo, 20/12/2026); the admin can change it.
         setMeta(this.sql, "plan_mode", "always");
@@ -306,6 +309,7 @@ export class MatchDO extends DurableObject<Env> {
    * and introduces the seated PCs, without making them act. Only with a scenario, before any turn.
    */
   startMatch(): { turn: TurnInfo | null } {
+    this.requirePlayable();
     // Without a scenario the match is free play (Riccardo, 20/12/2026): the Master improvises the opening.
     if (this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status <> 'undone'").one().n) throw new Error("bad_request: la partita è già cominciata");
     const first = this.sql.exec<{ character_id: string }>("SELECT character_id FROM seats ORDER BY claimed_at LIMIT 1").toArray()[0];
@@ -338,7 +342,27 @@ export class MatchDO extends DurableObject<Env> {
       plan_mode: getMeta(this.sql, "plan_mode") ?? "always",
       narrator_temperature: this.setting("narrator_temperature", NARRATOR.temperature),
       created_at: getMeta(this.sql, "created_at") ?? "",
+      game: this.game(),
     };
+  }
+
+  private game(): GameId {
+    return asGame(getMeta(this.sql, "game"));
+  }
+
+  /**
+   * This file plays Cthulhu. A match of a game without its own engine yet must never reach these
+   * prompts and rules, so whatever takes a seat or starts the Master stops here.
+   */
+  private requirePlayable() {
+    const g = GAMES[this.game()];
+    if (!g.playable) throw new Error(`game_not_ready: ${g.name} non si può ancora giocare: questa parte dell'app è in costruzione`);
+  }
+
+  /** The same check for async methods: one that throws before its first await is an unhandled rejection. */
+  private async playableGame() {
+    await null;
+    this.requirePlayable();
   }
 
   /** Reads its own campaign through RPC. The target id comes only from this DO's storage. */
@@ -404,6 +428,7 @@ export class MatchDO extends DurableObject<Env> {
    * another one and did not ask to switch. The checks run after the last await, in one synchronous block.
    */
   async claim(characterId: string, keyHash: string, displayName: string, switchSeat: boolean) {
+    await this.playableGame();
     const c = await this.playable(characterId);
     const t = now();
     this.ctx.storage.transactionSync(() => {
@@ -491,6 +516,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** Admin: a free character joins the party as an NPC played by the Master, or leaves it. */
   async setPartyNpc(characterId: string, inParty: boolean) {
+    await this.playableGame();
     const c = await this.playable(characterId);
     this.ctx.storage.transactionSync(() => {
       const isNpc = this.partyNpcIds().includes(c.id);
@@ -1627,6 +1653,7 @@ export class MatchDO extends DurableObject<Env> {
    * their last await, so two players cannot both start a turn (409 turn_in_progress for the second).
    */
   private startTurn(mode: "narrative" | "roll" | "opening" | "resume", actor: string, triggerMessageId: number | null): TurnRow {
+    this.requirePlayable();
     if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta già rispondendo");
     const id = this.sql
       .exec<{ id: number }>(
@@ -4392,6 +4419,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** "Chiudi capitolo" (admin) or every 15 turns: summary from the facts, then synopsis and profiles. */
   async closeChapter() {
+    await this.playableGame();
     await this.jobs.enqueue("summarize_chapter", {});
     return { queued: true };
   }
@@ -4473,6 +4501,7 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   async requestPlanUpdate() {
+    await this.playableGame();
     await this.queuePlan("admin");
     return { queued: true };
   }
@@ -4667,6 +4696,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** Admin: "Prepara la sessione", with notes for the Master (where to get tonight, what to stress). */
   async requestSessionPrep(notes: string | null) {
+    await this.playableGame();
     if (!getMeta(this.sql, "scenario_id")) throw new Error("bad_request: la partita non ha uno scenario");
     if (getMeta(this.sql, "prep_pending")) throw new Error("bad_request: una preparazione è già in corso");
     if (notes?.trim()) setMeta(this.sql, "prep_notes", notes.trim().slice(0, 2000));
@@ -4880,6 +4910,7 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   async startRebuild() {
+    await this.playableGame();
     if (this.runningTurn()) throw new Error("turn_in_progress: aspetta che il Master finisca");
     setMeta(this.sql, "rebuild_next", "0");
     await this.jobs.enqueue("rebuild_memory", {});
@@ -4951,6 +4982,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** Admin only. Sync checks, then the job: a god turn holds the lock like a Master turn. */
   god(instruction: string) {
+    this.requirePlayable();
     const text = instruction.trim();
     if (text.length < 3) throw new Error("bad_request: scrivi cosa cambiare");
     if (this.runningTurn()) throw new Error("turn_in_progress: aspetta che il Master finisca");

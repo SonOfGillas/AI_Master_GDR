@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { adminKey, api, logoutPlayer, setAdminKey, setPlayerKey } from "./api.js";
 import NotificationsToggle from "./Notifications.jsx";
@@ -8,6 +8,7 @@ import ContentPage from "./pages/ContentPage.jsx";
 import HomePage from "./pages/HomePage.jsx";
 import JoinPage from "./pages/JoinPage.jsx";
 import MatchPage from "./pages/MatchPage.jsx";
+import { byGame } from "./games.js";
 import { go, useRoute } from "./router.js";
 
 export default function App() {
@@ -100,12 +101,18 @@ export default function App() {
         <div className="sidebar-section grow">
           <h3>Giochi</h3>
           <div className="list">
-            {campaigns.map((c) => (
-              <div key={c.id} className={`list-item ${route.params[0] === c.id ? "active" : ""}`}>
-                <button className="list-main" onClick={() => go(`/campaign/${c.id}`)}>
-                  <span>{c.title}</span>
-                </button>
-              </div>
+            {byGame(campaigns).map((g, _i, all) => (
+              <Fragment key={g.id}>
+                {/* With one game only the heading would say nothing. */}
+                {all.length > 1 && <h4 className="list-group">{g.name}</h4>}
+                {g.campaigns.map((c) => (
+                  <div key={c.id} className={`list-item ${route.params[0] === c.id ? "active" : ""}`}>
+                    <button className="list-main" onClick={() => go(`/campaign/${c.id}`)}>
+                      <span>{c.title}</span>
+                    </button>
+                  </div>
+                ))}
+              </Fragment>
             ))}
             {campaigns.length === 0 && (
               <p className="muted">{isAdmin ? "Nessun gioco: creane uno." : "Entra con un link d'invito."}</p>

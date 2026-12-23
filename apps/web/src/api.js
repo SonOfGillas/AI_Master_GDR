@@ -162,8 +162,8 @@ export const api = {
   setCharacterState: (matchId, characterId, key, value, reason) =>
     request("PUT", `/admin/matches/${matchId}/characters/${characterId}/state`, { body: { key, value, reason } }),
 
-  createCampaign: (title, firstMatchTitle) =>
-    request("POST", "/admin/campaigns", { body: { title, first_match_title: firstMatchTitle || undefined } }),
+  createCampaign: (title, firstMatchTitle, game, gameSettings) =>
+    request("POST", "/admin/campaigns", { body: { title, first_match_title: firstMatchTitle || undefined, game, game_settings: gameSettings } }),
   createMatch: (campaignId, title, scenarioId) =>
     request("POST", `/admin/campaigns/${campaignId}/matches`, { body: { title, scenario_id: scenarioId || undefined } }),
   // Admin: the scenario of a match (before its first turn), the opening, and deletion with the key typed again.

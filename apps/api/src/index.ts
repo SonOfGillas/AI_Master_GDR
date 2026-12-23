@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { identify, randomToken, sameSecret, sha256Hex, type Caller } from "./auth";
 import { campaignStub, directory, matchStub, type Env } from "./env";
+import { DEFAULT_GAME, GAME_IDS, GAMES, type GameId } from "./games";
 import { MemoryEditSchema, type LockedPlan } from "./match/turn";
 import { pushConfigured, validPushEndpoint } from "./push";
 import { characterRoutes } from "./routes/characters";
@@ -35,7 +36,12 @@ const PushSubBody = z.object({
 });
 const PushOffBody = z.object({ endpoint: z.string().url().max(1000) });
 const NameBody = z.object({ display_name: z.string().trim().min(1).max(40) });
-const NewCampaignBody = z.object({ title: Title, first_match_title: Title.optional() });
+const NewCampaignBody = z.object({
+  title: Title,
+  first_match_title: Title.optional(),
+  game: z.enum(GAME_IDS).default(DEFAULT_GAME),
+  game_settings: z.record(z.string().max(40), z.unknown()).optional(),
+});
 const NewMatchBody = z.object({ title: Title, scenario_id: z.string().regex(ID).optional() });
 const ClaimBody = z.object({ display_name: z.string().trim().min(1).max(40), switch: z.boolean().default(false) });
 // Unknown fields (a "character_id" in the body, say) are dropped: the author is the seat's character.
@@ -456,15 +462,28 @@ const adminSetState: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.adminSetState(charParam(params[1]), body.key, body.value, body.reason));
 };
 
+/** The choices of the game being created, defaults included. A game without choices accepts none. */
+function readGameSettings(game: GameId, raw: Record<string, unknown> | undefined): Record<string, unknown> | null {
+  const { name, settings } = GAMES[game];
+  if (!settings) {
+    if (raw && Object.keys(raw).length) throw badRequest(`${name} non ha impostazioni da scegliere alla creazione`);
+    return null;
+  }
+  const r = settings.safeParse(raw ?? {});
+  if (!r.success) throw badRequest(r.error.issues.map((i) => `${i.path.join(".") || "game_settings"}: ${i.message}`).join("; "));
+  return r.data as Record<string, unknown>;
+}
+
 /** "Nuovo gioco": campaign + its first match (plan 12.2). Sequel option arrives with characters (7.7). */
 const adminCreateCampaign: Handler = async ({ request, env, caller }) => {
   requireAdmin(caller);
   const body = await parseBody(request, NewCampaignBody);
   const dir = directory(env);
-  const campaign = await dir.createCampaign(body.title);
-  await campaignStub(env, campaign.id).init(campaign.id, campaign.title);
+  const settings = readGameSettings(body.game, body.game_settings);
+  const campaign = await dir.createCampaign(body.title, body.game);
+  await campaignStub(env, campaign.id).init(campaign.id, campaign.title, campaign.game, settings);
   const match = await dir.createMatch(campaign.id, body.first_match_title ?? "Prima partita");
-  await matchStub(env, match.id).init(match.id, campaign.id, match.title, null);
+  await matchStub(env, match.id).init(match.id, campaign.id, match.title, null, campaign.game);
   return json({ campaign, match }, 201);
 };
 
@@ -477,7 +496,7 @@ const adminCreateMatch: Handler = async ({ request, env, caller, params }) => {
     if (!sc || sc.archived) throw notFound("Scenario non trovato in questo gioco");
   }
   const match = await directory(env).createMatch(campaign.id, body.title);
-  const info = await matchStub(env, match.id).init(match.id, campaign.id, match.title, body.scenario_id ?? null);
+  const info = await matchStub(env, match.id).init(match.id, campaign.id, match.title, body.scenario_id ?? null, campaign.game);
   return json({ match: info }, 201);
 };
 
@@ -504,9 +523,15 @@ const CreationChoicesBody = z.object({
   texts: z.record(z.string().max(80), z.string().max(2_000)).optional(),
 });
 
+/** The investigator's sheets and creation are Cthulhu's: a trainer has their own (docs/PIANO_POKEROLE.md, 3.2). */
+function requireCthulhu(game: GameId): void {
+  if (game !== "coc7") throw new ApiError(409, "wrong_game", `Le schede degli investigatori non valgono per ${GAMES[game].name}`);
+}
+
 async function creationCampaign(env: Env, caller: Caller, campaignId: string) {
   const keyHash = requirePlayer(caller);
   const campaign = await requireCampaignAccess(env, caller, campaignId);
+  requireCthulhu(campaign.game);
   return { keyHash, stub: campaignStub(env, campaign.id) };
 }
 
@@ -532,7 +557,7 @@ const creationCreate: Handler = async ({ request, env, caller, params }) => {
 };
 
 // Copy a campaign to another server (Riccardo, 21/12/2026): tools/copy_campaign.py, local -> production.
-const CopyBeginBody = z.object({ schema_version: z.number().int().min(1) });
+const CopyBeginBody = z.object({ schema_version: z.number().int().min(1), game: z.enum(GAME_IDS).default(DEFAULT_GAME) });
 const TABLE = /^[a-z][a-z0-9_]{0,40}$/;
 
 const adminCopyManifest: Handler = async ({ env, caller, params }) => {
@@ -556,8 +581,9 @@ const adminCopyBegin: Handler = async ({ request, env, caller, params }) => {
   requireAdmin(caller);
   const campaign = await requireCampaignAccess(env, caller, params[0]!);
   const body = await parseBody(request, CopyBeginBody);
-  const r = await campaignStub(env, campaign.id).copyBegin(body.schema_version);
+  const r = await campaignStub(env, campaign.id).copyBegin(body.schema_version, body.game);
   if (r === "not_empty") throw new ApiError(409, "not_empty", "La campagna di arrivo ha già dei contenuti: copia in una campagna nuova");
+  if (r === "wrong_game") throw new ApiError(409, "wrong_game", "La campagna di arrivo è di un altro gioco");
   if (r === "schema_mismatch") throw new ApiError(409, "schema_mismatch", "I due server hanno versioni diverse del codice: pubblica la stessa versione su entrambi");
   return json({ ok: true });
 };
@@ -665,10 +691,18 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", new RegExp(`^/admin/campaigns/${SEG}/copy/tables/${SEG}$`), adminCopyExport],
   ["POST", new RegExp(`^/admin/campaigns/${SEG}/copy/tables/${SEG}$`), adminCopyImport],
   // Phase 2 content routes: /admin/campaigns/:id/<suffix>, ":id" segments become params.
-  ...[...contentRoutes, ...characterRoutes].map(([method, suffix, handler]): [string, RegExp, Handler] => [
+  ...contentRoutes.map(([method, suffix, handler]): [string, RegExp, Handler] => [
     method,
     new RegExp(`^/admin/campaigns/${SEG}/${suffix.replace(/:id/g, SEG)}$`),
     async ({ request, env, params }) => handler(request, env, params),
+  ]),
+  ...characterRoutes.map(([method, suffix, handler]): [string, RegExp, Handler] => [
+    method,
+    new RegExp(`^/admin/campaigns/${SEG}/${suffix.replace(/:id/g, SEG)}$`),
+    async ({ request, env, caller, params }) => {
+      requireCthulhu((await requireCampaignAccess(env, caller, params[0]!)).game);
+      return handler(request, env, params);
+    },
   ]),
 ];
 
