@@ -127,6 +127,7 @@ export const api = {
       startOver: () => request("DELETE", `${base}/trainer`, { asPlayer: true }),
       sheet: (id) => request("GET", `${base}/pokemon/${id}`, as),
       change: (id, body) => request("PATCH", `${base}/pokemon/${id}`, { body, ...as }),
+      dexPage: (species) => request("GET", `${base}/dex/${encodeURIComponent(species)}`, as),
       // The practice arena (phase 4): every choice carries the number of the step it answers.
       arena: () => request("GET", `${base}/arena`, { asPlayer: true }),
       arenaStart: (body) => request("POST", `${base}/arena`, { body, asPlayer: true }),
@@ -144,7 +145,16 @@ export const api = {
       storyBattleDo: (body) => request("POST", `${base}/story/battle`, { body, asPlayer: true }),
       moveItem: (body) => request("POST", `${base}/bag`, { body, asPlayer: true }),
       goal: (index, done) => request("PUT", `${base}/goals/${index}`, { body: { done }, asPlayer: true }),
+      addGoal: (text) => request("POST", `${base}/goals`, { body: { text }, asPlayer: true }),
+      // Growing (phase 6). `machine`: only what a machine of the bag teaches.
+      growth: (id, machine = null) => request("GET", `${base}/pokemon/${id}/growth${machine ? `?machine=${encodeURIComponent(machine)}` : ""}`, as),
+      grow: (id, body) => request("POST", `${base}/pokemon/${id}/growth`, { body, asPlayer: true }),
+      trainerGrowth: () => request("GET", `${base}/growth`, { asPlayer: true }),
+      promote: (body) => request("POST", `${base}/growth`, { body, asPlayer: true }),
+      training: () => request("GET", `${base}/training`, { asPlayer: true }),
       give: (trainerId, gift) => request("POST", `/admin${base}/trainers/${trainerId}/give`, { body: gift }),
+      fixPokemon: (id, fix) => request("PATCH", `/admin${base}/pokemon/${id}`, { body: fix }),
+      fixTrainer: (id, fix) => request("PATCH", `/admin${base}/trainers/${id}`, { body: fix }),
       remove: (trainerId) => request("DELETE", `/admin${base}/trainers/${trainerId}`),
     };
   },

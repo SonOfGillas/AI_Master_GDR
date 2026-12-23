@@ -14,6 +14,8 @@ import { effectiveness, type PkType } from "./types";
 
 export const MAX_ACTIONS = 5;
 const HEAL_CAP = 3;
+/** Successes on its loyalty for a stronger one to listen. */
+const OBEYS = 3;
 /** Nobody can win any more, or nobody wants to: the referee calls it a draw. */
 export const MAX_ROUNDS = 60;
 
@@ -97,6 +99,8 @@ export interface Mon {
   leftovers: number;
   flinched: number;
   yawn: number; wish: number;
+  /** Ranks above its trainer's, two at most; and whether it listens, this round. */
+  gap?: number; heard?: { round: number; listens: boolean };
 }
 
 export interface Trainer {
@@ -160,6 +164,8 @@ export interface Ask {
   kind: "act" | "react" | "late" | "send";
   mon: string | null;
   options: Option[];
+  /** It does not listen: whoever answers for the trainer cannot choose for it (`letBe`, arena.ts). */
+  unruly?: boolean;
   /** What is coming, for a reaction. */
   play?: { by: string; move: string; net: number; crit: boolean; level: number };
 }
@@ -174,6 +180,9 @@ export interface Event {
   side?: Side;
   mon?: string;
   dice?: number[];
+  /** Of a hit or a cure: how many HP, and the type of the move. The page shows them on whoever they fall. */
+  n?: number;
+  type?: string;
   /** A line only this side may read. */
   only?: Side;
 }
@@ -202,6 +211,8 @@ export interface MonInput {
   species: SpeciesEntry; ability: string | null; held: string | null; hp?: number; will?: number;
   /** What it was already suffering from. */
   status?: Status[];
+  /** Ranks above its trainer's (growth.ts). */
+  gap?: number;
 }
 export interface TeamInput { name: string; trainer: Trainer | null; mons: MonInput[]; bag?: Team["bag"] }
 
@@ -230,7 +241,7 @@ function makeMon(i: MonInput, side: Side, book: Book, settings: PokeroleSettings
     acts: 0, done: false, hold: false, used: [], before: [], ever: [], last: null, times: {}, dodges: 0, clashed: false, reacted: 0, unready: 0,
     status, up: {}, down: {}, own: {}, stack: {}, blur: 0, marks: {}, disabled: null, torment: [], pain_off: 0, luck: false, fate: false, fated: false, lock: 0, boosted: null,
     shield: null, shields: { round: 0, streak: 0 }, charge: null, recharge: 0, frenzy: null, healed: 0, hurt: false, hurt_by: null, hits: [], missed: false, took: null, since: 0,
-    once: [], count: {}, leftovers: 0, flinched: 0, yawn: 0, wish: 0,
+    once: [], count: {}, leftovers: 0, flinched: 0, yawn: 0, wish: 0, ...(i.gap ? { gap: i.gap } : {}),
   };
 }
 
@@ -721,6 +732,24 @@ export class Engine {
     if (up) delete m.status.sonno;
   }
 
+  /**
+   * One stronger than its trainer (rulebook p. 115): with a rank of difference its loyalty decides, round by round,
+   * whether it listens; with two it never does. Rolled the first time it matters in the round.
+   */
+  private listens(m: Mon): boolean {
+    if (!m.gap) return true;
+    if (m.heard?.round !== this.b.round) {
+      const first = !m.heard;
+      const trainer = this.b.sides[m.side].name;
+      const rolled = m.gap === 1 && m.loyalty >= OBEYS ? this.dice.dice(m.loyalty) : [];
+      const n = rolled.filter((x) => x >= 4).length;
+      m.heard = { round: this.b.round, listens: n >= OBEYS };
+      if (rolled.length) this.say("roll", `${this.who(m)}, Lealtà: ${plural(n, "successo", "successi")} su ${OBEYS}: ${n >= OBEYS ? `per questo round ascolta ${trainer}` : `non ascolta ${trainer} e fa di testa sua`}.`, { dice: rolled, side: m.side, mon: m.id });
+      else if (first) this.say("info", `${this.who(m)} non si fida di ${trainer} e fa di testa sua.`, { side: m.side, mon: m.id });
+    }
+    return m.heard.listens;
+  }
+
   // ---------- choices of a turn ----------
 
   /** Why a move cannot be used now; null = it can. */
@@ -814,7 +843,7 @@ export class Engine {
     }
     else if (this.b.kind === "wild" && !this.blocked(m)) options.push({ type: "flee" });
     options.push(...this.wills(m));
-    this.b.ask = { side: m.side, kind: "act", mon: m.id, options };
+    this.b.ask = { side: m.side, kind: "act", mon: m.id, options, ...(this.listens(m) ? {} : { unruly: true }) };
   }
 
   private act(m: Mon, o: Option, c: Choice) {
@@ -1124,7 +1153,7 @@ export class Engine {
     }
     if (!options.length) return;
     this.b.ask = {
-      side: m.side, kind: "react", mon: m.id, options: [{ type: "take" }, ...options, ...this.wills(m)],
+      side: m.side, kind: "react", mon: m.id, options: [{ type: "take" }, ...options, ...this.wills(m)], ...(this.listens(m) ? {} : { unruly: true }),
       play: { by: p.by, move: p.move, net: p.net, crit: p.crit, level: p.level },
     };
   }
@@ -1192,7 +1221,7 @@ export class Engine {
       return this.usable(m, { ...x, fx: { ...x.fx, only_reaction: false } }) === null;
     }).map((x) => ({ ...this.option(m, x, this.lateLevel(m, x)), why: undefined }));
     if (!options.length) return;
-    this.b.ask = { side: m.side, kind: "late", mon: m.id, options: [{ type: "take" }, ...options, ...this.wills(m)], play: { by: byId, move: moveId, net: 0, crit: false, level } };
+    this.b.ask = { side: m.side, kind: "late", mon: m.id, options: [{ type: "take" }, ...options, ...this.wills(m)], ...(this.listens(m) ? {} : { unruly: true }), play: { by: byId, move: moveId, net: 0, crit: false, level } };
   }
 
   // ---------- what a move does ----------
@@ -1368,7 +1397,7 @@ export class Engine {
       if (saved) left = 1;
     }
     t.hp = Math.max(0, left);
-    this.say("hit", `${text}: ${plural(n, "danno", "danni")}.${tail}${saved}`, { side: t.side, mon: t.id, dice });
+    this.say("hit", `${text}: ${plural(n, "danno", "danni")}.${tail}${saved}`, { side: t.side, mon: t.id, dice, n, ...(move ? { type: move.type } : {}) });
     if (by) {
       t.hurt = true;
       t.hurt_by = by.id;
@@ -1442,6 +1471,11 @@ export class Engine {
     if (!b.over) this.finish(left[0] ? 0 : left[1] ? 1 : null, left[0] || left[1] ? `${b.sides[left[0] ? 1 : 0].trainer ? `${b.sides[left[0] ? 1 : 0].name} non ha più Pokémon in grado di lottare` : `${t.name} è a terra`}` : "sono caduti insieme");
   }
 
+  /** Stopped from outside. */
+  halt() {
+    this.finish(null, "interrotta");
+  }
+
   private finish(winner: Side | null, why: string) {
     this.b.over = { winner, why };
     this.b.ask = null;
@@ -1458,7 +1492,7 @@ export class Engine {
     const got = Math.max(0, Math.min(n, m.max - m.hp, limit - m.healed));
     m.hp += got;
     m.healed += got;
-    this.say("heal", got ? `${this.who(m)} recupera ${got} PS.` : `${this.who(m)} non recupera altri PS.`, { side: m.side, mon: m.id });
+    this.say("heal", got ? `${this.who(m)} recupera ${got} PS.` : `${this.who(m)} non recupera altri PS.`, { side: m.side, mon: m.id, n: got });
     return got;
   }
 

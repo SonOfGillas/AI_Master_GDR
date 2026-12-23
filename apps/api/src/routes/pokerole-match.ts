@@ -3,10 +3,12 @@ import { z } from "zod";
 
 import { campaignStub, directory, type Env } from "../env";
 import {
-  AGES, HUMAN, NATURES, POKEMON_SKILLS, PokemonDraft, RANK_POINTS, SOCIAL, START_MONEY, TEAM_SIZE, TRAINER_ATTRIBUTES, TRAINER_SKILLS, TrainerDraft,
+  AGES, GOALS_MAX, HUMAN, NATURES, PointsSchema, POKEMON_SKILLS, PokemonDraft, RANK_POINTS, SOCIAL, START_MONEY, TEAM_SIZE, TRAINER_ATTRIBUTES, TRAINER_SKILLS, TrainerDraft,
 } from "../games/pokerole/rules";
+import { HARDEST } from "../games/pokerole/growth";
 import { ORDERS } from "../games/pokerole/opponent";
 import { RANKS } from "../games/pokerole/settings";
+import { LASTING } from "../games/pokerole/story";
 import { badRequest, notFound, parseBody, unauthorized } from "../http";
 import type { MatchDO } from "../do/match";
 
@@ -40,15 +42,23 @@ const PokemonBody = z.object({
   index: z.number().int().min(0).max(1_000).optional(),
   nickname: z.string().trim().max(40).optional(),
   held: z.string().max(80).nullable().optional(),
+  ability: z.string().max(80).optional(),
 }).strict();
+const Goal = z.string().trim().min(1).max(160);
 const Pocket = z.enum(["grande", "piccola", "pozioni"]);
 const BagBody = z.object({ item: z.string().max(80), from: Pocket, to: Pocket, qty: z.number().int().min(1).max(999) });
 const GoalBody = z.object({ done: z.boolean() });
 const GiveBody = z.object({
   pokemon: z.object({ species: z.string().max(80), rank: z.enum(RANKS), nickname: z.string().trim().max(40).default("") }).optional(),
-  item: z.object({ id: z.string().max(80), qty: z.number().int().min(1).max(99) }).optional(),
+  // With a minus: taken away.
+  item: z.object({ id: z.string().max(80), qty: z.number().int().min(-99).max(99).refine((n) => n !== 0) }).optional(),
   money: z.number().int().min(-1_000_000).max(1_000_000).optional(),
 }).strict();
+const Some = z.number().int().min(0);
+const FixPokemon = z.object({
+  hp: Some.max(99), will: Some.max(99), status: z.array(z.enum(LASTING)).max(LASTING.length), happiness: Some.max(5), loyalty: Some.max(5), training: Some.max(999),
+}).partial().strict();
+const FixTrainer = z.object({ hp: Some.max(99), will: Some.max(99) }).partial().strict();
 
 const ArenaBody = z.object({
   kind: z.enum(["wild", "trainer"]),
@@ -64,26 +74,45 @@ const Choice = z.object({
     move: z.string().max(80).optional(), hits: z.number().int().min(1).max(5).optional(), to: z.string().max(80).optional(), when: z.enum(["now", "end"]).optional(),
     item: z.string().max(80).optional(), target: z.string().max(80).optional(), qty: z.number().int().min(1).max(20).optional(), use: z.enum(["pain", "luck", "fate"]).optional(),
   }).strict();
-const ChoiceBody = z.object({ seq: Seq, choice: Choice }).strict();
+/** "let": for one that does not listen, let it do as it likes. */
+const Chosen = z.union([z.object({ type: z.literal("let") }).strict(), Choice]);
+const ChoiceBody = z.object({ seq: Seq, choice: Chosen }).strict();
 
 // The story (phase 5): one address for what a player does, one for what only the admin may.
 const Said = z.string().trim().min(1).max(4_000);
 const Id = z.string().max(80);
+
+// Growing (phase 6): what the training points buy.
+const SpreadBody = z.object({ attributes: PointsSchema, social: PointsSchema, skills: PointsSchema }).strict();
+const Moves = z.array(Id).max(20).default([]);
+const GrowBody = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("raise"), spread: SpreadBody, learn: Moves }),
+  z.object({ do: z.literal("learn"), move: Id, forget: Id.nullable().default(null), machine: Id.nullable().default(null) }),
+  z.object({ do: z.literal("forget"), move: Id }),
+  z.object({ do: z.literal("retrain"), spread: SpreadBody, forget: Moves }),
+  z.object({ do: z.literal("evolve"), form: z.number().int().min(0).max(40) }),
+]);
+const PromoteBody = z.object({ spread: SpreadBody, goals: z.array(Goal).max(GOALS_MAX) }).strict();
+const Check = z.object({ attribute: z.string().max(20), skill: z.string().max(20) });
+const TrainBody = z.object({
+  do: z.literal("train"), pokemon: z.array(Id).min(1).max(TEAM_SIZE), attribute: z.string().max(20), skill: z.string().max(20), difficulty: z.number().int().min(1).max(HARDEST), coach: Check,
+  food: z.object({ item: Id, pokemon: Id }).nullable().default(null), text: z.string().trim().max(4_000).default(""),
+});
 const Order = z.enum(ORDERS);
 const TurnActs = [z.object({ do: z.literal("undo") }), z.object({ do: z.literal("again") }), z.object({ do: z.literal("retry") })] as const;
 const StoryBody = z.discriminatedUnion("do", [
   z.object({ do: z.literal("say"), text: Said }), z.object({ do: z.literal("pass") }), z.object({ do: z.literal("ask"), text: Said }),
-  z.object({ do: z.literal("roll"), check: Id, will: z.boolean().default(false) }), ...TurnActs,
+  z.object({ do: z.literal("roll"), check: Id, will: z.boolean().default(false) }), ...TurnActs, TrainBody,
   z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi") }),
   z.object({ do: z.literal("center") }),
   z.object({ do: z.literal("treat"), item: Id, pokemon: Id }),
   z.object({ do: z.literal("trade"), action: z.enum(["buy", "sell"]), item: Id, qty: z.number().int().min(1).max(99), pocket: Pocket.optional() }),
 ]);
 const AdminBody = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("direct"), text: Said.max(600) }), ...TurnActs,
+  z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("stop"), trainer: Id }), z.object({ do: z.literal("direct"), text: Said.max(600) }), ...TurnActs,
 ]);
 const BattleBody = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("choose"), seq: Seq, choice: Choice }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),
+  z.object({ do: z.literal("choose"), seq: Seq, choice: Chosen }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),
   z.object({ do: z.literal("ball"), seq: Seq, item: Id }), z.object({ do: z.literal("close"), seq: Seq }),
 ]);
 /** The last message the page already has. */
@@ -109,6 +138,7 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
       return text(`{"rules":${JSON.stringify(RULES)},"starters":${starters},"shop":${shop}}`);
     },
   ],
+  ["GET", "/matches/:id/pokerole/dex/:id", async ({ stub, params }) => text(await stub.pkDexPage(params[1]!))],
   ["GET", "/matches/:id/pokerole/creation/:id", async ({ stub, params }) => text(await stub.pkStarter(params[1]!))],
   [
     "POST",
@@ -130,6 +160,19 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
       return text(await stub.pkGoal(player(keyHash), index, (await parseBody(request, GoalBody)).done));
     },
   ],
+  ["POST", "/matches/:id/pokerole/goals", async ({ request, stub, keyHash }) => text(await stub.pkAddGoal(player(keyHash), (await parseBody(request, z.object({ text: Goal }))).text))],
+  ["GET", "/matches/:id/pokerole/growth", async ({ stub, keyHash }) => text(await stub.pkTrainerGrowth(player(keyHash)))],
+  [
+    "POST",
+    "/matches/:id/pokerole/growth",
+    async ({ request, stub, keyHash }) => {
+      const b = await parseBody(request, PromoteBody);
+      return text(await stub.pkPromote(player(keyHash), b.spread, b.goals));
+    },
+  ],
+  ["GET", "/matches/:id/pokerole/training", async ({ stub, keyHash }) => text(await stub.pkTraining(player(keyHash)))],
+  ["GET", "/matches/:id/pokerole/pokemon/:id/growth", async ({ request, stub, params, keyHash }) => text(await stub.pkGrowth(keyHash, params[1]!, new URL(request.url).searchParams.get("machine")))],
+  ["POST", "/matches/:id/pokerole/pokemon/:id/growth", async ({ request, stub, params, keyHash }) => text(await stub.pkGrow(player(keyHash), { ...(await parseBody(request, GrowBody)), pokemon: params[1]! }))],
   [
     "POST",
     "/matches/:id/pokerole/bag",
@@ -161,6 +204,8 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
   ["GET", "/matches/:id/pokerole/story/battle/:id", async ({ stub, params, keyHash }) => text(await stub.pkStoryBattle(keyHash, params[1]!))],
   ["GET", "/admin/matches/:id/pokerole/story", async ({ stub }) => text(await stub.pkStorySecrets())],
   ["POST", "/admin/matches/:id/pokerole/story", async ({ request, stub }) => text(await stub.pkStoryDo(null, await parseBody(request, AdminBody), after(request), true))],
+  ["PATCH", "/admin/matches/:id/pokerole/pokemon/:id", async ({ request, stub, params }) => text(await stub.pkFix({ pokemon: params[1]!, fix: await parseBody(request, FixPokemon) }))],
+  ["PATCH", "/admin/matches/:id/pokerole/trainers/:id", async ({ request, stub, params }) => text(await stub.pkFix({ trainer: params[1]!, fix: await parseBody(request, FixTrainer) }))],
   ["DELETE", "/admin/matches/:id/pokerole/trainers/:id", async ({ stub, params }) => text(await stub.pkRemove(null, params[1]!))],
   [
     "POST",

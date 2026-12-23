@@ -1,0 +1,92 @@
+/* Places, drawn with gradients only: sky, a line of shapes on the horizon, ground. Then the hour, then the weather. */
+.pk-place {
+  --sky1: #2f2b52; --sky2: #6d5bd0; --ground1: #37315c; --ground2: #221e3d; --far: #4a4286; --veil: transparent;
+  --shape: linear-gradient(90deg, var(--far) 0 2px, transparent 2px); --w: 34px; --h: 26px;
+  /* Where the horizon is, from 0 (top) to 1. */
+  --at: .52; --line: calc(var(--at) * 100%);
+  position: relative; overflow: hidden; isolation: isolate; border-radius: 16px; border: 1px solid var(--line-color, #3a3a4c); color: #fff;
+  background:
+    linear-gradient(var(--veil), var(--veil)),
+    linear-gradient(180deg, transparent var(--line), var(--ground1) var(--line), var(--ground2)),
+    var(--shape) 0 calc(var(--line) - (1 - var(--at)) * var(--h)) / var(--w) var(--h) repeat-x,
+    linear-gradient(180deg, var(--sky1), var(--sky2) var(--line));
+}
+.hab-pianura { --sky1: #6db1e2; --sky2: #cfeaf8; --far: #8cc07a; --ground1: #7fb75c; --ground2: #4f8a3c; --shape: radial-gradient(ellipse at 50% 100%, var(--far) 68%, transparent 70%); --w: 190px; --h: 26px; }
+.hab-foresta { --sky1: #5f9d8b; --sky2: #b7dcb0; --far: #3f7a45; --ground1: #4f8440; --ground2: #2d5a2c; --shape: radial-gradient(ellipse at 50% 100%, var(--far) 66%, transparent 68%); --w: 46px; --h: 44px; }
+.hab-montagna { --sky1: #86a4c8; --sky2: #dde6ef; --far: #8a8fa3; --ground1: #94866f; --ground2: #5f5546; --shape: conic-gradient(from 145deg at 50% 0, var(--far) 70deg, transparent 0); --w: 120px; --h: 58px; }
+.hab-citta { --sky1: #84a9d4; --sky2: #dfe5ee; --far: #8f97ad; --ground1: #9298a6; --ground2: #5d6270; --shape: linear-gradient(90deg, transparent 6px, var(--far) 6px 30px, transparent 30px 38px, var(--far) 38px 74px, transparent 74px); --w: 82px; --h: 34px; }
+.hab-deserto { --sky1: #eeb36f; --sky2: #fbe7c3; --far: #dcae6b; --ground1: #dcb476; --ground2: #a87d45; --shape: radial-gradient(ellipse at 50% 100%, var(--far) 68%, transparent 70%); --w: 230px; --h: 30px; }
+.hab-vulcano { --sky1: #4a2130; --sky2: #cf5b38; --far: #3d2027; --ground1: #55302b; --ground2: #2a1718; --shape: conic-gradient(from 130deg at 50% 0, var(--far) 100deg, transparent 0); --w: 260px; --h: 62px; }
+.hab-acqua { --sky1: #6bb9e6; --sky2: #cdeef8; --far: #5aa9d6; --ground1: #3f8fca; --ground2: #1f5a92; --shape: radial-gradient(ellipse at 50% 100%, var(--far) 62%, transparent 64%); --w: 40px; --h: 8px; }
+.hab-ghiaccio { --sky1: #93c6e8; --sky2: #eef8fd; --far: #c4dff0; --ground1: #dcedf6; --ground2: #96bdd4; --shape: conic-gradient(from 150deg at 50% 0, var(--far) 60deg, transparent 0); --w: 90px; --h: 52px; }
+.hab-grotta { --sky1: #1d1a28; --sky2: #3f3850; --far: #2b2638; --ground1: #453d55; --ground2: #221e2d; --shape: conic-gradient(from 155deg at 50% 0, var(--far) 50deg, transparent 0); --w: 54px; --h: 40px; }
+.pk-place.night { --veil: rgba(9, 11, 44, .62); }
+.pk-place.dusk { --veil: rgba(214, 84, 44, .3); }
+
+.pk-place > i.pk-weather { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+/* Thin drops, each layer with its own step: moved by one step they start again without a seam. */
+.pk-place > i.pk-weather.rain { inset: -30%; transform: rotate(9deg); background: radial-gradient(ellipse 1px 14px at 50% 50%, rgba(220, 234, 255, .85), transparent) 0 0 / 23px 61px, radial-gradient(ellipse 1px 10px at 50% 50%, rgba(220, 234, 255, .6), transparent) 9px 17px / 31px 83px; }
+.pk-weather.snow, .pk-weather.storm { background: radial-gradient(circle, rgba(255, 255, 255, .9) 1.6px, transparent 2.4px) 0 0 / 38px 38px, radial-gradient(circle, rgba(255, 255, 255, .7) 1.2px, transparent 2px) 19px 12px / 30px 34px; }
+.pk-weather.sand { background: radial-gradient(ellipse 34px 1.4px at 50% 50%, rgba(255, 228, 176, .8), transparent) 0 0 / 121px 23px, radial-gradient(ellipse 22px 1.2px at 50% 50%, rgba(255, 228, 176, .6), transparent) 40px 9px / 87px 17px, linear-gradient(rgba(204, 160, 92, .4), rgba(204, 160, 92, .4)); }
+.pk-weather.fog { background: linear-gradient(180deg, rgba(222, 228, 236, .25), rgba(222, 228, 236, .55) 60%, rgba(222, 228, 236, .3)); }
+.pk-weather.sun { background: radial-gradient(circle at 84% 4%, rgba(255, 236, 160, .85), rgba(255, 214, 110, .25) 26%, transparent 52%); }
+
+/* The place, over the players' team. */
+.pk-banner { padding: 12px 14px; min-height: 92px; display: flex; flex-direction: column; justify-content: flex-end; }
+.pk-banner > div { position: relative; z-index: 1; display: flex; flex-direction: column; text-shadow: 0 1px 3px rgba(0, 0, 0, .85), 0 0 12px rgba(0, 0, 0, .6); }
+.pk-banner strong { font-size: 16px; }
+.pk-banner small { font-size: 13px; }
+.pk-meeting { padding: 14px; display: flex; align-items: flex-end; gap: 14px; min-height: 150px; }
+.pk-meeting > div { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; text-shadow: 0 1px 3px rgba(0, 0, 0, .85); }
+
+/* Someone standing there: a round light behind the picture, and a shadow on the ground. */
+.pk-stand { position: relative; z-index: 1; flex: none; width: var(--stand, 116px); padding-bottom: 8px; }
+.pk-stand::before { content: ""; position: absolute; left: 4%; right: 4%; bottom: 0; height: 20px; border-radius: 50%; background: rgba(0, 0, 0, .38); }
+.pk-stand > .pk-image { position: relative; width: 100%; border-radius: 50%; padding: 11%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--type, #8b8ba3) 70%, #fff), 0 6px 18px rgba(0, 0, 0, .35); }
+.pk-stand.out > .pk-image { filter: grayscale(1) brightness(.75); transform: translateY(12%) rotate(8deg); }
+.pk-stand.gone > span { display: block; width: 100%; aspect-ratio: 1; }
+.pk-stand > b { position: absolute; z-index: 2; top: 2px; left: 50%; transform: translateX(-50%); font-size: 26px; line-height: 1; white-space: nowrap; color: #fff; -webkit-text-stroke: 5px #7d1f1f; paint-order: stroke fill; }
+.pk-stand > b.up { -webkit-text-stroke-color: #1c6a37; }
+.pk-stand > i.pk-ball { position: relative; inset: auto; display: block; width: 46%; aspect-ratio: 1; margin: 54% auto 0; opacity: 1; border: 3px solid #14141d; background: radial-gradient(circle, #fff 0 14%, #14141d 15% 21%, transparent 22%), linear-gradient(#a78bfa 0 46%, #14141d 46% 54%, #f4f4fa 54%); }
+.pk-stand > i { position: absolute; z-index: 1; inset: -10%; border-radius: 50%; pointer-events: none; opacity: 0; background: radial-gradient(circle, color-mix(in srgb, var(--type, #fff) 90%, #fff) 0, var(--type, #fff) 34%, transparent 66%); }
+
+/* The battle: the other on the right further away, mine on the left and nearer. */
+.pk-stage.pk-place { padding: 10px 12px 12px; --at: .46; }
+.pk-stage .pk-battle-head { position: relative; z-index: 1; text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
+.pk-stage .pk-battle-head .muted { color: #e6e6f2; }
+.pk-stage .pk-battle-head .chip { background: rgba(16, 16, 24, .7); text-shadow: none; }
+.pk-stage .pk-sides { position: relative; z-index: 1; gap: 14px; }
+.pk-stage .pk-fighter-card { background: none; border: 0; padding: 0; align-items: flex-end; gap: 12px; }
+.pk-stage .pk-fighter-card > div { background: rgba(16, 16, 24, .84); border: 1px solid rgba(255, 255, 255, .16); border-radius: 12px; padding: 8px 10px; max-width: 340px; }
+.pk-stage .pk-fighter-card:not(.foe) { --stand: 128px; }
+.pk-stage .pk-fighter-card.foe { --stand: 104px; }
+
+@media (min-width: 700px) {
+  .pk-stage.pk-place { padding: 14px 18px 18px; }
+  .pk-stage .pk-sides { align-items: end; min-height: 300px; }
+  .pk-stage .pk-fighter-card { flex-direction: column; align-items: center; }
+  .pk-stage .pk-fighter-card.foe { flex-direction: column; --stand: 168px; align-self: start; }
+  .pk-stage .pk-fighter-card:not(.foe) { --stand: 196px; }
+  .pk-stage .pk-fighter-card > div { width: 100%; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pk-weather.rain { animation: pk-fall .5s linear infinite; }
+  .pk-weather.snow { animation: pk-snow 7s linear infinite; }
+  .pk-weather.storm { animation: pk-snow 1.6s linear infinite; }
+  .pk-weather.sand { animation: pk-sand .9s linear infinite; }
+  .lively .pk-ball { animation: pk-shake 1.5s ease-in-out .2s 1; }
+  .lively .pk-stand.in > .pk-image { animation: pk-in .5s ease-out both; }
+  .lively .pk-stand.hit > .pk-image { animation: pk-hit .5s ease .15s; }
+  .lively .pk-stand.hit > i { animation: pk-blow .6s ease-out .1s; }
+  .lively .pk-stand.out > .pk-image { animation: pk-out .7s ease-in both; }
+  .lively .pk-stand > b { animation: pk-number 1.6s ease-out .2s both; }
+}
+@keyframes pk-fall { to { background-position: 0 61px, 9px 100px; } }
+@keyframes pk-snow { to { background-position: 38px 76px, 49px 80px; } }
+@keyframes pk-sand { to { background-position: 121px 0, 214px 9px, 0 0; } }
+@keyframes pk-shake { 0%, 24%, 34%, 58%, 68%, 100% { transform: none; } 8%, 42%, 76% { transform: rotate(-22deg) translateX(-5px); } 16%, 50%, 84% { transform: rotate(22deg) translateX(5px); } }
+@keyframes pk-in { 0% { transform: scale(.1); filter: brightness(3); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: none; filter: none; } }
+@keyframes pk-blow { 0% { opacity: 0; transform: scale(.2); } 35% { opacity: .95; transform: scale(1); } 100% { opacity: 0; transform: scale(1.35); } }
+@keyframes pk-number { 0% { opacity: 0; transform: translate(-50%, 24px) scale(.6); } 25% { opacity: 1; transform: translate(-50%, 0) scale(1.15); } 100% { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes pk-out { 0% { transform: none; filter: none; } 100% { transform: translateY(12%) rotate(8deg); filter: grayscale(1) brightness(.75); } }

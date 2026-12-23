@@ -1366,7 +1366,7 @@ Dalle ultime due serate di «Genius Loci»: le stesse frasi e la stessa scena de
 
 ## Call of Cthulhu: PNG che giocano per vincere, orologio della storia, inviti a giocare (23/12/2026)
 
-**Stato:** completo in locale; distribuzione dei token approvata da Riccardo il 23/12/2026. Non pubblicato.
+**Stato:** completo; distribuzione dei token approvata da Riccardo il 23/12/2026. Server e sito pubblicati lo stesso giorno.
 
 - **Agende dei PNG** (`match/npcs.ts`, chiave `piani_png.*` nello stato del mondo). Ogni PNG ha carattere, obiettivo, teoria su ciò che succede, piano a passi, piano di riserva, ragioni di contrasto con i PG e un limite.
   - PNG del party (`NPC_PARTY_V1`): la chiamata non riceve lo scenario, i piani del Master né i fatti segreti, quindi un compagno non può sapere troppo.
@@ -1390,3 +1390,73 @@ Dalle ultime due serate di «Genius Loci»: le stesse frasi e la stessa scena de
 - **Difetti trovati nella prova e corretti**: agende tagliate dal ragionamento del modello (ora spento); anno sbagliato negli orari; un compagno che leggeva l'ora d'inizio turno invece di quella di fine; invito tagliato a metà frase.
 - **Test**: 304 verdi sul server, 5 file nel sito.
 - **Da vedere**: una partita intera di seguito con le agende, e la riga con data e ora nel browser.
+
+## Pokérole, fase 6: crescita, più la rianalisi di tutto il gioco (23/12/2026)
+
+**Stato:** completa in locale; distribuzione dei token approvata da Riccardo il 23/12/2026. In produzione non è stato pubblicato né caricato niente.
+
+### Crescita
+
+- **Scheda del Pokémon, «Crescita»** (`games/pokerole/growth.ts`, `coach.ts`): il server mostra solo ciò che i Punti Allenamento possono comprare, con il costo, e dove non si può dice perché.
+  - **Rango**: mai sopra quello dell'allenatore. I punti nuovi sono già distribuiti: si conferma o si cambia. Alcune mosse sono gratis.
+  - **Mosse**: dalla lista della specie, oltre i limiti (una per volta), dalla forma precedente, con una macchina della borsa. Se è al completo si sceglie quale dimenticare; ciò che si perde per sempre si legge prima di confermare.
+  - **Evoluzione**: a punti, con pietra, scambio, Felicità, ora del giorno o altra condizione. La sceglie il giocatore: l'immagine cambia davanti a tutti e il Master la racconta in poche righe. La forma mai incontrata resta nascosta.
+  - **Riallenamento**: ridistribuire i punti; gratis una volta dopo un'evoluzione.
+- **Allenamento nella storia** («Allenati»): esercizio, difficoltà, compito dell'allenatore, cibo facoltativo. I dadi si tirano subito, i punti arrivano con il racconto. Una sessione per giorno di gioco, 2 ore.
+- **Felicità e Lealtà**: le propone la chiamata del riassunto, al massimo di un punto per volta, con il motivo scritto nella storia.
+- **Disobbedienza**: chi è più forte dell'allenatore ascolta poco o per niente. In lotta lo muove il server; il giocatore può cambiarlo, usare strumenti, lanciare Ball, andarsene.
+- **Rango dell'allenatore**: quando tutti i traguardi sono raggiunti. Il Master propone traguardi nuovi, il giocatore li sceglie o li scrive.
+- **Orologio** (`time.ts`): giorno e ora in cima a ogni risposta, come in Call of Cthulhu. Contano per luce, incontri, evoluzioni, allenamento e riposo. Ogni risposta finisce con un invito a giocare.
+
+### Migliorie dalla rianalisi
+
+- **Lotta**: un campo vero al posto della pila di schede. Sfondo del luogo in cui si è, ora del giorno, pioggia, neve, sabbia o nebbia, colpi con il danno, chi cade resta a terra, la Ball che trema e si chiude. Tutto disegnato in CSS, nessuna immagine nel repository.
+- **Storia**: riquadro del luogo con lo stesso sfondo, scheda dell'incontro con il ritratto e il rimando al Pokédex. Il racconto dei round non sposta più i pulsanti mentre si sceglie.
+- **Pokédex**: ogni specie incontrata ha la sua pagina. Di quelle solo viste si leggono tipi, debolezze e descrizione; di quelle avute anche attributi, abilità, mosse ed evoluzioni. Ricerca e filtro oltre le 12 specie.
+- **Admin**: può correggere PS, Volontà, stati, Felicità, Lealtà e Punti Allenamento, togliere strumenti dalla borsa, e interrompere una lotta rimasta a metà. Prima, se un giocatore spariva durante una lotta, tutto il tavolo restava fermo.
+- **Telefono**: intestazione più bassa, schede in alto che segnalano quando continuano e portano in vista quella aperta, ritratti con il colore del tipo.
+- **Difetti trovati e corretti**: l'abilità scelta per la lotta si perdeva; i Pokémon non recuperavano PS se il riposo era diviso in più turni; il tasto Indietro della scheda portava sempre alla Storia; il nome della forma nuova compariva prima dell'animazione.
+
+### Token per chiamata
+
+Misurati il 23/12/2026 con il modello vero su 8 turni di una partita già avanzata (23 turni in tutto); evoluzione, riassunto e fuori gioco una volta sola. «Aggiunti ora» è ciò che pesano le istruzioni nuove; i dati nuovi (ora, condizioni di evoluzione, disobbedienza) sono poche decine di token. Il resto dell'aumento rispetto alla fase 5 viene dalla storia più lunga, dentro gli stessi limiti dei blocchi.
+
+| Chiamata | Quando | Entrata, valore centrale | Massimo visto | Aggiunti ora | Uscita media | Uscita, limite | Costo medio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Evoluzione (nuova) | a ogni evoluzione | 670 | 670 | tutti | 220 | 260 | 0,03 centesimi di $ |
+| Piano del turno | ogni turno | 16.400 | 16.960 | 320 | 750 | 1.500, invariato | 0,27 |
+| Racconto | ogni turno | 5.100 | 5.350 | 80 | 430 | 750, invariato | 0,12 |
+| Riassunto | ogni 12 turni, o a fine giornata dopo almeno 5 | 8.000 | 8.000 | 240, più le squadre (al massimo 900) | 1.100 | 2.200 → 2.400 | 0,27 |
+| Fuori gioco | a ogni domanda | 1.450 | 1.450 | 100 | 70 | 250, invariato | 0,04 |
+
+Round di lotta (450–690 in entrata, limite in uscita 220), scenario, master plan e preparazione non cambiano.
+
+### Scelte da confermare, dove il manuale lascia spazio
+
+- una macchina insegna mosse dei tipi del Pokémon o Normale, della sua potenza, conosciute da almeno 5 specie; un disco (DT) si consuma;
+- i giorni si contano dall'orologio della storia: un allenamento al giorno, 1 PS ogni 8 ore passate, 1 Volontà a ogni giorno nuovo;
+- un Pokémon disobbediente è mosso dal server, ma il suo allenatore può cambiarlo, curarlo, lanciare una Ball o fuggire;
+- Felicità e Lealtà cambiano di un punto per volta, solo con un motivo;
+- dopo un'evoluzione i punti si possono ridistribuire gratis una volta;
+- in lotta si disegna solo il meteo che conta per le regole;
+- del Pokédex si legge tutto solo di una specie che qualcuno del gruppo ha avuto.
+
+### Prove
+
+- Regole della crescita sui dati veri: 8.043 passaggi di rango e 563 evoluzioni, nessun errore.
+- Partita di prova con il modello vero, giocata dalle pagine a larghezza di telefono (390) e in parte di computer (1280): un Pokémon sale di rango, impara una mossa e si evolve; allenamento, disobbedienza, rango dell'allenatore, legami, riposo, lotta e correzioni dell'admin. Nessun errore nella console. L'aspetto della cattura è stato visto forzando il risultato; la cattura in sé è nei test e nelle prove della fase 5. Non provato su un telefono vero. In tutto 23 chiamate, circa 4 centesimi di dollaro.
+- **Da osservare**: una volta il giocatore ha chiesto di dormire fino all'alba e il Master si è fermato alla sera.
+- **Test**: 333 verdi sul server, 7 file nel sito, con creature inventate.
+
+### Che cosa resta, in ordine di importanza
+
+1. Caricare i dati del manuale in produzione: senza, a Pokérole non si gioca sul sito vero.
+2. Lotte di gruppo (fase 7): oggi ognuno lotta per conto suo.
+3. Rivale, bande e capipalestra con agende attive, come i PNG di Call of Cthulhu. Sono chiamate nuove: prima serve la tabella dei token.
+4. Copertura delle mosse (fase 8): 603 su 851 automatiche, 162 in parte, 86 no. Contando quante specie le conoscono, è automatico l'88%; ai primi due ranghi il 96%.
+5. Scambi tra giocatori e liberazione di un Pokémon: oggi mancano, e lo scambio serve anche ad alcune evoluzioni.
+6. Un modo di guadagnarsi la fiducia di un Pokémon troppo forte, oltre a salire di rango.
+7. Pensione e uova: sono nel piano (3.7) ma in nessuna fase.
+8. Aggiornamenti in tempo reale al posto delle richieste ripetute ogni pochi secondi (piano, capitolo 8).
+9. Correzione dei valori dentro una lotta in corso: oggi l'admin può solo interromperla, e il giocatore annullare le scelte.
+10. Riordino del codice: `battle.ts` e `story.ts` sono lunghi e vanno divisi. Sposta codice esistente: serve prima l'ok di Riccardo.

@@ -7,6 +7,8 @@
 .panel h3 { margin: 0; font-size: 15px; }
 .card.chosen { border-color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-text); }
 .chip.chosen { border-color: var(--accent-text); }
+/* The panel styles every button, more strongly than a class can. */
+button.chip.chosen { background: #3a2f6b !important; border-color: #a78bfa !important; }
 
 .pk-hp { display: flex; flex-direction: column; gap: 3px; max-width: 320px; width: 100%; }
 .pk-hp .bar { height: 8px; border-radius: 4px; background: #34343f; overflow: hidden; }
@@ -18,7 +20,7 @@
 .pk-slot { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .pk-slot > .card { flex: 1; }
 .pk-slot.out .pk-image { filter: grayscale(1); opacity: .6; }
-.pk-slot.empty { border: 1px dashed var(--field-border); border-radius: 10px; min-height: 90px; align-items: center; justify-content: center; }
+.pk-slot.empty { border: 1px dashed var(--field-border); border-radius: 10px; min-height: 52px; align-items: center; justify-content: center; }
 .pk-slot-actions { display: flex; gap: 6px; }
 .pk-slot-actions button { flex: 1; padding: 6px 4px; font-size: 13px; min-width: 0; }
 .pk-grid.team { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -30,6 +32,8 @@
 .pk-scale { display: inline-flex; align-items: center; gap: 8px; }
 .pk-stats.wide { max-width: none; }
 .pk-versus { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.pk-ability { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-size: 14px; }
+.pk-ability input { margin-top: 4px; }
 .goal { align-items: flex-start; font-size: 14px; padding: 8px 0; min-height: 0; }
 
 .pk-move { display: flex; flex-direction: column; gap: 6px; }
@@ -89,6 +93,18 @@
   .pk-bar { flex-direction: row; align-items: center; justify-content: space-between; }
   .pk-bar .row-actions button { flex: 0 0 auto; min-width: 150px; }
 }
+/* On a phone the page belongs to the story: the table's rules are on the campaign's page. */
+@media (max-width: 699px) {
+  .pk-match .panel-head.padded { padding: 10px var(--pad) 4px; }
+  .pk-match .panel-head h2 { margin: 2px 0 0; font-size: 18px; }
+  .pk-match .match-where { display: none; }
+}
 @media (max-width: 480px) {
   .pk-tabs button { padding-left: 7px; padding-right: 7px; font-size: 14px; }
+}
+/* There are more tabs than fit: a shade on the side where they go on. The two covers move with the tabs, the shades do not. */
+.pk-tabs {
+  background:
+    linear-gradient(90deg, #101018 40%, transparent) 0 0 / 40px 100% no-repeat local, linear-gradient(270deg, #101018 40%, transparent) 100% 0 / 40px 100% no-repeat local,
+    linear-gradient(90deg, rgba(167, 139, 250, .32), transparent) 0 0 / 16px 100% no-repeat scroll, linear-gradient(270deg, rgba(167, 139, 250, .32), transparent) 100% 0 / 16px 100% no-repeat scroll;
 }

@@ -21,7 +21,6 @@ const LIVES: Record<Habitat, string[]> = {
 };
 /** The types met in a place; at night, in the wild, ghosts and fairies too. */
 export const typesOf = (h: Habitat, night: boolean) => [...LIVES[h], ...(night && h !== "acqua" && h !== "vulcano" ? ["spettro", "folletto"] : [])];
-export const isNight = (moment: string) => /nott|buio|mezzanotte|sera tardi/i.test(moment);
 
 export const LEVELS = ["facile", "normale", "impegnativo", "difficile", "estremo"] as const;
 export type Level = (typeof LEVELS)[number];

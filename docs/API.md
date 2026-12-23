@@ -152,21 +152,30 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | Rotta | Chi | Cosa |
 | --- | --- | --- |
 | `GET /matches/:id/pokerole` | chi è nel gioco, admin | `{ settings, started, trainers, dex }`. Il proprio allenatore è intero; degli altri solo ciò che si vede al tavolo. L'admin vede tutto |
+| `GET /matches/:id/pokerole/dex/:specie` | chi è nel gioco, admin | Pagina del Pokédex: tipi, debolezze, descrizione. `known` ha attributi, abilità, mosse ed evoluzioni solo se qualcuno del gruppo ne ha avuto uno, altrimenti è `null`. Una specie mai incontrata dà 404; i parenti mai visti compaiono senza nome |
 | `GET /matches/:id/pokerole/creation` | chi è nel gioco | Regole (punti, limiti), specie consigliate per cominciare, strumenti in vendita |
 | `GET /matches/:id/pokerole/creation/:specie` | chi è nel gioco | Scheda della specie, mosse e abilità al rango di partenza, e una proposta già pronta. Solo specie consigliate: le altre danno 404 |
 | `POST /matches/:id/pokerole/trainer` | giocatore | `{ trainer, pokemon, purchases: [{ item, qty }] }`: crea tutto insieme → 201. Se qualcosa non torna, 400 con l'elenco dei problemi e niente viene scritto |
 | `DELETE /matches/:id/pokerole/trainer` | giocatore | Cancella il proprio allenatore, solo prima della storia |
 | `PUT /matches/:id/pokerole/goals/:n` | giocatore | `{ done }` |
+| `POST /matches/:id/pokerole/goals` | giocatore | `{ text }`: aggiunge un traguardo |
+| `GET /matches/:id/pokerole/growth` | giocatore | Rango dell'allenatore: che cosa manca, punti da distribuire, traguardi proposti dal Master |
+| `POST /matches/:id/pokerole/growth` | giocatore | `{ spread: { attributes, social, skills }, goals }`: sale di rango, con i traguardi nuovi |
+| `GET /matches/:id/pokerole/training` | giocatore | Chi può allenarsi, in che cosa, con quale probabilità, e il cibo che aiuta |
 | `POST /matches/:id/pokerole/bag` | giocatore | `{ item, from, to, qty }`: da una tasca all'altra |
 | `GET /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | Scheda completa, con i dadi già contati |
-| `PATCH /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | `{ place?, index?, nickname?, held? }`: squadra o Box, posizione, soprannome, strumento tenuto |
+| `PATCH /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | `{ place?, index?, nickname?, held?, ability? }`: squadra o Box, posizione, soprannome, strumento tenuto, abilità usata in lotta |
+| `GET /matches/:id/pokerole/pokemon/:pid/growth` | proprietario, admin | Che cosa comprano i Punti Allenamento, con costo e motivo di ciò che non si può. `?machine=strumento`: solo le mosse di quella macchina |
+| `POST /matches/:id/pokerole/pokemon/:pid/growth` | proprietario | `{ do: "raise", spread, learn }`, `{ do: "learn", move, forget?, machine? }`, `{ do: "forget", move }`, `{ do: "retrain", spread, forget }`, `{ do: "evolve", form }`. Risponde con la stessa vista. Mentre il Master risponde: 409; durante una lotta: 400 |
 | `GET /matches/:id/pokerole/arena` | giocatore | Arena di prova: `{ battle, team }`. `battle` è `null` se non c'è una lotta; `team` serve a cominciarne una. Dell'avversario solo ciò che si vede: niente PS in cifre, valori, mosse, abilità o strumento |
 | `POST /matches/:id/pokerole/arena` | giocatore | `{ kind: "wild" \| "trainer", rank, size?, species?, team: [{ id, ability? }], reactions? }` → 201. Sostituisce la lotta precedente. `species` assente = a sorpresa |
-| `POST /matches/:id/pokerole/arena/choose` | giocatore | `{ seq, choice: { type, move?, hits?, to?, when?, item?, target?, qty?, use? } }`. `seq` è il numero dell'ultimo passo: se non lo è più, 409 `stale` |
+| `POST /matches/:id/pokerole/arena/choose` | giocatore | `{ seq, choice: { type, move?, hits?, to?, when?, item?, target?, qty?, use? } }`. `{ type: "let" }` lascia fare a un Pokémon che non ascolta. Negli eventi `n` è il danno o la cura e `type` il tipo della mossa. `seq` è il numero dell'ultimo passo: se non lo è più, 409 `stale` |
 | `POST /matches/:id/pokerole/arena/undo` | giocatore | `{ seq }`: torna a prima dell'ultima scelta, fino a 20 passi |
 | `PUT /matches/:id/pokerole/arena/reactions` | giocatore | `{ reactions: "chiedi" \| "schiva" \| "contrasta" \| "incassa" \| "proteggi" }`: vale da subito |
 | `DELETE /matches/:id/pokerole/arena` | giocatore | Chiude la lotta |
-| `POST /admin/matches/:id/pokerole/trainers/:tid/give` | admin | Una cosa sola tra `{ pokemon: { species, rank, nickname? } }`, `{ item: { id, qty } }`, `{ money }` |
+| `POST /admin/matches/:id/pokerole/trainers/:tid/give` | admin | Una cosa sola tra `{ pokemon: { species, rank, nickname? } }`, `{ item: { id, qty } }`, `{ money }`. Con `qty` o `money` negativi si toglie |
+| `PATCH /admin/matches/:id/pokerole/pokemon/:pid` | admin | `{ hp?, will?, status?, happiness?, loyalty?, training? }`: correzione a mano, entro i massimi del Pokémon. Compare nella storia. Non durante una lotta |
+| `PATCH /admin/matches/:id/pokerole/trainers/:tid` | admin | `{ hp?, will? }` |
 | `DELETE /admin/matches/:id/pokerole/trainers/:tid` | admin | Cancella un allenatore con i suoi Pokémon |
 
 ### Storia di Pokérole
@@ -176,12 +185,12 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | Rotta | Chi | Cosa |
 | --- | --- | --- |
 | `GET /matches/:id/pokerole/story?after=N` | chi è nel gioco, admin | La storia |
-| `POST /matches/:id/pokerole/story?after=N` | giocatore | `{ do: "say" \| "ask", text }`, `{ do: "pass" \| "undo" \| "again" \| "retry" \| "center" }`, `{ do: "roll", check, will }`, `{ do: "fight", team, reactions }`, `{ do: "treat", item, pokemon }`, `{ do: "trade", action: "buy" \| "sell", item, qty, pocket? }` |
+| `POST /matches/:id/pokerole/story?after=N` | giocatore | `{ do: "say" \| "ask", text }`, `{ do: "pass" \| "undo" \| "again" \| "retry" \| "center" }`, `{ do: "roll", check, will }`, `{ do: "fight", team, reactions }`, `{ do: "treat", item, pokemon }`, `{ do: "trade", action: "buy" \| "sell", item, qty, pocket? }`, `{ do: "train", pokemon, attribute, skill, difficulty, coach: { attribute, skill }, food?, text? }` |
 | `GET /matches/:id/pokerole/story/shop` | giocatore | Cosa si vende, solo dove c'è un negozio |
 | `GET /matches/:id/pokerole/story/battle` | giocatore | La propria lotta, come quella dell'arena, con `tells` (il racconto dei round) |
 | `POST /matches/:id/pokerole/story/battle` | giocatore | `{ do: "choose", seq, choice }`, `{ do: "undo" \| "close", seq }`, `{ do: "react", reactions }`, `{ do: "ball", seq, item }` a lotta vinta |
 | `GET /matches/:id/pokerole/story/battle/:trainerId` | chi è nel gioco | La lotta di un compagno, senza scelte |
 | `GET /admin/matches/:id/pokerole/story` | admin | Scenario, memoria, spesa, errore dell'ultimo master plan |
-| `POST /admin/matches/:id/pokerole/story` | admin | `{ do: "start", notes, script? }` (`script`: uno scenario proprio, fino a 200.000 caratteri), `{ do: "direct", text }`, `{ do: "proceed" \| "undo" \| "again" \| "retry" }` |
+| `POST /admin/matches/:id/pokerole/story` | admin | `{ do: "start", notes, script? }` (`script`: uno scenario proprio, fino a 200.000 caratteri), `{ do: "direct", text }`, `{ do: "proceed" \| "undo" \| "again" \| "retry" }`, `{ do: "stop", trainer }` (interrompe la lotta di quell'allenatore, senza vincitori) |
 
 Master plan e preparazione usano le stesse rotte di Call of Cthulhu: `/admin/matches/:id/master-plan`, `/master-plan/update`, `/session-prep`. Prima dell'avvio della storia le richieste di rifarli rispondono `400`.

@@ -30,13 +30,15 @@ import { getMeta, migrate, setMeta } from "../db/migrate";
 import { MATCH_MIGRATIONS } from "../db/migrations";
 import { campaignStub, directory, embedderFor, llmConfig, type Env } from "../env";
 import { asGame, DEFAULT_GAME, GAMES, type GameId } from "../games";
-import { buildPokemon, knownMoves, type PokemonDraft, type TrainerDraft } from "../games/pokerole/rules";
+import { buildPokemon, knownMoves, type PokemonDraft, type Spread, type TrainerDraft } from "../games/pokerole/rules";
+import type { GrowAct } from "../games/pokerole/coach";
+import type { SpeciesEntry } from "../games/pokerole/data";
 import type { PokeroleSettings, Rank } from "../games/pokerole/settings";
 import { facing, PokeroleArena, type ArenaSetup } from "../games/pokerole/arena";
 import { PokeroleStory, type BattleAct, type Host as StoryHost, type StoryAct } from "../games/pokerole/story";
 import type { Choice } from "../games/pokerole/battle";
 import type { Order } from "../games/pokerole/opponent";
-import { PokeroleTable, type Dex, type Pocket } from "../games/pokerole/table";
+import { PokeroleTable, type Dex, type Pocket, type PokemonFix } from "../games/pokerole/table";
 import { pushConfigured, sendPush, type PushPayload } from "../push";
 import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
@@ -113,7 +115,7 @@ const OPENING_ACTION =
 /** The long term reads ~500k: besides its triggers (chapter, twist, front, deviation), every 30 turns of story. */
 const PLAN_EVERY_TURNS = 30;
 /** Pokérole: the jobs somebody at the table is waiting for. */
-const PK_LIVE = ["pk_turn", "pk_battle_tell", "pk_oog"];
+const PK_LIVE = ["pk_turn", "pk_battle_tell", "pk_evolution", "pk_oog"];
 
 /** A "Non faccio nulla" declaration (play by post, Riccardo 20/12/2026). */
 function isPass(metaJson: string | null): boolean {
@@ -1618,6 +1620,7 @@ export class MatchDO extends DurableObject<Env> {
         // Pokérole (games/pokerole/story.ts)
         pk_turn: (p) => this.story.runTurn(Number(p.turn_id)),
         pk_battle_tell: (p) => this.story.tellRounds(String(p.trainer), String(p.battle)),
+        pk_evolution: (p) => this.story.tellEvolution(Number(p.message_id), String(p.trainer), String(p.pokemon), String(p.from)),
         // Nobody at the table waits for these: the turns go on meanwhile.
         pk_plan: (_p, _job, slice) => this.jobs.alongside(this.story.director.runPlan(), PK_LIVE, slice),
         pk_prep: (p, _job, slice) => this.jobs.alongside(this.story.director.runPrep(p.trigger as PrepTrigger), PK_LIVE, slice),
@@ -5744,10 +5747,22 @@ export class MatchDO extends DurableObject<Env> {
     return JSON.stringify(this.pk.sheet(pokemonId, viewer, { ...dex, species }, settings));
   }
 
-  async pkEditPokemon(keyHash: string | null, pokemonId: string, change: { place?: "team" | "box"; index?: number; nickname?: string; held?: string | null }): Promise<string> {
+  /** A species the party has met. */
+  async pkDexPage(species: string): Promise<string> {
+    await this.pkSettings();
+    const { caught } = this.pk.metOf(species);
+    const line = JSON.parse(await this.campaign().pkLine(species)) as SpeciesEntry[];
+    const s = line.find((x) => x.id === species);
+    if (!s) throw new Error("not_found: questa specie non è più nei dati di gioco");
+    const dex = await this.pkData(caught ? { moves: s.moves.map(([id]) => id), abilities: s.abilities } : {});
+    return JSON.stringify(this.pk.dexPage(s, line, dex));
+  }
+
+  async pkEditPokemon(keyHash: string | null, pokemonId: string, change: { place?: "team" | "box"; index?: number; nickname?: string; held?: string | null; ability?: string }): Promise<string> {
     await this.pkSettings();
     const viewer = this.pkMine(keyHash);
-    if (viewer && (change.held !== undefined || change.place)) this.outOfBattle(viewer);
+    if (viewer && (change.held !== undefined || change.place || change.ability !== undefined)) this.outOfBattle(viewer);
+    if (change.ability !== undefined) this.pk.chooseAbility(pokemonId, viewer, change.ability, await this.pkData({ species: [this.pk.sheetNeeds(pokemonId, viewer).species] }));
     if (change.held !== undefined) {
       const { held } = this.pk.sheetNeeds(pokemonId, viewer);
       this.pk.hold(pokemonId, viewer, change.held, await this.pkData({ items: [held, change.held].filter((x) => x !== null) }));
@@ -5768,6 +5783,43 @@ export class MatchDO extends DurableObject<Env> {
     await this.pkSettings();
     this.pk.goal(this.pkMine(keyHash)!, index, done);
     return this.pkView(keyHash);
+  }
+
+  async pkAddGoal(keyHash: string, text: string): Promise<string> {
+    await this.pkSettings();
+    this.pk.addGoal(this.pkMine(keyHash)!, text);
+    return this.pkView(keyHash);
+  }
+
+  // ---------- growing (phase 6, coach.ts) ----------
+
+  /** What a Pokémon's points can buy; with `machine`, only what that machine of the bag teaches. */
+  async pkGrowth(keyHash: string | null, pokemonId: string, machine: string | null): Promise<string> {
+    await this.pkSettings();
+    const viewer = this.pkMine(keyHash);
+    return JSON.stringify(machine ? await this.story.coach.machine(pokemonId, viewer, machine) : await this.story.coach.view(pokemonId, viewer));
+  }
+
+  async pkGrow(keyHash: string, act: GrowAct): Promise<string> {
+    await this.pkSettings();
+    await this.story.grow(this.pkMine(keyHash)!, act);
+    return this.pkGrowth(keyHash, act.pokemon, null);
+  }
+
+  async pkTrainerGrowth(keyHash: string): Promise<string> {
+    await this.pkSettings();
+    return JSON.stringify(await this.story.coach.trainerView(this.pkMine(keyHash)!));
+  }
+
+  async pkPromote(keyHash: string, spread: Spread, goals: string[]): Promise<string> {
+    await this.pkSettings();
+    await this.story.promote(this.pkMine(keyHash)!, spread, goals);
+    return this.pkView(keyHash);
+  }
+
+  async pkTraining(keyHash: string): Promise<string> {
+    await this.pkSettings();
+    return JSON.stringify(await this.story.training(this.pkMine(keyHash)!));
   }
 
   /** The practice arena: the battle under way, and what is needed to start one. */
@@ -5800,7 +5852,7 @@ export class MatchDO extends DurableObject<Env> {
     return this.pkArena(keyHash);
   }
 
-  async pkArenaChoose(keyHash: string, seq: number, choice: Choice): Promise<string> {
+  async pkArenaChoose(keyHash: string, seq: number, choice: Choice | { type: "let" }): Promise<string> {
     await this.pkSettings();
     this.arena.choose(this.pkMine(keyHash)!, seq, choice);
     return this.pkArena(keyHash);
@@ -5833,9 +5885,27 @@ export class MatchDO extends DurableObject<Env> {
       const { species: found } = await this.pkData({ species: [species] });
       const { moves } = await this.pkData({ moves: found[species] ? knownMoves(found[species], rank) : [] });
       said = this.pk.givePokemon(trainerId, species, rank, nickname, { species: found, moves, abilities: {}, items: {} }, settings, Math.random);
-    } else if (gift.item) said = this.pk.giveItem(trainerId, gift.item.id, gift.item.qty, await this.pkData({ items: [gift.item.id] }));
+    } else if (gift.item) {
+      const { id, qty } = gift.item;
+      const dex = await this.pkData({ items: [id] });
+      if (qty < 0) this.outOfBattle(trainerId);
+      said = qty < 0 ? this.pk.dropItem(trainerId, id, -qty, dex) : this.pk.giveItem(trainerId, id, qty, dex);
+    }
     else said = this.pk.giveMoney(trainerId, gift.money ?? 0);
     this.systemMessage(said, trainerId);
+    return this.pkView(null);
+  }
+
+  /** Admin: a Pokémon or a trainer put right. In a battle they are in there, and would come out as they were. */
+  async pkFix(target: { pokemon: string; fix: PokemonFix } | { trainer: string; fix: { hp?: number; will?: number } }): Promise<string> {
+    const settings = await this.pkSettings();
+    if ("pokemon" in target) {
+      const { species } = this.pk.sheetNeeds(target.pokemon, null);
+      const dex = await this.pkData({ species: [species] });
+      this.outOfBattle(this.pk.ownerOf(target.pokemon));
+      const { trainer, text } = this.pk.fixPokemon(target.pokemon, target.fix, dex, settings);
+      this.systemMessage(text, trainer);
+    } else this.systemMessage(this.pk.fixTrainer(target.trainer, target.fix, settings), target.trainer);
     return this.pkView(null);
   }
 
@@ -5848,7 +5918,8 @@ export class MatchDO extends DurableObject<Env> {
       llm: (role, version, system, user, o) => this.llm(role, version, system, user, o),
       enqueue: (kind, payload) => void this.jobs.enqueue(kind, payload),
       data: (ids) => this.pkData(ids), settings: () => this.pkSettings(),
-      meet: (q) => this.campaign().pkMeet(q), named: (kind, names) => this.campaign().pkNamed(kind, names), shop: async () => this.campaign().pkShop(),
+      meet: (q) => this.campaign().pkMeet(q), named: (kind, names) => this.campaign().pkNamed(kind, names),
+      family: async (id) => JSON.parse(await this.campaign().pkLine(id)) as SpeciesEntry[], teachable: (types, power) => this.campaign().pkTeachable(types, power), shop: async () => this.campaign().pkShop(),
       running: () => this.runningTurn(), fail: (id, error) => this.failTurn(id, error), turnInfo: () => this.turnStatus(),
       notify: (text, checks, challenged) => this.pushAfterMaster(text, checks, challenged), remind: () => void this.armReminder(false),
     };
@@ -5882,10 +5953,12 @@ export class MatchDO extends DurableObject<Env> {
       case "ask": this.story.ask(mine(), act.text); break;
       case "roll": this.story.roll(mine(), act.check, act.will); break;
       case "proceed": this.story.proceed(); break;
+      case "stop": await this.story.stop(act.trainer); break;
       case "direct": this.story.direct(act.text); break;
       case "undo": this.story.undo(who()); break;
       case "again": this.story.again(who()); break;
       case "retry": this.story.retry(); break;
+      case "train": await this.story.train(mine(), act); break;
       case "fight": await this.story.fight(mine(), { team: act.team, reactions: act.reactions }); break;
       case "center": await this.story.center(mine()); break;
       case "treat": await this.story.treat(mine(), act.item, act.pokemon); break;

@@ -174,7 +174,7 @@ function Who({ draft, trainer, data }) {
 }
 
 /** A group of traits sharing the same points. */
-function PointGroup({ title, kind, spent, start, onChange, keys }) {
+export function PointGroup({ title, kind, spent, start, onChange, keys }) {
   const n = left(kind, spent);
   return (
     <fieldset className="pk-points">

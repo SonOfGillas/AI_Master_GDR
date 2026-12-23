@@ -1,6 +1,6 @@
 # Pokérole: piano per il secondo gioco dell'app
 
-Stato: **approvato da Riccardo** il 23/12/2026. Fasi da 1 a 5 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
+Stato: **approvato da Riccardo** il 23/12/2026. Fasi da 1 a 6 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
 
 Richiesta di Riccardo: una sezione dell'app per giocare a Pokérole, un combattimento molto più elaborato di quello di Cthulhu, e poter vedere i Pokémon che si hanno e quelli in campo, soprattutto durante le lotte.
 
@@ -84,6 +84,7 @@ Fonte: manuale Pokérole v3.0 in italiano (657 pagine), in `~/gdr-materiale/poke
 - **Felicità e Lealtà**: le propone l'archivista in base a ciò che si ruola, al massimo di un punto per volta e sempre con un motivo visibile.
 - **Disobbedienza**: un Pokémon di rango più alto dell'allenatore obbedisce poco o per niente.
 - **Rango dell'allenatore**: sale con i traguardi. Li propone il Master, li conferma il giocatore.
+- Le scelte fatte dove il manuale lascia spazio sono elencate in [AVANZAMENTO.md](AVANZAMENTO.md), fase 6.
 
 ### 3.7 Mondo
 
@@ -251,7 +252,7 @@ Se un'immagine manca, la scheda mostra una sagoma con il colore del tipo.
 - **Contesto**: schede sintetiche della squadra di chi è in scena, non di tutto il Box. Le regole della lotta restano fuori dai turni narrativi, come già deciso per Cthulhu.
 - **Il pianificatore** può chiedere: un tiro, un incontro, una lotta con un allenatore, una visita al negozio, un premio, un traguardo. Il server controlla e applica.
 - **Lungo termine**: palestre, rivale, squadra criminale e leggende come fronti.
-- **God mode**: può anche correggere una lotta, un Pokémon o la borsa, e tornare indietro.
+- **God mode**: può anche correggere una lotta, un Pokémon o la borsa, e tornare indietro. Fatto nella fase 6: valori di Pokémon e allenatore, borsa, interruzione di una lotta. Resta da fare la correzione dei valori dentro una lotta in corso.
 - **Spesa**: la lotta costa circa una chiamata breve per round. Va misurata nella fase 5, prima di aprire il gioco a tutti.
 
 ---

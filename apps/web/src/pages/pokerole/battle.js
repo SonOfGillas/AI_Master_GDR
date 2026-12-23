@@ -51,7 +51,7 @@ export function sealText(o) {
 /** What may be chosen, sorted for the page. */
 export function groupOptions(ask) {
   const of = (...types) => (ask?.options ?? []).filter((o) => types.includes(o.type));
-  return { moves: of("move", "clash", "ice"), simple: of("take", "dodge", "flames"), pace: of("hold", "finish"), switches: of("switch"), items: of("item"), balls: of("ball"), wills: of("will"), exits: of("flee", "leave") };
+  return { own: of("let"), moves: of("move", "clash", "ice"), simple: of("take", "dodge", "flames"), pace: of("hold", "finish"), switches: of("switch"), items: of("item"), balls: of("ball"), wills: of("will"), exits: of("flee", "leave") };
 }
 
 /** The choice to send: only what the server reads. */

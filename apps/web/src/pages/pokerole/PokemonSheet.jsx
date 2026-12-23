@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { capital, STAGES } from "./data.js";
+import Growth from "./Growth.jsx";
 import { NATURES } from "./labels.js";
 import { HpBar, MoveCard, PkImage, Scale, TypeTag } from "./parts.jsx";
 import { rankLabel } from "./settings.js";
 import { Traits } from "./Table.jsx";
 
 /** Everything about one of your Pokémon, with the dice already counted. */
-export default function PokemonSheet({ id, table, campaignId, me, run, fail, onClose }) {
+export default function PokemonSheet({ id, table, campaignId, me, run, refresh, openDex, onClose }) {
   const [p, setP] = useState(null);
   const [lost, setLost] = useState(null);
-  const load = useCallback(() => table.sheet(id).then(setP, (err) => setLost(err.message)), [table, id]);
+  const load = useCallback(() => table.sheet(id).then((s) => { setP(s); return s; }, (err) => setLost(err.message)), [table, id]);
   useEffect(() => {
     load();
   }, [load]);
-  if (lost) return <><p>{lost}</p><button onClick={onClose}>Torna alla squadra</button></>;
+  if (lost) return <><p>{lost}</p><button onClick={onClose}>Indietro</button></>;
   if (!p) return <p className="muted">Carico…</p>;
 
   const s = p.species;
@@ -29,7 +30,7 @@ export default function PokemonSheet({ id, table, campaignId, me, run, fail, onC
   return (
     <article className="pk-entry">
       <div className="row-actions">
-        <button onClick={onClose}>← Squadra</button>
+        <button onClick={onClose}>← Indietro</button>
         <button onClick={rename}>Soprannome</button>
         <button onClick={() => change({ place: p.place === "team" ? "box" : "team" })}>{p.place === "team" ? "Metti nel Box" : "Metti in squadra"}</button>
       </div>
@@ -52,6 +53,7 @@ export default function PokemonSheet({ id, table, campaignId, me, run, fail, onC
         <div><dt>Schivata</dt><dd>{p.stats.evasion} dadi</dd></div>
         <div><dt>Contrasto</dt><dd>{p.stats.clash} dadi</dd></div>
       </dl>
+      <Growth p={p} table={table} campaignId={campaignId} readOnly={!me} onDone={async () => { const now = await load(); await refresh(); return now; }} />
       <h3>Mosse ({p.moves.length} su {p.stats.move_limit})</h3>
       <div className="cards">{p.moves.map((m) => <MoveCard key={m.id} m={m} />)}</div>
       <Matchups m={p.matchups} />
@@ -84,20 +86,27 @@ export default function PokemonSheet({ id, table, campaignId, me, run, fail, onC
       </div>
       <section>
         <h3>Abilità speciali</h3>
-        {p.abilities.length > 1 && <p className="muted">In lotta ne vale una sola: la scegli quando comincia.</p>}
-        {p.abilities.map((a) => <p key={a.name}><strong>{a.name}.</strong> {a.effect}</p>)}
+        {p.abilities.length > 1 && <p className="muted">In lotta ne vale una sola: quella scelta qui.</p>}
+        {p.abilities.map((a) => (p.abilities.length > 1 ? (
+          <label key={a.id} className={`card pk-ability ${a.chosen ? "chosen" : ""}`}>
+            <input type="radio" name="ability" checked={a.chosen} onChange={() => change({ ability: a.id })} />
+            <span><strong>{a.name}.</strong> {a.effect}</span>
+          </label>
+        ) : <p key={a.name}><strong>{a.name}.</strong> {a.effect}</p>))}
         {!p.abilities.length && <p className="muted">Nessuna nei dati di gioco.</p>}
       </section>
       <section>
         <h3>La specie</h3>
         <p>{s.description}</p>
         <p className="muted">Stadio: {STAGES[s.stage]}{s.evolution_time && `. Evoluzione: tempo ${s.evolution_time}`}{s.evolution_how && `. ${s.evolution_how}`}</p>
+        <div className="row-actions"><button onClick={() => openDex(s.id)}>Apri nel Pokédex</button></div>
       </section>
     </article>
   );
 }
 
-function Matchups({ m }) {
+/** What hurts it and what does not: here and in the Pokédex. */
+export function Matchups({ m }) {
   const list = (items) => <span className="pk-types">{items.map((x) => <span key={x.type} className="pk-versus"><TypeTag type={x.type} />{x.double && <b>doppia</b>}</span>)}</span>;
   return (
     <section>

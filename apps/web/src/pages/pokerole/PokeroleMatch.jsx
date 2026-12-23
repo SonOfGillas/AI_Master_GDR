@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api.js";
 import { go, useRoute } from "../../router.js";
@@ -12,6 +12,7 @@ import "./team.css";
 
 const TABS = [["storia", "Storia"], ["squadra", "Squadra"], ["arena", "Arena"], ["allenatore", "Allenatore"], ["borsa", "Borsa"], ["compagni", "Compagni"], ["pokedex", "Pokédex"]];
 const Arena = lazy(() => import("./Arena.jsx"));
+const DexPage = lazy(() => import("./DexPage.jsx"));
 const Direction = lazy(() => import("./Direction.jsx"));
 const Story = lazy(() => import("./Story.jsx"));
 const REFRESH_MS = 20_000;
@@ -48,6 +49,13 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
     return () => clearInterval(t);
   }, [load]);
 
+  // On a phone the tabs do not all fit: the open one is brought into view.
+  const bar = useRef(null);
+  const [, here] = params;
+  useEffect(() => {
+    bar.current?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [here, view === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!view) return <div className="empty-state"><p>Caricamento…</p></div>;
 
   const base = `/match/${matchId}`;
@@ -65,7 +73,9 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
       return null;
     }
   };
-  const ctx = { table, campaignId, me, run, fail, open: (id) => go(`${base}/pokemon/${id}`) };
+  const ctx = { table, campaignId, me, run, refresh: load, fail, open: (id) => go(`${base}/pokemon/${id}`), openDex: (id) => go(`${base}/pokedex/${id}`) };
+  // A sheet is opened from the team, the story or the Box: closing it goes back there.
+  const back = () => (window.history.length > 1 ? window.history.back() : go(`${base}/squadra`));
 
   if (creating) {
     return (
@@ -75,13 +85,16 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
     );
   }
   if (page === "pokemon" && detail) {
-    return <div className="panel"><PokemonSheet key={detail} id={detail} {...ctx} onClose={() => go(base)} /></div>;
+    return <div className="panel"><PokemonSheet key={detail} id={detail} {...ctx} onClose={back} /></div>;
+  }
+  if (page === "pokedex" && detail) {
+    return <div className="panel"><Suspense fallback={<p className="muted">Caricamento…</p>}><DexPage key={detail} id={detail} table={table} campaignId={campaignId} open={ctx.openDex} onClose={back} /></Suspense></div>;
   }
 
   const tabs = TABS.filter(([k]) => me || ["storia", "compagni", "pokedex"].includes(k));
   const tab = isAdmin && ["admin", "regia"].includes(page) ? page : tabs.some(([k]) => k === page) ? page : tabs[0][0];
   return (
-    <div className="content-page">
+    <div className="content-page pk-match">
       <div className="panel-head padded">
         <div>
           <button className="link-btn" onClick={() => go(`/campaign/${campaignId}`)}>← {info.campaign.title}</button>
@@ -97,7 +110,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
         </div>
       )}
       {asAdmin && <p className="pk-note">Guardi la partita come admin: per giocare entra con un link d'invito.</p>}
-      <div className="tabs pk-tabs" role="tablist">
+      <div className="tabs pk-tabs" role="tablist" ref={bar}>
         {tabs.map(([k, name]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => go(`${base}/${k}`)}>{name}</button>)}
         {isAdmin && <button role="tab" aria-selected={tab === "regia"} className={tab === "regia" ? "active" : ""} onClick={() => go(`${base}/regia`)}>Regia</button>}
         {isAdmin && <button role="tab" aria-selected={tab === "admin"} className={tab === "admin" ? "active" : ""} onClick={() => go(`${base}/admin`)}>Admin</button>}
@@ -115,7 +128,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
             {tab === "allenatore" && <TrainerSheet {...ctx} started={view.started} />}
             {tab === "borsa" && <Bag {...ctx} />}
             {tab === "compagni" && <Companions trainers={view.trainers.filter((t) => !t.mine)} campaignId={campaignId} open={asAdmin ? ctx.open : null} />}
-            {tab === "pokedex" && <Dex entries={view.dex} campaignId={campaignId} />}
+            {tab === "pokedex" && <Dex entries={view.dex} campaignId={campaignId} open={ctx.openDex} />}
           </>
         )}
       </div>

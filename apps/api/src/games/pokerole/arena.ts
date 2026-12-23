@@ -1,8 +1,9 @@
 import { newId } from "../../auth";
 import { Engine, makeBook, randomDice, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Choice, type Event, type Mon, type MonInput, type Option, type Side } from "./battle";
 import { SCENE, type Stat, type Status } from "./effects";
+import { gapOf } from "./growth";
 import { decide, ordered, type Order } from "./opponent";
-import { buildPokemon, knownMoves, label, rankIndex, trainerStats, type Pokemon, type PokemonDraft, type Trainer } from "./rules";
+import { abilityOf, buildPokemon, knownMoves, label, rankIndex, trainerStats, type Pokemon, type PokemonDraft, type Trainer } from "./rules";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
 import type { Dex } from "./table";
 
@@ -36,6 +37,9 @@ const now = () => new Date().toISOString();
 
 interface BattleRow extends Record<string, SqlStorageValue> { id: string; trainer_id: string; reactions: Order; book_json: string; meta_json: string | null; created_at: string; ended_at: string | null }
 interface StepRow extends Record<string, SqlStorageValue> { seq: number; state_json: string | null; events_json: string }
+
+/** What a Pokémon does by itself; the rest is up to its trainer. */
+const ITS_OWN = new Set<string>(["move", "hold", "finish", "flames", "ice", "will", "take", "dodge", "clash"]);
 
 /** The ranks at which one usually meets the species a rank can face. */
 export const facing = (rank: Rank) => RANKS.slice(0, rankIndex(rank) + 1);
@@ -91,7 +95,7 @@ export class PokeroleArena {
       if (ability !== null && !s.abilities.includes(ability)) throw bad(`${s.full_name} non ha questa abilità`);
       // In the arena they are at full health; in the story as they are.
       const real = story ? { hp: x.pokemon.hp, will: x.pokemon.will, status: x.pokemon.status as Status[] } : {};
-      return { id, pokemon: x.pokemon, species: s, ability: ability ?? s.abilities[0] ?? null, held: x.pokemon.held, ...real };
+      return { id, pokemon: x.pokemon, species: s, ability: ability ?? abilityOf(x.pokemon, s), held: x.pokemon.held, gap: gapOf(trainer.rank, x.pokemon.rank), ...real };
     });
     if (!mine.length) throw bad("scegli almeno un Pokémon");
     if (new Set(setup.team.map((x) => x.id)).size !== setup.team.length) throw bad("un Pokémon è ripetuto");
@@ -121,12 +125,35 @@ export class PokeroleArena {
     });
   }
 
-  /** The server answers for the opponent, and for the player where a standing order is enough. */
+  /** The server answers for the opponent, for whoever does not listen, and for the player where a standing order is enough. */
   private advance(e: Engine, reactions: Order) {
     while (e.b.ask) {
-      const c = e.b.ask.side === 1 ? decide(e, e.b.ask, this.rng) : ordered(e, e.b.ask, reactions);
+      const { side, kind, unruly } = e.b.ask;
+      const c = side === 1 ? decide(e, e.b.ask, this.rng) : unruly ? (kind === "act" ? null : this.itsOwn(e)) : ordered(e, e.b.ask, reactions);
       if (!c) return;
-      e.choose(e.b.ask.side, c);
+      e.choose(side, c);
+    }
+  }
+
+  /** What one that does not listen does by itself: it never swaps, uses items or runs away for its trainer. */
+  private itsOwn(e: Engine): Choice {
+    const ask = e.b.ask!;
+    return decide(e, { ...ask, options: ask.options.filter((o) => ITS_OWN.has(o.type)) }, this.rng);
+  }
+
+  /** The trainer's choice. With one that does not listen: what a trainer does alone, or "let": it does as it likes. */
+  private take(e: Engine, choice: Choice | { type: "let" }) {
+    const unruly = e.b.ask?.side === 0 && e.b.ask.kind === "act" && e.b.ask.unruly;
+    if (choice.type !== "let") {
+      if (unruly && ITS_OWN.has(choice.type)) throw bad("non ti ascolta: per questo round fa di testa sua");
+      e.choose(0, choice);
+      return;
+    }
+    if (!unruly) throw bad("ti ascolta: dagli un ordine");
+    // Will spent by itself comes before what it does with it.
+    for (let c: Choice | null = null; (!c || c.type === "will") && e.b.ask?.side === 0 && e.b.ask.kind === "act";) {
+      c = this.itsOwn(e);
+      e.choose(0, c);
     }
   }
 
@@ -144,10 +171,10 @@ export class PokeroleArena {
     return { row, step };
   }
 
-  choose(trainerId: string, seq: number, choice: Choice) {
+  choose(trainerId: string, seq: number, choice: Choice | { type: "let" }) {
     const { row, step } = this.at(trainerId, seq);
     const e = new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng));
-    e.choose(0, choice);
+    this.take(e, choice);
     this.advance(e, row.reactions);
     this.tx(() => {
       this.save(row.id, seq + 1, e);
@@ -195,6 +222,21 @@ export class PokeroleArena {
     if (!row) return null;
     const step = this.step(row.id);
     return { id: row.id, seq: step.seq, engine: new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng)), meta: JSON.parse(row.meta_json ?? "{}") as Record<string, unknown> };
+  }
+
+  /** It ends here, unless it has already. Returns the last step. */
+  halt(trainerId: string): number {
+    const row = this.battle(trainerId);
+    if (!row) throw new Error("not_found: non c'è nessuna lotta");
+    const step = this.step(row.id);
+    const e = new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng));
+    if (e.b.over) return step.seq;
+    e.halt();
+    this.tx(() => {
+      this.save(row.id, step.seq + 1, e);
+      this.sql.exec("UPDATE pk_battles SET ended_at = ? WHERE id = ?", now(), row.id);
+    });
+    return step.seq + 1;
   }
 
   /** A Ball on the wild one already down: one more step, that can be taken back like the others. */
@@ -286,18 +328,18 @@ export function battleView(e: Engine) {
   const ball = (o: Extract<Option, { type: "ball" }>) => ({ ...o, name: book.items[o.item]!.name, qty: b.sides[0].bag.find((i) => i.id === o.item)?.qty ?? 0 });
   const option = (o: Option) => ("move" in o ? { ...o, ...move(o.move) } : o.type === "item" ? { ...o, name: book.items[o.item]!.name, effect: book.items[o.item]!.effect, doses: b.sides[0].bag.find((i) => i.id === o.item)?.doses ?? null, qty: b.sides[0].bag.find((i) => i.id === o.item)?.qty ?? 0 } : o.type === "ball" ? ball(o) : o);
   const ask = b.ask?.side === 0 ? {
-    kind: b.ask.kind, mon: b.ask.mon, options: b.ask.options.map(option),
+    kind: b.ask.kind, mon: b.ask.mon, unruly: !!b.ask.unruly, options: b.ask.unruly ? [{ type: "let" as const }, ...b.ask.options.filter((o) => !ITS_OWN.has(o.type)).map(option)] : b.ask.options.map(option),
     ...(b.ask.play ? { play: { ...b.ask.play, by_name: e.mon(b.ask.play.by).name, name: book.moves[b.ask.play.move]!.name, move_type: book.moves[b.ask.play.move]!.type, category: book.moves[b.ask.play.move]!.category, effect: book.moves[b.ask.play.move]!.effect } } : {}),
   } : null;
   return {
     kind: b.kind, round: b.round,
-    weather: b.weather && { name: WEATHER_NAME[b.weather.kind], left: b.weather.left < SCENE ? b.weather.left : null },
-    terrain: b.terrain && { name: TERRAIN_NAME[b.terrain.kind], left: b.terrain.left < SCENE ? b.terrain.left : null },
+    weather: b.weather && { kind: b.weather.kind, name: WEATHER_NAME[b.weather.kind], left: b.weather.left < SCENE ? b.weather.left : null },
+    terrain: b.terrain && { kind: b.terrain.kind, name: TERRAIN_NAME[b.terrain.kind], left: b.terrain.left < SCENE ? b.terrain.left : null },
     order: e.order().map((m) => ({ id: m.id, name: m.name, side: m.side })),
     me: {
       name: b.sides[0].name, active: b.sides[0].active, field: fieldOf(b, 0),
       mons: mine.map((m) => ({
-        ...seen(m), hp: { now: m.hp, max: m.max }, will: { now: m.will, max: m.will_max }, pain: m.hp > 0 ? e.pain(m) : 0,
+        ...seen(m), gap: m.gap ?? 0, hp: { now: m.hp, max: m.max }, will: { now: m.will, max: m.will_max }, pain: m.hp > 0 ? e.pain(m) : 0,
         ability: m.ability ? { name: book.abilities[m.ability]?.name ?? m.ability, effect: book.abilities[m.ability]?.effect ?? "", auto: !!book.abilities[m.ability]?.fx } : null,
         held: m.held ? { name: book.items[m.held]?.name ?? m.held, effect: book.items[m.held]?.effect ?? "", auto: !!book.items[m.held]?.fx || !!book.items[m.held]?.berry } : null,
       })),

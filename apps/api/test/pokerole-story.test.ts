@@ -56,16 +56,17 @@ const item = (id: string, over = {}): ItemEntry => ({ id, name: id, description:
 
 afterEach(() => vi.restoreAllMocks());
 
-async function game() {
+async function game(more: Record<string, { id: string }[]> = {}) {
   const r = await call("POST", "/admin/campaigns", { title: "Isole di prova", game: "pokerole3" });
   const c = r.data.campaign.id as string;
   const m = r.data.match.id as string;
-  const put = async (kind: string, rows: { id: string }[]) =>
-    expect((await call("POST", `/admin/campaigns/${c}/pokerole/entries`, { kind, entries: rows.map((data) => ({ hash: "aaaaaaaa", data })) })).status).toBe(200);
+  const put = async (kind: string, rows: { id: string }[], hash = "aaaaaaaa") =>
+    expect((await call("POST", `/admin/campaigns/${c}/pokerole/entries`, { kind, entries: rows.map((data) => ({ hash, data })) })).status).toBe(200);
   await put("moves", MOVES);
   await put("abilities", [{ id: "passofelpato", name: "Passofelpato", description: "Non fa rumore.", effect: "Un dado in più.", exclusive: false, page: 2 } as { id: string }]);
   await put("items", [item("corda"), item("spruzzo", { effect: "4 Unità", price: 700 }), item("sfera", { effect: "4 dadi", price: 200 }), item("ciondolo", { price: null, held: true }), item("astronave", { price: 9_000 })]);
   await put("species", [species(), species({ id: "granchione", num: 2, name: "Granchione", full_name: "Granchione", types: ["acqua"], starter: undefined }), species({ id: "nebulone", num: 3, name: "Nebulone", full_name: "Nebulone", types: ["acqua"], category: "La scheda non contiene niente.", starter: undefined })]);
+  for (const [kind, rows] of Object.entries(more)) await put(kind, rows, "bbbbbbbb");
   const inv = await call("POST", `/admin/campaigns/${c}/invites`);
   const [a, b] = [player(), player()];
   await call("POST", "/join", { campaign_id: c, invite_token: inv.data.token, display_name: "Lia" }, a);
@@ -74,7 +75,7 @@ async function game() {
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
-type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "summary" | "oog";
+type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog";
 interface Asked { role: Role; system: string; user: string }
 const SCENARIO = {
   titolo: "La nebbia di Punta Nera", premessa: "Qualcuno spegne i fari.", verita: "SEGRETO-VERITA", inizio: { luogo: "Molo di Punta Nera", momento: "mattina", situazione: "Il faro è spento.", gancio: "Ada ne è la guardiana." },
@@ -100,11 +101,11 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const [system, user] = (JSON.parse(String(init?.body)).messages as { content: string }[]).map((m) => m.content) as [string, string];
-    const role: Role = system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("Tieni la memoria") ? "summary" : "oog";
+    const role: Role = system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
     const a = { role, system, user };
     asked.push(a);
     const def: Record<Role, () => unknown> = {
-      scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.",
+      scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.", evolution: () => "Una luce avvolge Fumo.",
       summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.",
     };
     const out = await (answers[role] ?? def[role])(a);
@@ -115,9 +116,9 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
 }
 
 /** A match with Ada (and Bruno), the story already open. */
-async function story(answers: Parameters<typeof model>[0] = {}, two = false) {
-  const g = await game();
-  const ta = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
+async function story(answers: Parameters<typeof model>[0] = {}, two = false, o: { more?: Parameters<typeof game>[0]; trainer?: Partial<TrainerDraft> } = {}) {
+  const g = await game(o.more);
+  const ta = (await call("POST", `${g.base}/trainer`, body(o.trainer ? { trainer: ada(o.trainer) } : {}), g.a)).data.trainers[0];
   if (two) await call("POST", `${g.base}/trainer`, body({ trainer: ada({ name: "Bruno Neri" }), pokemon: brumotto({ nickname: "Cenere" }) }), g.b);
   const asked = model(answers);
   const stub = env.MATCH.get(env.MATCH.idFromName(g.m));
@@ -353,6 +354,33 @@ describe("the story in a match", () => {
     expect((await s.view()).encounters).toEqual([]);
   });
 
+  it("a battle left half-way: the admin stops it, what has happened in it stays, and the story goes on", async () => {
+    let step = 0;
+    const both = ["Ada Ferri", "Bruno Neri"];
+    const s = await story({ planner: () => (++step === 2 ? plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }, both) : plan({}, both)) }, true);
+    await s.act({ do: "say", text: "Cerco qualcuno tra gli scogli" });
+    await s.turn("Resto sul molo", s.b);
+    expect((await s.admin({ do: "stop", trainer: s.ta.id })).data.message).toContain("non sta lottando");
+    expect((await s.act({ do: "fight", team: [] })).status).toBe(200);
+    // Ada is gone, and everybody would wait for her.
+    await s.act({ do: "say", text: "Guardo la lotta" }, s.b);
+    await s.drain();
+    expect((await s.admin({ do: "proceed" })).data.message).toContain("aspetta che finisca");
+    const p = s.ta.team[0].id;
+    expect((await call("PATCH", `/admin/matches/${s.m}/pokerole/pokemon/${p}`, { hp: 1 })).data.message).toContain("durante una lotta");
+    // Only the admin may.
+    expect((await s.act({ do: "stop", trainer: s.ta.id }, s.b)).status).toBe(400);
+    const asked = s.asked.length;
+    expect((await s.admin({ do: "stop", trainer: s.ta.id })).status).toBe(200);
+    await s.drain();
+    const v = await s.view();
+    expect([v.encounters, v.fight]).toEqual([[], null]);
+    expect(v.messages.find((m: any) => m.meta?.battle)).toMatchObject({ content: "Lotta di Ada Ferri contro Granchione selvatico: interrotta.", meta: { battle: { result: "interrotta" } } });
+    expect(s.asked.slice(asked).find((a) => a.role === "planner")!.user).toContain("nessun vincitore, interrotta");
+    expect(last(v, "master").id).toBeGreaterThan(v.messages.find((m: any) => m.meta?.battle).id);
+    expect((await call("PATCH", `/admin/matches/${s.m}/pokerole/pokemon/${p}`, { hp: 1 })).data.trainers[0].team[0].hp.now).toBe(1);
+  });
+
   it("a legendary one does not turn up in an ordinary encounter", async () => {
     const wild = (livello: string) => plan({ incontro: { chi: "Ada Ferri", specie: ["Nebulone"], livello } });
     const s = await story({ planner: ({ user }) => (user.split("<azione>")[1]!.includes("fondo") ? wild("estremo") : user.split("<azione>")[1]!.includes("riva") ? wild("normale") : plan()) });
@@ -583,6 +611,269 @@ describe("the story in a match", () => {
     expect((await wide(s.m).prep()).pending).toBe("admin");
     slow = false;
     await alarm;
+    await s.drain();
     expect(await wide(s.m).prep()).toMatchObject({ pending: null, prep: { trigger: "admin", version: 2 } });
+  });
+});
+
+describe("time and invitations", () => {
+  it("every answer says what day and time it is, and time brings rest", async () => {
+    const plans = [{ fino_a: "09:00" }, { minuti: 20 }, { tiri: [{ chi: "Ada Ferri", con: "Fumo", attributo: "Percezione", abilita: "Allerta", difficolta: 1, per: "" }] }, { ore: 2 }, { fino_a: "ore 7.30" }, { minuti: 10 }];
+    let i = 0;
+    const s = await story({ planner: () => plan(plans[i++]) });
+    const at = (v: any) => last(v).meta.clock;
+    let v = await s.view();
+    expect(at(v)).toEqual({ text: "Giorno 1, ore 09:00", passed: "" });
+    expect(v.scene).toMatchObject({ day: 1, hour: "09:00", moment: "mattina" });
+    await runInDurableObject(s.stub, (_i, state) => void state.storage.sql.exec("UPDATE pk_pokemon SET data_json = json_set(data_json, '$.hp', 2, '$.will', 1)"));
+    v = await s.turn("Guardo il mare");
+    expect(at(v)).toEqual({ text: "Giorno 1, ore 09:20", passed: "20 minuti dopo" });
+    // The narrator knows from when to when; asking for the dice takes no time.
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("Il turno comincia: Giorno 1, ore 09:00, mattina. Finisce: Giorno 1, ore 09:20, mattina.");
+    v = await s.turn("Mando Fumo in avanti");
+    expect(at(v)).toEqual({ text: "Giorno 1, ore 09:20", passed: "" });
+    await s.act({ do: "roll", check: v.checks[0].id });
+    await s.drain();
+    expect(at(await s.view())).toEqual({ text: "Giorno 1, ore 11:20", passed: "2 ore dopo" });
+    v = await s.turn("Dormiamo al faro fino a domani");
+    expect(at(v)).toEqual({ text: "Giorno 2, ore 07:30", passed: "il giorno dopo" });
+    expect(v.scene).toMatchObject({ day: 2, moment: "mattina" });
+    // Twenty hours: two HP and a point of will.
+    expect((await s.table()).team[0]).toMatchObject({ hp: { now: 4 }, will: { now: 2 } });
+    await s.act({ do: "undo" });
+    v = await s.view();
+    expect(v.scene).toMatchObject({ day: 1, hour: "11:20" });
+    expect((await s.table()).team[0]).toMatchObject({ hp: { now: 2 }, will: { now: 1 } });
+  });
+
+  it("every answer ends inviting to play, and gives nothing away", async () => {
+    const invites = ["Orsola tende la mano verso la cima. Che cosa fa Ada?", "Sotto le assi ci sono le lampade rubate dalla banda: guardi?", ""];
+    let i = 0;
+    const s = await story({
+      prep: () => ({ ...PREP, scene: PREP.scene.map((x) => ({ ...x, segreti: ["Le lampade rubate sono nascoste sotto le assi del molo"] })) }),
+      planner: () => plan({ invito: invites[i++] ?? "" }), narrator: () => `Sul molo ${fresh()}.`,
+    });
+    expect(last(await s.view()).content).toMatch(/Che cosa fa Ada Ferri\?$/);
+    const told = () => s.asked.filter((a) => a.role === "narrator").at(-1)!.user;
+    expect(told()).toContain("Ultimo capoverso, l'invito a giocare: Orsola tende la mano verso la cima. Che cosa fa Ada?");
+    await s.turn("Salto sulla barca");
+    expect(told()).toContain("l'invito a giocare: Che cosa fa Ada Ferri?");
+    expect(told()).not.toContain("lampade rubate dalla banda");
+  });
+});
+
+const FACE = "f".repeat(64);
+const LINE = { species: [
+  species({ family: [1, 4], abilities: ["passofelpato", "pellefredda"] }),
+  species({ id: "brumone", num: 4, name: "Brumone", full_name: "Brumone", stage: "finale", evolution_time: null, family: [1, 4], hp: 5, abilities: ["passofelpato"], portrait: FACE, starter: undefined, attributes: { forza: [2, 5], destrezza: [2, 4], vitalita: [3, 5], speciale: [2, 6], percezione: [2, 4] } }),
+] };
+const EXTRA = {
+  abilities: [{ id: "pellefredda", name: "Pellefredda", description: "Fredda.", effect: "Niente.", exclusive: false, page: 2 } as { id: string }],
+  items: [item("biscotto", { description: "Dà 2 dadi in più per un allenamento.", price: 200 }), item("dt-base", { name: "DT - Prova", effect: "1 - 3", price: 900 })],
+};
+
+describe("growing in a match", () => {
+  const points = (stub: DurableObjectStub<MatchDO>, n: number, more = "") => runInDurableObject(stub, (_i, state) => void state.storage.sql.exec(`UPDATE pk_pokemon SET data_json = json_set(data_json, '$.training', ?${more})`, n));
+  const grow = (s: Awaited<ReturnType<typeof story>>) => {
+    const at = `${s.base}/pokemon/${s.ta.team[0].id}/growth`;
+    return { get: async () => (await call("GET", at, undefined, s.a)).data, machine: async (id: string) => (await call("GET", `${at}?machine=${id}`, undefined, s.a)).data, do: (b: object, key = s.a) => call("POST", at, b, key) };
+  };
+
+  it("a training session is a play: dice at once, points with the telling, once a day", async () => {
+    let next: object = {};
+    const s = await story({ planner: () => plan(next, ["Ada Ferri", "Bruno Neri"]) }, true, { more: EXTRA });
+    const id = s.ta.team[0].id;
+    await call("POST", `/admin/matches/${s.m}/pokerole/trainers/${s.ta.id}/give`, { item: { id: "biscotto", qty: 1 } });
+    const page = (await call("GET", `${s.base}/training`, undefined, s.a)).data;
+    expect(page).toMatchObject({ why: null, hours: 2, team: [{ id, why: null, gap: 0 }], food: [{ id: "biscotto", dice: 2 }] });
+    expect(page.team[0].dice.forza.rissa).toBe(4);
+    expect(page.trainer.dice.classe.empatia).toBe(5);
+    const train = { do: "train", pokemon: [id], attribute: "forza", skill: "rissa", difficulty: 2, coach: { attribute: "classe", skill: "empatia" } };
+    expect((await s.act({ ...train, attribute: "ali" })).data.message).toContain("non esiste");
+    expect((await s.act({ ...train, food: { item: "corda", pokemon: id } })).data.message).toContain("questo cibo");
+    next = { minuti: 5 };
+    expect((await s.act({ ...train, food: { item: "biscotto", pokemon: id }, text: "Fumo, su per gli scogli!" })).status).toBe(200);
+    // On the table at once; in its pocket only when it is told.
+    let v = await s.view();
+    expect(last(v, "player")).toMatchObject({ content: "Fumo, su per gli scogli!", meta: { train: { difficulty: 2, net: 5, meal: "biscotto", results: [{ name: "Fumo", rolls: [[6, 6, 6, 6, 6, 6]], ok: true, points: 7 }] } } });
+    expect((await s.table()).team[0].points).toBe(0);
+    expect((await s.act(train)).data.message).toContain("una volta al giorno");
+    v = await s.turn("Resto sul molo", s.b);
+    expect((await s.table()).team[0].points).toBe(7);
+    expect((await s.table()).bag.some((b: any) => b.id === "biscotto")).toBe(false);
+    expect(last(v).meta.clock.passed).toBe("2 ore dopo");
+    const asked = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(asked).toContain("Allenamento di due ore, già fatto");
+    expect(asked).toContain("Fumo ci riesce al primo tentativo");
+    expect((await s.view()).no_training).toContain("una volta al giorno");
+    expect(v.no_training).toBeNull();
+    // Taken back, it never happened.
+    await s.act({ do: "undo" });
+    expect((await s.table()).team[0].points).toBe(0);
+    expect((await s.view()).no_training).toBeNull();
+    await s.act(train);
+    await s.turn("Aspetto", s.b);
+    next = { fino_a: "08:00" };
+    await s.act({ do: "say", text: "Dormo fino a domani" });
+    await s.turn("Dormo anch'io", s.b);
+    expect((await s.view()).no_training).toBeNull();
+  });
+
+  it("points buy a rank, moves and an evolution; the Master tells only the evolution", async () => {
+    const s = await story({}, false, { more: { ...EXTRA, ...LINE }, trainer: { goals: ["uno", "due", "tre"] } });
+    const g = grow(s);
+    await points(s.stub, 80);
+    let v = await g.get();
+    expect(v).toMatchObject({ points: 80, gap: 0, rank: { to: "standard", cost: 15, why: "prima deve salire di rango il suo allenatore" }, evolve: [{ form: 0, ok: true, cost: 30, name: null, portrait: null }] });
+    expect(JSON.stringify(v)).not.toContain("Brumone");
+    expect((await g.do({ do: "raise", spread: v.rank.suggestion, learn: [] })).status).toBe(400);
+
+    // The trainer first: every goal reached, new points, new goals.
+    const path = `${s.base}/growth`;
+    expect((await call("GET", path, undefined, s.a)).data.step.why).toBe("mancano ancora 3 traguardi");
+    for (const i of [0, 1, 2]) await call("PUT", `${s.base}/goals/${i}`, { done: true }, s.a);
+    const up = (await call("GET", path, undefined, s.a)).data;
+    expect(up.step).toMatchObject({ to: "standard", why: null, points: { attributes: 6, social: 6, skills: 14 } });
+    const spread = { attributes: { vitalita: 3, destrezza: 3 }, social: { classe: 3, acume: 3 }, skills: { rissa: 3, lancio: 3, evasione: 3, natura: 3, empatia: 2 } };
+    expect((await call("POST", path, { spread, goals: ["quattro"] }, s.a)).data.message).toContain("almeno 3 traguardi nuovi");
+    const t = (await call("POST", path, { spread, goals: ["quattro", "cinque", "sei"] }, s.a)).data.trainers[0];
+    expect(t).toMatchObject({ rank: "standard", goals: ["quattro", "cinque", "sei"], goals_done: [], past_goals: ["uno", "due", "tre"] });
+    expect((await call("POST", `${s.base}/goals`, { text: "sette" }, s.a)).data.trainers[0].goals).toHaveLength(4);
+    expect(t.team[0].grows).toEqual({ rank: true, evolution: true, retrain: false });
+
+    v = await g.get();
+    const { learn, ...sp } = v.rank.suggestion;
+    const r = await g.do({ do: "raise", spread: { attributes: sp.attributes, social: sp.social, skills: sp.skills }, learn });
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    expect(r.data.points).toBe(65);
+    expect((await s.table()).team[0].rank).toBe("standard");
+
+    // Out of its reach, forgotten, learned from a disc that then is gone.
+    expect(r.data.lessons.find((l: any) => l.id === "incendio")).toMatchObject({ source: "limiti", cost: 5, why: expect.stringContaining("devono arrivare a 7") });
+    const known = (await call("GET", `${s.base}/pokemon/${s.ta.team[0].id}`, undefined, s.a)).data.moves.map((m: any) => m.id);
+    expect((await g.do({ do: "forget", move: known[0] })).status).toBe(200);
+    expect((await g.do({ do: "learn", move: known[0] })).data.points).toBe(64);
+    await call("POST", `/admin/matches/${s.m}/pokerole/trainers/${s.ta.id}/give`, { item: { id: "dt-base", qty: 1 } });
+    expect((await g.get()).machines).toEqual([{ item: "dt-base", name: "DT - Prova", power: "base", once: true }]);
+    // Only what many species know: here, nothing at all.
+    expect((await g.machine("dt-base")).lessons).toEqual([]);
+    expect((await g.do({ do: "learn", move: "finta", machine: "corda" })).data.message).toContain("non è nella borsa");
+
+    const e = await g.do({ do: "evolve", form: 0 });
+    expect(e.status, JSON.stringify(e.data)).toBe(200);
+    expect(e.data).toMatchObject({ points: 34, retrain: { cost: 0, free: true }, evolve: [], before: [{ name: "Brumotto" }] });
+    let view = await s.view();
+    expect(last(view, "system")).toMatchObject({ content: "Fumo si evolve in Brumone!", meta: { event: "evolution", evolution: { name: "Fumo", from: { name: "Brumotto" }, to: { name: "Brumone", portrait: FACE } } } });
+    await s.drain();
+    view = await s.view();
+    expect(last(view)).toMatchObject({ content: "Una luce avvolge Fumo.", meta: { clock: { text: "Giorno 1, ore 09:00" } } });
+    const told = s.asked.filter((a) => a.role === "evolution");
+    expect(told).toHaveLength(1);
+    expect(told[0]!.user).toContain("Brumone: fuoco e volante");
+    expect((await s.table()).team[0]).toMatchObject({ species: "Brumone", name: "Fumo", grows: { retrain: true } });
+    // Once, its points for free.
+    const again = (await g.get()).retrain.suggestion;
+    const back = await g.do({ do: "retrain", spread: again, forget: [] });
+    expect(back.data).toMatchObject({ points: 34, retrain: { cost: 20, free: false } });
+    // The play before all this is taken back with what came after.
+    await s.admin({ do: "undo" });
+    expect((await s.table()).team[0]).toMatchObject({ species: "Brumotto", rank: "principiante" });
+  });
+
+  it("nobody grows while the Master answers or a battle is on, and never someone else's", async () => {
+    let step = 0;
+    let slow = true;
+    const s = await story({ planner: async () => {
+      if (++step < 2) return plan();
+      while (slow) await new Promise((r) => setTimeout(r, 10));
+      return plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }, ["Ada Ferri", "Bruno Neri"]);
+    } }, true, { more: { ...EXTRA, ...LINE } });
+    const g = grow(s);
+    await points(s.stub, 80);
+    expect((await g.do({ do: "forget", move: "finta" }, s.b)).status).toBe(403);
+    await s.act({ do: "say", text: "Guardo" });
+    await s.act({ do: "say", text: "Guardo anch'io" }, s.b);
+    expect((await g.do({ do: "forget", move: "finta" })).status).toBe(409);
+    slow = false;
+    await s.drain();
+    expect((await s.act({ do: "train", pokemon: [s.ta.team[0].id], attribute: "forza", skill: "rissa", difficulty: 1, coach: { attribute: "classe", skill: "empatia" } })).data.message).toContain("hai qualcuno davanti");
+    await s.act({ do: "fight", team: [] });
+    expect((await g.do({ do: "evolve", form: 0 })).data.message).toContain("durante una lotta");
+  });
+
+  it("the ability one chooses is the one it fights with, and a caught one keeps its own", async () => {
+    let step = 0;
+    const s = await story({ planner: () => (++step === 2 ? plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }) : plan()) }, false, { more: { ...EXTRA, species: [...LINE.species, species({ id: "granchione", num: 2, name: "Granchione", full_name: "Granchione", types: ["acqua"], abilities: ["passofelpato", "pellefredda"], starter: undefined })] } });
+    const at = `${s.base}/pokemon/${s.ta.team[0].id}`;
+    const chosen = async () => (await call("GET", at, undefined, s.a)).data.abilities.find((a: any) => a.chosen).id;
+    expect(await chosen()).toBe("passofelpato");
+    expect((await call("PATCH", at, { ability: "volo" }, s.a)).status).toBe(400);
+    expect((await call("PATCH", at, { ability: "pellefredda" }, s.a)).status).toBe(200);
+    expect(await chosen()).toBe("pellefredda");
+    await s.turn("Cerco tra gli scogli");
+    await s.act({ do: "fight", team: [] });
+    const fightAct = (b: object) => call("POST", `${s.base}/story/battle`, b, s.a);
+    let b = (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
+    expect(b.me.mons[0].ability.name).toBe("Pellefredda");
+    for (let i = 0; i < 30 && b.ask?.kind !== "act"; i++) b = (await fightAct({ do: "choose", seq: b.seq, choice: { type: "take" } })).data.battle;
+    b = (await fightAct({ do: "choose", seq: b.seq, choice: { type: "ball", item: "sfera" } })).data.battle;
+    await fightAct({ do: "close", seq: b.seq });
+    // Every die is high: of the two it was the second.
+    const caught = (await s.table()).team[1];
+    expect((await call("GET", `${s.base}/pokemon/${caught.id}`, undefined, s.a)).data.abilities.find((a: any) => a.chosen).id).toBe("pellefredda");
+  });
+
+  it("one too strong for its trainer does as it likes in battle, and will not train", async () => {
+    const s = await story();
+    await call("POST", `/admin/matches/${s.m}/pokerole/trainers/${s.ta.id}/give`, { pokemon: { species: "granchione", rank: "avanzato" } });
+    const id = (await s.table()).team[1].id;
+    expect((await s.table()).team[1].gap).toBe(2);
+    expect((await s.act({ do: "train", pokemon: [id], attribute: "forza", skill: "rissa", difficulty: 1, coach: { attribute: "classe", skill: "empatia" } })).data.message).toContain("si rifiuta di allenarsi");
+    let b = (await call("POST", `${s.base}/arena`, { kind: "wild", rank: "iniziale", species: "brumotto", team: [{ id }] }, s.a)).data.battle;
+    expect(b.ask).toMatchObject({ kind: "act", unruly: true });
+    expect(b.ask.options.map((o: any) => o.type)).toEqual(expect.arrayContaining(["let", "flee"]));
+    expect(b.ask.options.some((o: any) => ["move", "hold", "finish", "will"].includes(o.type))).toBe(false);
+    const choose = (choice: object) => call("POST", `${s.base}/arena/choose`, { seq: b.seq, choice }, s.a);
+    expect((await choose({ type: "move", move: "finta" })).data.message).toContain("non ti ascolta");
+    // By itself it goes on to the end, reactions included: nobody is asked anything else.
+    for (let i = 0; i < 200 && !b.over; i++) {
+      const r = await choose({ type: "let" });
+      expect(r.status, JSON.stringify(r.data)).toBe(200);
+      b = r.data.battle;
+      if (!b.over) expect(b.ask).toMatchObject({ kind: "act", unruly: true });
+    }
+    expect(b.over).not.toBeNull();
+    // One that listens takes orders, not leave.
+    b = (await call("POST", `${s.base}/arena`, { kind: "wild", rank: "iniziale", species: "brumotto", team: [{ id: s.ta.team[0].id }] }, s.a)).data.battle;
+    expect((await choose({ type: "let" })).data.message).toContain("dagli un ordine");
+  });
+
+  it("what an evolution waits for happens in the story, bonds move with a reason, new goals are proposed", async () => {
+    let next: object = {};
+    const s = await story({
+      planner: () => plan(next),
+      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "", fatti: [], legami: [{ pokemon: "Fumo", felicita: 3, lealta: 0, motivo: "Ada lo ha asciugato dopo la pioggia." }, { pokemon: "Nessuno", felicita: 1, lealta: 1, motivo: "x" }], traguardi: [{ chi: "Ada", proposte: ["Riaccendere il faro"] }] }),
+    }, false, { more: { ...EXTRA, species: LINE.species.map((x) => (x.id === "brumotto" ? { ...x, evolution_time: null, evolution_how: "Scambio" } : x)) } });
+    const g = grow(s);
+    expect(s.asked.find((a) => a.role === "planner")!.user).toContain("si evolve con: scambio");
+    expect((await g.get()).evolve[0]).toMatchObject({ ok: false, needs: [{ hint: "deve succedere nella storia" }] });
+    next = { evoluzioni: [{ chi: "Ada Ferri", pokemon: "Fumo" }] };
+    let v = await s.turn("Scambio Fumo con Orsola, e poi lo riprendo");
+    expect(v.messages.some((m: any) => m.meta?.event === "ready")).toBe(true);
+    expect((await g.get()).evolve[0]).toMatchObject({ ok: true, needs: [{ hint: "è successo" }] });
+    // A night passes: with enough turns behind, the archivist looks back.
+    next = {};
+    for (let i = 0; i < 4; i++) await s.turn(`Passo ${i}`);
+    expect(s.asked.filter((a) => a.role === "summary")).toHaveLength(0);
+    next = { fino_a: "07:00" };
+    v = await s.turn("Dormo");
+    const asked = s.asked.filter((a) => a.role === "summary");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.user).toContain("Fumo (di Ada Ferri): Natura allegra, Felicità 2 su 5, Lealtà 2 su 5");
+    expect(last(await s.view(), "system")).toMatchObject({ content: "Fumo: Felicità +1, ora 3. Ada lo ha asciugato dopo la pioggia.", meta: { event: "bond" } });
+    expect((await call("GET", `${s.base}/pokemon/${s.ta.team[0].id}`, undefined, s.a)).data).toMatchObject({ happiness: 3, loyalty: 2 });
+    expect((await call("GET", `${s.base}/growth`, undefined, s.a)).data.ideas).toEqual(["Riaccendere il faro"]);
+    await call("POST", `${s.base}/goals`, { text: "Riaccendere il faro" }, s.a);
+    expect((await call("GET", `${s.base}/growth`, undefined, s.a)).data.ideas).toEqual([]);
   });
 });

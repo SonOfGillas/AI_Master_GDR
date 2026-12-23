@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 
 import { capital, money, search, TYPES } from "./data.js";
+import { GAPS, growBadges } from "./growth.js";
+import { TrainerGrowth } from "./Growth.jsx";
 import { AGES, label, NATURES, POCKET_HINTS, POCKETS } from "./labels.js";
 import { HpBar, PkImage, Scale, TypeTag } from "./parts.jsx";
 import { rankLabel } from "./settings.js";
@@ -18,6 +20,7 @@ export function PokemonCard({ p, campaignId, onOpen, children }) {
       {p.will && <small className="muted">Volontà {p.will.now}/{p.will.max}</small>}
       {p.status.length > 0 && <small className="warn-text">{p.status.map(capital).join(", ")}</small>}
       {p.held && <small className="muted">Tiene: {p.held}</small>}
+      {(growBadges(p).length > 0 || p.gap > 0) && <span className="pk-news-tags">{growBadges(p).map((x) => <span key={x}>{x}</span>)}{p.gap > 0 && <span className="warn">{GAPS[p.gap]}</span>}</span>}
     </>
   );
   return (
@@ -75,7 +78,7 @@ export function Team({ me, campaignId, open, run }) {
   );
 }
 
-export function TrainerSheet({ me, run, started }) {
+export function TrainerSheet({ me, table, run, refresh, started }) {
   const s = me.stats;
   const again = () => {
     if (window.confirm(`Cancello ${me.name}, i suoi Pokémon e la borsa, e ricominci la creazione da capo?`)) run((t) => t.startOver());
@@ -85,6 +88,7 @@ export function TrainerSheet({ me, run, started }) {
       <div>
         <h2>{me.name}</h2>
         <p className="muted">{me.idea} · {AGES[me.age]} · Rango {rankLabel(me.rank)} · {money(me.money)}</p>
+        {me.goals.length >= 3 && me.goals_done.length === me.goals.length && me.rank !== "campione" && <span className="pk-news-tags"><span>Hai raggiunto tutti i traguardi: puoi salire di rango, qui sotto</span></span>}
       </div>
       <HpBar hp={me.hp} />
       <dl className="pk-facts">
@@ -106,6 +110,7 @@ export function TrainerSheet({ me, run, started }) {
             <span>{g}</span>
           </label>
         ))}
+        <TrainerGrowth me={me} table={table} run={run} refresh={refresh} />
       </section>
       <section>
         <h3>Medaglie</h3>
@@ -182,18 +187,31 @@ export function Companions({ trainers, campaignId, open }) {
   ));
 }
 
-export function Dex({ entries, campaignId }) {
+export function Dex({ entries, campaignId, open }) {
+  const [query, setQuery] = useState("");
+  const [type, setType] = useState("");
   const caught = entries.filter((e) => e.caught).length;
+  const found = useMemo(() => search(entries, query, { types: type }), [entries, query, type]);
   return (
     <>
       <p className="muted">Le specie incontrate dal gruppo: {entries.length} viste, {caught} avute. Quelle mai viste non compaiono.</p>
+      {entries.length > 12 && (
+        <div className="pk-filters">
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Nome o numero" aria-label="Cerca nel Pokédex" />
+          <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Tipo">
+            <option value="">Tutti i tipi</option>
+            {TYPES.map((t) => <option key={t} value={t}>{capital(t)}</option>)}
+          </select>
+        </div>
+      )}
+      {entries.length > 0 && !found.length && <p className="muted">Nessuna specie con questi filtri.</p>}
       <div className="pk-grid">
-        {entries.map((e) => (
-          <div key={e.id} className="card">
+        {found.map((e) => (
+          <button key={e.id} className={`card card-btn ${e.caught ? "" : "pk-only-seen"}`} onClick={() => open(e.id)}>
             <PkImage campaignId={campaignId} sha={e.portrait} alt="" type={e.types[0]} />
             <span className="pk-name"><strong>{e.name}</strong><small className="muted">{e.num && `#${String(e.num).padStart(3, "0")} · `}{e.caught ? "Avuto" : "Visto"}</small></span>
             <span className="pk-types">{e.types.map((t) => <TypeTag key={t} type={t} />)}</span>
-          </div>
+          </button>
         ))}
       </div>
     </>

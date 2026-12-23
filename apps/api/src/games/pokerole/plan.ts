@@ -16,6 +16,7 @@ const Text = (n: number) => S(n).pipe(z.string().min(1));
 const maybe = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => (v && typeof v === "object" && Object.keys(v).length ? v : null), t.nullable().catch(null));
 const Level = z.enum(LEVELS).catch("normale");
 const Bool = z.boolean().catch(false).default(false);
+const Bond = z.coerce.number().catch(0).transform((n) => Math.sign(Math.round(n))).default(0);
 
 export const PlanSchema = z.object({
   giocate: List(z.object({ chi: Text(60), cosa_cambia: S(400).default("") }), 8),
@@ -27,6 +28,9 @@ export const PlanSchema = z.object({
     luogo: S(120).default(""), momento: S(60).default(""), meteo: S(80).default(""), presenti: List(Text(80), 8),
     ambiente: z.enum(PLACES).nullable().catch(null).default(null), centro: Bool, negozio: Bool,
   })),
+  /** How long the turn takes, or until what hour (time.ts). `ore`: how a plan of before the clock said it. */
+  minuti: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.coerce.number().nullable().catch(null).transform((n) => (n === null ? null : Math.max(0, Math.round(n))))).default(null),
+  fino_a: S(20).catch("").default(""),
   ore: z.coerce.number().catch(0).transform((n) => Math.min(24 * 14, Math.max(0, Math.round(n)))).default(0),
   incontro: maybe(z.object({ chi: Text(60), specie: List(Text(60), 3), livello: Level, obbligata: Bool })),
   lotta: maybe(z.object({ chi: Text(60), avversario: Text(120), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool })),
@@ -36,6 +40,8 @@ export const PlanSchema = z.object({
   cura: List(Text(60), 6),
   premi: List(z.object({ chi: Text(60), tipo: z.enum(["soldi", "strumento"]), cosa: S(80).default(""), quanti: z.coerce.number().int().min(1).max(5_000).catch(1).default(1) }), 4),
   traguardi: List(z.object({ chi: Text(60), numero: z.coerce.number().int().min(1).max(8) }), 3),
+  /** What an evolution was waiting for has happened: from now on its player may choose it. */
+  evoluzioni: List(z.object({ chi: Text(60), pokemon: Text(60) }), 2),
   /** The prepared scene the party is in at the end of the turn, or "fuori"; the clocks that moved on (direction.ts). */
   scena_preparata: S(20).default(""),
   fronti: List(z.object({ id: Text(60) }), 3),
@@ -43,6 +49,7 @@ export const PlanSchema = z.object({
   persone: List(z.object({ nome: Text(60), scheda: Text(400) }), 4),
   rifiuti: List(z.object({ chi: Text(60), motivo: Text(300) }), 4),
   chiusura: S(400).default(""),
+  invito: S(400).catch("").default(""),
 });
 export type Plan = z.infer<typeof PlanSchema>;
 
@@ -66,6 +73,10 @@ export const SummarySchema = z.object({
   riassunto: S(3_500).pipe(z.string().min(20)),
   episodio: S(1_800).default(""),
   fatti: List(Text(300), 40),
+  /** How the bonds have moved, one step at most, each with its reason. */
+  legami: List(z.object({ pokemon: Text(60), felicita: Bond, lealta: Bond, motivo: Text(160) }), 6),
+  /** New goals the story suggests: the player decides. */
+  traguardi: List(z.object({ chi: Text(60), proposte: List(Text(160), 3) }), 6),
 });
 
 export function parse<T extends z.ZodTypeAny>(schema: T, raw: unknown): { ok: true; value: z.infer<T> } | { ok: false; error: string } {

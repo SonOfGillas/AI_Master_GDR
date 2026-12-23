@@ -1,8 +1,9 @@
 import { newId } from "../../auth";
 import { coverage, moveFx, remedy } from "./effects";
+import { EVOLUTION_COST, gapOf, rankStep, SESSION_WILL } from "./growth";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "./data";
 import {
-  buildPokemon, moveDice, pokemonProblems, pokemonStats, START_MONEY, TEAM_SIZE, trainerProblems, trainerStats,
+  abilityOf, buildPokemon, GOALS_MAX, moveDice, pokemonProblems, pokemonStats, START_MONEY, TEAM_SIZE, trainerProblems, trainerStats,
   type Pokemon, type PokemonDraft, type Trainer, type TrainerDraft,
 } from "./rules";
 import type { PokeroleSettings, Rank } from "./settings";
@@ -21,6 +22,9 @@ export interface Dex {
   abilities: Record<string, { id: string; name: string; description: string; effect: string }>;
   items: Record<string, ItemEntry>;
 }
+
+/** What the admin may put right on a Pokémon. */
+export interface PokemonFix { hp?: number; will?: number; status?: string[]; happiness?: number; loyalty?: number; training?: number }
 
 interface TrainerRow extends Record<string, SqlStorageValue> { id: string; data_json: string; created_at: string }
 interface PokemonRow extends Record<string, SqlStorageValue> { id: string; trainer_id: string; place: Place; ord: number; data_json: string; created_at: string }
@@ -76,6 +80,10 @@ export class PokeroleTable {
     return r;
   }
 
+  ownerOf(pokemonId: string): string {
+    return this.row(pokemonId).trainer_id;
+  }
+
   /** What the view needs from the campaign. */
   wanted(viewer: string | null) {
     const species = new Set<string>();
@@ -128,7 +136,11 @@ export class PokeroleTable {
       id: r.id, name: p.nickname || s.full_name, species: s.full_name, num: s.num, types: s.types, portrait: s.portrait, sprite: s.sprite, rank: p.rank,
       hp: { now: p.hp, max: stats.hp }, status: p.status,
     };
-    return full ? { ...seen, will: { now: p.will, max: stats.will }, held: p.held && (dex.items[p.held]?.name ?? p.held) } : seen;
+    if (!full) return seen;
+    const { rank } = this.trainer(r.trainer_id);
+    // What its points are already enough for: the page shows it on the card. How it evolves in other ways, its own page says.
+    const grows = { rank: rankStep(p, rank)?.why === null, evolution: !!p.evo_ready || (s.stage !== "finale" && !!s.evolution_time && !s.evolution_how && p.training >= EVOLUTION_COST[s.evolution_time]), retrain: !!p.free_retrain };
+    return { ...seen, will: { now: p.will, max: stats.will }, held: p.held && (dex.items[p.held]?.name ?? p.held), points: p.training, grows, gap: gapOf(rank, p.rank) };
   }
 
   private bag(trainerId: string, dex: Dex) {
@@ -152,6 +164,80 @@ export class PokeroleTable {
     };
   }
 
+  // ---------- growing (coach.ts) ----------
+
+  /** One Pokémon, its trainer and what they have in the bag. */
+  one(pokemonId: string, viewer: string | null): { trainer: Trainer; pokemon: Pokemon; owned: string[] } {
+    const r = this.own(pokemonId, viewer);
+    return {
+      trainer: this.trainer(r.trainer_id), pokemon: JSON.parse(r.data_json) as Pokemon,
+      owned: this.sql.exec<{ item_id: string }>("SELECT DISTINCT item_id FROM pk_bag WHERE trainer_id = ?", r.trainer_id).toArray().map((x) => x.item_id),
+    };
+  }
+
+  /** The species the party has met. */
+  species(): string[] {
+    return this.sql.exec<{ species_id: string }>("SELECT species_id FROM pk_dex").toArray().map((r) => r.species_id);
+  }
+
+  /** Whether one of this species has been theirs, or only seen. */
+  metOf(species: string): { caught: boolean } {
+    const r = this.sql.exec<{ caught_at: string | null }>("SELECT caught_at FROM pk_dex WHERE species_id = ?", species).toArray()[0];
+    if (!r) throw new Error("not_found: il gruppo non ha ancora incontrato questa specie");
+    return { caught: r.caught_at !== null };
+  }
+
+  /** A page of the party's Pokédex: what one sees of a species, and the rest once one of it has been theirs. */
+  dexPage(s: SpeciesEntry, line: SpeciesEntry[], dex: Dex) {
+    const { caught } = this.metOf(s.id);
+    const seen = new Set(this.species());
+    return {
+      id: s.id, num: s.num, name: s.full_name, types: s.types, region: s.region, category: s.category, description: s.description, height_m: s.height_m, weight_kg: s.weight_kg,
+      portrait: s.portrait, matchups: matchups(s.types), caught,
+      known: caught ? {
+        attributes: s.attributes, hp: s.hp, rank: s.rank, any_move: !!s.any_move,
+        abilities: s.abilities.flatMap((a) => dex.abilities[a] ?? []).map((a) => ({ id: a.id, name: a.name, effect: a.effect })),
+        moves: s.moves.flatMap(([id, rank]) => (dex.moves[id] ? [{ id, rank, name: dex.moves[id].name, type: dex.moves[id].type, category: dex.moves[id].category, effect: dex.moves[id].effect }] : [])),
+        stage: s.stage, evolution_time: s.evolution_time, evolution_how: s.evolution_how,
+        // Of the relatives never met, only that they exist.
+        line: line.filter((x) => x.id !== s.id).map((x) => (seen.has(x.id) ? { id: x.id, name: x.full_name, types: x.types, portrait: x.portrait } : { id: null, name: null, types: [], portrait: null })),
+      } : null,
+    };
+  }
+
+  /** It has grown. `uses`: an item gone with it, from its hands or from the bag. */
+  grow(pokemonId: string, next: Pokemon, uses: string | null) {
+    this.tx(() => {
+      const r = this.row(pokemonId);
+      const before = JSON.parse(r.data_json) as Pokemon;
+      if (uses && !(before.held === uses && next.held === null)) {
+        const slot = this.sql.exec<{ pocket: Pocket }>("SELECT pocket FROM pk_bag WHERE trainer_id = ? AND item_id = ? ORDER BY pocket = 'grande' DESC LIMIT 1", r.trainer_id, uses).toArray()[0];
+        if (!slot) throw bad("lo strumento che serve non è più nella borsa");
+        this.takeItem(r.trainer_id, uses, slot.pocket, 1);
+      }
+      this.savePokemon(pokemonId, next);
+      if (next.species !== before.species) this.met(next.species, true);
+    });
+  }
+
+  promote(trainerId: string, next: Trainer) {
+    this.saveTrainer(trainerId, next);
+  }
+
+  /** A move it does not know yet, as it would be in its hands. */
+  lessonCard(id: string, dex: Dex, p: Pokemon, s: SpeciesEntry, settings: PokeroleSettings) {
+    const card = this.moveCard(id, dex, pokemonStats(p, s, settings), p.rank, s);
+    return "missing" in card ? null : card;
+  }
+
+  /** The ability it will fight with. */
+  chooseAbility(pokemonId: string, viewer: string | null, ability: string, dex: Dex) {
+    const r = this.own(pokemonId, viewer);
+    const p = JSON.parse(r.data_json) as Pokemon;
+    if (!dex.species[p.species]?.abilities.includes(ability)) throw bad("la sua specie non ha questa abilità");
+    this.savePokemon(r.id, { ...p, ability });
+  }
+
   /** The ids a sheet needs, then the sheet itself. */
   sheetNeeds(pokemonId: string, viewer: string | null) {
     const p = JSON.parse(this.own(pokemonId, viewer).data_json) as Pokemon;
@@ -168,9 +254,9 @@ export class PokeroleTable {
       id: r.id, trainer_id: r.trainer_id, place: r.place, name: p.nickname || s.full_name, nickname: p.nickname,
       species: { id: s.id, num: s.num, name: s.full_name, types: s.types, category: s.category, description: s.description, height_m: s.height_m, weight_kg: s.weight_kg, portrait: s.portrait, stage: s.stage, evolution_time: s.evolution_time, evolution_how: s.evolution_how },
       nature: p.nature, rank: p.rank, hp: { now: p.hp, max: stats.hp }, will: { now: p.will, max: stats.will }, status: p.status, happiness: p.happiness, loyalty: p.loyalty,
-      training: p.training, origin: p.origin, since: r.created_at, stats, matchups: matchups(s.types),
+      training: p.training, free_retrain: !!p.free_retrain, beyond: p.beyond ?? null, gap: gapOf(this.trainer(r.trainer_id).rank, p.rank), origin: p.origin, since: r.created_at, stats, matchups: matchups(s.types),
       held: p.held ? { id: p.held, name: dex.items[p.held]?.name ?? p.held, effect: dex.items[p.held]?.effect ?? null, description: dex.items[p.held]?.description ?? "" } : null,
-      abilities: s.abilities.flatMap((a) => (dex.abilities[a] ? [{ name: dex.abilities[a].name, description: dex.abilities[a].description, effect: dex.abilities[a].effect }] : [])),
+      abilities: s.abilities.flatMap((a) => (dex.abilities[a] ? [{ id: a, chosen: a === abilityOf(p, s), name: dex.abilities[a].name, description: dex.abilities[a].description, effect: dex.abilities[a].effect }] : [])),
       moves: p.moves.map((id) => this.moveCard(id, dex, stats, p.rank, s)),
     };
   }
@@ -226,8 +312,13 @@ export class PokeroleTable {
     pokemon.will = stats.will;
     const place: Place = this.count(trainerId, "team") < TEAM_SIZE ? "team" : "box";
     this.sql.exec("INSERT INTO pk_pokemon (id, trainer_id, place, ord, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?)", id, trainerId, place, this.nextOrd(trainerId, place), JSON.stringify(pokemon), now());
-    this.sql.exec("INSERT INTO pk_dex (species_id, seen_at, caught_at) VALUES (?, ?, ?) ON CONFLICT (species_id) DO UPDATE SET caught_at = coalesce(caught_at, excluded.caught_at)", s.id, now(), now());
+    this.met(s.id, true);
     return { id, place };
+  }
+
+  /** Into the party's Pokédex; `caught`: it is one of theirs. */
+  private met(species: string, caught: boolean) {
+    this.sql.exec("INSERT INTO pk_dex (species_id, seen_at, caught_at) VALUES (?, ?, ?) ON CONFLICT (species_id) DO UPDATE SET caught_at = coalesce(caught_at, excluded.caught_at)", species, now(), caught ? now() : null);
   }
 
   private count(trainerId: string, place: Place): number {
@@ -332,6 +423,13 @@ export class PokeroleTable {
     this.saveTrainer(trainerId, { ...t, goals_done: [...new Set([...t.goals_done.filter((i) => i !== index), ...(done ? [index] : [])])].sort((a, b) => a - b) });
   }
 
+  addGoal(trainerId: string, text: string) {
+    const t = this.trainer(trainerId);
+    if (t.goals.length >= GOALS_MAX) throw bad(`al massimo ${GOALS_MAX} traguardi alla volta`);
+    if (t.goals.some((g) => g.toLowerCase() === text.toLowerCase())) throw bad("questo traguardo c'è già");
+    this.saveTrainer(trainerId, { ...t, goals: [...t.goals, text], goal_ideas: (t.goal_ideas ?? []).filter((x) => x !== text) });
+  }
+
   // ---------- the admin's gifts ----------
 
   givePokemon(trainerId: string, species: string, rank: Rank, nickname: string, dex: Dex, settings: PokeroleSettings, rng: () => number): string {
@@ -348,6 +446,61 @@ export class PokeroleTable {
     if (!i) throw bad("questo strumento non esiste");
     this.addItem(trainerId, i, qty);
     return `${t.name} riceve ${i.name}${qty > 1 ? ` ×${qty}` : ""}.`;
+  }
+
+  /** Admin: puts right what is not as it should be. Values stay within what the Pokémon can have. */
+  fixPokemon(pokemonId: string, fix: PokemonFix, dex: Dex, settings: PokeroleSettings): { trainer: string; text: string } {
+    const r = this.row(pokemonId);
+    const p = JSON.parse(r.data_json) as Pokemon;
+    const s = dex.species[p.species];
+    if (!s) throw bad("la sua specie non è più nei dati di gioco");
+    const max = pokemonStats(p, s, settings);
+    const within = (n: number, top: number) => Math.max(0, Math.min(top, n));
+    const next: Pokemon = {
+      ...p, hp: within(fix.hp ?? p.hp, Math.max(max.hp, p.hp)), will: within(fix.will ?? p.will, Math.max(max.will, p.will)), status: fix.status ? [...new Set(fix.status)] : p.status,
+      happiness: fix.happiness ?? p.happiness, loyalty: fix.loyalty ?? p.loyalty, training: fix.training ?? p.training,
+    };
+    const name = p.nickname || s.full_name;
+    const said = [
+      next.hp !== p.hp && `PS ${next.hp}/${max.hp}`, next.will !== p.will && `Volontà ${next.will}/${max.will}`,
+      next.status.join() !== p.status.join() && (next.status.join(", ") || "nessun problema di stato"),
+      next.happiness !== p.happiness && `Felicità ${next.happiness}`, next.loyalty !== p.loyalty && `Lealtà ${next.loyalty}`, next.training !== p.training && `Punti Allenamento ${next.training}`,
+    ].filter(Boolean);
+    if (!said.length) throw bad(`${name} è già così`);
+    this.savePokemon(r.id, next);
+    return { trainer: r.trainer_id, text: `L'admin corregge ${name}: ${said.join(", ")}.` };
+  }
+
+  fixTrainer(trainerId: string, fix: { hp?: number; will?: number }, settings: PokeroleSettings): string {
+    const t = this.trainer(trainerId);
+    const max = trainerStats(t, settings);
+    const next = { ...t, hp: Math.min(max.hp, fix.hp ?? t.hp), will: Math.min(max.will, fix.will ?? t.will) };
+    const said = [next.hp !== t.hp && `PS ${next.hp}/${max.hp}`, next.will !== t.will && `Volontà ${next.will}/${max.will}`].filter(Boolean);
+    if (!said.length) throw bad(`${t.name} è già così`);
+    this.saveTrainer(trainerId, next);
+    return `L'admin corregge ${t.name}: ${said.join(", ")}.`;
+  }
+
+  /** Admin: takes things out of the bag, whatever the pocket. */
+  dropItem(trainerId: string, item: string, qty: number, dex: Dex): string {
+    const t = this.trainer(trainerId);
+    const i = dex.items[item];
+    const rows = this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ? AND item_id = ? ORDER BY pocket = 'grande' DESC", trainerId, item).toArray();
+    const has = rows.reduce((n, r) => n + r.qty, 0);
+    if (has < qty) throw bad(has ? `${t.name} ne ha solo ${has}` : `${t.name} non ha questo strumento`);
+    this.tx(() => {
+      let left = qty;
+      for (const r of rows) {
+        const n = Math.min(left, r.qty);
+        if (!n) break;
+        this.takeItem(trainerId, item, r.pocket, n);
+        const full = i && dosesOf(i);
+        // The bottles that go are full ones, as long as there are: the open one stays.
+        if (full && r.doses !== null && n < r.qty) this.sql.exec("UPDATE pk_bag SET doses = ? WHERE trainer_id = ? AND item_id = ? AND pocket = ?", Math.max(1, r.doses - full * n), trainerId, item, r.pocket);
+        left -= n;
+      }
+    });
+    return `${t.name} non ha più ${i?.name ?? item}${qty > 1 ? ` ×${qty}` : ""}.`;
   }
 
   giveMoney(trainerId: string, amount: number): string {
@@ -376,10 +529,8 @@ export class PokeroleTable {
     }
   }
 
-  /** Hours go by: one HP every 8 (rulebook, healing), and a point of will for each whole day. */
-  rest(hours: number, days: number, dex: Dex, settings: PokeroleSettings) {
-    const hp = Math.floor(hours / 8);
-    if (!hp && !days) return;
+  /** Time goes by: one HP every eight hours (rulebook, healing), and a point of will for each new day. */
+  rest(hp: number, days: number, dex: Dex, settings: PokeroleSettings) {
     for (const id of this.trainerIds()) {
       const t = this.trainer(id);
       const st = trainerStats(t, settings);
@@ -484,8 +635,44 @@ export class PokeroleTable {
     this.saveTrainer(trainerId, { ...t, will: t.will - 1 });
   }
 
+  /** After a training session: points and will for who made it, will for who guided them, and the meal is gone. */
+  trained(trainerId: string, made: { id: string; points: number }[], food: string | null, dex: Dex, settings: PokeroleSettings) {
+    if (made.length) {
+      const t = this.trainer(trainerId);
+      this.saveTrainer(trainerId, { ...t, will: Math.max(t.will, Math.min(trainerStats(t, settings).will, t.will + SESSION_WILL)) });
+    }
+    for (const { id, points } of made) {
+      const r = this.sql.exec<PokemonRow>("SELECT * FROM pk_pokemon WHERE id = ? AND trainer_id = ?", id, trainerId).toArray()[0];
+      if (!r) continue;
+      const p = JSON.parse(r.data_json) as Pokemon;
+      const s = dex.species[p.species];
+      this.savePokemon(id, { ...p, training: p.training + points, will: s ? Math.max(p.will, Math.min(pokemonStats(p, s, settings).will, p.will + SESSION_WILL)) : p.will });
+    }
+    const slot = food && this.sql.exec<{ pocket: Pocket }>("SELECT pocket FROM pk_bag WHERE trainer_id = ? AND item_id = ? ORDER BY pocket = 'grande' DESC LIMIT 1", trainerId, food).toArray()[0];
+    if (food && slot) this.takeItem(trainerId, food, slot.pocket, 1);
+  }
+
+  /** What its evolution was waiting for in the story has happened. */
+  ready(pokemonId: string) {
+    this.savePokemon(pokemonId, { ...(JSON.parse(this.row(pokemonId).data_json) as Pokemon), evo_ready: true });
+  }
+
+  /** One step at most, within 0 and 5. Says what has changed; "" = nothing. */
+  bond(pokemonId: string, happiness: number, loyalty: number): string {
+    const p = JSON.parse(this.row(pokemonId).data_json) as Pokemon;
+    const to = (n: number, by: number) => Math.min(5, Math.max(0, n + Math.sign(by)));
+    const next = { ...p, happiness: to(p.happiness, happiness), loyalty: to(p.loyalty, loyalty) };
+    const said = ([["Felicità", p.happiness, next.happiness], ["Lealtà", p.loyalty, next.loyalty]] as const).filter(([, a, z]) => a !== z).map(([name, a, z]) => `${name} ${z > a ? "+1" : "−1"}, ora ${z}`);
+    if (said.length) this.savePokemon(pokemonId, next);
+    return said.join("; ");
+  }
+
+  goalIdeas(trainerId: string, ideas: string[]) {
+    this.saveTrainer(trainerId, { ...this.trainer(trainerId), goal_ideas: ideas.slice(0, 3) });
+  }
+
   seen(species: string[]) {
-    for (const s of new Set(species)) this.sql.exec("INSERT INTO pk_dex (species_id, seen_at, caught_at) VALUES (?, ?, NULL) ON CONFLICT (species_id) DO NOTHING", s, now());
+    for (const s of new Set(species)) this.met(s, false);
   }
 
   /** What a battle leaves: HP, will, problems, what they carried, the bag. */
@@ -507,10 +694,10 @@ export class PokeroleTable {
   }
 
   /** A new companion, as it was met: caught, or because it chose to come along. */
-  welcome(trainerId: string, draft: PokemonDraft, s: SpeciesEntry, rank: Rank, o: { origin: string; happiness: number; loyalty: number; hp?: number; will?: number; status?: string[] }, settings: PokeroleSettings): string {
+  welcome(trainerId: string, draft: PokemonDraft, s: SpeciesEntry, rank: Rank, o: { origin: string; ability?: string | null; happiness: number; loyalty: number; hp?: number; will?: number; status?: string[] }, settings: PokeroleSettings): string {
     const { id, place } = this.addPokemon(trainerId, draft, s, rank, o.origin, settings);
     const p = JSON.parse(this.row(id).data_json) as Pokemon;
-    this.savePokemon(id, { ...p, happiness: o.happiness, loyalty: o.loyalty, hp: o.hp ?? p.hp, will: o.will ?? p.will, status: o.status ?? [] });
+    this.savePokemon(id, { ...p, ability: o.ability ?? null, happiness: o.happiness, loyalty: o.loyalty, hp: o.hp ?? p.hp, will: o.will ?? p.will, status: o.status ?? [] });
     return `${s.full_name} è con ${this.trainer(trainerId).name}${place === "box" ? ": la squadra è piena, va nel Box" : ""}.`;
   }
 }

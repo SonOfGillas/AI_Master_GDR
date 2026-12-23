@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { choiceOf, byRound, diceText, effect, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
-import { capital } from "./data.js";
+import { capital, TYPE_COLORS } from "./data.js";
 import { HpBar, PkImage, TypeTag } from "./parts.jsx";
+import { battleWeather, blows, placeClass } from "./scene.js";
 import "./arena.css";
+import "./scene.css";
 
 const RANKS = ["iniziale", "principiante", "standard", "avanzato", "esperto", "asso", "maestro", "campione"];
 const EFFECTS_KEY = "aimaster.pk_effects";
@@ -139,12 +141,16 @@ export function ReactionSelect({ value, onChange, disabled }) {
 
 /**
  * A battle on the page. `table` is where the choices go: the arena, or the story (Story.jsx), which also has Balls,
- * the Master's telling and a way back to the story. `watching`: someone else's, without choices.
+ * the Master's telling and a way back to the story. `scene`: where it happens. `watching`: someone else's, without choices.
  */
-export function Battle({ b, busy, act, table, campaignId, story = false, watching = false }) {
+export function Battle({ b, busy, act, table, campaignId, scene = null, story = false, watching = false }) {
   const [effects, setEffects] = useState(stored);
   const top = useRef(null);
   const shown = useRef(b.seq);
+  // In the story it opens in the middle of a long page.
+  useEffect(() => {
+    if (story) top.current?.scrollIntoView({ block: "start" });
+  }, [story]);
   // After each choice the eyes, and the screen reader, go back to what happened.
   useEffect(() => {
     if (shown.current === b.seq) return;
@@ -163,7 +169,8 @@ export function Battle({ b, busy, act, table, campaignId, story = false, watchin
   const send = (choice) => act(() => table.arenaChoose(b.seq, choice));
   return (
     <div className={`pk-battle ${effects ? "lively" : ""}`} aria-busy={busy}>
-      <div className="pk-stage" ref={top} tabIndex={-1} aria-label={`Round ${b.round}`}>
+      <div className={`pk-stage pk-place ${placeClass(scene)}`} ref={top} tabIndex={-1} aria-label={`Round ${b.round}`}>
+        {b.weather && <i className={`pk-weather ${battleWeather(b.weather)}`} aria-hidden="true" />}
         <div className="pk-battle-head">
           <strong>Round {b.round}</strong>
           {b.weather && <span className="chip">{b.weather.name}{b.weather.left ? ` (${b.weather.left})` : ""}</span>}
@@ -171,11 +178,11 @@ export function Battle({ b, busy, act, table, campaignId, story = false, watchin
           {b.order.length > 1 && !b.over && <span className="muted">Ordine: {b.order.map((m) => m.name).join(" → ")}</span>}
         </div>
         <div className="pk-sides">
-          <Fighter m={b.foe.active} campaignId={campaignId} field={b.foe.field} title={b.foe.trainer ? `${b.foe.name} · ancora in piedi ${b.foe.left} su ${b.foe.total}` : "Selvatico"} foe />
-          <Fighter m={mine} campaignId={campaignId} field={b.me.field} title={b.me.name} />
+          <Fighter m={b.foe.active} news={news} campaignId={campaignId} caught={!!b.over?.caught} field={b.foe.field} title={b.foe.trainer ? `${b.foe.name} · ancora in piedi ${b.foe.left} su ${b.foe.total}` : "Selvatico"} foe />
+          <Fighter m={mine} news={news} campaignId={campaignId} field={b.me.field} title={b.me.name} />
         </div>
       </div>
-      {b.tells?.length > 0 && <blockquote className="pk-tell" aria-live="polite"><small className="muted">Round {b.tells.at(-1).round}</small>{b.tells.at(-1).text}</blockquote>}
+      {story && <Tale key={b.tells.at(-1)?.round ?? 0} t={b.tells.at(-1)} over={!!b.over} />}
       <section className="pk-news" aria-live="polite" aria-label="Cosa è successo">
         {news.length ? news.map((x, i) => <Line key={i} x={x} />) : <p className="muted">La lotta comincia.</p>}
       </section>
@@ -208,6 +215,23 @@ export function Battle({ b, busy, act, table, campaignId, story = false, watchin
   );
 }
 
+/**
+ * The Master's telling of the last round. Until the battle is over it always takes the same room: it arrives
+ * while one is choosing, and the buttons must not move under the finger.
+ */
+function Tale({ t, over }) {
+  const [open, setOpen] = useState(false);
+  const all = open || over;
+  if (!t && over) return null;
+  return (
+    <blockquote className={`pk-tell ${all ? "" : "short"}`} aria-live="polite">
+      <small className="muted">{t ? `Round ${t.round}` : "Il Master racconta ogni round qui."}</small>
+      {t && <span>{t.text}</span>}
+      {t && !over && t.text.length > 150 && <button type="button" className="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Chiudi" : "Leggi tutto"}</button>}
+    </blockquote>
+  );
+}
+
 function Line({ x }) {
   return (
     <p className={`pk-line ${x.kind} ${x.side === 0 ? "ours" : x.side === 1 ? "theirs" : ""}`}>
@@ -217,18 +241,29 @@ function Line({ x }) {
   );
 }
 
-function Fighter({ m, campaignId, field, title, foe = false }) {
+function Fighter({ m: active, news, campaignId, field, title, caught = false, foe = false }) {
   const before = useRef(null);
+  const last = useRef(null);
+  if (active) last.current = active;
+  // Who has just fallen is still there, on the ground, until somebody takes its place.
+  const fallen = !active && last.current && news.some((x) => x.kind === "faint" && x.mon === last.current.id);
+  const m = active ?? (fallen ? { ...last.current, hp: foe ? 0 : { ...last.current.hp, now: 0 }, badges: [] } : null);
   const hp = m ? (foe ? m.hp : m.hp.now) : 0;
   const was = before.current;
-  const hit = m && was?.id === m.id && hp < was.hp;
+  // What fell on it since the last choice, shown over it: how much, and the colour of the blow.
+  const now = m ? blows(news, m.id) : null;
+  const entered = m && was?.id !== m.id;
   useEffect(() => {
     before.current = m ? { id: m.id, hp } : null;
   }, [m, hp]);
-  if (!m) return <div className={`pk-fighter-card card ${foe ? "foe" : ""}`}><small className="muted">{title}</small><p className="muted">Nessuno in campo.</p></div>;
+  if (!m) return <div className={`pk-fighter-card card ${foe ? "foe" : ""}`}><span className="pk-stand gone">{caught ? <i className="pk-ball" aria-hidden="true" /> : <span />}</span><div><small className="muted">{title}</small><p className={caught ? "" : "muted"}>{caught ? <strong>Catturato!</strong> : "Nessuno in campo."}</p></div></div>;
   return (
     <div className={`pk-fighter-card card ${foe ? "foe" : ""} ${hp <= 0 ? "out" : ""}`}>
-      <span key={hp} className={hit ? "pk-hit" : ""}><PkImage campaignId={campaignId} sha={m.portrait} alt={m.name} type={m.types[0]} /></span>
+      <span key={`${m.id}/${hp}`} className={`pk-stand ${entered ? "in" : ""} ${now.lost ? "hit" : ""} ${hp <= 0 ? "out" : ""}`} style={now.type ? { "--type": TYPE_COLORS[now.type] } : undefined}>
+        <PkImage campaignId={campaignId} sha={m.portrait} alt={m.name} type={m.types[0]} />
+        {now.lost > 0 && <><i aria-hidden="true" /><b aria-hidden="true">−{now.lost}</b></>}
+        {!now.lost && now.healed > 0 && <b className="up" aria-hidden="true">+{now.healed}</b>}
+      </span>
       <div>
         <small className="muted">{title}</small>
         <strong>{m.name}</strong>
@@ -271,7 +306,13 @@ function Choices({ b, mine, busy, send }) {
   const tool = (k, name, list) => list.length > 0 && <button aria-expanded={panel === k} onClick={() => setPanel(panel === k ? null : k)}>{name}</button>;
   return (
     <section className="pk-choices">
-      <h3>{TITLES[ask.kind](who)}</h3>
+      <h3>{ask.unruly ? `${who?.name} fa di testa sua` : TITLES[ask.kind](who)}</h3>
+      {g.own.length > 0 && (
+        <div className="pk-incoming">
+          <p>In questo round non ti ascolta: è più forte di te. Puoi lasciarlo fare, oppure pensarci tu: cambiarlo, usare uno strumento, lanciare una Ball, andartene.</p>
+          <button className="primary" disabled={busy} onClick={() => send(choiceOf(g.own[0]))}>Lascialo fare</button>
+        </div>
+      )}
       {ask.play && (ask.kind === "react" ? (
         <div className="pk-incoming">
           <p><strong>{ask.play.by_name}</strong> usa <strong>{ask.play.name}</strong> <TypeTag type={ask.play.move_type} />{ask.play.crit && " Colpo critico!"}</p>

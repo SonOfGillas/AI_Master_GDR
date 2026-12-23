@@ -363,6 +363,14 @@ export class Director {
     ];
   }
 
+  /** What an answer must not give away: the truth of the adventure and what the scenes from here on still hide. */
+  hidden(): string[] {
+    const s = this.scenario();
+    const pn = this.prepNow();
+    const at = pn ? pn.prep.scene.findIndex((x) => x.id === pn.scene.id) : 0;
+    return [...(s?.verita.split(/(?<=[.!?])\s+/) ?? []), ...(s?.persone.map((p) => p.nasconde) ?? []), ...(s?.luoghi.map((l) => l.segreto) ?? []), ...(pn?.prep.scene.slice(Math.max(0, at)).flatMap((x) => x.segreti) ?? [])].filter((x) => x.length > 12);
+  }
+
   /** How it begins. The narrator reads it too: never a prepared scene, which holds secrets. */
   openingText(): string {
     const o = this.scenario()!.inizio;

@@ -235,6 +235,57 @@ describe("trainers and teams in a match", () => {
     expect((await call("POST", `${g.base}/trainer`, body({ trainer: ada({ name: "Nuova Ada" }) }), g.a)).status).toBe(201);
   });
 
+  it("the Pokédex: nothing of those never met, more of those that have been theirs", async () => {
+    const g = await game();
+    const kin = (over: Partial<SpeciesEntry>) => species({ starter: undefined, ...over });
+    const put = await call("POST", `/admin/campaigns/${g.c}/pokerole/entries`, { kind: "species", entries: [species({ family: [1, 4, 5] }), kin({ id: "brumone", num: 4, name: "Brumone", full_name: "Brumone", family: [1, 4, 5] }), kin({ id: "brumante", num: 5, name: "Brumante", full_name: "Brumante", family: [1, 4, 5] })].map((data) => ({ hash: "bbbbbbbb", data })) });
+    expect(put.status).toBe(200);
+    const t = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
+    const page = (id: string, key = g.a) => call("GET", `${g.base}/dex/${id}`, undefined, key);
+    expect([(await page("granchione")).status, (await page("brumone")).status]).toEqual([404, 404]);
+
+    // Seen by the party, by whoever: what the eyes tell.
+    await runInDurableObject(env.MATCH.get(env.MATCH.idFromName(g.m)), (i: MatchDO) => (i as unknown as { pk: { seen(x: string[]): void } }).pk.seen(["granchione", "brumone"]));
+    const seen = (await page("granchione", g.b)).data;
+    expect(seen).toMatchObject({ name: "Granchione", types: ["acqua"], caught: false, known: null });
+    expect(seen.matchups.weak.map((x: any) => x.type)).toEqual(["erba", "elettro"]);
+
+    const own = (await page("brumotto")).data;
+    expect(own).toMatchObject({ caught: true, known: { hp: 3, stage: "base", attributes: { speciale: [2, 5] }, abilities: [{ name: "Passofelpato" }] } });
+    expect(own.known.moves.find((m: any) => m.id === "incendio")).toMatchObject({ rank: "avanzato", type: "fuoco" });
+    // Of a relative never met, only that there is one.
+    expect(own.known.line).toEqual([expect.objectContaining({ id: "brumone", name: "Brumone" }), { id: null, name: null, types: [], portrait: null }]);
+    expect(JSON.stringify(own)).not.toContain("rumante");
+    await call("POST", `/admin/matches/${g.m}/pokerole/trainers/${t.id}/give`, { pokemon: { species: "granchione", rank: "standard" } });
+    expect((await page("granchione")).data.known.rank).toBe("iniziale");
+  });
+
+  it("the admin puts right a Pokémon, a trainer, the bag: within what they can have", async () => {
+    const g = await game();
+    const t = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
+    const p = t.team[0].id;
+    const fix = (b: unknown, key?: string) => call("PATCH", `/admin/matches/${g.m}/pokerole/pokemon/${p}`, b, key);
+    expect((await fix({ hp: 1 }, g.a)).status).toBe(401);
+    const r = await fix({ hp: 99, status: ["veleno"], loyalty: 4, training: 12, will: 1 });
+    // Already at the top: HP do not go over it.
+    expect(r.data.trainers[0].team[0]).toMatchObject({ hp: { now: 5, max: 5 }, will: { now: 1 }, status: ["veleno"], points: 12 });
+    expect((await call("GET", `${g.base}/pokemon/${p}`, undefined, g.a)).data).toMatchObject({ loyalty: 4, happiness: 2 });
+    expect((await fix({ hp: 2, status: [] })).data.trainers[0].team[0]).toMatchObject({ hp: { now: 2 }, status: [] });
+    expect((await fix({ hp: 2 })).data.message).toContain("è già così");
+    expect([(await fix({ status: ["raffreddore"] })).status, (await fix({ rank: "asso" })).status]).toEqual([400, 400]);
+    expect((await call("PATCH", `/admin/matches/${g.m}/pokerole/trainers/${t.id}`, { hp: 3 })).data.trainers[0].hp).toEqual({ now: 3, max: 7 });
+
+    const take = (id: string, qty: number) => call("POST", `/admin/matches/${g.m}/pokerole/trainers/${t.id}/give`, { item: { id, qty } });
+    const bag = (d: any) => Object.fromEntries(d.trainers[0].bag.map((x: any) => [x.id, [x.qty, x.doses]]));
+    expect(bag((await take("spruzzo", -1)).data)).toEqual({ corda: [1, null], sfera: [2, null], spruzzo: [1, 4] });
+    expect(bag((await take("sfera", -2)).data)).toEqual({ corda: [1, null], spruzzo: [1, 4] });
+    expect((await take("corda", -2)).data.message).toContain("ne ha solo 1");
+    expect((await take("corda", 0)).status).toBe(400);
+    // The table knows what was changed.
+    const said = (await call("GET", `/matches/${g.m}/messages`, undefined, g.a)).data;
+    expect(JSON.stringify(said)).toContain("L'admin corregge Fumo: PS 2/5, nessun problema di stato.");
+  });
+
   it("a seated trainer still cannot wake the Cthulhu Master", async () => {
     const g = await game();
     const t = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];

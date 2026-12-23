@@ -505,6 +505,31 @@ describe("who answers for them", () => {
     expect(said({ ability: "tenace", held: "baccarossa" }, { evasione: 2 })).toEqual(said({}, {}));
   });
 
+  it("one stronger than its trainer listens when its loyalty says so, round by round; two ranks above, never", () => {
+    const strong = (gap: number, loyalty: number) => { const m = A(["spallata"], { gap }); return { ...m, pokemon: { ...m.pokemon, loyalty } }; };
+    const f = fight([strong(1, 4)], [B(["scatto"])], { first: 1 });
+    // The other holds back; then it is its turn: the first thing is whether it listens.
+    f.do({ type: "finish" }, ones(3, 4));
+    expect(f.ask).toMatchObject({ side: 0, kind: "act" });
+    expect(f.ask.unruly).toBeUndefined();
+    expect(f.text()).toContain("Brumotto, Lealtà: 3 successi su 3: per questo round ascolta Ada.");
+    f.do({ type: "finish" });
+    f.do({ type: "finish" }, ones(2, 4));
+    expect(f.ask).toMatchObject({ side: 0, kind: "act", unruly: true });
+    expect(f.text()).toContain("non ascolta Ada e fa di testa sua");
+    // Too little trust to even try, or too far above: no dice at all, and it is said once.
+    for (const [gap, loyalty] of [[1, 2], [2, 5]] as const) {
+      const g = fight([strong(gap, loyalty)], [B(["scatto"])], { first: 1 });
+      g.do({ type: "finish" });
+      expect(g.ask.unruly).toBe(true);
+      expect(g.text()).toContain("non si fida di Ada");
+      g.do({ type: "finish" });
+      g.do({ type: "finish" });
+      expect(g.ask).toMatchObject({ side: 0, unruly: true });
+      expect(g.text()).not.toContain("non si fida di Ada");
+    }
+  });
+
   it("300 battles between built teams end, and nothing goes out of its limits", () => {
     let seed = 7;
     const rng = () => ((seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647);

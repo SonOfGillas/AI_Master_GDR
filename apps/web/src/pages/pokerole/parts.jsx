@@ -44,7 +44,7 @@ export function PkImage({ campaignId, sha, alt, type, className = "" }) {
     };
   }, [near, campaignId, sha]);
   return (
-    <span ref={box} className={`pk-image ${className}`}>
+    <span ref={box} className={`pk-image ${className}`} style={{ "--type": TYPE_COLORS[type] ?? "#8b8ba3" }}>
       {url && <img src={url} alt={alt} />}
       {(!sha || failed) && (
         <svg viewBox="0 0 40 40" role="img" aria-label={`${alt}: immagine mancante`}>
@@ -89,7 +89,7 @@ export function PointRow({ name, hint, base = 0, spent, room, canAdd, onStep }) 
 const dice = (n) => (n === 1 ? "1 dado" : `${n} dadi`);
 
 /** A move with the dice already worked out. `dice` missing = as printed (creation page). */
-export function MoveCard({ m, picked, onPick, disabled }) {
+export function MoveCard({ m, picked, onPick, disabled, children }) {
   if (m.missing) return <div className="card pk-move"><strong>{m.name}</strong><p className="muted">Questa mossa non è più nei dati di gioco.</p></div>;
   const d = m.dice;
   const accuracy = m.accuracy_text ?? m.accuracy.text;
@@ -110,6 +110,7 @@ export function MoveCard({ m, picked, onPick, disabled }) {
       {m.coverage === "manuale" && <p className="muted">In lotta: il gioco non la applica ancora da solo.</p>}
       {m.coverage === "parziale" && <p className="muted">In lotta: automatica in parte. A mano: {m.manual.join(". ")}.</p>}
       {onPick && <button type="button" onClick={onPick} disabled={disabled} aria-pressed={picked}>{picked ? "Togli" : "Scegli"}</button>}
+      {children}
     </div>
   );
 }

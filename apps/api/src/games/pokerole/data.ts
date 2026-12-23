@@ -264,6 +264,33 @@ export class PokeroleData {
     return `{${kinds.join(",")}}`;
   }
 
+  /** A species with all the others of its line, as JSON text: what growing asks for. */
+  line(id: string): string {
+    const one = this.entry("species", id)?.entry as SpeciesEntry | undefined;
+    if (!one) return "[]";
+    const nums = one.num === null ? [] : [...new Set([one.num, ...one.family])];
+    // Some are printed by themselves, though others come from them: those say so.
+    const alone = nums.length < 2 && one.num !== null && (one.stage === "base" || one.stage === "intermedio");
+    const others = alone
+      ? this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = 'species' AND EXISTS (SELECT 1 FROM json_each(data_json, '$.family') WHERE value = ?) ORDER BY ord, rowid", one.num!)
+      : this.sql.exec<{ id: string }>(`SELECT id FROM pk_entries WHERE kind = 'species' AND ord IN (${nums.map(() => "?").join(",") || "NULL"}) ORDER BY ord, rowid`, ...nums);
+    const ids = others.toArray().map((r) => r.id);
+    return `[${(ids.includes(id) ? ids : [id, ...ids]).map((x) => JSON.stringify(this.entry("species", x)!.entry)).join(",")}]`;
+  }
+
+  /**
+   * What a machine can teach: moves of these types and of its power, among those that many species know (ours: at
+   * least 5; the book leaves the choice to the Narrator). Nobody's own secret, no maneuver.
+   */
+  teachable(types: string[], power: "supporto" | "base" | "potente"): string[] {
+    const n = "cast(json_extract(data_json, '$.power') AS INTEGER)";
+    const fits = { supporto: "json_extract(data_json, '$.category') = 'supporto'", base: `${n} BETWEEN 1 AND 3`, potente: `${n} >= 4` }[power];
+    return this.sql.exec<{ id: string }>(
+      `SELECT id FROM pk_entries WHERE kind = 'moves' AND ${fits} AND coalesce(json_extract(data_json, '$.maneuver'), 0) = 0 AND json_extract(data_json, '$.type') IN (${types.map(() => "?").join(",")})
+         AND id IN (SELECT json_extract(m.value, '$[0]') FROM pk_entries s, json_each(s.data_json, '$.moves') m WHERE s.kind = 'species' GROUP BY 1 HAVING count(DISTINCT s.id) >= 5) ORDER BY id`, ...types,
+    ).toArray().map((r) => r.id);
+  }
+
   /** What a shop sells: whatever has a price. */
   shop(): string {
     const ids = this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = 'items' AND json_extract(card_json, '$.price') IS NOT NULL ORDER BY ord, rowid").toArray();

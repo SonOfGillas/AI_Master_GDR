@@ -58,9 +58,14 @@ const extra = (r: Rank) => (top(r) ? { traits: 3, dice: 2 } : { traits: 0, dice:
 /** A Champion's attributes may go 2 over the limit. */
 const over = (r: Rank) => (r === "campione" ? 2 : 0);
 
-type Points = Record<string, number>;
+export type Points = Record<string, number>;
+/** Points given out, by kind: spent, not final values. */
+export interface Spread { attributes: Points; social: Points; skills: Points }
 const sum = (p: Points) => Object.values(p).reduce((a, b) => a + b, 0);
-const PointsSchema = z.record(z.string().max(20), z.number().int().min(0).max(12));
+export const PointsSchema = z.record(z.string().max(20), z.number().int().min(0).max(12));
+
+/** Goals one may have at a time. */
+export const GOALS_MAX = 8;
 
 export const TrainerDraft = z.object({
   name: z.string().trim().min(1).max(60),
@@ -72,7 +77,7 @@ export const TrainerDraft = z.object({
   attributes: PointsSchema,
   social: PointsSchema,
   skills: PointsSchema,
-  goals: z.array(z.string().trim().min(1).max(160)).max(8).default([]),
+  goals: z.array(z.string().trim().min(1).max(160)).max(GOALS_MAX).default([]),
 });
 export type TrainerDraft = z.infer<typeof TrainerDraft>;
 
@@ -95,6 +100,11 @@ export interface Trainer extends TrainerDraft {
   badges: string[];
   /** The goals already reached, by their place in the list. */
   goals_done: number[];
+  // Since phase 6.
+  /** Reached at the ranks before. */
+  past_goals?: string[];
+  /** What the Master would suggest as the next ones. */
+  goal_ideas?: string[];
 }
 export interface Pokemon extends PokemonDraft {
   rank: Rank;
@@ -107,7 +117,21 @@ export interface Pokemon extends PokemonDraft {
   held: string | null;
   /** Where it comes from: "iniziale", "dono"… */
   origin: string;
+  // Since phase 6: rows written before do not have them.
+  /** The ability it fights with, when its species has more than one. */
+  ability?: string | null;
+  /** The one move it learned past its rank (growth.ts). */
+  beyond?: string | null;
+  /** It has just evolved: its points may be given out again for free, once. */
+  free_retrain?: boolean;
+  /** What its evolution asks of the story has happened. */
+  evo_ready?: boolean;
+  /** The species it has been, first to last. */
+  past?: string[];
 }
+
+/** The ability it fights with: the chosen one, or the first of its species. */
+export const abilityOf = (p: Pick<Pokemon, "ability">, s: SpeciesEntry): string | null => (p.ability && s.abilities.includes(p.ability) ? p.ability : (s.abilities[0] ?? null));
 
 const LABELS: Record<string, string> = {
   vitalita: "Vitalità", furtivita: "Furtività",
@@ -160,13 +184,23 @@ export const moveLimit = (s: SpeciesEntry, attributes: Points) => s.attributes.p
 /** The moves of its list it can already have at a rank. */
 export const knownMoves = (s: SpeciesEntry, rank: Rank) => [...new Set(s.moves.filter(([, r]) => rankIndex(r) <= rankIndex(rank)).map(([id]) => id))];
 
-export function pokemonProblems(p: PokemonDraft, s: SpeciesEntry, rank: Rank): string[] {
+/** Room for each point of a Pokémon at a rank. */
+export const pokemonRoom = (s: SpeciesEntry, rank: Rank): Spread => ({
+  attributes: attributeRoom(s, rank), social: roomOf(SOCIAL, HUMAN.limit - HUMAN.start), skills: roomOf(flat(POKEMON_SKILLS), RANK_POINTS[rank].skill_limit),
+});
+/** What is wrong with how its points are given out. */
+export function pointProblems(p: Spread, s: SpeciesEntry, rank: Rank): string[] {
   const b = RANK_POINTS[rank];
-  const out = [
-    ...checkPoints("Attributi del Pokémon", p.attributes, b.attributes, attributeRoom(s, rank)),
-    ...checkPoints("Attributi sociali del Pokémon", p.social, b.social, roomOf(SOCIAL, HUMAN.limit - HUMAN.start)),
-    ...checkPoints("Abilità del Pokémon", p.skills, b.skills, roomOf(flat(POKEMON_SKILLS), b.skill_limit)),
+  const room = pokemonRoom(s, rank);
+  return [
+    ...checkPoints("Attributi del Pokémon", p.attributes, b.attributes, room.attributes),
+    ...checkPoints("Attributi sociali del Pokémon", p.social, b.social, room.social),
+    ...checkPoints("Abilità del Pokémon", p.skills, b.skills, room.skills),
   ];
+}
+
+export function pokemonProblems(p: PokemonDraft, s: SpeciesEntry, rank: Rank): string[] {
+  const out = pointProblems(p, s, rank);
   const can = knownMoves(s, rank);
   const due = Math.min(moveLimit(s, p.attributes), can.length);
   if (new Set(p.moves).size !== p.moves.length) out.push("Mosse: una mossa è ripetuta");
@@ -243,10 +277,10 @@ export function moveDice(m: MoveEntry, stats: PokemonStats, rank: Rank, types: r
 
 // ---------- a Pokémon built by the server ----------
 
-/** Shares points out one at a time, more often where the weight is higher. */
-function share(points: number, room: Points, weight: (k: string) => number, rng: () => number): Points {
-  const out: Points = {};
-  for (let n = Math.min(points, sum(room)); n > 0; n--) {
+/** Shares points out one at a time, more often where the weight is higher; `from`: those already given out. */
+function share(points: number, room: Points, weight: (k: string) => number, rng: () => number, from: Points = {}): Points {
+  const out: Points = { ...from };
+  for (let n = Math.min(points, sum(room)) - sum(from); n > 0; n--) {
     const open = Object.keys(room).filter((k) => (out[k] ?? 0) < room[k]!);
     let at = rng() * open.reduce((a, k) => a + weight(k), 0);
     const k = open.find((x) => (at -= weight(x)) < 0) ?? open[open.length - 1]!;
@@ -255,16 +289,41 @@ function share(points: number, room: Points, weight: (k: string) => number, rng:
   return out;
 }
 
+/** The way it attacks: what it can become, and the moves it has for it. Points go there more often. */
+function leaning(s: SpeciesEntry, moves: Record<string, MoveEntry>, can: string[]) {
+  const hits = (id: string) => moves[id]!.category !== "supporto" && moves[id]!.power !== "-";
+  const special = (id: string) => moves[id]!.category.startsWith("speciale");
+  const lean = (a: "forza" | "speciale") => s.attributes[a][1] + can.filter((id) => hits(id) && special(id) === (a === "speciale")).length;
+  const main = lean("speciale") > lean("forza") ? "speciale" : "forza";
+  return { hits, special, main, attribute: (k: string) => ({ [main]: 4, destrezza: 3, vitalita: 2, percezione: 2 } as Points)[k] ?? 0.3 };
+}
+/** The skills its moves are used with come first. */
+function skillWeight(list: string[], moves: Record<string, MoveEntry>) {
+  const uses: Points = {};
+  for (const id of list) for (const k of moves[id]!.accuracy.skills ?? []) uses[k] = (uses[k] ?? 0) + 2;
+  const base: Points = { evasione: 2, allerta: 1.5, contrasto: 1.5 };
+  return (k: string) => (uses[k] ?? 0) + (base[k] ?? 0.3);
+}
+
+/** "Fai tu" for one that grows: what it has stays (within its room), the rest is given out as for a new one. */
+export function fillPoints(p: Spread & { moves: string[] }, s: SpeciesEntry, moves: Record<string, MoveEntry>, rank: Rank, rng: () => number): Spread {
+  const b = RANK_POINTS[rank];
+  const room = pokemonRoom(s, rank);
+  const kept = (spent: Points, r: Points): Points => Object.fromEntries(Object.entries(spent).map(([k, n]) => [k, Math.min(n, r[k] ?? 0)] as const).filter(([, n]) => n > 0));
+  const list = p.moves.filter((id) => moves[id]);
+  return {
+    attributes: share(b.attributes, room.attributes, leaning(s, moves, list).attribute, rng, kept(p.attributes, room.attributes)),
+    social: share(b.social, room.social, () => 1, rng, kept(p.social, room.social)),
+    skills: share(b.skills, room.skills, skillWeight(list, moves), rng, kept(p.skills, room.skills)),
+  };
+}
+
 /** "Fai tu", gifts, and later wild Pokémon: a sensible one of this species and rank, a little different each time. */
 export function buildPokemon(s: SpeciesEntry, moves: Record<string, MoveEntry>, rank: Rank, rng: () => number): PokemonDraft {
   const b = RANK_POINTS[rank];
   const can = knownMoves(s, rank).filter((id) => moves[id]);
-  const hits = (id: string) => moves[id]!.category !== "supporto" && moves[id]!.power !== "-";
-  const special = (id: string) => moves[id]!.category.startsWith("speciale");
-  // The way it attacks: what it can become, and the moves it already has for it.
-  const lean = (a: "forza" | "speciale") => s.attributes[a][1] + can.filter((id) => hits(id) && special(id) === (a === "speciale")).length;
-  const main = lean("speciale") > lean("forza") ? "speciale" : "forza";
-  const attributes = share(b.attributes, attributeRoom(s, rank), (k) => ({ [main]: 4, destrezza: 3, vitalita: 2, percezione: 2 } as Points)[k] ?? 0.3, rng);
+  const { hits, special, main, attribute } = leaning(s, moves, can);
+  const attributes = share(b.attributes, attributeRoom(s, rank), attribute, rng);
 
   const limit = moveLimit(s, attributes);
   const rankOf = new Map(s.moves.map(([id, r]) => [id, rankIndex(r)]));
@@ -280,13 +339,10 @@ export function buildPokemon(s: SpeciesEntry, moves: Record<string, MoveEntry>, 
   }
   const list = can.filter((id) => chosen.has(id));
 
-  const uses: Points = {};
-  for (const id of list) for (const k of moves[id]!.accuracy.skills ?? []) uses[k] = (uses[k] ?? 0) + 2;
-  const base: Points = { evasione: 2, allerta: 1.5, contrasto: 1.5 };
   return {
     species: s.id, nickname: "", nature: NATURES[Math.floor(rng() * NATURES.length)]!, attributes,
     social: share(b.social, roomOf(SOCIAL, HUMAN.limit - HUMAN.start), () => 1, rng),
-    skills: share(b.skills, roomOf(flat(POKEMON_SKILLS), b.skill_limit), (k) => (uses[k] ?? 0) + (base[k] ?? 0.3), rng),
+    skills: share(b.skills, roomOf(flat(POKEMON_SKILLS), b.skill_limit), skillWeight(list, moves), rng),
     moves: list,
   };
 }

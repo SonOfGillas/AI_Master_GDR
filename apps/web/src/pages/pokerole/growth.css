@@ -1,0 +1,78 @@
+/* Growing: what the points buy, evolutions, training sessions. */
+.pk-growth { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 8px; }
+.pk-growth .pk-grow-card h4 { margin: 0; font-size: 15px; color: inherit; }
+.pk-grow-card .pk-points, .pk-grow-card .pk-left { background: #1b1b26; }
+.pk-fold-body { display: flex; flex-direction: column; gap: 10px; align-items: stretch; padding-top: 6px; }
+.pk-fold-body > .primary { align-self: flex-start; min-height: 44px; }
+.pk-xp { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.pk-xp strong { font-size: 26px; line-height: 1; color: #f0b429; }
+.pk-xp small { flex-basis: 100%; color: var(--muted); }
+.pk-grow-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: #1b1b26; display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.pk-grow-card.shine { border-color: #8a6416; background: linear-gradient(160deg, #2a2414, #1b1b26 60%); }
+.pk-grow-card > .primary { align-self: flex-start; min-height: 44px; }
+.pk-grow-card .row-actions .primary { min-height: 44px; }
+.pk-grow-card input:not([type="checkbox"]), .pk-grow-card select, .pk-goal-add input {
+  background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 8px; padding: 9px 10px; min-height: 44px; width: 100%; min-width: 0;
+}
+.pk-grow-card fieldset input { margin: 4px 0; }
+.pk-fold:not([open]) { gap: 0; }
+.pk-fold > summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; list-style: none; }
+.pk-fold > summary::-webkit-details-marker { display: none; }
+.pk-fold > summary small { margin: 0 0 0 auto; text-align: right; }
+.pk-fold > summary::after { content: "▾"; color: var(--muted); transition: transform .2s; }
+.pk-fold[open] > summary::after { transform: rotate(180deg); }
+.pk-way { flex-direction: row; }
+.pk-way .pk-image { flex: 0 0 96px; align-self: flex-start; }
+.pk-way > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
+.pk-way .primary { min-height: 44px; }
+.pk-image.unknown { font-size: 40px; font-weight: 700; color: #6b6b82; background: #242433; }
+.pk-needs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.pk-needs li { color: #c9c9d8; }
+.pk-needs li > span { color: var(--muted); display: inline-block; width: 16px; }
+.pk-needs li.ok > span { color: #7fce94; }
+.pk-needs small { margin-left: 6px; }
+.pk-goal-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.pk-growth .chips .chip { text-align: left; white-space: normal; }
+
+.pk-evolved { display: flex; align-items: center; gap: 12px; }
+.pk-evolved figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13px; min-width: 0; }
+.pk-evolved .pk-image { width: clamp(84px, 26vw, 120px); }
+.pk-evolved > span { font-size: 24px; color: #f0b429; }
+.pk-evolving { position: relative; width: min(240px, 70vw); aspect-ratio: 1; align-self: center; border-radius: 16px; overflow: hidden; }
+.pk-evolving .pk-image { position: absolute; inset: 0; padding: 18px; border-radius: 0; }
+.pk-evolving .old { opacity: 0; }
+.pk-late { text-align: center; font-size: 17px; }
+.pk-evolving > i { position: absolute; inset: -20%; border-radius: 50%; background: radial-gradient(circle, #fff 35%, #fff8dc 55%, transparent 72%); opacity: 0; pointer-events: none; }
+
+.pk-training { gap: 12px; }
+.pk-training fieldset > p { margin: 0 0 6px; }
+.pk-training .pk-fighter { padding: 4px 0; }
+.pk-training .pk-pair { grid-template-columns: 1fr 1fr; gap: 8px; }
+.pk-training .pk-field { min-width: 0; }
+.pk-training textarea { width: 100%; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 10px; padding: 10px 12px; resize: vertical; }
+.pk-levels { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding-bottom: 14px; }
+.pk-levels button { min-height: 44px; font-size: 17px; font-weight: 600; padding: 4px 2px; position: relative; border-radius: 10px; }
+.pk-levels button.chosen { border-color: var(--accent-text); background: #3a3163; }
+.pk-levels small { position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%); font-size: 11px; font-weight: 400; color: #f0b429; }
+.pk-train-card .good { color: #a8e0b7; }
+.pk-train-card .bad { color: #e3b3a8; }
+
+.pk-news-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.pk-news-tags span { font-size: 11px; font-weight: 600; border-radius: 6px; padding: 2px 7px; background: #3a2f12; border: 1px solid #8a6416; color: #f7cf6e; }
+.pk-news-tags .warn { background: #3b1f22; border-color: #7a3a3f; color: #f2b8b5; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pk-evolving .old { animation: pk-old 3.4s ease-in both; }
+  .pk-evolving .new { animation: pk-new 3.4s ease-out both; }
+  .pk-evolving > i { animation: pk-burst 3.4s ease-in-out both; }
+  /* The name comes with the new shape, not before. */
+  .pk-late { animation: pk-late 3s step-end both; }
+}
+@keyframes pk-late { 0% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes pk-old { 0% { opacity: 1; } 15%, 35% { transform: scale(1.05); } 25%, 45% { transform: scale(.97); filter: brightness(1.5); } 58% { opacity: 1; filter: brightness(2); } 60%, 100% { opacity: 0; } }
+@keyframes pk-new { 0%, 58% { opacity: 0; transform: scale(.8); } 60% { opacity: 1; filter: brightness(2); } 85%, 100% { opacity: 1; transform: none; filter: none; } }
+@keyframes pk-burst { 0% { opacity: 0; transform: scale(.1); } 25% { opacity: .5; transform: scale(.35); } 32% { opacity: .2; transform: scale(.3); } 45% { opacity: .8; transform: scale(.6); } 58%, 62% { opacity: 1; transform: scale(1.5); } 85%, 100% { opacity: 0; transform: scale(1.7); } }
+
+@media (min-width: 700px) {
+  .pk-way .pk-image { flex-basis: 128px; }
+}
