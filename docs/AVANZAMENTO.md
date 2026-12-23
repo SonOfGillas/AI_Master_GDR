@@ -1528,3 +1528,48 @@ L'API va pubblicata **prima** del sito: le pagine nuove mandano all'arena campi 
 - Se il racconto invita ad accettare una sfida che il piano non ha aperto, il piano viene richiesto.
 - Gli animali comuni non esistono: regola nei prompt, controllo sul piano, e le frasi che ne nominano uno escono dal racconto. I modi di dire («come un gatto») restano.
 
+## Pokérole, fase 8: mosse, abilità e strumenti tutti automatici (23/12/2026)
+
+**Stato:** scritta e provata, non pubblicata. Riccardo la pubblicherà insieme alla fase 9.
+
+| | prima | adesso |
+|---|---|---|
+| Mosse che il gioco applica da solo | 603 su 851 | 851 su 851 |
+| Abilità | in parte | 313 su 313 |
+| Strumenti da tenere | 28 su 60 | 60 su 60 |
+
+Se una correzione dell'admin o un nuovo manuale porta un effetto che il gioco non capisce, la mossa lo dice da sola, sotto il suo nome e nel Pokédex.
+
+### Che cosa c'è di nuovo in lotta
+
+- **Trasformazioni**: chi ha più forme cambia quando deve (a metà PS, alla fine del round, all'ingresso, a scelta). Quelle a scelta stanno sotto «Trasformazione» e non costano azioni; due Pokémon che si uniscono lasciano un posto libero in campo.
+- **Imboscata**: casella «Tenta un'imboscata» prima di una lotta con un selvatico. Destrezza + Furtività contro Percezione + Allerta; se riesce, un'azione prima di tutti.
+- **Afferrare**, fra le manovre.
+- **Come si usa una mossa**: quando il manuale lascia una scelta, la mossa ha il menu «Come».
+- **Chi si nasconde sotto l'aspetto di un altro** è mostrato così anche nell'ordine e nei nomi, finché non viene colpito.
+- **Parole chiave**: «Cosa fa» le elenca tutte, con icona e spiegazione. Le icone si ritagliano dal PDF e si caricano con i dati di gioco: non sono nel repository.
+
+### Scelte dove il manuale lascia spazio
+
+- Maschio o femmina conta solo se in lotta c'è un'abilità che lo guarda: allora è assegnato e mostrato.
+- La mossa la cui potenza decide il Narratore ha potenza 4 e nessun effetto in più.
+- Una mossa di pace fa andare via un selvatico; contro un allenatore il bersaglio non attacca per quel round.
+- Chi si ritira senza compagni: se è selvatico se ne va, altrimenti la lotta finisce.
+- Gli strumenti «Scelta»: la mossa legata è la prima di quel genere che si usa, finché non si esce dal campo.
+- I pesi da allenamento chiedono che cosa allenare; finché non si sceglie vale il più alto fra Forza e Speciale.
+- Sono «danze» le mosse che lo dicono nel nome, tranne quelle che cambiano il tempo.
+- Chi rinuncia a Classe o Bellezza per una mossa perde quei punti anche sulla scheda. Se poi dimentica la mossa, il punto non torna da solo: lo rimette l'admin.
+
+### Token
+
+Nessuna chiamata nuova o cambiata: le lotte restano come approvate nella fase 7.
+
+### Prove
+
+- API: 372 test, dodici nuovi sugli effetti rari con creature inventate e uno sulle icone; test e build della pagina.
+- Lotte simulate con i dati veri: circa 2.900, da 1 a 3 per lato, nessun errore; più 23 situazioni rare provocate apposta (unioni, cambi di lato, danze, tempo estremo, illusioni).
+- A schermo a 1280 e 390: parole chiave, «Come», trasformazione, unione, imboscata.
+
+### Per pubblicare
+
+Prima l'API, poi il push della pagina, poi le 56 icone nel gioco vero: `python -m pokerole carica --campaign <id> --api <indirizzo>`.

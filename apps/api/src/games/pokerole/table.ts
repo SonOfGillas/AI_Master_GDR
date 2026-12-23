@@ -1,5 +1,5 @@
 import { newId } from "../../auth";
-import { coverage, moveFx, remedy } from "./effects";
+import { coverage, keywords, moveFx, remedy } from "./effects";
 import { EVOLUTION_COST, gapOf, rankStep, SESSION_WILL } from "./growth";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "./data";
 import {
@@ -277,7 +277,7 @@ export class PokeroleTable {
     const m = dex.moves[id];
     if (!m) return { id, name: id, missing: true };
     const fx = moveFx(m);
-    return { id, name: m.name, type: m.type, category: m.category, power: m.power, accuracy_text: m.accuracy.text, damage_text: m.damage, effect: m.effect, flavour: m.flavour, dice: moveDice(m, stats, rank, s.types), coverage: coverage(m, fx), manual: fx.manual };
+    return { id, name: m.name, type: m.type, category: m.category, power: m.power, accuracy_text: m.accuracy.text, damage_text: m.damage, effect: m.effect, flavour: m.flavour, dice: moveDice(m, stats, rank, s.types), coverage: coverage(m, fx), manual: fx.manual, keywords: keywords({ ...m, fx }) };
   }
 
   // ---------- creation ----------
@@ -719,14 +719,14 @@ export class PokeroleTable {
   }
 
   /** What a battle leaves: HP, will, problems, what they carried, the bag. */
-  afterBattle(trainerId: string, o: { mons: { id: string; hp: number; will: number; status: string[]; held: string | null; training: number }[]; bag: { id: string; qty: number; doses: number | null }[]; carried: string[]; won: boolean; money: number; hp?: number }, settings: PokeroleSettings) {
+  afterBattle(trainerId: string, o: { mons: { id: string; hp: number; will: number; status: string[]; held: string | null; training: number; /** Social traits given up for good, for a move that asks for them. */ gave?: string[] }[]; bag: { id: string; qty: number; doses: number | null }[]; carried: string[]; won: boolean; money: number; hp?: number }, settings: PokeroleSettings) {
     const t = this.trainer(trainerId);
     this.saveTrainer(trainerId, { ...t, ...(o.hp === undefined ? {} : { hp: o.hp }), money: t.money + o.money, will: o.won ? Math.max(t.will, Math.min(trainerStats(t, settings).will, t.will + 1)) : t.will });
     for (const m of o.mons) {
       const r = this.sql.exec<PokemonRow>("SELECT * FROM pk_pokemon WHERE id = ? AND trainer_id = ?", m.id, trainerId).toArray()[0];
       if (!r) continue;
       const p = JSON.parse(r.data_json) as Pokemon;
-      this.savePokemon(r.id, { ...p, hp: m.hp, will: m.will, status: m.status, held: m.held, training: p.training + m.training });
+      this.savePokemon(r.id, { ...p, hp: m.hp, will: m.will, status: m.status, held: m.held, training: p.training + m.training, ...(m.gave?.length ? { social: { ...p.social, ...Object.fromEntries(m.gave.map((k) => [k, 0])) } } : {}) });
     }
     // Only what went into the battle: the big pocket stays as it is.
     for (const id of o.carried) {

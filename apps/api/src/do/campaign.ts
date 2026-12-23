@@ -2528,7 +2528,7 @@ export class CampaignDO extends DurableObject<Env> {
     return this.pk.starters();
   }
 
-  pkPick(ids: Partial<Record<Kind, string[]>>) {
+  pkPick(ids: Partial<Record<Kind, string[]>> & { fight?: boolean }) {
     return this.pk.pick(ids);
   }
 
@@ -2558,6 +2558,10 @@ export class CampaignDO extends DurableObject<Env> {
 
   pkImage(sha: string) {
     return this.pk.image(sha);
+  }
+
+  pkIcon(key: string) {
+    return this.pk.icon(key);
   }
 
   // ======================= jobs & usage =======================

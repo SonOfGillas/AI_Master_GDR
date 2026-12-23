@@ -35,3 +35,8 @@ assert.deepEqual(choiceOf({ type: "step", way: "in" }), { type: "step", way: "in
 assert.equal(extraText({ type: "help", dice: 3 }, "Fumo")[0], "Aiuta Fumo");
 assert.deepEqual(latest(log, 1).length, 2);
 console.log("battle: ok");
+
+// A change of shape has its own button, and only the picked mode is sent.
+const forms = groupOptions({ options: [{ type: "form", modes: [{ id: "tipo:acqua", text: "Acqua" }] }, { type: "grab", targets: ["f1"] }] });
+assert.deepEqual([forms.forms.length, forms.extras.length, forms.moves.length], [1, 1, 0]);
+assert.deepEqual(choiceOf(forms.forms[0], { mode: "tipo:acqua" }), { type: "form", mode: "tipo:acqua" });

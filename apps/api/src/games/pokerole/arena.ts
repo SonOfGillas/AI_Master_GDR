@@ -1,6 +1,6 @@
 import { newId } from "../../auth";
-import { CHALLENGES, Engine, makeBook, randomDice, SCUFFLE, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side } from "./battle";
-import { SCENE, type Stat, type Status } from "./effects";
+import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, SCUFFLE, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side } from "./battle";
+import { keywords, SCENE, type FieldKind, type Stat, type Status } from "./effects";
 import { gapOf } from "./growth";
 import { decide, ordered, type Order } from "./opponent";
 import { abilityOf, buildPokemon, knownMoves, label, rankIndex, trainerStats, type Pokemon, type PokemonDraft, type Trainer } from "./rules";
@@ -33,13 +33,15 @@ export interface ArenaSetup {
   /** How many each side fields together; the trainer in the field too; what the place adds. */
   slots?: number;
   inside?: boolean;
+  /** Try to catch a wild one unaware. */
+  ambush?: boolean;
   place?: Place | null;
 }
 
 /** One of those who fight on the same side, with what they bring. */
 export interface Fighter {
   id: string; trainer: Trainer; team: { id: string; pokemon: Pokemon }[]; bag: { id: string; qty: number; doses: number | null }[];
-  order: { id: string; ability: string | null }[]; reactions: Order; slots?: number; inside?: boolean;
+  order: { id: string; ability: string | null }[]; reactions: Order; slots?: number; inside?: boolean; ambush?: boolean;
 }
 /** Most Pokémon one player fields together; past two they may not make out the orders. */
 export const MOST_SLOTS = 3;
@@ -51,7 +53,7 @@ interface BattleRow extends Record<string, SqlStorageValue> { id: string; traine
 interface StepRow extends Record<string, SqlStorageValue> { seq: number; state_json: string | null; events_json: string; trainer_id: string | null }
 
 /** What a Pokémon does by itself; the rest is up to its trainer. */
-const ITS_OWN = new Set<string>(["move", "hold", "finish", "flames", "ice", "will", "take", "dodge", "clash", "hide", "spring"]);
+const ITS_OWN = new Set<string>(["move", "hold", "finish", "flames", "ice", "will", "take", "dodge", "clash", "hide", "spring", "form"]);
 
 /** The ranks at which one usually meets the species a rank can face. */
 export const facing = (rank: Rank) => RANKS.slice(0, rankIndex(rank) + 1);
@@ -103,9 +105,13 @@ export class PokeroleArena {
     const mine = team.map((x) => species[x.pokemon.species]).filter((s) => s !== undefined);
     const theirs = opponents.map((id) => species[id]).filter((s) => s !== undefined);
     return {
+      // Again, for the other shapes they may take.
+      species: [...new Set([...mine, ...theirs].map((s) => s.id))],
       moves: [...new Set([...team.flatMap((x) => x.pokemon.moves), ...theirs.flatMap((s) => knownMoves(s, rank))])],
       abilities: [...new Set([...mine, ...theirs].flatMap((s) => s.abilities))],
       items: [...new Set([...team.flatMap((x) => x.pokemon.held ?? []), ...bag.map((i) => i.id)])],
+      // With whatever those moves call for by themselves.
+      fight: true,
     };
   }
 
@@ -153,7 +159,7 @@ export class PokeroleArena {
         attributes: st.attributes as Record<string, number>, social: st.social as Record<string, number>, skills: st.skills as Record<string, number>,
       };
       return {
-        name: f.trainer.name, side: 0 as const, slots: Math.min(MOST_SLOTS, Math.max(1, f.slots ?? 1)), inside: !!f.inside && setup.kind === "wild", mons: mine[i]!,
+        name: f.trainer.name, side: 0 as const, slots: Math.min(MOST_SLOTS, Math.max(1, f.slots ?? 1)), inside: !!f.inside && setup.kind === "wild", ambush: !!f.ambush && setup.kind === "wild", mons: mine[i]!,
         trainer: { name: f.trainer.name, medicine: st.social.acume! + (st.skills.medicina ?? 0), athletics: st.attributes.destrezza! + (st.skills.atletica ?? 0), throwing: Math.max(st.attributes.destrezza!, st.attributes.forza!) + (st.skills.lancio ?? 0), body },
         bag: f.bag.filter((x) => book.items[x.id]?.remedy || (story && book.items[x.id]?.seal)).map((x) => ({ ...x })),
       };
@@ -210,7 +216,7 @@ export class PokeroleArena {
     if (!unruly) throw bad("ti ascolta: dagli un ordine");
     // Will spent by itself comes before what it does with it.
     const who = e.b.ask!.mon;
-    for (let c: Choice | null = null; (!c || c.type === "will") && mine() && e.b.ask!.mon === who;) {
+    for (let c: Choice | null = null; (!c || c.type === "will" || c.type === "form") && mine() && e.b.ask!.mon === who;) {
       c = this.itsOwn(e);
       e.choose(team, c);
     }
@@ -351,8 +357,11 @@ const STATUS_BADGE: Record<Status, string> = {
 };
 const MARK_BADGE: Record<string, string> = {
   curse: "Maledetto", trap: "Intrappolato", block: "Bloccato", leech: "Semi addosso", regrow: "Recupera ogni round", agile: "Schiva 5 volte", seen: "Non può schivare", taunt: "Provocato", torment: "Tormentato", no_heal: "Non si cura", focus: "Concentrato",
-  hidden: "Fuori portata", no_ability: "Abilità spenta", slow: "Ultimo a muoversi", ground_free: "Sospeso da terra", grounded: "Portato a terra",
+  "!no_ability": "Abilità perduta", "!gag": "Senza voce", "!no_items": "Niente strumenti", chased: "Inseguito", toll: "Ogni azione costa Volontà", nightmare: "Incubi", sapped: "Germogli addosso", tar: "Debole al Fuoco", powder: "Coperto di polvere", open: "Scoperto", electrified: "Carico di elettricità",
+  lure: "Attira i colpi", mirror: "Respinge il supporto", destiny: "Destino legato", no_crit: "Niente brutti colpi", charm: "Portafortuna", edge: "Artigli affilati", poised: "In mira", keen: "Occhio fermo", adapt: "Pronto ad adattarsi", plasma: "Mosse Normale in Elettro", sealing: "Sigilla le mosse in comune", fast: "Agisce per primo", evasive: "Sfuggente",
+  hidden: "Fuori portata", reckless: "Senza difese", no_ability: "Abilità spenta", slow: "Ultimo a muoversi", ground_free: "Sospeso da terra", grounded: "Portato a terra",
 };
+const GOOD = new Set(["regrow", "agile", "focus", "ground_free", "hidden", "lure", "mirror", "destiny", "no_crit", "charm", "edge", "poised", "keen", "adapt", "plasma", "sealing", "fast", "evasive"]);
 const statName = (s: string) => (s === "difesa_speciale" ? "Difesa Speciale" : label(s));
 
 /** What anyone can see on a Pokémon, in words. */
@@ -364,14 +373,28 @@ function badges(m: Mon, book: Book): { text: string; kind: "bad" | "good" | "inf
     const n = (m.up[s] ?? 0) + (m.own[s] ?? 0) - (m.down[s] ?? 0);
     if (n) out.push({ text: `${statName(s)} ${n > 0 ? "+" : "−"}${Math.abs(n)}`, kind: n > 0 ? "good" : "bad" });
   }
+  if (m.sex !== undefined) out.push({ text: m.sex ? "Femmina" : "Maschio", kind: "info" });
+  if (m.guise && m.side === 0) out.push({ text: "Sembra un altro della squadra", kind: "good" });
+  if (m.ice) out.push({ text: `Ghiaccio (${m.ice} PS)`, kind: "good" });
+  if (m.prey) out.push({ text: "Ha una preda in bocca", kind: "good" });
+  if (m.mood) out.push({ text: `Forma ${label(m.mood)}`, kind: "info" });
+  if (m.also) out.push({ text: "Uniti", kind: "good" });
+  if (m.only) out.push({ text: `Usa solo ${book.moves[m.only]?.name}`, kind: "info" });
+  if (m.snare) out.push({ text: "La mente si annebbia", kind: "bad" });
+  if (m.origin) out.push({ text: "Combatte per l'altra parte", kind: "bad" });
   if (m.blur) out.push({ text: `Precisione −${m.blur} successi`, kind: "bad" });
+  if (m.decoy) out.push({ text: `Sostituto (${m.decoy.hp} PS)`, kind: "good" });
+  if (m.perish) out.push({ text: `Cade tra ${Math.max(1, m.perish - 1)}`, kind: "bad" });
+  if (m.rancor) out.push({ text: "Rancore", kind: "bad" });
+  if (m.grips) out.push({ text: "Tiene fermo qualcuno", kind: "info" });
+  if (m.bide) out.push({ text: "Incassa e aspetta", kind: "info" });
   if (m.shield) out.push({ text: "Protetto", kind: "good" });
   if (m.charge) out.push({ text: `Carica ${book.moves[m.charge.move]?.name}`, kind: "info" });
   if (m.recharge) out.push({ text: "Deve riprendere fiato", kind: "bad" });
   if (m.frenzy) out.push({ text: "Frenesia", kind: "info" });
   if (m.yawn) out.push({ text: "Sta per addormentarsi", kind: "bad" });
   if (m.disabled) out.push({ text: `${book.moves[m.disabled]?.name} inibita`, kind: "bad" });
-  for (const [k, text] of Object.entries(MARK_BADGE)) if (m.marks[k]) out.push({ text, kind: ["regrow", "agile", "focus", "ground_free", "hidden"].includes(k) ? "good" : "bad" });
+  for (const [k, text] of Object.entries(MARK_BADGE)) if (m.marks[k]) out.push({ text, kind: GOOD.has(k) ? "good" : "bad" });
   return out;
 }
 
@@ -392,8 +415,9 @@ function fieldOf(b: Battle, side: Side): string[] {
 export function battleView(e: Engine, team = 0) {
   const { b, book } = e;
   const own = b.teams[team]!;
+  const looks = (m: Mon) => (m.guise && m.side === 1 ? e.mon(m.guise) : m);
   const seen = (m: Mon) => ({
-    id: m.id, name: m.name, species: m.species, types: m.types, portrait: m.portrait, sprite: m.sprite, rank: m.rank, acts: m.acts, done: m.done, human: !!m.human, badges: badges(m, book),
+    id: m.id, name: looks(m).name, species: looks(m).species, types: looks(m).types, portrait: looks(m).portrait, sprite: looks(m).sprite, rank: m.rank, acts: m.acts, done: m.done, human: !!m.human, badges: badges(m, book),
     guard: m.guard ? e.mon(m.guard).name : null,
   });
   const bar = (m: Mon) => Math.ceil((m.hp / m.max) * 20) * 5;
@@ -407,14 +431,14 @@ export function battleView(e: Engine, team = 0) {
   });
   const move = (id: string) => {
     const m = book.moves[id]!;
-    return { name: m.name, move_type: m.type, category: m.category, effect: m.effect, coverage: m.coverage, manual: m.fx.manual, repeat: m.fx.repeat, area: m.fx.area, random: m.fx.many === "random" };
+    return { name: m.name, move_type: m.type, category: m.category, effect: m.effect, coverage: m.coverage, manual: m.fx.manual, repeat: m.fx.repeat, area: m.fx.area, random: m.fx.many === "random", keywords: keywords(m) };
   };
   const slot = (id: string) => own.bag.find((i) => i.id === id);
   const ball = (o: Extract<Option, { type: "ball" }>) => ({ ...o, name: book.items[o.item]!.name, qty: slot(o.item)?.qty ?? 0 });
   const option = (o: Option) => ("move" in o ? { ...o, ...move(o.move) } : o.type === "item" ? { ...o, name: book.items[o.item]!.name, effect: book.items[o.item]!.effect, doses: slot(o.item)?.doses ?? null, qty: slot(o.item)?.qty ?? 0 } : o.type === "ball" ? ball(o) : o);
   const ask = b.ask?.team === team ? {
     kind: b.ask.kind, mon: b.ask.mon, unruly: !!b.ask.unruly, options: b.ask.unruly ? [{ type: "let" as const }, ...b.ask.options.filter((o) => !ITS_OWN.has(o.type)).map(option)] : b.ask.options.map(option),
-    ...(b.ask.play ? { play: { ...b.ask.play, by_name: e.mon(b.ask.play.by).name, name: book.moves[b.ask.play.move]!.name, move_type: book.moves[b.ask.play.move]!.type, category: book.moves[b.ask.play.move]!.category, effect: b.ask.play.move === SCUFFLE ? "" : book.moves[b.ask.play.move]!.effect } } : {}),
+    ...(b.ask.play ? { play: { ...b.ask.play, by_name: looks(e.mon(b.ask.play.by)).name, name: book.moves[b.ask.play.move]!.name, move_type: book.moves[b.ask.play.move]!.type, category: book.moves[b.ask.play.move]!.category, effect: b.ask.play.move === SCUFFLE ? "" : book.moves[b.ask.play.move]!.effect } } : {}),
   } : null;
   const actives = own.active.map((id) => e.mon(id)).filter((m) => !m.human);
   const human = all.find((m) => m.human && m.team === team);
@@ -426,8 +450,9 @@ export function battleView(e: Engine, team = 0) {
     kind: b.kind, round: b.round, team,
     weather: b.weather && { kind: b.weather.kind, name: WEATHER_NAME[b.weather.kind], left: b.weather.left < SCENE ? b.weather.left : null },
     terrain: b.terrain && { kind: b.terrain.kind, name: TERRAIN_NAME[b.terrain.kind], left: b.terrain.left < SCENE ? b.terrain.left : null },
+    everywhere: (Object.entries(b.field ?? {}) as [FieldKind, number][]).map(([k, n]) => `${FIELD_SHORT[k]}${n < SCENE ? ` (${n})` : ""}`),
     place: b.place ? b.place.challenges.map((c) => ({ id: c, text: CHALLENGES[c] })) : [],
-    order: e.order().map((m) => ({ id: m.id, name: m.name, side: m.side, mine: m.team === team })),
+    order: e.order().map((m) => ({ id: m.id, name: looks(m).name, side: m.side, mine: m.team === team })),
     // Whose choice it is, when it is not this player's.
     waits: b.ask && b.ask.team !== team && b.ask.side === 0 ? b.teams[b.ask.team]!.name : null,
     me: {
@@ -439,7 +464,7 @@ export function battleView(e: Engine, team = 0) {
       name: b.teams[1]!.name, trainer: b.teams[1]!.trainer !== null, left: theirs.filter((m) => m.hp > 0 && !m.gone).length, total: theirs.length, field: fieldOf(b, 1),
       active: facing ? { ...seen(facing), hp: bar(facing) } : null, actives: against.map((m) => ({ ...seen(m), hp: bar(m) })),
     },
-    names: Object.fromEntries(all.filter((m) => m.side === 0 || against.includes(m) || m.hp <= 0 || m.gone).map((m) => [m.id, m.name])),
+    names: Object.fromEntries(all.filter((m) => m.side === 0 || against.includes(m) || m.hp <= 0 || m.gone).map((m) => [m.id, looks(m).name])),
     ask, over: b.over && { result: b.over.winner === 0 ? "won" : b.over.winner === 1 ? "lost" : "even", why: b.over.why, caught: !!b.caught?.length, balls: e.afterBalls(team).map(ball) },
   };
 }

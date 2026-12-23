@@ -5692,7 +5692,7 @@ export class MatchDO extends DurableObject<Env> {
   // ======================= Pokérole: trainers and teams (games/pokerole/table.ts) =======================
   // Answers are JSON text: the RPC types cannot follow them. Every method awaits before it can throw.
 
-  private async pkData(ids: { species?: string[]; moves?: string[]; abilities?: string[]; items?: string[] }): Promise<Dex> {
+  private async pkData(ids: { species?: string[]; moves?: string[]; abilities?: string[]; items?: string[]; fight?: boolean }): Promise<Dex> {
     return JSON.parse(await this.campaign().pkPick(ids)) as Dex;
   }
 
@@ -5874,7 +5874,7 @@ export class MatchDO extends DurableObject<Env> {
     const foes = setup.species ? Array.from({ length: size }, () => setup.species!) : await this.campaign().pkSomeSpecies(facing(setup.rank), size);
     const { species } = await this.pkData({ species: [...team.map((x) => x.pokemon.species), ...foes] });
     const dex = await this.pkData(this.arena.needs(team, species, foes, setup.rank, bag));
-    this.arena.start([{ id, trainer, team, bag, order: setup.team, reactions: setup.reactions, slots: setup.slots, inside: setup.inside }], foes, { ...setup, foes: setup.slots }, { ...dex, species }, settings);
+    this.arena.start([{ id, trainer, team, bag, order: setup.team, reactions: setup.reactions, slots: setup.slots, inside: setup.inside, ambush: setup.ambush }], foes, { ...setup, foes: setup.slots }, { ...dex, species: { ...dex.species, ...species } }, settings);
     return this.pkArena(keyHash);
   }
 

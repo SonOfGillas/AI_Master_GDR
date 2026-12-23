@@ -51,7 +51,7 @@ export function sealText(o) {
 /** What may be chosen, sorted for the page. */
 export function groupOptions(ask) {
   const of = (...types) => (ask?.options ?? []).filter((o) => types.includes(o.type));
-  return { own: of("let"), moves: of("move", "clash", "ice"), simple: of("take", "dodge", "flames"), pace: of("hold", "finish"), switches: of("switch"), items: of("item"), balls: of("ball"), wills: of("will"), exits: of("flee", "leave"), extras: of("help", "guard", "search", "hide", "spring", "step") };
+  return { own: of("let"), moves: of("move", "clash", "ice"), simple: of("take", "dodge", "flames"), pace: of("hold", "finish"), switches: of("switch"), items: of("item"), balls: of("ball"), wills: of("will"), exits: of("flee", "leave"), extras: of("help", "guard", "grab", "search", "hide", "spring", "step"), forms: of("form") };
 }
 
 /** The choice to send: only what the server reads. */
@@ -98,6 +98,7 @@ export function extraText(o, name = "") {
   switch (o.type) {
     case "help": return [`Aiuta ${name}`, `${diceText(o.dice)}: ogni 6 è un dado in più alla sua prossima Precisione`];
     case "guard": return [`Difendi ${name}`, `Volontà: ${diceText(o.dice)}, ${o.need === 1 ? "serve" : "servono"} ${needText(o.need)}. I colpi arrivano a te fino al tuo prossimo turno`];
+    case "grab": return [`Afferra ${name}`, `${diceText(o.dice)}, ${o.need === 1 ? "serve" : "servono"} ${needText(o.need)}, poi una prova contro la sua. Resta fermo finché non fai altro`];
     case "search": return ["Cerca un riparo", `${diceText(o.dice)}, ${o.need === 1 ? "serve" : "servono"} ${needText(o.need)}`];
     case "hide": return ["Mettiti al riparo", `${COVER[o.level]?.replace(/^./, (c) => c.toUpperCase()) ?? "Riparo"}: regge 3 colpi`];
     case "spring": return ["Usa la sorgente", "Recupera PS, una volta sola in tutta la lotta"];

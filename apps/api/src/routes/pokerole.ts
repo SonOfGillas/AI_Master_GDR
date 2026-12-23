@@ -14,7 +14,7 @@ const KindName = z.enum(KINDS);
 const EntriesBody = z.object({ kind: KindName, entries: z.array(z.object({ hash: z.string().regex(/^[0-9a-f]{8,64}$/), data: z.record(z.string(), z.unknown()) })).min(1).max(50) });
 const ImagesBody = z.object({
   images: z.array(z.object({
-    mime: z.enum(["image/webp", "image/png"]), width: z.number().int().min(1).max(4_000), height: z.number().int().min(1).max(4_000), data_base64: z.string().min(4).max(700_000),
+    mime: z.enum(["image/webp", "image/png"]), width: z.number().int().min(1).max(4_000), height: z.number().int().min(1).max(4_000), data_base64: z.string().min(4).max(700_000), icon: z.string().regex(/^[a-z_0-9]{2,30}$/).optional(),
   })).min(1).max(40),
 });
 const Ids = z.array(z.string().max(80)).max(5_000);
@@ -107,4 +107,11 @@ export async function pokeroleImage(env: Env, campaignId: string, sha: string): 
   const f = await (await campaignFor(env, campaignId)).pkImage(sha);
   if (!f) throw notFound("Immagine non trovata");
   return new Response(f.data, { headers: { "content-type": f.mime, "cache-control": "private, max-age=31536000, immutable" } });
+}
+
+/** The picture of a keyword, by its key. A new import may bring a better one: kept for a day. */
+export async function pokeroleIcon(env: Env, campaignId: string, key: string): Promise<Response> {
+  const f = /^[a-z_0-9]{2,30}$/.test(key) ? await (await campaignFor(env, campaignId)).pkIcon(key) : null;
+  if (!f) throw notFound("Immagine non trovata");
+  return new Response(f.data, { headers: { "content-type": f.mime, "cache-control": "private, max-age=86400" } });
 }

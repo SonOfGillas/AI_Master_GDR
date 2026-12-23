@@ -84,3 +84,7 @@
 .pk-targets { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 10px; font-size: 13px; }
 .pk-targets label.check { min-height: 36px; }
 .pk-turn { background: #211f36; border: 1px solid #4a4480; border-radius: 10px; padding: 10px 12px; }
+
+.pk-keys { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.pk-keys li { display: flex; gap: 0.6rem; align-items: flex-start; }
+.pk-key-icon { width: 2.25rem; height: 2.25rem; flex: none; border-radius: 18%; }

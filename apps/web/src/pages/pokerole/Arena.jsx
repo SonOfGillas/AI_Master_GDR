@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { aimOf, choiceOf, byRound, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
 import { capital, TYPE_COLORS } from "./data.js";
-import { HpBar, PkImage, TypeTag } from "./parts.jsx";
+import { Keywords, HpBar, PkImage, TypeTag } from "./parts.jsx";
 import { battleWeather, blows, placeClass } from "./scene.js";
 import "./arena.css";
 import "./scene.css";
@@ -67,6 +67,7 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
   const [size, setSize] = useState(1);
   const [slots, setSlots] = useState(1);
   const [inside, setInside] = useState(false);
+  const [ambush, setAmbush] = useState(false);
   const [challenge, setChallenge] = useState("");
   const [cover, setCover] = useState(0);
   const [species, setSpecies] = useState("");
@@ -79,7 +80,7 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
       className="pk-create"
       onSubmit={(e) => {
         e.preventDefault();
-        onStart({ kind, rank, size, species: species || null, team: picked.map((id) => ({ id, ability: ability[id] ?? null })), reactions, slots: Math.min(slots, picked.length), inside: inside && kind === "wild", place: { challenges: challenge ? [challenge] : [], cover } });
+        onStart({ kind, rank, size, species: species || null, team: picked.map((id) => ({ id, ability: ability[id] ?? null })), reactions, slots: Math.min(slots, picked.length), inside: inside && kind === "wild", ...(ambush && kind === "wild" ? { ambush } : {}), place: { challenges: challenge ? [challenge] : [], cover } });
       }}
     >
       <h2>Arena di prova</h2>
@@ -125,7 +126,7 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
       </fieldset>
       <fieldset className="pk-points">
         <legend>Come si lotta</legend>
-        <SlotsFields able={picked.length} slots={slots} setSlots={setSlots} inside={inside} setInside={setInside} wild={kind === "wild"} both={kind === "trainer"} />
+        <SlotsFields able={picked.length} slots={slots} setSlots={setSlots} inside={inside} setInside={setInside} ambush={ambush} setAmbush={setAmbush} wild={kind === "wild"} both={kind === "trainer"} />
         <div className="pk-arena-form">
           <label className="pk-field"><span>Il posto</span>
             <select value={challenge} onChange={(e) => setChallenge(e.target.value)}><option value="">Normale</option>{PLACES.map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select>
@@ -147,7 +148,7 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
 const PLACES = [["nebbia", "Nebbia"], ["fango", "Fango"], ["sottacqua", "Sott'acqua"], ["incendio", "In fiamme"], ["scariche", "Scariche elettriche"], ["fiori", "Fiori incantevoli"], ["discarica", "Discarica"], ["mine", "Trappole nascoste"], ["piattaforme", "Piattaforme elevate"], ["sorgente", "Una sorgente"], ["cimitero", "Luogo spaventoso"], ["irrigatori", "Irrigatori"], ["distorto", "Spazio distorto"], ["prova", "Prova di forza"]];
 
 /** How many together, and whether one goes in too: for the arena and for an encounter of the story. */
-export function SlotsFields({ able, slots, setSlots, inside, setInside, wild, both = false }) {
+export function SlotsFields({ able, slots, setSlots, inside, setInside, ambush, setAmbush, wild, both = false }) {
   return (
     <>
       {able > 1 && (
@@ -157,6 +158,7 @@ export function SlotsFields({ able, slots, setSlots, inside, setInside, wild, bo
         </label>
       )}
       {wild && <label className="check"><input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} /> Scendi in campo anche tu: puoi agire, ma anche essere ferito</label>}
+      {wild && <label className="check"><input type="checkbox" checked={ambush} onChange={(e) => setAmbush(e.target.checked)} /> Tenta un&apos;imboscata: se non se ne accorge, il primo che mandi agisce una volta prima di tutti</label>}
     </>
   );
 }
@@ -214,6 +216,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
           <strong>Round {b.round}</strong>
           {b.weather && <span className="chip">{b.weather.name}{b.weather.left ? ` (${b.weather.left})` : ""}</span>}
           {b.terrain && <span className="chip">{b.terrain.name}{b.terrain.left ? ` (${b.terrain.left})` : ""}</span>}
+          {b.everywhere?.map((x) => <span key={x} className="chip">{x}</span>)}
           {b.order.length > 1 && !b.over && <span className="muted">Ordine: {b.order.map((m) => m.name).join(" → ")}</span>}
         </div>
         <div className="pk-sides">
@@ -250,7 +253,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
           )}
           {!watching && <button className="primary" disabled={busy} onClick={() => act(() => table.arenaClose(b.seq))}>{story ? "Torna alla storia" : "Nuova lotta"}</button>}
         </div>
-      ) : b.ask ? <Choices key={b.seq} b={b} mine={mine} busy={busy} send={send} aim={aim} onAim={setPicked} foes={foes} />
+      ) : b.ask ? <Choices campaignId={campaignId} key={b.seq} b={b} mine={mine} busy={busy} send={send} aim={aim} onAim={setPicked} foes={foes} />
         : b.waits && <p className="pk-turn" role="status">{b.auto ? "Il gioco sceglie per te. " : ""}Tocca a {b.waits}: la lotta va avanti appena sceglie.</p>}
       {!watching && <div className="pk-battle-tools">
         {!b.over && <ReactionSelect value={b.reactions} disabled={busy} onChange={(r) => act(() => table.arenaReactions(r))} />}
@@ -354,7 +357,7 @@ function Details({ m }) {
 
 const TITLES = { act: (m) => `Cosa fa ${m?.name}?`, react: (m) => `Come risponde ${m?.name}?`, late: (m) => `${m?.name} può rispondere adesso`, send: () => "Chi mandi in campo?" };
 
-function Choices({ b, mine, busy, send, aim, onAim, foes }) {
+function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
   const { ask } = b;
   const g = groupOptions(ask);
   const [panel, setPanel] = useState(null);
@@ -396,7 +399,7 @@ function Choices({ b, mine, busy, send, aim, onAim, foes }) {
               {foes.map((f) => <button key={f.id} type="button" aria-pressed={f.id === aim} onClick={() => onAim(f.id)}>{f.name}</button>)}
             </fieldset>
           )}
-          <div className="pk-moves">{g.moves.map((o) => <MoveButton key={`${o.type}-${o.move}`} o={o} busy={busy} send={send} aim={aim} nameOf={nameOf} />)}</div>
+          <div className="pk-moves">{g.moves.map((o) => <MoveButton key={`${o.type}-${o.move}`} o={o} busy={busy} send={send} aim={aim} nameOf={nameOf} campaignId={campaignId} />)}</div>
           <div className="row-actions pk-tools">
             {g.pace.map((o) => <button key={o.type} disabled={busy} onClick={() => send(choiceOf(o))}>{o.type === "hold" ? "Aspetta" : "Finisci il round"}</button>)}
             {tool("bench", "Cambia", g.switches)}
@@ -404,6 +407,7 @@ function Choices({ b, mine, busy, send, aim, onAim, foes }) {
             {tool("bag", "Strumenti", g.items)}
             {tool("extras", "Manovre", g.extras)}
             {tool("will", "Volontà", g.wills)}
+            {g.forms.length > 0 && <button aria-expanded={panel === "form"} onClick={() => setPanel(panel === "form" ? null : "form")}>Trasformazione</button>}
             {tool("exit", "Fuga o resa", g.exits)}
           </div>
           {g.pace.some((o) => o.type === "hold") && <p className="muted">Aspetta: passa la mano, e se l&apos;altro agisce tocca di nuovo a te. Finisci il round: non attacca più, ma può ancora difendersi.</p>}
@@ -424,6 +428,12 @@ function Choices({ b, mine, busy, send, aim, onAim, foes }) {
             return <button key={`${o.type}/${t}`} className="pk-choice" disabled={busy || !!o.why} onClick={() => send(choiceOf(o, t ? { target: t } : {}))}><strong>{name}</strong><small>{o.why ? capital(o.why) : what}</small></button>;
           }))}
         </div>
+      )}
+      {panel === "form" && (
+        <>
+          <p className="muted">Non costa azioni.</p>
+          <div className="pk-moves">{g.forms[0]?.modes.map((x) => <button key={x.id} className="pk-choice" disabled={busy} onClick={() => send({ type: "form", mode: x.id })}><strong>{x.text}</strong></button>)}</div>
+        </>
       )}
       {panel === "will" && (
         <div className="pk-moves">{g.wills.map((o) => <button key={o.use} className="pk-choice" disabled={busy} onClick={() => send(choiceOf(o))}><strong>{WILLS[o.use][0]}</strong><small>{WILLS[o.use][1]}. Costa 1 punto Volontà.</small></button>)}</div>
@@ -452,7 +462,9 @@ function BallButton({ o, on = null, busy, send }) {
   );
 }
 
-function MoveButton({ o, busy, send, aim, nameOf }) {
+function MoveButton({ o, busy, send, aim, nameOf, campaignId }) {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState(o.modes?.[0]?.id);
   const [hits, setHits] = useState(1);
   const way = aimOf(o, aim);
   const [own, setOwn] = useState(null);
@@ -464,7 +476,7 @@ function MoveButton({ o, busy, send, aim, nameOf }) {
   const name = o.type === "clash" ? `Contrasta con ${o.name}` : o.type === "ice" ? `Rompi il ghiaccio con ${o.name}` : o.name;
   return (
     <div className={`pk-choice move ${o.why ? "off" : ""}`}>
-      <button disabled={busy || !!o.why || at?.length === 0} onClick={() => send(choiceOf(o, { ...(o.hits > 1 ? { hits } : {}), ...(at ? { at } : {}) }))}>
+      <button disabled={busy || !!o.why || at?.length === 0} onClick={() => send(choiceOf(o, { ...(o.hits > 1 ? { hits } : {}), ...(at ? { at } : {}), ...(o.modes ? { mode } : {}) }))}>
         <span className="pk-choice-head"><strong>{name}</strong><TypeTag type={o.move_type} /></span>
         <small>{o.type === "ice" ? `${diceText(o.dice)} di danno al ghiaccio` : rollText(o)}{seen.damage ? ` · danno circa ${diceText(seen.damage)}` : ""}{o.level ? ` · reazione ${o.level}` : ""}</small>
         {o.random && <small>Colpisce uno a caso</small>}
@@ -487,12 +499,17 @@ function MoveButton({ o, busy, send, aim, nameOf }) {
           ))}
         </div>
       )}
+      {o.modes && !o.why && (
+        <label className="pk-targets">Come
+          <select value={mode} onChange={(ev) => setMode(ev.target.value)}>{o.modes.map((x) => <option key={x.id} value={x.id}>{x.text}</option>)}</select>
+        </label>
+      )}
       {o.hits > 1 && !o.why && (
         <label className="pk-hits">Colpi
           <select value={hits} onChange={(ev) => setHits(Number(ev.target.value))} aria-label={`Quanti colpi con ${o.name}`}>{Array.from({ length: o.hits }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select>
         </label>
       )}
-      <details><summary>Cosa fa</summary><p>{o.effect}</p></details>
+      <details onToggle={(ev) => setOpen(ev.currentTarget.open)}><summary>Cosa fa</summary><p>{o.effect}</p>{open && <Keywords list={o.keywords} campaignId={campaignId} />}</details>
     </div>
   );
 }

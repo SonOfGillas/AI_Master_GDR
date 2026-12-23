@@ -553,7 +553,7 @@ describe("who answers for them", () => {
         let c: Choice | null = a.side === 0 ? ordered(e, a, ORDERS[Math.floor(rng() * ORDERS.length)]!) : null;
         if (!c && a.side === 0 && rng() < 0.5) {
           const o = free[Math.floor(rng() * free.length)]!;
-          c = { ...o, target: o.type === "item" ? o.targets[0] : undefined, qty: 2 } as Choice;
+          c = { ...o, target: o.type === "item" || o.type === "grab" ? o.targets[0] : undefined, qty: 2 } as Choice;
         }
         e.choose(a.side, c ?? decide(e, a, rng));
         for (const m of Object.values(e.b.mons)) if (m.hp < 0 || m.hp > m.max || m.will < 0 || m.acts > 5) throw new Error(JSON.stringify(m));

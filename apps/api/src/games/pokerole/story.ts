@@ -53,7 +53,7 @@ export interface Host {
   rng: () => number;
   llm: Llm;
   enqueue(kind: string, payload: Record<string, unknown>): void;
-  data(ids: Partial<Record<Kind, string[]>>): Promise<Dex>;
+  data(ids: Partial<Record<Kind, string[]>> & { fight?: boolean }): Promise<Dex>;
   /** Every species of a line. */
   family(species: string): Promise<SpeciesEntry[]>;
   /** The moves a machine can teach to these types. */
@@ -95,7 +95,7 @@ interface Encounter {
   going?: Record<string, Going>;
   challenge?: Challenge | null;
 }
-interface Going { team: string[]; reactions: Order; slots: number; inside: boolean }
+interface Going { team: string[]; reactions: Order; slots: number; inside: boolean; ambush?: boolean }
 const partyOf = (e: Encounter) => [e.trainer, ...(e.party ?? [])];
 /** What there is to hide behind, in each kind of place. */
 const COVER: Record<Habitat, Place["cover"]> = { citta: 2, foresta: 2, montagna: 2, grotta: 2, vulcano: 1, ghiaccio: 1, pianura: 0, deserto: 0, acqua: 0 };
@@ -1050,7 +1050,7 @@ export class PokeroleStory {
     const players = this.players();
     const able = (id: string) => players.some((p) => p.id === id && p.team.some((x) => x.pokemon.hp > 0));
     if (!able(trainerId)) throw bad("nessuno della squadra è in grado di lottare: servono delle cure");
-    const going: Record<string, Going> = { ...e.going, [trainerId]: { team: setup.team, reactions: setup.reactions, slots: setup.slots, inside: setup.inside } };
+    const going: Record<string, Going> = { ...e.going, [trainerId]: { team: setup.team, reactions: setup.reactions, slots: setup.slots, inside: setup.inside, ...(setup.ambush ? { ambush: true } : {}) } };
     const missing = partyOf(e).filter((id) => able(id) && !going[id]);
     if (missing.length && !setup.now) {
       this.set("encounters", this.get("encounters").map((x) => (x.id === e.id ? { ...x, going } : x)));
@@ -1068,7 +1068,7 @@ export class PokeroleStory {
       const still = this.encounter(trainerId);
       if (still?.id !== e.id || still.status !== "aperto" || this.h.running()) throw new Error("stale: la storia è andata avanti: ecco com'è adesso");
       this.h.fights.start(people.map((p) => ({
-        id: p.id, trainer: p.trainer, team: p.team, bag: p.bag, reactions: p.going.reactions, inside: p.going.inside,
+        id: p.id, trainer: p.trainer, team: p.team, bag: p.bag, reactions: p.going.reactions, inside: p.going.inside, ambush: p.going.ambush,
         // Against another trainer two of them share the field; alone, one for each side as always.
         slots: e.kind === "wild" ? p.going.slots : 1,
         // The chosen ones go first; all the others follow, in the order of the team.
@@ -1076,7 +1076,7 @@ export class PokeroleStory {
           const m = p.team.find((x) => x.id === id)!.pokemon;
           return { id, ability: species[m.species] ? abilityOf(m, species[m.species]!) : null };
         }),
-      })), e.species, { kind: e.kind, rank: e.rank, foes: people.length, place: { challenges: e.challenge ? [e.challenge] : [], cover: COVER[(s.ambiente ?? "pianura") as Habitat] ?? 0 } }, { ...dex, species }, settings, {
+      })), e.species, { kind: e.kind, rank: e.rank, foes: people.length, place: { challenges: e.challenge ? [e.challenge] : [], cover: COVER[(s.ambiente ?? "pianura") as Habitat] ?? 0, ...(s.ambiente ? { habitat: s.ambiente } : {}) } }, { ...dex, species: { ...dex.species, ...species } }, settings, {
         foes, opponent: e.opponent, dark, meta: { encounter: e.id, carried: Object.fromEntries(people.map((p) => [p.id, p.bag.map((i) => i.id)])) },
       });
       this.set("encounters", this.get("encounters").map((x) => (x.id === e.id ? { ...x, trainer: ids[0]!, party: ids.slice(1), going: undefined, status: "lotta" as const } : x)));
@@ -1211,9 +1211,11 @@ export class PokeroleStory {
           if (at) at.qty++;
           else bag.push({ id, qty: 1, doses: null });
         }
-        const money = mineWon ? prize : 0;
+        // Someone who fought had with it what doubles the prize.
+        const rich = mine.some((m) => m.since > 0 && m.kit && book.items[m.kit]?.fx?.is?.includes("riches")) ? 2 : 1;
+        const money = mineWon ? prize * rich : 0;
         this.h.table.afterBattle(seat.id, {
-          mons: mine.map((m) => ({ id: m.id, hp: m.hp, will: Math.max(m.will, Math.min(m.stats.will, m.will + (mineWon && m.since > 0 ? 1 : 0))), status: status(m), held: m.held, training: points.get(m.id) ?? 0 })),
+          mons: mine.map((m) => ({ id: m.id, hp: m.hp, will: Math.max(m.will, Math.min(m.stats.will, m.will + (mineWon && m.since > 0 ? 1 : 0))), status: status(m), held: m.held, training: points.get(m.id) ?? 0, gave: (["classe", "bellezza"] as const).filter((k) => m.count[`gave_${k}`]) })),
           bag, carried: Array.isArray(carried) ? carried : (carried[seat.id] ?? []), won: mineWon, money, ...(human ? { hp: human.hp } : {}),
         }, settings);
         if (money) lines.push(seats.length > 1 ? `${team.name} vince ${money} ₽.` : `Vince ${money} ₽.`);

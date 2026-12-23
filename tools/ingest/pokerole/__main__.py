@@ -24,6 +24,7 @@ from client import Client, admin_key
 
 from .build import Builder
 from .dex import read_species
+from .icons import cut
 from .images import extract
 from .moves import read_moves
 from .pages import read_pages
@@ -102,12 +103,18 @@ def read(args: argparse.Namespace) -> None:
 
 def load(args: argparse.Namespace) -> None:
     data = json.loads((args.home / "dati.json").read_text("utf-8"))
+    # Cut out of the PDF when they are not there yet: data read before they existed need not be read again.
+    pdf = next(iter(sorted(args.home.glob("*.pdf"))), None)
+    folder = args.home / "immagini"
+    pictures = {hashlib.sha256(p.read_bytes()).hexdigest(): (k, p.name) for k, p in (cut(pdf, folder) if pdf else {}).items()}
     api = Client(args.api, admin_key())
     base = f"/admin/campaigns/{args.campaign}/pokerole"
     have = api.call("GET", f"{base}/state")
     t = time.time()
 
     todo = [(sha, name) for sha, name in data["images"].items() if sha not in set(have["images"])]
+    todo += [(sha, name) for sha, (_, name) in pictures.items() if sha not in set(have["images"])]
+    keys = {name: k for k, name in pictures.values()}
     # Small batches by size: the server's free plan gives a request 10 ms of CPU.
     batches, size = [[]], 0
     for sha, name in todo:
@@ -127,7 +134,7 @@ def load(args: argparse.Namespace) -> None:
         for name in names:
             path = args.home / "immagini" / name
             w, h = size_of(path)
-            body.append({"mime": f"image/{path.suffix[1:]}", "width": w, "height": h, "data_base64": base64.b64encode(path.read_bytes()).decode()})
+            body.append({"mime": f"image/{path.suffix[1:]}", "width": w, "height": h, "data_base64": base64.b64encode(path.read_bytes()).decode(), **({"icon": keys[name]} if name in keys else {})})
         api.call("POST", f"{base}/images", {"images": body})
 
     if todo:

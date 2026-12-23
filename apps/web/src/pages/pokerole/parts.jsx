@@ -114,3 +114,29 @@ export function MoveCard({ m, picked, onPick, disabled, children }) {
     </div>
   );
 }
+
+// Each picture is asked for once; a game without them shows the words alone.
+const icons = new Map();
+function KeyIcon({ campaignId, name }) {
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    let live = true;
+    const id = `${campaignId}/${name}`;
+    if (!icons.has(id)) icons.set(id, api.pokerole(campaignId).iconUrl(name).catch(() => null));
+    icons.get(id).then((u) => live && setUrl(u));
+    return () => {
+      live = false;
+    };
+  }, [campaignId, name]);
+  return url && <img className="pk-key-icon" src={url} alt="" />;
+}
+
+/** The keywords of a move, each with its picture and what it means. */
+export function Keywords({ list, campaignId }) {
+  if (!list?.length) return null;
+  return (
+    <ul className="pk-keys">
+      {list.map((k) => <li key={k.name}><KeyIcon campaignId={campaignId} name={k.key} /><span><strong>{k.name}.</strong> {k.text}</span></li>)}
+    </ul>
+  );
+}

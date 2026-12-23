@@ -71,15 +71,15 @@ const ArenaBody = z.object({
   species: z.string().max(80).nullable().default(null),
   team: z.array(z.object({ id: z.string().max(80), ability: z.string().max(80).nullable().default(null) })).min(1).max(TEAM_SIZE),
   reactions: z.enum(ORDERS).default("chiedi"),
-  slots: z.number().int().min(1).max(MOST_SLOTS).optional(), inside: z.boolean().optional(),
+  slots: z.number().int().min(1).max(MOST_SLOTS).optional(), inside: z.boolean().optional(), ambush: z.boolean().optional(),
   place: z.object({ challenges: z.array(z.enum(CHALLENGE_IDS)).max(2).default([]), cover: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).default(0) }).nullable().optional(),
 }).strict();
 const Seq = z.number().int().min(1);
 const Choice = z.object({
-    type: z.enum(["ball", "move", "hold", "finish", "switch", "item", "flames", "ice", "flee", "leave", "take", "dodge", "clash", "will", "help", "guard", "search", "hide", "spring", "step"]),
+    type: z.enum(["ball", "move", "hold", "finish", "switch", "item", "flames", "ice", "flee", "leave", "take", "dodge", "clash", "will", "help", "guard", "grab", "search", "hide", "spring", "step", "form"]),
     move: z.string().max(80).optional(), hits: z.number().int().min(1).max(5).optional(), to: z.string().max(80).optional(), when: z.enum(["now", "end"]).optional(),
     item: z.string().max(80).optional(), target: z.string().max(80).optional(), qty: z.number().int().min(1).max(20).optional(), use: z.enum(["pain", "luck", "fate"]).optional(),
-    at: z.array(z.string().max(80)).max(12).optional(), way: z.enum(["in", "out"]).optional(),
+    at: z.array(z.string().max(80)).max(12).optional(), way: z.enum(["in", "out"]).optional(), mode: z.string().max(80).optional(),
   }).strict();
 /** "let": for one that does not listen, let it do as it likes. */
 const Chosen = z.union([z.object({ type: z.literal("let") }).strict(), Choice]);
@@ -110,7 +110,7 @@ const TurnActs = [z.object({ do: z.literal("undo") }), z.object({ do: z.literal(
 const StoryBody = z.discriminatedUnion("do", [
   z.object({ do: z.literal("say"), text: Said }), z.object({ do: z.literal("pass") }), z.object({ do: z.literal("ask"), text: Said }),
   z.object({ do: z.literal("roll"), check: Id, will: z.boolean().default(false) }), ...TurnActs, TrainBody,
-  z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi"), slots: z.number().int().min(1).max(MOST_SLOTS).default(1), inside: z.boolean().default(false), now: z.boolean().default(false) }),
+  z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi"), slots: z.number().int().min(1).max(MOST_SLOTS).default(1), inside: z.boolean().default(false), ambush: z.boolean().optional(), now: z.boolean().default(false) }),
   z.object({ do: z.literal("join"), encounter: Id }),
   z.object({ do: z.literal("center") }),
   z.object({ do: z.literal("treat"), item: Id, pokemon: Id }),

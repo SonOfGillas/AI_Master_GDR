@@ -282,7 +282,7 @@ Alla fine di ogni fase: test, `docs/AVANZAMENTO.md`, commit, e attesa dell'ok di
 | **5. Storia** | Prompt, storia libera, incontri, cattura, racconto della lotta, Centro Pokémon, negozio | Una sessione vera: esplorare, incontrare, lottare, catturare. Spesa misurata |
 | **6. Crescita** | Allenamento, rango, mosse, evoluzione, Felicità e Lealtà, disobbedienza | Un Pokémon sale di rango, impara una mossa e si evolve in una partita di prova |
 | **7. Lotte di gruppo** | 2 contro 2, orde, lotte in parallelo, allenatore in campo, ripari, sfide ambientali | Due giocatori vincono insieme contro un'orda, rispondendo in momenti diversi |
-| **8. Copertura** | Mosse, abilità e strumenti rimasti parziali o manuali | Almeno 95% delle mosse automatiche; le altre in un elenco visibile |
+| **8. Copertura** | Mosse, abilità e strumenti rimasti parziali o manuali | Almeno 95% delle mosse automatiche; le altre in un elenco visibile. **Fatta il 23/12/2026: 851 mosse su 851, 313 abilità su 313, 60 strumenti da tenere su 60** |
 | **9. Avanzate** | Morfosintonia, Megaevoluzione, Mosse Z, Dynamax, Teracristal; palestre, Lega, rivale, leggendari | Una alla volta, secondo ciò che serve alla storia |
 
 La fase 4 è la più lunga. Nella fase 4 si coprono le mosse disponibili ai primi tre ranghi, che bastano per iniziare a giocare.

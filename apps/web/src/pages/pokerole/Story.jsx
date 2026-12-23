@@ -279,6 +279,7 @@ function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
   const [first, setFirst] = useState([]);
   const [slots, setSlots] = useState(1);
   const [inside, setInside] = useState(false);
+  const [ambush, setAmbush] = useState(false);
   const [reactions, setReactions] = useState("chiedi");
   const party = e.party ?? [];
   const together = party.length > 1;
@@ -288,7 +289,7 @@ function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
   const places = Math.min(e.kind === "wild" ? slots : 1, able.length);
   const going = [];
   for (let i = 0; i < places; i++) going.push(able.some((p) => p.id === first[i]) && !going.includes(first[i]) ? first[i] : able.find((p) => !going.includes(p.id)).id);
-  const go = (now) => onFight({ team: going, reactions, ...(e.party ? { slots: places || 1, inside: inside && e.kind === "wild", now } : {}) });
+  const go = (now) => onFight({ team: going, reactions, ...(e.party ? { slots: places || 1, inside: inside && e.kind === "wild", ...(ambush && e.kind === "wild" ? { ambush } : {}), now } : {}) });
   return (
     <section className="pk-ask" aria-label="Incontro">
       <div className={`pk-place pk-meeting ${placeClass(scene)}`}>
@@ -305,7 +306,7 @@ function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
       {together && <p>Siete insieme: {party.map((p) => p.name).join(", ")}. {ready ? `Sei pronto. ${missing.length ? `Si aspetta ${missing.join(", ")}.` : ""}` : "La lotta comincia quando ognuno ha detto chi manda."}</p>}
       {able.length ? (
         <>
-          {e.party && <SlotsFields able={e.kind === "wild" ? able.length : 1} slots={slots} setSlots={setSlots} inside={inside} setInside={setInside} wild={e.kind === "wild"} />}
+          {e.party && <SlotsFields able={e.kind === "wild" ? able.length : 1} slots={slots} setSlots={setSlots} inside={inside} setInside={setInside} ambush={ambush} setAmbush={setAmbush} wild={e.kind === "wild"} />}
           {going.map((id, i) => (
             <label key={i} className="pk-field"><span>{i ? "E insieme" : "Chi mandi per primo"}</span>
               <select value={id} onChange={(x) => { const next = [...going]; next[i] = x.target.value; setFirst(next); }}>{able.filter((p) => p.id === id || !going.includes(p.id)).map((p) => <option key={p.id} value={p.id}>{p.name} (PS {p.hp.now}/{p.hp.max})</option>)}</select>

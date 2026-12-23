@@ -112,6 +112,7 @@ export const api = {
       entry: (kind, id) => request("GET", `${base}/${kind}/${id}`),
       edit: (kind, id, patch) => request("PATCH", `${base}/${kind}/${id}`, { body: { patch } }),
       settle: (id, settled) => request("PUT", `${base}/doubts/${id}`, { body: { settled } }),
+      iconUrl: (key) => requestBlobUrl(`/campaigns/${campaignId}/pokerole/icons/${key}`),
       imageUrl: (sha) => requestBlobUrl(`/campaigns/${campaignId}/pokerole/images/${sha}`),
     };
   },

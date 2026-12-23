@@ -137,13 +137,14 @@ Solo per i giochi `pokerole3`: negli altri rispondono `wrong_game` (409). `:kind
 | `GET /admin/campaigns/:id/pokerole` | admin | Quante voci e immagini, correzioni, dubbi |
 | `GET /admin/campaigns/:id/pokerole/state` | admin | Voci (con hash) e immagini già presenti, per riprendere un caricamento |
 | `POST /admin/campaigns/:id/pokerole/entries` | admin | `{ kind, entries: [{ hash, data }] }`, fino a 50. Se una voce non è valida non ne scrive nessuna |
-| `POST /admin/campaigns/:id/pokerole/images` | admin | `{ images: [{ mime, width, height, data_base64 }] }`, fino a 40 |
+| `POST /admin/campaigns/:id/pokerole/images` | admin | `{ images: [{ mime, width, height, data_base64, icon? }] }`, fino a 40. `icon`: la chiave della parola chiave che l'immagine illustra |
 | `POST /admin/campaigns/:id/pokerole/finish` | admin | `{ ids, doubts }`: toglie ciò che non c'è più, sostituisce i dubbi (quelli risolti restano risolti), segnala i collegamenti a vuoto |
 | `PUT /admin/campaigns/:id/pokerole/doubts/:n` | admin | `{ settled }` |
 | `GET /admin/campaigns/:id/pokerole/:kind` | admin | Elenco breve |
 | `GET /admin/campaigns/:id/pokerole/:kind/:voce` | admin | `{ entry, original }`: `original` ha i valori letti dei campi corretti |
 | `PATCH /admin/campaigns/:id/pokerole/:kind/:voce` | admin | `{ patch }` corregge alcuni campi; `{ patch: null }` toglie le correzioni |
 | `GET /campaigns/:id/pokerole/images/:sha256` | chi è nel gioco | Un'immagine |
+| `GET /campaigns/:id/pokerole/icons/:chiave` | chi è nel gioco | L'icona di una parola chiave delle mosse (`area`, `reazione_1`, …) |
 
 ### Allenatori e squadre di Pokérole
 
@@ -170,8 +171,8 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | `GET /matches/:id/pokerole/pokemon/:pid/growth` | proprietario, admin | Che cosa comprano i Punti Allenamento, con costo e motivo di ciò che non si può. `?machine=strumento`: solo le mosse di quella macchina |
 | `POST /matches/:id/pokerole/pokemon/:pid/growth` | proprietario | `{ do: "raise", spread, learn }`, `{ do: "learn", move, forget?, machine? }`, `{ do: "forget", move }`, `{ do: "retrain", spread, forget }`, `{ do: "evolve", form }`. Risponde con la stessa vista. Mentre il Master risponde: 409; durante una lotta: 400 |
 | `GET /matches/:id/pokerole/arena` | giocatore | Arena di prova: `{ battle, team }`. `battle` è `null` se non c'è una lotta; `team` serve a cominciarne una. Dell'avversario solo ciò che si vede: niente PS in cifre, valori, mosse, abilità o strumento |
-| `POST /matches/:id/pokerole/arena` | giocatore | `{ kind: "wild" \| "trainer", rank, size?, species?, team: [{ id, ability? }], reactions?, slots?, inside?, place?: { challenges, cover } }` → 201. `slots`: quanti Pokémon insieme (1–3); `inside`: l'allenatore entra in campo; `size` con `slots` e `wild` è un branco. Senza `slots` un selvatico è sempre uno solo. Sostituisce la lotta precedente. `species` assente = a sorpresa |
-| `POST /matches/:id/pokerole/arena/choose` | giocatore | `{ seq, choice: { type, move?, hits?, to?, when?, item?, target?, qty?, use?, at?, way? } }`. `at` sono i bersagli di una mossa, `target` chi riceve strumento, Ball, aiuto o difesa, `way` entrare o uscire dal campo. `{ type: "let" }` lascia fare a un Pokémon che non ascolta. Negli eventi `n` è il danno o la cura e `type` il tipo della mossa. `seq` è il numero dell'ultimo passo: se non lo è più, 409 `stale` |
+| `POST /matches/:id/pokerole/arena` | giocatore | `{ kind: "wild" \| "trainer", rank, size?, species?, team: [{ id, ability? }], reactions?, slots?, inside?, place?: { challenges, cover } }` → 201. `slots`: quanti Pokémon insieme (1–3); `inside`: l'allenatore entra in campo; `ambush`: tenta un'imboscata, solo contro i selvatici; `size` con `slots` e `wild` è un branco. Senza `slots` un selvatico è sempre uno solo. Sostituisce la lotta precedente. `species` assente = a sorpresa |
+| `POST /matches/:id/pokerole/arena/choose` | giocatore | `{ seq, choice: { type, move?, hits?, to?, when?, item?, target?, qty?, use?, at?, way?, mode? } }`. `mode` è l'`id` scelto fra i `modes` dell'opzione: il modo in cui si usa una mossa, oppure la trasformazione con `{ type: "form", mode }`, che non costa azioni. `{ type: "grab", target }` afferra. `at` sono i bersagli di una mossa, `target` chi riceve strumento, Ball, aiuto o difesa, `way` entrare o uscire dal campo. `{ type: "let" }` lascia fare a un Pokémon che non ascolta. Negli eventi `n` è il danno o la cura e `type` il tipo della mossa. `seq` è il numero dell'ultimo passo: se non lo è più, 409 `stale` |
 | `POST /matches/:id/pokerole/arena/undo` | giocatore | `{ seq }`: torna a prima dell'ultima scelta, fino a 20 passi |
 | `PUT /matches/:id/pokerole/arena/reactions` | giocatore | `{ reactions: "chiedi" \| "schiva" \| "contrasta" \| "incassa" \| "proteggi" }`: vale da subito |
 | `DELETE /matches/:id/pokerole/arena` | giocatore | Chiude la lotta |

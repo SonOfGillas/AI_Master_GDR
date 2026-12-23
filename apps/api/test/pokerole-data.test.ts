@@ -125,6 +125,24 @@ describe("Pokérole data", () => {
     expect((await call("GET", `/campaigns/${g.c}/pokerole/images/${"0".repeat(64)}`)).status).toBe(404);
   });
 
+  it("the picture of a keyword is found by its key, by who is in the game", async () => {
+    const g = await newGame();
+    const send = (icon: string, data_base64: string) => call("POST", `${g.base}/images`, { images: [{ mime: "image/png", width: 10, height: 10, data_base64, icon }] });
+    expect((await send("danza", PIXELS[0]!)).status).toBe(200);
+    const url = `/campaigns/${g.c}/pokerole/icons`;
+    const res = await raw("GET", `${url}/danza`);
+    expect([res.status, res.headers.get("content-type"), await res.text()]).toEqual([200, "image/png", atob(PIXELS[0]!)]);
+    // A better one takes its place.
+    expect((await send("danza", PIXELS[1]!)).status).toBe(200);
+    expect(await (await raw("GET", `${url}/danza`)).text()).toBe(atob(PIXELS[1]!));
+    expect((await call("GET", `${url}/altro`)).status).toBe(404);
+    expect((await call("GET", `${url}/danza`, undefined, player())).status).toBe(403);
+    expect((await send("Non Valida!", PIXELS[0]!)).status).toBe(400);
+    // The end of an import keeps them: no entry names them.
+    await call("POST", `${g.base}/finish`, { ids: { species: [], moves: [], abilities: [], items: [] }, doubts: [] });
+    expect((await raw("GET", `${url}/danza`)).status).toBe(200);
+  });
+
   it("does not exist in a Cthulhu game", async () => {
     const g = await newGame("coc7");
     expect((await call("GET", g.base)).data.error).toBe("wrong_game");

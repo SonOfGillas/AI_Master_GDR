@@ -171,6 +171,10 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
     id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, who TEXT NOT NULL, page INTEGER NOT NULL,
     text TEXT NOT NULL, settled_at TEXT);
   `,
+  // v8 — the pictures of the moves' keywords, found by their key (docs/PIANO_POKEROLE.md, phase 8).
+  `
+  ALTER TABLE pk_images ADD COLUMN icon TEXT;
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [

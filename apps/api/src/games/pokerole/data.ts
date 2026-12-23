@@ -87,6 +87,8 @@ export interface PkImage {
   width: number;
   height: number;
   data: Uint8Array;
+  /** The keyword it stands for. */
+  icon?: string;
 }
 
 export interface Doubt {
@@ -146,6 +148,9 @@ export class PokeroleData {
     this.tx(() => {
       for (const i of hashed) {
         this.sql.exec("INSERT OR IGNORE INTO pk_images (sha256, mime, width, height, bytes, data) VALUES (?, ?, ?, ?, ?, ?)", i.sha, i.mime, i.width, i.height, i.data.byteLength, i.data);
+        if (!i.icon) continue;
+        this.sql.exec("UPDATE pk_images SET icon = NULL WHERE icon = ?", i.icon);
+        this.sql.exec("UPDATE pk_images SET icon = ? WHERE sha256 = ?", i.icon, i.sha);
       }
     });
     return { written: hashed.length };
@@ -257,7 +262,8 @@ export class PokeroleData {
   }
 
   /** Some whole entries at once, corrections applied, as JSON text by kind and id; the unknown ones are left out. */
-  pick(ids: Partial<Record<Kind, string[]>>): string {
+  pick({ fight, ...asked }: Partial<Record<Kind, string[]>> & { fight?: boolean }): string {
+    const ids = fight ? this.called(asked) : asked;
     const kinds = KINDS.map((kind) => {
       const rows = [...new Set(ids[kind] ?? [])].flatMap((id) => {
         const e = this.entry(kind, id);
@@ -266,6 +272,44 @@ export class PokeroleData {
       return `"${kind}":{${rows.join(",")}}`;
     });
     return `{${kinds.join(",")}}`;
+  }
+
+  /** What the moves of a battle call for by themselves: an ability they give, or any move at all. */
+  private called(ids: Partial<Record<Kind, string[]>>): Partial<Record<Kind, string[]>> {
+    const moves = new Set(ids.moves ?? []);
+    const abilities = new Set(ids.abilities ?? []);
+    const items = new Set(ids.items ?? []);
+    const species = new Set(ids.species ?? []);
+    const text = (kind: Kind, id: string) => String((this.entry(kind, id)?.entry as Entry | undefined)?.effect ?? "");
+    // Those that change shape bring the others of their number along, with what those can do.
+    const sings = [...moves].some((id) => /cambiare la propria forma/i.test(text("moves", id)));
+    for (const id of [...species]) {
+      const s = this.entry("species", id)?.entry as SpeciesEntry | undefined;
+      if (!s || s.num === null || !(sings || s.abilities.some((a) => /forma\b|sostituisci \S+ con/i.test(text("abilities", a))))) continue;
+      for (const r of this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = 'species' AND json_extract(card_json, '$.num') = ? AND json_extract(card_json, '$.stage') <> 'mega'", s.num)) {
+        species.add(r.id);
+        for (const a of (this.entry("species", r.id)?.entry as SpeciesEntry | undefined)?.abilities ?? []) abilities.add(a);
+      }
+    }
+    if ([...abilities].some((a) => /la poké ball non si rompe/i.test(text("abilities", a)))) {
+      for (const r of this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = 'items' AND json_extract(data_json, '$.effect') IN ('4 dadi', '6 dadi', '8 dadi')")) items.add(r.id);
+    }
+    for (const id of [...moves]) {
+      const text = String((this.entry("moves", id)?.entry as Entry | undefined)?.effect ?? "");
+      for (const m of text.matchAll(/(?:sostituisci|cambia) l.abilità del bersaglio (?:con|in) ["“«](.+?)["”»]/gi)) {
+        const a = this.named("abilities", m[1]!);
+        if (a) abilities.add(a);
+      }
+      if (!/tira un dado e determina se sarà/i.test(text)) continue;
+      // A few for each kind and power: the dice of the battle choose among these.
+      const seen: Record<string, number> = {};
+      for (const r of this.sql.exec<{ id: string; k: string }>(
+        `SELECT id, json_extract(card_json, '$.category') || json_extract(card_json, '$.power') AS k FROM pk_entries
+           WHERE kind = 'moves' AND json_extract(card_json, '$.category') IN ('fisica', 'speciale') AND json_extract(card_json, '$.power') BETWEEN '1' AND '6'
+             AND json_extract(card_json, '$.maneuver') = 0 AND data_json NOT LIKE '%sclusiva%' ORDER BY random()`,
+      )) if ((seen[r.k] = (seen[r.k] ?? 0) + 1) <= 2) moves.add(r.id);
+    }
+    return { ...ids, moves: [...moves], abilities: [...abilities], ...(items.size ? { items: [...items] } : {}), ...(species.size ? { species: [...species] } : {}) };
   }
 
   /** A species with all the others of its line, as JSON text: what growing asks for. */
@@ -339,6 +383,10 @@ export class PokeroleData {
   private lostLinks(s: z.infer<typeof Species>): string[] {
     const has = (kind: Kind, id: string) => this.sql.exec("SELECT 1 FROM pk_entries WHERE kind = ? AND id = ?", kind, id).toArray().length > 0;
     return [...s.moves.map(([m]) => m).filter((m) => !has("moves", m)), ...s.abilities.filter((a) => !has("abilities", a))];
+  }
+
+  icon(key: string): { mime: string; data: ArrayBuffer } | null {
+    return this.sql.exec<{ mime: string; data: ArrayBuffer }>("SELECT mime, data FROM pk_images WHERE icon = ?", key).toArray()[0] ?? null;
   }
 
   image(sha: string): { mime: string; data: ArrayBuffer } | null {

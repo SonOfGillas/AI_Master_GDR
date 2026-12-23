@@ -1,6 +1,7 @@
 import type { Aim, Ask, BookMove, Choice, Engine, Mon, Option } from "./battle";
-import type { Op } from "./effects";
+import type { Op, Special } from "./effects";
 import { rankIndex } from "./rules";
+import { effectiveness, type PkType } from "./types";
 
 // Who answers when it is not a person: the opponent (docs/PIANO_POKEROLE.md, 4.5) and the player's standing
 // orders for reactions (4.6). The opponent reasons only with what it can see: species, rank, HP bar, what has
@@ -28,6 +29,7 @@ const CAREFUL = new Set(["cauta", "timida", "schiva", "calma", "placida", "mite"
 /** HP a move takes away on average when it hits. */
 function expected(o: { damage: number | null; eff: number | null }, move: BookMove): number {
   if (o.damage === null || o.eff === null) return 0;
+  if (move.fx.finishes) return o.damage;
   if (move.fx.fixed !== null) return o.damage;
   return Math.max(0, Math.max(1, o.damage / 2) + o.eff);
 }
@@ -79,8 +81,39 @@ function worth(e: Op, me: Mon, foe: Mon, engine: Engine): number {
     case "half_hp": return -me.hp / 4;
     // The last thing left to do, when nearly down anyway.
     case "faint": return me.hp <= me.max / 4 ? -0.5 : -6;
+    case "mark": return (e.who === "foe" ? foe : me).marks[e.key] ? 0 : MARKS[e.key] ?? 0.6;
+    case "field": return b.field?.[e.kind] ? 0 : 0.5;
+    case "types": return e.lose ? -0.5 : 0.4;
+    case "ability": return 0.6;
+    case "special": return special(e.what, me, foe, engine);
     case "mute": case "reset": case "will": case "item": case "copy_mods": case "ground": case "rage": return 0.4;
     default: return 0;
+  }
+}
+
+const MARKS: Record<string, number> = { open: -1.2, toll: 1.6, nightmare: 1.6, sapped: 1.6, tar: 0.8, lure: 0.2, destiny: 0.4, powder: 0.5, edge: 1 };
+/** The same, for what happens only once in a while. */
+function special(what: Special, me: Mon, foe: Mon, engine: Engine): number {
+  const ups = (m: Mon) => Object.values(m.up).reduce((n, x) => n + (x ?? 0), 0);
+  const downs = (m: Mon) => Object.values(m.down).reduce((n, x) => n + (x ?? 0), 0);
+  switch (what) {
+    case "decoy": return me.decoy || me.hp <= me.max / 2 ? 0 : 1.6;
+    case "hurt_self": return -2;
+    case "flip": return ups(foe) - downs(foe);
+    case "swap_mods": return (ups(foe) - downs(foe) - ups(me) + downs(me)) * 0.6;
+    case "snatch": return ups(foe) + (foe.decoy ? 1.5 : 0);
+    case "random_boost": return me.tuned ? 0.1 : 0.6;
+    case "raise_lowest": return 1.2;
+    case "transform": return foe.rank === me.rank ? 0.6 : 1.4;
+    case "perish": return foe.perish ? 0 : 1.5;
+    case "rancor": return foe.rancor ? 0 : 1.8;
+    case "echo": return foe.before.length ? 0.6 : 0;
+    case "place_status": return 0.7;
+    case "share_pain": return me.will < 1 ? 0 : Math.min(3, me.max - me.hp) * 0.9 + 1;
+    case "eat": case "recycle": case "relieved": return me.hp < me.max ? 0.5 : 0;
+    case "restore": case "revive": return engine.bench(me.team).length ? 0.5 : 0.2;
+    case "refund": return 0.8;
+    default: return 0.3;
   }
 }
 
@@ -100,6 +133,10 @@ function moveValue(engine: Engine, me: Mon, foe: Mon, o: Extract<Option, { type:
     sum += p * blow;
     value += p * (blow + (i === 0 ? extra : 0) + (blow >= left ? 2 : 0));
   }
+  // What it gives back, or keeps for later, is worth about two blows of a middling strength.
+  if (move.fx.bide || move.fx.shell) value += 1.4 * hits(o);
+  if (move.fx.copy) value += 1.2 * hits(o);
+  if (move.fx.gift) value += 0.2;
   if (move.fx.charge) value /= 2;
   if (move.fx.recharge) value -= 1;
   if (move.fx.recoil) value -= sum / 3;
@@ -145,6 +182,8 @@ export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
   const foe = engine.active(foeSide);
   const usable = ask.options.filter((o) => !("why" in o && o.why));
   if (ask.kind !== "act") return answer(engine, ask, rng, 0.85 - 0.5 * noise(me));
+  const form = reshapes(engine, me, usable, null);
+  if (form) return form;
   const ice = usable.find((o) => o.type === "ice");
   if (ice?.type === "ice") return { type: "ice", move: ice.move };
   if (!foe) return { type: "finish" };
@@ -172,6 +211,32 @@ export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
   return { type: "move", move: best.o.move, hits: best.hits, ...(best.at?.length ? { at: best.at } : {}) };
 }
 
+/** What it changes in itself, when it is worth it. `by`: who is about to strike it, and then only its type counts. */
+function reshapes(engine: Engine, me: Mon, options: Option[], by: Mon | null): Choice | null {
+  const o = options.find((x) => x.type === "form");
+  if (o?.type !== "form") return null;
+  const take = (id: string | undefined): Choice | null => (id ? { type: "form", mode: id } : null);
+  const coming = by ? engine.b.ask?.play?.move : null;
+  if (by && coming) {
+    // The type that feels the coming blow the least, only if it is better than the present one.
+    const type = engine.typeOf(by, engine.book.moves[coming]!);
+    const now = effectiveness(type, me.types) ?? -9;
+    const best = o.modes.filter((x) => x.id.startsWith("tipo:")).map((x) => ({ x, v: effectiveness(type, [x.id.slice(5) as PkType]) ?? -9 })).sort((a, z) => a.v - z.v)[0];
+    return best && best.v < now ? take(best.x.id) : null;
+  }
+  const find = (what: string) => o.modes.find((x) => x.id.startsWith(what))?.id;
+  if (find("unione:") || find("abilita:")) return take(find("unione:") ?? find("abilita:"));
+  const form = find("forma:");
+  if (form) {
+    const stances = engine.passives(me).flatMap((p) => p.stances ?? []);
+    const now = stances.find((s) => me.species.toLowerCase().includes(s.word));
+    // Between striking and waiting, it strikes; a shape that heals waits until there is something to heal.
+    if (now ? now.support && me.moves.some((id) => engine.book.moves[id]!.category !== "supporto") : !stances.length && me.hp <= me.max * 0.6) return take(form);
+  }
+  if (find("rischio") && me.moves.filter((id) => engine.book.moves[id]!.fx.low > 0).length * 2 >= me.moves.length) return take("rischio");
+  return null;
+}
+
 const noise = (m: Mon) => Math.max(0.1, 0.7 - rankIndex(m.rank) * 0.1);
 
 /** Dodge, clash or take it: whatever saves the most. `bar`: how good the chances must be. */
@@ -180,6 +245,8 @@ function answer(engine: Engine, ask: Ask, rng: () => number, bar: number): Choic
   const play = ask.play!;
   const by = engine.mon(play.by);
   const move = engine.book.moves[play.move]!;
+  const form = reshapes(engine, me, ask.options, by);
+  if (form) return form;
   const threat = threatOf(engine, by, me, move, play.crit);
   const rated = ask.options.flatMap((o): { c: Choice; value: number }[] => {
     if (o.type === "dodge") return [{ c: { type: "dodge" }, value: hits(o) * threat }];

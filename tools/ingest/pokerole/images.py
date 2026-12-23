@@ -20,6 +20,12 @@ for p in Path(sys.argv[1]).glob("*.png"):
 """
 
 
+def convert(out: Path) -> None:
+    python = shutil.which("python3", path="/usr/bin:/usr/local/bin")
+    if python and any(out.glob("*.png")):
+        subprocess.run([python, "-c", _CONVERT, str(out)], check=False, stderr=subprocess.DEVNULL)
+
+
 def extract(pdf: Path, wanted: set[int], out: Path) -> dict[int, Path]:
     """Writes one file per image, named after its number in the PDF. A few come out mirrored: it does not matter."""
     out.mkdir(parents=True, exist_ok=True)
@@ -37,7 +43,5 @@ def extract(pdf: Path, wanted: set[int], out: Path) -> dict[int, Path]:
                 mask = pymupdf.Pixmap(mask, pix.width, pix.height, None)
             pix = pymupdf.Pixmap(pymupdf.Pixmap(pix, 0) if pix.alpha else pix, mask)
         pix.save(out / f"{xref}.png")
-    python = shutil.which("python3", path="/usr/bin:/usr/local/bin")
-    if python and any(out.glob("*.png")):
-        subprocess.run([python, "-c", _CONVERT, str(out)], check=False, stderr=subprocess.DEVNULL)
+    convert(out)
     return {x: next(p for ext in (".webp", ".png") if (p := out / f"{x}{ext}").exists()) for x in wanted}
