@@ -160,5 +160,11 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | `POST /matches/:id/pokerole/bag` | giocatore | `{ item, from, to, qty }`: da una tasca all'altra |
 | `GET /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | Scheda completa, con i dadi già contati |
 | `PATCH /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | `{ place?, index?, nickname?, held? }`: squadra o Box, posizione, soprannome, strumento tenuto |
+| `GET /matches/:id/pokerole/arena` | giocatore | Arena di prova: `{ battle, team }`. `battle` è `null` se non c'è una lotta; `team` serve a cominciarne una. Dell'avversario solo ciò che si vede: niente PS in cifre, valori, mosse, abilità o strumento |
+| `POST /matches/:id/pokerole/arena` | giocatore | `{ kind: "wild" \| "trainer", rank, size?, species?, team: [{ id, ability? }], reactions? }` → 201. Sostituisce la lotta precedente. `species` assente = a sorpresa |
+| `POST /matches/:id/pokerole/arena/choose` | giocatore | `{ seq, choice: { type, move?, hits?, to?, when?, item?, target?, qty?, use? } }`. `seq` è il numero dell'ultimo passo: se non lo è più, 409 `stale` |
+| `POST /matches/:id/pokerole/arena/undo` | giocatore | `{ seq }`: torna a prima dell'ultima scelta, fino a 20 passi |
+| `PUT /matches/:id/pokerole/arena/reactions` | giocatore | `{ reactions: "chiedi" \| "schiva" \| "contrasta" \| "incassa" \| "proteggi" }`: vale da subito |
+| `DELETE /matches/:id/pokerole/arena` | giocatore | Chiude la lotta |
 | `POST /admin/matches/:id/pokerole/trainers/:tid/give` | admin | Una cosa sola tra `{ pokemon: { species, rank, nickname? } }`, `{ item: { id, qty } }`, `{ money }` |
 | `DELETE /admin/matches/:id/pokerole/trainers/:tid` | admin | Cancella un allenatore con i suoi Pokémon |

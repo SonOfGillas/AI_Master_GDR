@@ -220,6 +220,13 @@ export class PokeroleData {
     return `{"entries":[${rows.map((r) => r.card_json).join(",")}]}`;
   }
 
+  /** Some species at random, among those usually met at one of these ranks. */
+  someSpecies(ranks: string[], n: number): string[] {
+    return this.sql.exec<{ id: string }>(
+      `SELECT id FROM pk_entries WHERE kind = 'species' AND json_extract(card_json, '$.rank') IN (${ranks.map(() => "?").join(",")}) ORDER BY random() LIMIT ?`, ...ranks, n,
+    ).toArray().map((r) => r.id);
+  }
+
   /** Some whole entries at once, corrections applied, as JSON text by kind and id; the unknown ones are left out. */
   pick(ids: Partial<Record<Kind, string[]>>): string {
     const kinds = KINDS.map((kind) => {

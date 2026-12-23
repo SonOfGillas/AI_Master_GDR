@@ -1282,3 +1282,32 @@ Dalle ultime due serate di «Genius Loci»: le stesse frasi e la stessa scena de
 - **Prova sui dati veri**: per tutte le 1.240 specie e gli 8 ranghi il server costruisce un Pokémon che rispetta le regole (9.920, nessun errore). Percorso completo in un browser su un server locale vuoto, a larghezza di telefono (390) e di computer (1280): creazione, schede, Box con 14 Pokémon, doni dell'admin, strumento tenuto. Non provato su un telefono vero.
 - **Limiti**: 32 mosse hanno precisione o danno che dipendono dalla lotta («Variabili», danno fisso e simili): la scheda mostra il testo del manuale al posto dei dadi. Diventano regole nella fase 4.
 - **Test**: 14 nuovi sul server (224 verdi), 1 sul lettore, 1 file sui conti della creazione nel sito, tutti con creature inventate.
+
+## Pokérole, fase 4: lotta 1 contro 1 (23/12/2026)
+
+**Stato:** completa in locale, in attesa dell'ok di Riccardo. In produzione non è stato pubblicato né caricato niente.
+
+- **Arena di prova** (scheda «Arena» della partita): una lotta intera contro un Pokémon selvatico o un altro allenatore, da 1 a 6 Pokémon, con specie e rango a scelta o a sorpresa. Si gioca su copie al massimo dei PS: la squadra e la borsa della partita non cambiano. Nessuna chiamata all'AI.
+- **Motore** (`games/pokerole/battle.ts`): iniziativa, azioni multiple, schivata e contrasto, reazioni e reazioni tardive, colpi critici, tipi, dolore, Volontà, problemi di stato, meteo, campi, trappole, scudi, mosse caricate e successive, cambi, strumenti, fuga e resa. Tutti i tiri li fa il server.
+- **Effetti delle mosse** (`effects.ts`): il testo del manuale diventa regole. Delle 523 mosse dei primi tre ranghi 440 sono automatiche, 31 in parte, 52 no; contando quante volte compaiono tra le specie, è automatico circa il 94%. Una mossa non automatica non si può scegliere in lotta e dice perché; la scheda del Pokémon lo segnala. Delle 313 abilità speciali il gioco ne applica circa un terzo: le altre sono segnate.
+- **Avversari** (`opponent.ts`): scelgono da soli, usando solo ciò che si vede al tavolo.
+- **Reazioni**: il giocatore decide ogni volta, o lascia un ordine (schiva, contrasta, proteggi, incassa), che può cambiare quando vuole.
+- **Schermata**: immagini, barre dei PS, azioni usate, ordine, dadi tirati, mosse con dadi, successi necessari, danno ed efficacia. Dell'avversario si vedono solo i PS in percentuale. Effetti brevi, che si possono spegnere.
+- **Sicurezza delle scelte**: un doppio tocco non vale due volte; si annulla fino a 20 scelte indietro. Migrazione v12 della partita: due tabelle nuove.
+- **Scelte da confermare**, dove il manuale lascia spazio:
+  - spegnere le fiamme costa un'azione;
+  - le bacche si usano da sole, a metà PS o contro lo stato che curano;
+  - ogni round un cambio non costa niente (chi esce e chi entra), i successivi costano un'azione all'allenatore;
+  - se la prova di Medicina non riesce si perde l'azione, non lo strumento;
+  - le mosse di cura spendono da sole 1 Volontà;
+  - «Finisci il round» ferma gli attacchi, non le difese;
+  - chi è congelato può attaccare il ghiaccio con una mossa;
+  - con un ordine automatico le reazioni tardive non si usano;
+  - dopo 60 round la lotta finisce senza vincitore;
+  - i dati delle mosse restano quelli dell'inizio della lotta: una correzione dell'admin vale dalla lotta dopo.
+- **Non ancora automatici**: mosse che copiano altre mosse, sostituti, mosse per gli alleati (servono in gruppo, fase 7), i tre meteo estremi. Le Poké Ball e la cattura arrivano con la fase 5, le lotte tra giocatori e di gruppo con la fase 7.
+- **Prove**:
+  - 1.000 lotte simulate sui dati veri: nessun errore, in media 14 round; il 4% arriva al limite dei 60 round. Ogni passo impiega al massimo circa 7 ms;
+  - le situazioni degli esempi del manuale sono nei test con dadi fissi e creature inventate;
+  - due lotte in un browser, su un server locale vuoto, a larghezza di telefono (390) fino alla fine, con strumenti, cambi, annullamento e reazioni; la pagina vista anche a larghezza di computer (1280). Non provato su un telefono vero.
+- **Test**: 37 nuovi sul server (261 verdi) e 1 file nel sito, tutti con creature inventate.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../../api.js";
 import { go, useRoute } from "../../router.js";
@@ -10,7 +10,8 @@ import TrainerCreate from "./TrainerCreate.jsx";
 import "./pokedex.css";
 import "./team.css";
 
-const TABS = [["squadra", "Squadra"], ["allenatore", "Allenatore"], ["borsa", "Borsa"], ["compagni", "Compagni"], ["pokedex", "Pokédex"]];
+const TABS = [["squadra", "Squadra"], ["arena", "Arena"], ["allenatore", "Allenatore"], ["borsa", "Borsa"], ["compagni", "Compagni"], ["pokedex", "Pokédex"]];
+const Arena = lazy(() => import("./Arena.jsx"));
 const REFRESH_MS = 20_000;
 
 /**
@@ -104,11 +105,12 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
         ) : (
           <>
             {tab === "squadra" && <Team {...ctx} />}
+            {tab === "arena" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Arena table={table} campaignId={campaignId} dex={view.dex} fail={fail} /></Suspense>}
             {tab === "allenatore" && <TrainerSheet {...ctx} started={view.started} />}
             {tab === "borsa" && <Bag {...ctx} />}
             {tab === "compagni" && <Companions trainers={view.trainers.filter((t) => !t.mine)} campaignId={campaignId} open={asAdmin ? ctx.open : null} />}
             {tab === "pokedex" && <Dex entries={view.dex} campaignId={campaignId} />}
-            {tab === "squadra" && !view.started && <p className="pk-note">La storia e le lotte non ci sono ancora: per ora si preparano gli allenatori.</p>}
+            {tab === "squadra" && !view.started && <p className="pk-note">La storia non c'è ancora: per ora si preparano gli allenatori e ci si allena nell'Arena.</p>}
           </>
         )}
       </div>

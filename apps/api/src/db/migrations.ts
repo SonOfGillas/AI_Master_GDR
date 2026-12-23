@@ -354,4 +354,14 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
     qty INTEGER NOT NULL, doses INTEGER, PRIMARY KEY (trainer_id, item_id, pocket));
   CREATE TABLE pk_dex (species_id TEXT PRIMARY KEY, seen_at TEXT NOT NULL, caught_at TEXT);
   `,
+  // v12 — battles (docs/PIANO_POKEROLE.md, phase 4). `book_json` = the moves, abilities and items of the battle as
+  // they were at its start. One row for each choice: the state after it (only the latest ones, to go back) and what happened.
+  `
+  CREATE TABLE pk_battles (
+    id TEXT PRIMARY KEY, trainer_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('arena')), reactions TEXT NOT NULL,
+    book_json TEXT NOT NULL, created_at TEXT NOT NULL, ended_at TEXT);
+  CREATE INDEX pk_battles_by_trainer ON pk_battles (trainer_id, created_at);
+  CREATE TABLE pk_battle_steps (
+    battle_id TEXT NOT NULL, seq INTEGER NOT NULL, state_json TEXT, events_json TEXT NOT NULL, PRIMARY KEY (battle_id, seq));
+  `,
 ];

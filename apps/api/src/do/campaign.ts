@@ -2532,6 +2532,10 @@ export class CampaignDO extends DurableObject<Env> {
     return this.pk.pick(ids);
   }
 
+  async pkSomeSpecies(ranks: string[], n: number): Promise<string[]> {
+    return this.pk.someSpecies(ranks, n);
+  }
+
   pkShop() {
     return this.pk.shop();
   }

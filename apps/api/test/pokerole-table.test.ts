@@ -253,3 +253,86 @@ describe("trainers and teams in a match", () => {
     expect((await call("GET", `/matches/${r.data.match.id}/pokerole/creation`)).status).toBe(400);
   });
 });
+
+describe("the practice arena", () => {
+  const start = (id: string, over = {}) => ({ kind: "wild", rank: "principiante", species: "granchione", team: [{ id, ability: "passofelpato" }], reactions: "chiedi", ...over });
+  type Opt = { type: string; why?: string; move?: string; targets?: string[]; item?: string; to?: string; when?: string; use?: string };
+  const first = (v: { ask: { options: Opt[] } }) => {
+    const o = v.ask.options.find((x) => x.type === "move" && !x.why) ?? v.ask.options.find((x) => ["finish", "take", "hold"].includes(x.type))!;
+    return { type: o.type, ...(o.move ? { move: o.move } : {}) };
+  };
+
+  it("a battle from start to end, on copies: the match is left as it was", async () => {
+    const g = await game();
+    const t = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
+    const before = (await call("GET", g.base, undefined, g.a)).data;
+    const idle = (await call("GET", `${g.base}/arena`, undefined, g.a)).data;
+    expect(idle.battle).toBeNull();
+    expect(idle.team[0]).toMatchObject({ id: t.team[0].id, name: "Fumo", abilities: [{ id: "passofelpato" }] });
+
+    let r = await call("POST", `${g.base}/arena`, start(t.team[0].id), g.a);
+    expect(r.status).toBe(201);
+    let v = r.data.battle;
+    // Of the opponent only what shows.
+    expect(v.foe.active).toMatchObject({ name: expect.stringContaining("Granchione"), hp: 100 });
+    for (const k of ["max", "will", "ability", "held", "moves", "stats"]) expect(v.foe.active).not.toHaveProperty(k);
+    expect(v.me.mons[0].hp.now).toBe(v.me.mons[0].hp.max);
+
+    for (let i = 0; i < 400 && !v.over; i++) {
+      r = await call("POST", `${g.base}/arena/choose`, { seq: v.seq, choice: first(v) }, g.a);
+      expect(r.status, JSON.stringify(r.data)).toBe(200);
+      expect(r.data.battle.seq).toBe(v.seq + 1);
+      v = r.data.battle;
+    }
+    expect(v.over).not.toBeNull();
+    expect(v.ask).toBeNull();
+    expect((await call("GET", g.base, undefined, g.a)).data).toEqual(before);
+    // From the end one can still go back, and then leave.
+    expect((await call("POST", `${g.base}/arena/undo`, { seq: v.seq }, g.a)).data.battle.over).toBeNull();
+    expect((await call("DELETE", `${g.base}/arena`, undefined, g.a)).data.battle).toBeNull();
+  });
+
+  it("a second tap is refused, a choice can be taken back, and each player has their own", async () => {
+    const g = await game();
+    const t = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
+    const v = (await call("POST", `${g.base}/arena`, start(t.team[0].id), g.a)).data.battle;
+    const choice = first(v);
+    const both = await Promise.all([1, 2].map(() => call("POST", `${g.base}/arena/choose`, { seq: v.seq, choice }, g.a)));
+    expect(both.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(both.find((x) => x.status === 409)!.data.error).toBe("stale");
+    const now = both.find((x) => x.status === 200)!.data.battle;
+    const back = (await call("POST", `${g.base}/arena/undo`, { seq: now.seq }, g.a)).data.battle;
+    expect(back).toEqual(v);
+    expect((await call("POST", `${g.base}/arena/undo`, { seq: back.seq }, g.a)).status).toBe(400);
+    // What is not offered is refused, and leaves no trace.
+    expect((await call("POST", `${g.base}/arena/choose`, { seq: v.seq, choice: { type: "move", move: "incendio" } }, g.a)).status).toBe(400);
+    expect((await call("GET", `${g.base}/arena`, undefined, g.a)).data.battle).toEqual(v);
+
+    expect((await call("GET", `${g.base}/arena`, undefined, g.b)).status).toBe(403);
+    await call("POST", `${g.base}/trainer`, body({ trainer: ada({ name: "Bruno Neri" }) }), g.b);
+    expect((await call("GET", `${g.base}/arena`, undefined, g.b)).data.battle).toBeNull();
+    expect((await call("POST", `${g.base}/arena`, start(t.team[0].id), g.b)).status).toBe(400);
+    expect((await call("POST", `${g.base}/arena/choose`, { seq: 1, choice }, g.b)).status).toBe(404);
+  });
+
+  it("wrong set-ups are explained; standing orders change half-way", async () => {
+    const g = await game();
+    const t = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
+    const bad = async (over: object) => (await call("POST", `${g.base}/arena`, start(t.team[0].id, over), g.a)).status;
+    expect(await bad({ species: "drago" })).toBe(400);
+    expect(await bad({ team: [{ id: t.team[0].id, ability: "altra" }] })).toBe(400);
+    expect(await bad({ team: [{ id: t.team[0].id }, { id: t.team[0].id }] })).toBe(400);
+    expect(await bad({ rank: "mitico" })).toBe(400);
+    // At random, against a trainer with two.
+    let v = (await call("POST", `${g.base}/arena`, start(t.team[0].id, { kind: "trainer", size: 2, species: null }), g.a)).data.battle;
+    expect(v.foe).toMatchObject({ trainer: true, total: 2 });
+    for (let i = 0; i < 60 && v.ask?.kind !== "react" && !v.over; i++) {
+      v = (await call("POST", `${g.base}/arena/choose`, { seq: v.seq, choice: { type: v.ask.options.some((o: Opt) => o.type === "finish") ? "finish" : "take" } }, g.a)).data.battle;
+    }
+    expect(v.ask.kind).toBe("react");
+    const next = (await call("PUT", `${g.base}/arena/reactions`, { reactions: "incassa" }, g.a)).data.battle;
+    expect(next).toMatchObject({ reactions: "incassa" });
+    expect(next.seq).toBeGreaterThan(v.seq);
+    expect(next.ask?.kind).not.toBe("react");
+  });
+});

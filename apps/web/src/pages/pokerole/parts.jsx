@@ -107,6 +107,8 @@ export function MoveCard({ m, picked, onPick, disabled }) {
       </p>
       {d && <p className="muted">{accuracy}{m.category !== "supporto" && ` · ${damage}${d.stab ? " + 1 perché è del suo tipo" : ""}`}</p>}
       <p>{m.effect}</p>
+      {m.coverage === "manuale" && <p className="muted">In lotta: il gioco non la applica ancora da solo.</p>}
+      {m.coverage === "parziale" && <p className="muted">In lotta: automatica in parte. A mano: {m.manual.join(". ")}.</p>}
       {onPick && <button type="button" onClick={onPick} disabled={disabled} aria-pressed={picked}>{picked ? "Togli" : "Scegli"}</button>}
     </div>
   );

@@ -127,6 +127,13 @@ export const api = {
       startOver: () => request("DELETE", `${base}/trainer`, { asPlayer: true }),
       sheet: (id) => request("GET", `${base}/pokemon/${id}`, as),
       change: (id, body) => request("PATCH", `${base}/pokemon/${id}`, { body, ...as }),
+      // The practice arena (phase 4): every choice carries the number of the step it answers.
+      arena: () => request("GET", `${base}/arena`, { asPlayer: true }),
+      arenaStart: (body) => request("POST", `${base}/arena`, { body, asPlayer: true }),
+      arenaChoose: (seq, choice) => request("POST", `${base}/arena/choose`, { body: { seq, choice }, asPlayer: true }),
+      arenaUndo: (seq) => request("POST", `${base}/arena/undo`, { body: { seq }, asPlayer: true }),
+      arenaReactions: (reactions) => request("PUT", `${base}/arena/reactions`, { body: { reactions }, asPlayer: true }),
+      arenaClose: () => request("DELETE", `${base}/arena`, { asPlayer: true }),
       moveItem: (body) => request("POST", `${base}/bag`, { body, asPlayer: true }),
       goal: (index, done) => request("PUT", `${base}/goals/${index}`, { body: { done }, asPlayer: true }),
       give: (trainerId, gift) => request("POST", `/admin${base}/trainers/${trainerId}/give`, { body: gift }),

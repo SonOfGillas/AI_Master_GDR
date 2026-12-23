@@ -1,6 +1,6 @@
 # Pokérole: piano per il secondo gioco dell'app
 
-Stato: **approvato da Riccardo** il 23/12/2026. Fasi 1, 2 e 3 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
+Stato: **approvato da Riccardo** il 23/12/2026. Fasi 1, 2, 3 e 4 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
 
 Richiesta di Riccardo: una sezione dell'app per giocare a Pokérole, un combattimento molto più elaborato di quello di Cthulhu, e poter vedere i Pokémon che si hanno e quelli in campo, soprattutto durante le lotte.
 
@@ -164,6 +164,7 @@ I nemici non sfruttano informazioni che non potrebbero avere: le mosse e le abil
 - L'IA racconta **una volta per round**, e in più nei momenti forti: un K.O., un brutto colpo, una cattura, un'evoluzione, la fine.
 - Il racconto riceve solo fatti già avvenuti. Il server controlla che un Pokémon non sia dato per sconfitto se non lo è.
 - Se l'IA non risponde la lotta va avanti lo stesso.
+- **Contesto piccolo** (richiesta di Riccardo, 23/12/2026): le chiamate di lotta ricevono solo i fatti del round, l'essenziale sui Pokémon in campo e una riga sulla scena. Niente storia completa, niente riassunti lunghi, niente testi delle mosse. Il limite di token si fissa nella fase 5, con le misure, prima del commit.
 
 ---
 

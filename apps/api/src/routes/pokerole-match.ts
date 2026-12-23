@@ -4,6 +4,7 @@ import { campaignStub, directory, type Env } from "../env";
 import {
   AGES, HUMAN, NATURES, POKEMON_SKILLS, PokemonDraft, RANK_POINTS, SOCIAL, START_MONEY, TEAM_SIZE, TRAINER_ATTRIBUTES, TRAINER_SKILLS, TrainerDraft,
 } from "../games/pokerole/rules";
+import { ORDERS } from "../games/pokerole/opponent";
 import { RANKS } from "../games/pokerole/settings";
 import { badRequest, notFound, parseBody, unauthorized } from "../http";
 import type { MatchDO } from "../do/match";
@@ -46,6 +47,24 @@ const GiveBody = z.object({
   pokemon: z.object({ species: z.string().max(80), rank: z.enum(RANKS), nickname: z.string().trim().max(40).default("") }).optional(),
   item: z.object({ id: z.string().max(80), qty: z.number().int().min(1).max(99) }).optional(),
   money: z.number().int().min(-1_000_000).max(1_000_000).optional(),
+}).strict();
+
+const ArenaBody = z.object({
+  kind: z.enum(["wild", "trainer"]),
+  rank: z.enum(RANKS),
+  size: z.number().int().min(1).max(TEAM_SIZE).default(1),
+  species: z.string().max(80).nullable().default(null),
+  team: z.array(z.object({ id: z.string().max(80), ability: z.string().max(80).nullable().default(null) })).min(1).max(TEAM_SIZE),
+  reactions: z.enum(ORDERS).default("chiedi"),
+}).strict();
+const Seq = z.number().int().min(1);
+const ChoiceBody = z.object({
+  seq: Seq,
+  choice: z.object({
+    type: z.enum(["move", "hold", "finish", "switch", "item", "flames", "ice", "flee", "leave", "take", "dodge", "clash", "will"]),
+    move: z.string().max(80).optional(), hits: z.number().int().min(1).max(5).optional(), to: z.string().max(80).optional(), when: z.enum(["now", "end"]).optional(),
+    item: z.string().max(80).optional(), target: z.string().max(80).optional(), qty: z.number().int().min(1).max(20).optional(), use: z.enum(["pain", "luck", "fate"]).optional(),
+  }).strict(),
 }).strict();
 
 /** The tables of creation: the page does its sums with these, and the server checks them again. */
@@ -99,6 +118,19 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
   ],
   ["GET", "/matches/:id/pokerole/pokemon/:id", async ({ stub, params, keyHash }) => text(await stub.pkSheet(keyHash, params[1]!))],
   ["PATCH", "/matches/:id/pokerole/pokemon/:id", edit],
+  ["GET", "/matches/:id/pokerole/arena", async ({ stub, keyHash }) => text(await stub.pkArena(player(keyHash)))],
+  ["POST", "/matches/:id/pokerole/arena", async ({ request, stub, keyHash }) => text(await stub.pkArenaStart(player(keyHash), await parseBody(request, ArenaBody)), 201)],
+  ["DELETE", "/matches/:id/pokerole/arena", async ({ stub, keyHash }) => text(await stub.pkArenaClose(player(keyHash)))],
+  [
+    "POST",
+    "/matches/:id/pokerole/arena/choose",
+    async ({ request, stub, keyHash }) => {
+      const b = await parseBody(request, ChoiceBody);
+      return text(await stub.pkArenaChoose(player(keyHash), b.seq, b.choice));
+    },
+  ],
+  ["POST", "/matches/:id/pokerole/arena/undo", async ({ request, stub, keyHash }) => text(await stub.pkArenaUndo(player(keyHash), (await parseBody(request, z.object({ seq: Seq }))).seq))],
+  ["PUT", "/matches/:id/pokerole/arena/reactions", async ({ request, stub, keyHash }) => text(await stub.pkArenaReact(player(keyHash), (await parseBody(request, z.object({ reactions: z.enum(ORDERS) }))).reactions))],
   ["DELETE", "/admin/matches/:id/pokerole/trainers/:id", async ({ stub, params }) => text(await stub.pkRemove(null, params[1]!))],
   [
     "POST",

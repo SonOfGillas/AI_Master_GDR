@@ -1,4 +1,5 @@
 import { newId } from "../../auth";
+import { coverage, moveFx } from "./effects";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "./data";
 import {
   buildPokemon, moveDice, pokemonProblems, pokemonStats, START_MONEY, TEAM_SIZE, trainerProblems, trainerStats,
@@ -140,6 +141,15 @@ export class PokeroleTable {
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /** The team as it is, and what can be used in battle: for the battles. */
+  fighters(trainerId: string) {
+    return {
+      trainer: this.trainer(trainerId),
+      team: this.rows(trainerId).filter((r) => r.place === "team").map((r) => ({ id: r.id, pokemon: JSON.parse(r.data_json) as Pokemon })),
+      bag: this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ? AND pocket <> 'grande'", trainerId).toArray().map((r) => ({ id: r.item_id, qty: r.qty, doses: r.doses })),
+    };
+  }
+
   /** The ids a sheet needs, then the sheet itself. */
   sheetNeeds(pokemonId: string, viewer: string | null) {
     const p = JSON.parse(this.own(pokemonId, viewer).data_json) as Pokemon;
@@ -166,7 +176,8 @@ export class PokeroleTable {
   private moveCard(id: string, dex: Dex, stats: ReturnType<typeof pokemonStats>, rank: Rank, s: SpeciesEntry) {
     const m = dex.moves[id];
     if (!m) return { id, name: id, missing: true };
-    return { id, name: m.name, type: m.type, category: m.category, power: m.power, accuracy_text: m.accuracy.text, damage_text: m.damage, effect: m.effect, flavour: m.flavour, dice: moveDice(m, stats, rank, s.types) };
+    const fx = moveFx(m);
+    return { id, name: m.name, type: m.type, category: m.category, power: m.power, accuracy_text: m.accuracy.text, damage_text: m.damage, effect: m.effect, flavour: m.flavour, dice: moveDice(m, stats, rank, s.types), coverage: coverage(m, fx), manual: fx.manual };
   }
 
   // ---------- creation ----------

@@ -32,6 +32,9 @@ import { campaignStub, directory, embedderFor, llmConfig, type Env } from "../en
 import { asGame, DEFAULT_GAME, GAMES, type GameId } from "../games";
 import { buildPokemon, knownMoves, type PokemonDraft, type TrainerDraft } from "../games/pokerole/rules";
 import type { PokeroleSettings, Rank } from "../games/pokerole/settings";
+import { facing, PokeroleArena, type ArenaSetup } from "../games/pokerole/arena";
+import type { Choice } from "../games/pokerole/battle";
+import type { Order } from "../games/pokerole/opponent";
 import { PokeroleTable, type Dex, type Pocket } from "../games/pokerole/table";
 import { pushConfigured, sendPush, type PushPayload } from "../push";
 import { renderSheet, sheetView } from "../sheets/render";
@@ -256,11 +259,13 @@ const STABILIZED = "stabilizzato";
 export class MatchDO extends DurableObject<Env> {
   private sql: SqlStorage;
   private pk: PokeroleTable;
+  private arena: PokeroleArena;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.pk = new PokeroleTable(this.sql, (f) => ctx.storage.transactionSync(f));
+    this.arena = new PokeroleArena(this.sql, (f) => ctx.storage.transactionSync(f));
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, MATCH_MIGRATIONS);
     });
@@ -5553,6 +5558,7 @@ export class MatchDO extends DurableObject<Env> {
     const id = keyHash === null ? trainerId! : this.pkMine(keyHash)!;
     if (keyHash !== null && this.storyBegun()) throw new Error("bad_request: la storia è cominciata: il tuo allenatore non si può più rifare");
     this.systemMessage(`${this.pk.remove(id)} lascia la partita.`, null);
+    this.arena.remove(id);
     return this.pkView(keyHash);
   }
 
@@ -5587,6 +5593,60 @@ export class MatchDO extends DurableObject<Env> {
     await this.pkSettings();
     this.pk.goal(this.pkMine(keyHash)!, index, done);
     return this.pkView(keyHash);
+  }
+
+  /** The practice arena: the battle under way, and what is needed to start one. */
+  async pkArena(keyHash: string): Promise<string> {
+    await this.pkSettings();
+    const id = this.pkMine(keyHash)!;
+    const battle = this.arena.view(id);
+    if (battle && !battle.over) return JSON.stringify({ battle, team: [] });
+    const { team } = this.pk.fighters(id);
+    const { species } = await this.pkData({ species: team.map((x) => x.pokemon.species) });
+    const { abilities } = await this.pkData({ abilities: Object.values(species).flatMap((s) => s.abilities) });
+    return JSON.stringify({
+      battle,
+      team: team.map(({ id: pid, pokemon: p }) => {
+        const s = species[p.species];
+        return { id: pid, name: p.nickname || (s?.full_name ?? p.species), species: s?.full_name ?? p.species, types: s?.types ?? [], portrait: s?.portrait ?? null, rank: p.rank, missing: !s, abilities: (s?.abilities ?? []).flatMap((a) => abilities[a] ?? []).map((a) => ({ id: a.id, name: a.name, effect: a.effect })) };
+      }),
+    });
+  }
+
+  async pkArenaStart(keyHash: string, setup: ArenaSetup): Promise<string> {
+    const settings = await this.pkSettings();
+    const id = this.pkMine(keyHash)!;
+    const { trainer, team, bag } = this.pk.fighters(id);
+    const size = setup.kind === "wild" ? 1 : setup.size;
+    const foes = setup.species ? Array.from({ length: size }, () => setup.species!) : await this.campaign().pkSomeSpecies(facing(setup.rank), size);
+    const { species } = await this.pkData({ species: [...team.map((x) => x.pokemon.species), ...foes] });
+    const dex = await this.pkData(this.arena.needs(team, species, foes, setup.rank, bag));
+    this.arena.start(id, trainer, team, bag, foes, setup, { ...dex, species }, settings);
+    return this.pkArena(keyHash);
+  }
+
+  async pkArenaChoose(keyHash: string, seq: number, choice: Choice): Promise<string> {
+    await this.pkSettings();
+    this.arena.choose(this.pkMine(keyHash)!, seq, choice);
+    return this.pkArena(keyHash);
+  }
+
+  async pkArenaUndo(keyHash: string, seq: number): Promise<string> {
+    await this.pkSettings();
+    this.arena.undo(this.pkMine(keyHash)!, seq);
+    return this.pkArena(keyHash);
+  }
+
+  async pkArenaReact(keyHash: string, reactions: Order): Promise<string> {
+    await this.pkSettings();
+    this.arena.react(this.pkMine(keyHash)!, reactions);
+    return this.pkArena(keyHash);
+  }
+
+  async pkArenaClose(keyHash: string): Promise<string> {
+    await this.pkSettings();
+    this.arena.remove(this.pkMine(keyHash)!);
+    return this.pkArena(keyHash);
   }
 
   /** Admin: a Pokémon, an item or money, until the story hands them out by itself (phase 5). */
