@@ -69,6 +69,13 @@ class BuilderTest(unittest.TestCase):
         self.assertEqual(s["moves"], [["soffio-freddo", "asso"], ["soffio-caldo", "asso"]])
         self.assertEqual(b.unused(), ["move_names: Mai usata"])
 
+    def test_a_move_the_rulebook_never_describes_can_be_added(self):
+        extra = {k: v for k, v in raw_move("Spinta Lieve").items() if k != "page"}
+        listed = [{"name": "Spinta Lieve", "type": "fuoco", "rank": "asso"}]
+        b, (s,) = build([raw_species(moves=listed)], None, {"added_moves": [extra]})
+        self.assertEqual((b.doubts, s["moves"]), ([], [["spinta-lieve", "asso"]]))
+        self.assertEqual(Builder({"added_moves": [extra]}).moves([])[0]["page"], 0)
+
     def test_the_same_doubt_on_many_becomes_one(self):
         same = [{"kind": "pokémon", "who": f"N{i}", "page": i, "text": "x"} for i in range(5)]
         out = grouped([*same, {"kind": "mossa", "who": "M", "page": 1, "text": "y"}])

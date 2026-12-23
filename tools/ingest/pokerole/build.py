@@ -6,6 +6,7 @@ corrections file kept with the rulebook, outside the repository:
   {"species": {"<page>:<order>": {...fields to replace...}},
    "moves": {"<name as printed>": {...}}, "move_names": {"<as printed in the Pokédex>": "<name of the card>"},
    "abilities": {...}, "ability_names": {...}, "items": {...}, "stage_words": {"<text>": "<text>"},
+   "added_moves": [{...a move the rulebook lists but never describes, with the fields of a card...}],
    "accepted": ["<doubt already looked at>"]}
 """
 
@@ -107,7 +108,8 @@ class Builder:
 
     def moves(self, raw: list[dict]) -> list[dict]:
         out = []
-        for m in raw:
+        # Page 0: not in the rulebook.
+        for m in [*raw, *({**m, "page": 0} for m in self.fix.get("added_moves", []))]:
             m = {**m, **self.patch("moves", clean(m["name"]))}
             name = clean(m["name"]).strip(" *")
             category = [c for c in re.split(r"\s*/\s*", m["category"].strip(" .-")) if c]

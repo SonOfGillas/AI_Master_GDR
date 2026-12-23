@@ -1232,7 +1232,7 @@ Piano: [PIANO_POKEROLE.md](PIANO_POKEROLE.md), approvato da Riccardo il 23/12/20
 - **Pagina «Dati di gioco»**, solo per l'admin: ricerca per nome, numero, tipo e regione, schede con immagine, dubbi da segnare come risolti, correzione dei campi (e ritorno al valore letto). Senza immagine c'è una sagoma con il colore del tipo.
 - **Chi vede cosa**: gli elenchi solo l'admin, perché un Pokémon mai incontrato è uno spoiler. Le immagini chi è entrato nel gioco con un invito e ne conosce il codice.
 - **Dubbi rimasti, per Riccardo**:
-  - 12 Pokémon elencano una mossa che nel manuale non ha una scheda: per ora non ce l'hanno;
+  - risolto: 12 Pokémon elencano una mossa che nel manuale non ha una scheda. Riccardo ha chiesto di aggiungerla: sta in `correzioni.json` (`added_moves`), ricalcata sulla mossa opposta del manuale, e nella pagina è segnata come aggiunta;
   - 6 Mega non hanno un'abilità stampata.
 - **Non ancora fatto**: gli effetti delle mosse sono testo. Diventano dati che il server applica nella fase 4. In produzione non è stato pubblicato né caricato niente.
-- **Test**: 8 nuovi sul server (197 verdi), 8 sul lettore, 1 file sulla ricerca nel sito, tutti con creature inventate. Caricamento e pagine provati su un server locale vuoto, a larghezza di computer e di telefono.
+- **Test**: 8 nuovi sul server (197 verdi), 9 sul lettore, 1 file sulla ricerca nel sito, tutti con creature inventate. Caricamento e pagine provati su un server locale vuoto, a larghezza di computer e di telefono.

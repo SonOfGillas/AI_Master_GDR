@@ -171,7 +171,7 @@ function Entry({ pk, kind, id, lists, campaignId, fail, show, onClose, onSaved }
         {data.original && !editing && (
           <button onClick={() => window.confirm("Tolgo tutte le tue correzioni e torno a quanto letto dal manuale?") && save(null)}>Togli le correzioni</button>
         )}
-        <span className="tag">p. {e.page} del manuale</span>
+        <span className="tag">{e.page ? `p. ${e.page} del manuale` : "Aggiunta, non è nel manuale"}</span>
       </div>
       {editing
         ? <EntryForm kind={kind} entry={e} lists={lists} onSave={save} onCancel={() => setEditing(false)} />
