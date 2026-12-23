@@ -41,6 +41,12 @@ export const TurnPlanSchema = z.object({
   // "scopo": what the roll decides (Riccardo, 22/12/2026: "devi essere chiaro su cosa ogni tiro comporta").
   // "scoperta": what a success would find: never shown before the roll (spoilers.ts; Riccardo, 23/12/2026).
   richieste_tiro: List(z.object({ chi: S(40), prova: S(100), scopo: S(120).optional(), scoperta: S(300).optional() }), 8),
+  /** After a roll: what each one changes now, something the players do not know yet (repeats.ts; 23/12/2026). */
+  esiti_tiri: List(z.object({ chi: S(60), prova: S(100).default(""), esito: S(80).default(""), cosa_cambia: S(400).default("") }), 8),
+  /** Every PC's play changes the scene, roll or not (Riccardo, 23/12/2026: "priorità assoluta"); checked in repeats.ts. */
+  giocate: List(z.object({ chi: S(60), cosa_cambia: S(400).default("") }), 8),
+  /** A question to the players, out of the story, when the scene is stuck: something else here, or on to the next? */
+  proposta: S(240).catch("").default(""),
   /** Every action of this turn waits for its roll: the Master asks the rolls first and narrates after (22/12/2026). */
   attendi_tiri: z.boolean().catch(false).default(false),
   /** Concrete details of the place and the moment, from the scenario, for the narrator (22/12/2026). */
@@ -249,13 +255,15 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
   const waiting = plan.richieste_tiro.length > 0;
   const lines = [
     !waiting && plan.intento_scena && `Intento della scena: ${plan.intento_scena}`,
-    plan.dettagli.length ? `Dettagli concreti da usare (dallo scenario):\n${plan.dettagli.map((d) => `  · ${d}`).join("\n")}` : "",
+    plan.esiti_tiri.length ? `ESITI DEI TIRI (la novità di questo turno: racconta prima questi, chiaramente):\n${plan.esiti_tiri.map((e) => `  · ${e.chi}${e.prova ? `, ${e.prova}` : ""}${e.esito ? `: ${e.esito}` : ""}. Cosa cambia: ${e.cosa_cambia}`).join("\n")}` : "",
+    plan.giocate.length ? `COSA CAMBIA CON OGNI GIOCATA (deve vedersi nel racconto):\n${plan.giocate.map((g) => `  · ${g.chi}: ${g.cosa_cambia}`).join("\n")}` : "",
+    plan.dettagli.length ? `Dettagli nuovi, da usare solo se servono:\n${plan.dettagli.map((d) => `  · ${d}`).join("\n")}` : "",
     ...plan.battute.filter((b) => holds(b.condizione, outcomes)).map((b) => `- ${b.testo}`),
     ...plan.azioni_png_party.map((a) => `- ${a.chi} (PNG del party): ${a.cosa_fa}`),
     plan.png.length ? `PNG: ${plan.png.map((n) => `${n.nome}${n.obiettivo ? `, vuole ${n.obiettivo}` : ""}${n.tono ? `, tono ${n.tono}` : ""}`).join("; ")}` : "",
     !waiting && plan.rivela.length ? `Si può rivelare: ${plan.rivela.join("; ")}` : "",
     plan.non_rivelare.length ? `Non rivelare: ${plan.non_rivelare.join("; ")}` : "",
-    plan.continuita.length ? `Non contraddire: ${plan.continuita.join("; ")}` : "",
+    plan.continuita.length ? `Da non contraddire (i giocatori lo sanno già: non raccontarlo): ${plan.continuita.join("; ")}` : "",
     plan.richieste_tiro.length ? `Tiri da fare dopo questo messaggio: ${plan.richieste_tiro.map((r) => `${r.chi}, ${r.prova}${r.scopo ? ` (${r.scopo})` : ""}`).join("; ")}. Prima si tira, poi si racconta: non descrivere la giocata di chi deve tirare né il suo esito; al massimo mezza riga che dice che ci prova. La racconterai dopo il tiro, una volta sola. Non far capire che c'è qualcosa da scoprire.` : "",
     plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",

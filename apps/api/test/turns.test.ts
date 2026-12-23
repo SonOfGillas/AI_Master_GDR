@@ -41,6 +41,23 @@ type Call = { role: Role; system: string; user: string; body: Record<string, unk
 /** Web Push requests that reached a (fake) push service; an endpoint with "gone" answers 410. */
 const pushed: { url: string; headers: Record<string, string>; body: Uint8Array }[] = [];
 
+/**
+ * A planner answer says what every play and roll of <azione> changes (repeats.ts): a test that is not about it
+ * leaves "giocate" and "esiti_tiri" out, and gets something never said before.
+ */
+function withChanges(value: unknown, user: string) {
+  const v = value as Record<string, unknown>;
+  if (!v || typeof v !== "object" || "giocate" in v || "esiti_tiri" in v) return value;
+  const action = /<azione>\n([\s\S]*?)<\/azione>/.exec(user)?.[1] ?? "";
+  const news = () => Array.from({ length: 4 }, () => Array.from({ length: 6 }, () => "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]).join("")).join(" ");
+  const names = [...new Set([...action.matchAll(/^([A-ZÀ-Ý][\wà-ù]+ [A-ZÀ-Ý][\wà-ù]+): /gm)].map((m) => m[1]!))];
+  return {
+    ...v,
+    ...(names.length ? { giocate: names.map((chi) => ({ chi, cosa_cambia: news() })) } : {}),
+    ...(action.includes("Tiro ") ? { esiti_tiri: [{ chi: "Ada Ferri", cosa_cambia: news() }] } : {}),
+  };
+}
+
 /** Answers each LLM call by role; `answers` overrides the defaults (a function gets the call). */
 function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>> = {}) {
   const calls: Call[] = [];
@@ -102,7 +119,7 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
     };
     const a = role in answers ? answers[role] : def[role];
     const value = await (typeof a === "function" ? (a as (c: Call) => unknown)(c) : a);
-    const content = typeof value === "string" ? value : JSON.stringify(value);
+    const content = typeof value === "string" ? value : JSON.stringify(role === "planner" ? withChanges(value, user) : value);
     return new Response(
       JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 120 } }),
       { headers: { "content-type": "application/json" } },
@@ -1779,7 +1796,7 @@ describe("dice first, then the story (Riccardo, 22/12/2026)", () => {
       archivist: quiet,
     });
     await say(m, "Entro piano nel faro");
-    await say(m, "Aspetto fuori", KEY_B);
+    await call("POST", `/matches/${m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
     await drainJobs(stub);
     expect(calls.some((x) => x.role === "narrator")).toBe(false);
     const asked = (await log(m)).messages.findLast((x: any) => x.role === "master");
@@ -2193,6 +2210,77 @@ describe("three planning levels: short, medium and long term (Riccardo, 22/12/20
     await drainJobs(stub);
     expect((await call("GET", `/admin/matches/${m}/master-plan`)).data.versions[0].trigger).toBe("god");
     expect(calls2.find((x) => x.role === "master_plan")!.user).toContain("<indicazioni_admin>\n- [guardiano] Il guardiano deve sopravvivere fino alla fine");
+  });
+});
+
+describe("every play changes the scene, nothing is said twice, stuck scenes move (Riccardo, 23/12/2026)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  const plain = { ...PLAN, richieste_tiro: [], intento_scena: "" };
+  const lastMaster = async (m: string) => (await log(m)).messages.findLast((x: any) => x.role === "master");
+  const turnOf = async (m: string, n: number) => JSON.parse((await call("GET", `/admin/matches/${m}/turns/${n}/backstage`)).data.turn.plan_json);
+
+  it("a plan where a play leaves everything as it was is written again", async () => {
+    const { m, stub } = await setup("always");
+    let n = 0;
+    const calls = mockLlm({
+      planner: () => {
+        n++;
+        if (n === 1) return { ...plain, giocate: [] };
+        if (n === 2) return { ...plain, giocate: [{ chi: "Ada Ferri", cosa_cambia: "Il guardiano ripete che il faro è chiuso" }] };
+        return { ...plain, giocate: [{ chi: "Ada Ferri", cosa_cambia: "Il guardiano cede e le porge una chiave arrugginita" }] };
+      },
+      narrator: "Il guardiano sbuffa e le porge una chiave arrugginita.", archivist: quiet,
+    });
+    await say(m, "Chiedo al guardiano di farmi entrare");
+    await call("POST", `/matches/${m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+    await drainJobs(stub);
+    const planners = calls.filter((x) => x.role === "planner");
+    expect(planners).toHaveLength(3);
+    expect(planners[1]!.user).toContain("in \"giocate\" manca Ada Ferri");
+    expect(planners[2]!.user).toContain("la giocata di Ada Ferri lascia la scena com'era");
+    expect(calls.find((x) => x.role === "narrator")!.user).toContain("· Ada Ferri: Il guardiano cede e le porge una chiave arrugginita");
+  });
+
+  it("the narrator who repeats writes again, and what is left of the repeats is cut", async () => {
+    const { m, stub } = await setup("always");
+    const pass = () => call("POST", `/matches/${m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+    const clock = "Sopra il banco l'orologio resta fermo su un'ora sbagliata. Il guardiano batte il timbro sul registro delle navi.";
+    mockLlm({ planner: plain, narrator: clock, archivist: quiet });
+    await say(m, "Mi guardo intorno");
+    await pass();
+    await drainJobs(stub);
+    let n = 0;
+    const calls = mockLlm({
+      planner: { ...plain, dettagli: ["L'orologio sopra il banco, fermo su un'ora sbagliata", "Una lanterna rotta sotto il tavolo"] },
+      narrator: () => (n++ ? "Ada trova una lanterna rotta sotto il tavolo. Il guardiano batte il timbro sul registro delle navi." : `${clock} Ada cerca.`),
+      archivist: quiet,
+    });
+    await say(m, "Cerco sotto il tavolo");
+    await pass();
+    await drainJobs(stub);
+    const narrators = calls.filter((x) => x.role === "narrator");
+    expect(narrators).toHaveLength(2);
+    expect(narrators[0]!.user).not.toContain("· L'orologio sopra il banco");
+    expect(narrators[1]!.user).toContain("ripeteva frasi che i giocatori hanno già letto");
+    expect((await lastMaster(m)).content).toBe("Ada trova una lanterna rotta sotto il tavolo.");
+    expect((await turnOf(m, 2)).repeated).toHaveLength(2);
+  });
+
+  it("after many turns in the same scene the Master asks whether to go on, once in a while", async () => {
+    const { m, stub } = await setup("always");
+    const texts: string[] = [];
+    let plannerAsked = "";
+    for (let i = 0; i < 12; i++) {
+      const calls = mockLlm({ planner: { ...plain, proposta: i >= 10 ? "Volete restare al faro o tornare al porto?" : "" }, narrator: `Succede ${"abcdefghijkl"[i]!.repeat(6)} nel faro.`, archivist: quiet });
+      await say(m, `Provo la strada numero ${i}`);
+      await call("POST", `/matches/${m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+      await drainJobs(stub);
+      texts.push((await lastMaster(m)).content);
+      if (i === 10) plannerAsked = calls.find((x) => x.role === "planner")!.user;
+    }
+    expect(plannerAsked).toContain("LA SCENA È IMPANTANATA");
+    expect(texts.map((t) => t.includes("(Il Master: "))).toEqual([...Array(10).fill(false), true, false]);
+    expect(texts[10]).toContain("(Il Master: Volete restare al faro o tornare al porto?)");
   });
 });
 

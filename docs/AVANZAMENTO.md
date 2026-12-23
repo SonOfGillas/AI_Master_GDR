@@ -1236,3 +1236,24 @@ Piano: [PIANO_POKEROLE.md](PIANO_POKEROLE.md), approvato da Riccardo il 23/12/20
   - 6 Mega non hanno un'abilità stampata.
 - **Non ancora fatto**: gli effetti delle mosse sono testo. Diventano dati che il server applica nella fase 4. In produzione non è stato pubblicato né caricato niente.
 - **Test**: 8 nuovi sul server (197 verdi), 9 sul lettore, 1 file sulla ricerca nel sito, tutti con creature inventate. Caricamento e pagine provati su un server locale vuoto, a larghezza di computer e di telefono.
+
+## Ogni giocata cambia la scena, niente si ripete, niente stallo (Riccardo, 23/12/2026)
+
+Dalle ultime due serate di «Genius Loci»: le stesse frasi e la stessa scena descritte di continuo, un tiro riuscito che non ha dato niente, mezz'ora nello stesso dialogo. Riccardo: «se un giocatore fa una giocata la scena non rimanga invariata. Questa è la cosa più importante di tutte, priorità assoluta»; «se una cosa è già stata detta non devi ripeterla»; «il Master ha come scopo di rendere la partita scorrevole».
+
+- **Cause trovate nei piani dei turni**:
+  - il piano chiedeva da 2 a 6 dettagli del luogo a ogni turno, e tornavano sempre gli stessi; in due messaggi quasi metà del testo era già stata letta;
+  - la risposta cercata con il tiro era uscita prima del tiro, quindi il successo non aveva più niente da dare;
+  - nessuno contava da quanto la scena era ferma, e le regole dicevano solo di non correre.
+- **Regole del tavolo** (`MASTER_V6`): in cima lo scopo, una partita scorrevole. Regola 1 «Ogni giocata cambia la scena», priorità assoluta. Nuova regola «Non ripetere mai». Riscritte quelle su ritmo, tiri e descrizioni: si descrive ciò che è nuovo.
+- **Ogni giocata, anche senza tiro**: il pianificatore scrive in `giocate` che cosa cambia per ogni giocatore che ha agito, e in `esiti_tiri` che cosa porta ogni tiro (`PLANNER_TAIL_V14`). Se manca, se dice che tutto resta com'era o se è cosa già nota, il server fa riscrivere il piano, al massimo due volte.
+- **Ripetizioni** (`match/repeats.ts`), confrontando con gli ultimi 40 messaggi del Master:
+  - dettagli e battute già letti escono dal piano; il narratore riceve l'elenco delle parole usate troppo (`gia_usati`);
+  - se almeno un quarto del racconto è già stato letto, si riscrive una volta; poi si tolgono le singole frasi ripetute.
+- **Scena impantanata**: dopo 10 turni nella stessa scena, o dopo 5 se si ripete, il Master la sblocca e chiede in fondo al messaggio se i giocatori vogliono fare altro o passare oltre. Mai con un tiro aperto, e non più di una volta ogni 5 turni.
+- **Prima del tiro**: la risposta cercata non esce più nemmeno se è fatta di parole già sentite (`spoilers.ts`).
+- **Combattimenti e inseguimenti**: valgono le regole a parole, non i controlli del server, perché lì i colpi si somigliano.
+- **Costo**: un piano o un racconto riscritto aggiunge circa 4–5 secondi e meno di mezzo centesimo.
+- **Limiti**: il confronto è sulle parole, non sul significato: una frase detta con parole tutte diverse può passare. Per far cambiare la scena il Master inventa più spesso piccoli fatti non scritti nello scenario.
+- **Prova**: tre turni veri rigiocati in locale con lo stesso modello, senza toccare la partita. Nei due messaggi peggiori il 39–48% del testo era già stato letto; nelle nuove versioni il 2–15%, prima ancora che il server tolga le frasi ripetute.
+- **Test**: `repeats.test.ts` e tre nuovi in `turns.test.ts`. 210 verdi.

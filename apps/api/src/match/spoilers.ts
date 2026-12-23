@@ -64,11 +64,13 @@ export function withholdSpoilers(plan: TurnPlan, known: string): string[] {
     held.push(`dettaglio: ${d}`);
     return false;
   });
-  if (!secrets.length) return held;
+  if (!secrets.length && !subjects.length) return held;
   // Two of the finding's new words (or its only one) make a leak.
   const leaks = (text: string) => {
     const t = stems(text);
-    return secrets.some((s) => [...s].filter((w) => t.has(w)).length >= Math.min(2, s.size));
+    return secrets.some((s) => [...s].filter((w) => t.has(w)).length >= Math.min(2, s.size))
+      // The finding itself, told with words already seen (turn 21: the nurse answered before the Persuade was rolled).
+      || subjects.some((s) => [...s].filter((w) => t.has(w)).length >= Math.max(4, s.size * 0.4));
   };
   const keep = (what: string, text: string) => {
     if (!leaks(text)) return true;
@@ -77,6 +79,7 @@ export function withholdSpoilers(plan: TurnPlan, known: string): string[] {
   };
   plan.continuita = plan.continuita.filter((d) => keep("continuità", d));
   plan.battute = plan.battute.filter((b) => keep("battuta", b.testo));
+  plan.giocate = plan.giocate.filter((g) => keep("giocata", g.cosa_cambia));
   plan.azioni_png_party = plan.azioni_png_party.filter((a) => keep("PNG del party", a.cosa_fa));
   return held;
 }

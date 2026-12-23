@@ -1,5 +1,6 @@
 import { dayTime, REMIND_EVERY_MS, REMIND_MAX } from "../match/reminder";
 import { withholdSpoilers } from "../match/spoilers";
+import { cutRepeats, DEFAULT_PROPOSAL, dropRepeats, nothingNew, renderRhythm, repeatedIn, samePerson, sceneRhythm, told, wornWords, type PastTurn } from "../match/repeats";
 import { DurableObject } from "cloudflare:workers";
 
 import { block, render, type Block } from "../context/budget";
@@ -147,7 +148,7 @@ export function waitingForRolls(rolls: { chi: string; prova: string; scopo?: str
 }
 
 /** After a roll (Riccardo, 22/12/2026: "spesso non si è capito cosa è successo"): every result has a visible consequence. */
-const ROLL_CLARITY = "Per ogni tiro qui sopra, racconta in modo chiaro, nominando il PG, cosa tentava, com'è andata e cosa comporta: nessun tiro resta senza una conseguenza visibile. Il tentativo non era ancora stato raccontato: raccontalo ora, una volta sola, con il suo esito.";
+const ROLL_CLARITY = "Per ogni tiro qui sopra, racconta in modo chiaro, nominando il PG, cosa tentava, com'è andata e cosa comporta: nessun tiro resta senza una conseguenza visibile. Il tentativo non era ancora stato raccontato: raccontalo ora, una volta sola, con il suo esito. Un tiro riuscito dà al PG qualcosa che prima non aveva. Tutto ciò che il Master ha già raccontato non si ripete: né le altre azioni del giro, né le risposte già date, né il luogo.";
 
 /** God mode (Riccardo, 20/12/2026): "ogni volta che faccio una modifica il master deve prendere atto del nuovo contesto e riprendere la narrazione da lì". */
 function resumeAction(r: { instruction?: string; done?: string[]; rewound?: boolean } | undefined): string {
@@ -2030,13 +2031,26 @@ export class MatchDO extends DurableObject<Env> {
       ? `⚔ SEI IN UN COMBATTIMENTO, round ${fightNow.round}. Non è esplorazione: segui l'ordine e chi agisce in <fase>. Ogni attacco di chiunque va in "attacchi" (il sistema tira per colpire e il danno); un'azione per combattente; i PF aggiornati sono in <nemici> e nelle schede.\n\n`
       : "";
     const tail = plannerTail(this.plannerPhase(action, ctx.prompt));
-    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons))])}\n\n${tail.text}${guard}${npcNote}`;
+    // What the players have already read, and how long the scene has lasted (Riccardo, 23/12/2026; repeats.ts).
+    const calm = !fightNow && !loadWorld(this.sql)[CHASE_KEY];
+    const read = this.masterTexts(40);
+    const past = told(read);
+    const worn = calm ? wornWords(read, [action, ...ctx.seated.map((x) => x.name), ...ctx.npcs.map((x) => x.name)].join("\n")) : [];
+    const rhythm = sceneRhythm(calm ? this.pastTurns(turnId) : []);
+    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons)), block("ritmo", renderRhythm(rhythm)), block("gia_usati", worn.join(", "))])}\n\n${tail.text}${guard}${npcNote}`;
     this.sql.exec("UPDATE turns SET step = 'plan', constraints_json = ? WHERE id = ?", JSON.stringify(cons), turnId);
 
     let plan: TurnPlan | null = null;
+    let spare: TurnPlan | null = null;
     let error = "";
     const retried: string[] = [];
-    for (let attempt = 0; attempt < 2 && !plan; attempt++) {
+    // Who did or said something in this turn: for each of them the scene must change (repeats.ts).
+    const players = turn.mode === "narrative"
+      ? [...new Set(this.sql.exec<{ c: string; content: string }>("SELECT character_id AS c, content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id IS NOT NULL", turnId).toArray()
+        .filter((m) => !/ non fa nulla\.?$/i.test(m.content.trim())).map((m) => m.c))].map((id) => this.characterName(id)).filter((n): n is string => !!n)
+      : [];
+    let broken = 0;
+    for (let attempt = 0; attempt < 3 && broken < 2 && !plan; attempt++) {
       const text = await this.llm("planner", `${MASTER_V4.version}+${tail.version}`, MASTER_V4.text,
         attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`,
         { maxTokens: PLANNER.maxTokens, temperature: PLANNER.temperature, json: true, turnId });
@@ -2049,12 +2063,16 @@ export class MatchDO extends DurableObject<Env> {
           raw = repairTruncatedJson(text);
         } catch {
           error = "non è JSON";
+          broken++;
           continue;
         }
       }
       const r = parseTurnPlan(raw);
       if (r.ok) plan = r.value;
-      else error = r.error;
+      else {
+        error = r.error;
+        broken++;
+      }
       // A spell of the sheet cast in the player's words must be in "incantesimi" (spell test, 20/12/2026:
       // the planner narrated Shrivelling and left the list empty, so nothing was paid or rolled).
       const cast = plan && turn.mode === "narrative" && !plan.incantesimi.length && plan.valutazione.esito !== "rifiuta" ? castSpellNamed(action, ctx.blocks.filter((b) => b.name === "scheda_pg_attivo" || b.name === "altri_pg").map((b) => b.text).join("\n")) : null;
@@ -2062,8 +2080,16 @@ export class MatchDO extends DurableObject<Env> {
         error = `il PG lancia ${cast}: metti l'incantesimo in "incantesimi" con costi, bersaglio ed effetto`;
         plan = null;
       }
+      // Written again, twice at most: a plan where a play or a roll leaves the scene as it was.
+      const stale = plan && calm && attempt < 2 ? nothingNew(plan, past, turn.mode === "roll", players) : null;
+      if (stale) {
+        error = stale;
+        spare = plan;
+        plan = null;
+      }
       if (!plan) retried.push(error);
     }
+    plan ??= spare; // valid, only repetitive: better than the single call
     if (!plan) {
       // 10.6: the single call takes over; the event stays in the turn for "Dietro le quinte".
       this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ fallback: `pianificatore non valido due volte: ${error}` }), turnId);
@@ -2072,6 +2098,10 @@ export class MatchDO extends DurableObject<Env> {
 
     // What a roll has yet to find never reaches the players or the narrator before the dice (Riccardo, 23/12/2026).
     const withheld = plan.richieste_tiro.length ? withholdSpoilers(plan, [this.recentLines(null, 6000), action, ...ctx.seated.map((x) => x.name), ...ctx.npcs.map((x) => x.name)].join("\n")) : [];
+
+    // What a play changes is told after its roll.
+    plan.giocate = plan.giocate.filter((g) => players.some((p) => samePerson(p, g.chi)) && !plan.richieste_tiro.some((x) => sameName(x.chi, g.chi)));
+    const repeated = calm ? dropRepeats(plan, past, worn) : [];
 
     // The same roll for the whole group (Riccardo, 20/12/2026: "vedono un cadavere, tutti tirano Sanità"):
     // "tutti" becomes one request for every PC in the actor's place, online or not.
@@ -2217,6 +2247,7 @@ export class MatchDO extends DurableObject<Env> {
       block("png_party", combat.text ? "" : pick("png_party")),
       block("recenti", this.recentLines(turn.trigger_message_id, combat.text ? 900 : 2500)),
       block("non_ripetere", style.join("\n")),
+      block("gia_usati", worn.join(", ")),
       block("piano", narratorPlanText),
       block("dadi", diceLines.join("\n")),
       block("azione", action),
@@ -2225,13 +2256,25 @@ export class MatchDO extends DurableObject<Env> {
     // and nothing else happens, no narration now: the rolls are asked, the story comes after them.
     const isNpc = (name: string) => !!findByName(ctx.npcs, name);
     const pcRolls = plan.richieste_tiro.filter((r) => !isNpc(r.chi));
-    const waitRolls = plan.attendi_tiri && pcRolls.length > 0 && !combat.text && !transition && !plan.mostra.length && !plan.azioni_png_party.length && !plan.reazioni.length;
-    const raw = waitRolls
-      ? waitingForRolls(pcRolls)
-      : await this.llm("narrator", `${MASTER_V4.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V4.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione, di solito intorno alle 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}`, {
+    const waitRolls = plan.attendi_tiri && pcRolls.length > 0 && !combat.text && !transition && !plan.mostra.length && !plan.azioni_png_party.length && !plan.reazioni.length && !plan.giocate.length;
+    const narrate = (extra: string) => this.llm("narrator", `${MASTER_V4.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V4.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione, di solito intorno alle 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}${extra}`, {
         // In a fight conciseness is asked in words, not cut by tokens (Riccardo, 22/12/2026: "non tagliare descrizioni").
         maxTokens: combat.text ? Math.max(900, LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens) : LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
       });
+    let raw = waitRolls ? waitingForRolls(pcRolls) : await narrate("");
+    // Already read by the players: written again once when it is a good part of the text, then cut sentence by sentence.
+    const cut: string[] = [];
+    if (!waitRolls && calm && !combat.text) {
+      const first = repeatedIn(raw, past);
+      if (first.share >= 0.25) {
+        if (!running()) return null;
+        const second = await narrate(`\n\n<errore>\nLa tua prima versione ripeteva frasi che i giocatori hanno già letto:\n${first.sentences.slice(0, 12).map((x) => `- ${x}`).join("\n")}\nRiscrivi il racconto senza niente di tutto questo, nemmeno con altre parole: solo ciò che è nuovo, anche se restano poche righe.\n</errore>`);
+        if (second.trim() && repeatedIn(second, past).share < first.share) raw = second;
+      }
+      const clean = cutRepeats(raw, past);
+      raw = clean.text;
+      cut.push(...clean.cut);
+    }
 
     // 5. Rolls and reactions come from the plan (the narrator's stray TIRO lines leave the text).
     await this.askConRolls(plan, ctx, turnId);
@@ -2259,15 +2302,36 @@ export class MatchDO extends DurableObject<Env> {
       }
     }
     const fromText = parseRollRequests(raw, ctx.seated);
-    this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(withheld.length ? { withheld } : {}), ...(retried.length ? { retried } : {}) }), turnId);
+    // A stuck scene: the Master asks the table whether to go on, never while a roll or a fight is open.
+    const free = calm && !combat.text && !transition && !fromPlan.requests.length && !fromPlan.reactions.length && !fromText.requests.length && !fromText.reactions.length;
+    const proposal = free && (rhythm.stuck || (plan.proposta && rhythm.turns >= 4 && (rhythm.askedAgo === null || rhythm.askedAgo > 3))) ? plan.proposta || DEFAULT_PROPOSAL : "";
+    this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(withheld.length ? { withheld } : {}), ...(repeated.length || cut.length ? { repeated: [...repeated, ...cut.map((x) => `racconto: ${x}`)] } : {}), ...(proposal ? { proposal } : {}), ...(retried.length ? { retried } : {}) }), turnId);
     return {
       // Dialogue only when the PC spoke (Riccardo: "il master deve evitarli il più possibile").
-      text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : fromText.text,
+      text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : `${fromText.text}${proposal ? `\n\n(Il Master: ${proposal.replace(/^[(\s]+|[)\s]+$/g, "")})` : ""}`,
       requests: fromPlan.requests.length ? fromPlan.requests : fromText.requests,
       reactions: fromPlan.reactions.length ? fromPlan.reactions : fromText.reactions,
       shows: [...new Set([...fromPlan.shows, ...fromText.shows])],
       meta: { ...(hard ? { difficult: plan.valutazione.motivo || true } : {}), ...(combat.meta ? { combat: combat.meta } : {}) },
     };
+  }
+
+  /** The Master's last messages the players can still read, oldest first. */
+  private masterTexts(limit: number): string[] {
+    return this.sql.exec<{ content: string }>("SELECT content FROM messages WHERE role = 'master' AND hidden = 0 ORDER BY id DESC LIMIT ?", limit).toArray().map((r) => r.content).reverse();
+  }
+
+  /** The turns before this one, newest first, for the rhythm of the scene (repeats.ts). */
+  private pastTurns(turnId: number): PastTurn[] {
+    return this.sql
+      .exec<{ mode: string; plan_json: string | null }>(
+        "SELECT mode, plan_json FROM turns WHERE id < ? AND status = 'done' AND mode IN ('narrative','roll','opening','resume') ORDER BY id DESC LIMIT 14", turnId,
+      )
+      .toArray()
+      .map((t) => {
+        const p = (t.plan_json ? JSON.parse(t.plan_json) : {}) as { transition?: string; repeated?: string[]; proposal?: string };
+        return { moved: !!p.transition || t.mode === "opening" || t.mode === "resume", repeats: p.repeated?.length ?? 0, asked: !!p.proposal };
+      });
   }
 
   /** A party NPC's check, rolled by the server for the Master: final at once (no Luck, no pushing). */
