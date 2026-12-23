@@ -1611,7 +1611,7 @@ Nessuna chiamata in più.
 
 ## Pokérole: la mappa e le strade (23/12/2026)
 
-**Stato:** scritta e provata in locale, token approvati, da pubblicare. Regole e scelte nei capitoli 15 e 16 di `PIANO_POKEROLE.md`.
+**Stato:** pubblicata il 23/12/2026 (API, pagina e tessere caricate nel gioco). Regole e scelte nei capitoli 15 e 16 di `PIANO_POKEROLE.md`.
 
 - Scheda «Mappa» accanto a «Storia»: le aree si aggiungono giocando, disegnate con le tessere dei vecchi giochi. Si tocca un'area per vedere luoghi, persone, Pokémon incontrati e collegamenti.
 - Le aree solo sentite nominare stanno sotto le nuvole; quelle mai nominate ai giocatori non ci sono.
