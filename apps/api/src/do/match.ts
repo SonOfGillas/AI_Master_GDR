@@ -5810,6 +5810,14 @@ export class MatchDO extends DurableObject<Env> {
     return this.pkView(keyHash);
   }
 
+  async pkSetFace(keyHash: string, key: string | null): Promise<string> {
+    await this.pkSettings();
+    const face = key === null ? null : (await this.campaign().pkGallery()).find((x) => x.key === key);
+    if (face === undefined) throw new Error("bad_request: questo aspetto non c'è");
+    this.pk.setFace(this.pkMine(keyHash)!, face && { key: face.key, artist: face.artist });
+    return this.pkView(keyHash);
+  }
+
   async pkAddGoal(keyHash: string, text: string): Promise<string> {
     await this.pkSettings();
     this.pk.addGoal(this.pkMine(keyHash)!, text);
@@ -5868,13 +5876,13 @@ export class MatchDO extends DurableObject<Env> {
   async pkArenaStart(keyHash: string, setup: ArenaSetup): Promise<string> {
     const settings = await this.pkSettings();
     const id = this.pkMine(keyHash)!;
-    const { trainer, team, bag } = this.pk.fighters(id);
+    const { trainer, team, bag, gear } = this.pk.fighters(id);
     // Without `slots` it is a page of before the group battles: a wild one always came alone.
     const size = setup.kind === "wild" && setup.slots === undefined ? 1 : setup.size;
     const foes = setup.species ? Array.from({ length: size }, () => setup.species!) : await this.campaign().pkSomeSpecies(facing(setup.rank), size);
     const { species } = await this.pkData({ species: [...team.map((x) => x.pokemon.species), ...foes] });
     const dex = await this.pkData(this.arena.needs(team, species, foes, setup.rank, bag));
-    this.arena.start([{ id, trainer, team, bag, order: setup.team, reactions: setup.reactions, slots: setup.slots, inside: setup.inside, ambush: setup.ambush }], foes, { ...setup, foes: setup.slots }, { ...dex, species: { ...dex.species, ...species } }, settings);
+    this.arena.start([{ id, trainer, team, bag, order: setup.team, reactions: setup.reactions, slots: setup.slots, inside: setup.inside, ambush: setup.ambush, gear }], foes, { ...setup, place: { challenges: [], cover: 0, ...setup.place, arena: true }, foes: setup.slots }, { ...dex, species: { ...dex.species, ...species } }, settings);
     return this.pkArena(keyHash);
   }
 
@@ -5945,6 +5953,7 @@ export class MatchDO extends DurableObject<Env> {
       enqueue: (kind, payload) => void this.jobs.enqueue(kind, payload),
       data: (ids) => this.pkData(ids), settings: () => this.pkSettings(),
       meet: (q) => this.campaign().pkMeet(q), named: (kind, names) => this.campaign().pkNamed(kind, names),
+      around: (q) => this.campaign().pkAround(q), cast: (names, q) => this.campaign().pkCast(names, q),
       family: async (id) => JSON.parse(await this.campaign().pkLine(id)) as SpeciesEntry[], teachable: (types, power) => this.campaign().pkTeachable(types, power), shop: async () => this.campaign().pkShop(),
       running: () => this.runningTurn(), fail: (id, error) => this.failTurn(id, error), turnInfo: () => this.turnStatus(),
       notify: (text, checks, challenged) => this.pushAfterMaster(text, checks, challenged), turnOf: (id, round) => this.pushBattleTurn(id, round), remind: () => void this.armReminder(false),

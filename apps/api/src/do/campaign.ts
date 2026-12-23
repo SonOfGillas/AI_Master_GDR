@@ -6,6 +6,7 @@ import { CAMPAIGN_MIGRATIONS } from "../db/migrations";
 import { embedderFor, llmConfig, type Env } from "../env";
 import { asGame, DEFAULT_GAME, type GameId } from "../games";
 import { PokeroleData, type Doubt, type Kind, type PkImage } from "../games/pokerole/data";
+import { around, PokerolePeople, type Around, type Face, type Known, type Person, type Sprite } from "../games/pokerole/people";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
 import { BUDGET, WIDE_BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
@@ -216,11 +217,13 @@ export class CampaignDO extends DurableObject<Env> {
   private sql: SqlStorage;
   private jobs: JobQueue;
   private pk: PokeroleData;
+  private people: PokerolePeople;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.pk = new PokeroleData(this.sql, (f) => ctx.storage.transactionSync(f));
+    this.people = new PokerolePeople(this.sql, (f) => ctx.storage.transactionSync(f));
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, CAMPAIGN_MIGRATIONS);
     });
@@ -2562,6 +2565,33 @@ export class CampaignDO extends DurableObject<Env> {
 
   pkIcon(key: string) {
     return this.pk.icon(key);
+  }
+
+  // The people of the setting and the sprites (games/pokerole/people.ts).
+  pkPeopleState() {
+    return this.people.state();
+  }
+  pkPutPeople(people: { hash: string; data: Person }[], sprites: { hash: string; data: Sprite }[]) {
+    return this.people.put(people, sprites);
+  }
+  pkKeepPeople(people: string[], sprites: string[]) {
+    return this.people.keep(people, sprites);
+  }
+  pkGallery() {
+    return this.people.gallery();
+  }
+  pkFace(key: string) {
+    return this.people.face(key);
+  }
+  pkSprite(key: string) {
+    return this.people.sprite(key);
+  }
+  async pkAround(q: Around): Promise<{ here: (Person & { mons: string[] })[]; near: Person[] }> {
+    const { here, near } = around(this.people.all(), q);
+    return { here: here.map((p) => ({ ...p, mons: this.pk.titles(p.team) })), near };
+  }
+  async pkCast(names: Known[], q: Around): Promise<{ name: string; person: Person | null; face: Face | null }[]> {
+    return this.people.cast(names, q);
   }
 
   // ======================= jobs & usage =======================

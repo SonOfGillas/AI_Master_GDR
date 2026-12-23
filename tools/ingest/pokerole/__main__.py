@@ -3,6 +3,7 @@
   .venv/bin/python -m pokerole leggi                        # PDF -> ~/gdr-materiale/pokerole/dati.json + images
   .venv/bin/python -m pokerole carica --campaign ID         # -> local server; --api and AIMASTER_ADMIN_KEY for another
   .venv/bin/python -m pokerole carica --campaign ID --prova # what would be sent, sending nothing
+  .venv/bin/python -m pokerole personaggi --campaign ID     # the people of the setting and the sprites (people.py)
 
 Everything read stays in the private folder, never in the repository. Loading again sends only what changed,
 so an interrupted load goes on by running the same command.
@@ -28,6 +29,7 @@ from .icons import cut
 from .images import extract
 from .moves import read_moves
 from .pages import read_pages
+from .people import load_people
 from .tables import read_abilities, read_items
 
 HOME = Path.home() / "gdr-materiale" / "pokerole"
@@ -156,6 +158,10 @@ def load(args: argparse.Namespace) -> None:
         raise SystemExit(f"Qualcosa non torna: {end['missing_images']} immagini mancanti, collegamenti a vuoto: {', '.join(end['broken_links']) or 'nessuno'}")
 
 
+def people(args: argparse.Namespace) -> None:
+    load_people(Client(args.api, admin_key()), args.campaign, args.home / "personaggi", {s["id"] for s in json.loads((args.home / "dati.json").read_text("utf-8"))["species"]}, args.prova, size_of)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="pokerole", description="Dati di Pokérole: dal PDF del manuale al gioco")
     p.add_argument("--home", type=Path, default=HOME, help="cartella privata del materiale (default: ~/gdr-materiale/pokerole)")
@@ -168,6 +174,11 @@ def main() -> None:
     c.add_argument("--api", default="http://localhost:8787")
     c.add_argument("--prova", action="store_true", help="dice cosa invierebbe, senza inviare")
     c.set_defaults(run=load)
+    g = sub.add_parser("personaggi", help="invia i personaggi del mondo e gli sprite a un gioco di Pokérole")
+    g.add_argument("--campaign", required=True, help="ID del gioco")
+    g.add_argument("--api", default="http://localhost:8787")
+    g.add_argument("--prova", action="store_true", help="dice cosa invierebbe, senza inviare")
+    g.set_defaults(run=people)
     args = p.parse_args()
     args.run(args)
 

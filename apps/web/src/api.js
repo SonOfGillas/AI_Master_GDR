@@ -114,6 +114,8 @@ export const api = {
       settle: (id, settled) => request("PUT", `${base}/doubts/${id}`, { body: { settled } }),
       iconUrl: (key) => requestBlobUrl(`/campaigns/${campaignId}/pokerole/icons/${key}`),
       imageUrl: (sha) => requestBlobUrl(`/campaigns/${campaignId}/pokerole/images/${sha}`),
+      sprites: () => request("GET", `/campaigns/${campaignId}/pokerole/sprites`),
+      spriteUrl: (key) => requestBlobUrl(`/campaigns/${campaignId}/pokerole/sprites/${key}`),
     };
   },
   // Trainers and teams of a match (phase 3). Own things always with the player's key; asAdmin sees and does everything.
@@ -127,6 +129,7 @@ export const api = {
       create: (body) => request("POST", `${base}/trainer`, { body, asPlayer: true }),
       oldTrainers: () => request("GET", `${base}/trainer/old`, { asPlayer: true }),
       bring: (match) => request("POST", `${base}/trainer/old`, { body: { match }, asPlayer: true }),
+      setFace: (key) => request("PUT", `${base}/face`, { body: { key }, asPlayer: true }),
       startOver: () => request("DELETE", `${base}/trainer`, { asPlayer: true }),
       sheet: (id) => request("GET", `${base}/pokemon/${id}`, as),
       change: (id, body) => request("PATCH", `${base}/pokemon/${id}`, { body, ...as }),

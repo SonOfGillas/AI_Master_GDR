@@ -169,7 +169,7 @@ describe("trainers and teams in a match", () => {
     const g = await game();
     const mine = (await call("POST", `${g.base}/trainer`, body(), g.a)).data.trainers[0];
     const seen = (await call("GET", g.base, undefined, g.b)).data.trainers[0];
-    expect(Object.keys(seen).sort()).toEqual(["hp", "id", "idea", "mine", "name", "player", "rank", "team"]);
+    expect(Object.keys(seen).sort()).toEqual(["face", "hp", "id", "idea", "mine", "name", "player", "rank", "team"]);
     expect(Object.keys(seen.team[0]).sort()).toEqual(["hp", "id", "name", "num", "portrait", "rank", "species", "sprite", "status", "types"]);
     const sheet = `${g.base}/pokemon/${mine.team[0].id}`;
     expect((await call("GET", sheet, undefined, g.b)).status).toBe(403);

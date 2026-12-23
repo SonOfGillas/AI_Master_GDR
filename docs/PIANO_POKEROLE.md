@@ -1,6 +1,6 @@
 # Pokérole: piano per il secondo gioco dell'app
 
-Stato: **approvato da Riccardo** il 23/12/2026. Fasi da 1 a 6 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
+Stato: **approvato da Riccardo** il 23/12/2026. Fasi da 1 a 9 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
 
 Richiesta di Riccardo: una sezione dell'app per giocare a Pokérole, un combattimento molto più elaborato di quello di Cthulhu, e poter vedere i Pokémon che si hanno e quelli in campo, soprattutto durante le lotte.
 
@@ -283,7 +283,7 @@ Alla fine di ogni fase: test, `docs/AVANZAMENTO.md`, commit, e attesa dell'ok di
 | **6. Crescita** | Allenamento, rango, mosse, evoluzione, Felicità e Lealtà, disobbedienza | Un Pokémon sale di rango, impara una mossa e si evolve in una partita di prova |
 | **7. Lotte di gruppo** | 2 contro 2, orde, lotte in parallelo, allenatore in campo, ripari, sfide ambientali | Due giocatori vincono insieme contro un'orda, rispondendo in momenti diversi |
 | **8. Copertura** | Mosse, abilità e strumenti rimasti parziali o manuali | Almeno 95% delle mosse automatiche; le altre in un elenco visibile. **Fatta il 23/12/2026: 851 mosse su 851, 313 abilità su 313, 60 strumenti da tenere su 60** |
-| **9. Avanzate** | Morfosintonia, Megaevoluzione, Mosse Z, Dynamax, Teracristal; palestre, Lega, rivale, leggendari | Una alla volta, secondo ciò che serve alla storia |
+| **9. Avanzate** | Morfosintonia, Megaevoluzione, Mosse Z, Dynamax, Teracristal; palestre, Lega, rivale, leggendari | Una alla volta, secondo ciò che serve alla storia. **Fatta il 23/12/2026: capitoli 13 e 14** |
 
 La fase 4 è la più lunga. Nella fase 4 si coprono le mosse disponibili ai primi tre ranghi, che bastano per iniziare a giocare.
 
@@ -316,3 +316,36 @@ La fase 4 è la più lunga. Nella fase 4 si coprono le mosse disponibili ai prim
 | 5 | Danno letale? | Spento, attivabile alla creazione del gioco |
 | 6 | Difesa Speciale? | Percezione: più strategia e Pokémon più diversi tra loro. In cambio i propri Pokémon sono un po' più fragili |
 | 7 | Immagini del manuale nell'archivio privato? | Sì, visibili solo a chi ha un invito |
+
+---
+
+## 12. I personaggi del mondo
+
+Sono dell'ambientazione, non della trama. Ognuno ha sprite, squadra, carattere, modo di parlare, storia e, se serve, un segreto. Le schede stanno fuori dal repository e si caricano nel gioco con `python -m pokerole personaggi --campaign <id>`.
+
+- A ogni turno il piano riceve in `<personaggi_del_mondo>` la scheda intera di chi è presente o nominato, e una riga per al massimo 4 persone che potrebbero passare di lì. Il narratore riceve solo carattere e voce, mai i segreti.
+- Un nome inventato dal Master che è per caso quello di un personaggio famoso resta di un'altra persona, a meno che la scheda fosse davanti al Master o ciò che se ne dice la richiami. Il volto già visto dai giocatori decide per sempre.
+- Chi non ha uno sprite suo prende quello del suo mestiere. I giocatori scelgono solo tra i mestieri.
+
+## 13. I poteri
+
+Megaevoluzione, Mosse Z, Dynamax, Teracristal e Morfosintonia (il legame) stanno in lotta sotto «Poteri» e non costano azioni.
+
+| | Serve | In lotta |
+| --- | --- | --- |
+| Mega | Pietrachiave addosso, Megapietra tenuta, forma finale | 1 Volontà e 1 carica, poi una per round in campo; 10 cariche al giorno |
+| Z | Cerchio Z addosso, Cristallo Z del tipo della mossa | Una al giorno; un'altra costa 3 Volontà a entrambi |
+| Dynamax | Polsino addosso, uno stadio o un luogo della Lega | 3 round, una volta, prima di agire |
+| Tera | Terasfera addosso, Teracristallo tenuto | Una volta per lotta, 1 Volontà, tipo a scelta |
+| Legame | Felicità e Lealtà | Da 1 a 5, ogni livello una volta |
+
+Questi strumenti non hanno una voce nel manuale: li definisce l'app (`powers.ts`). Le mosse Dynamax e Z nascono da quelle del Pokémon.
+
+## 14. Palestre, Lega, chi ritorna
+
+- **Sfide ufficiali**: `lotta.gara` nel piano (`palestra`, `torneo`, `superquattro`, `campione`), con `medaglia`, `tipo`, `doppia`. Il server dà medaglia e premio (una volta e mezza) a chi vince e tiene il conto. Medaglia e tipo sono quelli dello scenario, se ci sono.
+- **Capipalestra**: squadra al livello degli sfidanti, tutta del loro tipo. Da avanzato in su usano il potere della regione: Alola Z, Galar Dynamax, Paldea Tera, altrove Mega.
+- **La strada**: 8 medaglie, Torneo in 5 turni, Via Vittoria, Superquattro, Campione. Il Master ne legge solo quando c'entra (`<sfide>`, al massimo 700 token).
+- **Chi ritorna**: chi ha un nome e ha già lottato torna con gli stessi Pokémon, cresciuti, e ricorda com'è andata. Così funziona il rivale.
+- **Leggendari**: solo con livello «estremo». Uno catturato non si incontra più.
+- **Doni rari**: gli strumenti dei poteri li può dare il Master da 3 medaglie o rango avanzato, uno ogni 15 turni, oppure l'admin.

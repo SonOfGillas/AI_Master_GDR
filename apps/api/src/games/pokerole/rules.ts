@@ -105,6 +105,10 @@ export interface Trainer extends TrainerDraft {
   past_goals?: string[];
   /** What the Master would suggest as the next ones. */
   goal_ideas?: string[];
+  /** Gone today of what it wears (powers.ts): charges of the key stone, Z-Moves. A new day gives them back. */
+  spent?: { mega?: number; zeta?: number };
+  /** The sprite its player chose, with who drew it. */
+  face?: import("./people").Face | null;
 }
 export interface Pokemon extends PokemonDraft {
   rank: Rank;

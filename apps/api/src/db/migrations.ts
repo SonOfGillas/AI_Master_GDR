@@ -175,6 +175,11 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
   `
   ALTER TABLE pk_images ADD COLUMN icon TEXT;
   `,
+  // v9 — the well-known people of the setting and the sprites of trainers (games/pokerole/people.ts).
+  `
+  CREATE TABLE pk_people (id TEXT PRIMARY KEY, hash TEXT NOT NULL, data_json TEXT NOT NULL);
+  CREATE TABLE pk_sprites (key TEXT PRIMARY KEY, hash TEXT NOT NULL, sha256 TEXT NOT NULL, data_json TEXT NOT NULL);
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [

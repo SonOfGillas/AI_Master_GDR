@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { aimOf, choiceOf, byRound, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
+import { aimOf, choiceOf, powerGroups, byRound, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
 import { capital, TYPE_COLORS } from "./data.js";
+import { Face } from "./faces.jsx";
 import { Keywords, HpBar, PkImage, TypeTag } from "./parts.jsx";
 import { battleWeather, blows, placeClass } from "./scene.js";
 import "./arena.css";
@@ -176,7 +177,7 @@ export function ReactionSelect({ value, onChange, disabled }) {
  * A battle on the page. `table` is where the choices go: the arena, or the story (Story.jsx), which also has Balls,
  * the Master's telling and a way back to the story. `scene`: where it happens. `watching`: someone else's, without choices.
  */
-export function Battle({ b, busy, act, table, campaignId, scene = null, story = false, watching = false }) {
+export function Battle({ b, busy, act, table, campaignId, scene = null, story = false, watching = false, rival = null }) {
   const [effects, setEffects] = useState(stored);
   const top = useRef(null);
   const shown = useRef(b.seq);
@@ -221,6 +222,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
         </div>
         <div className="pk-sides">
           <div className={`pk-group foes ${foes.length > 1 ? "many" : ""}`}>
+            {rival && <div className="pk-rival"><Face campaignId={campaignId} face={rival} name={b.foe.name} className="rival" /><strong>{b.foe.name}</strong></div>}
             {foes.length > 1
               ? foes.map((m, i) => <Fighter key={m.id} m={m} news={now} campaignId={campaignId} field={i ? [] : b.foe.field} title={i ? "" : foeTitle} foe turn={b.ask?.play?.by === m.id} aimed={b.ask?.kind === "act" && aim === m.id} />)
               : <Fighter m={foes[0]} news={now} campaignId={campaignId} caught={!!b.over?.caught} field={b.foe.field} title={foeTitle} foe />}
@@ -363,6 +365,8 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
   const [panel, setPanel] = useState(null);
   const [leaving, setLeaving] = useState(false);
   const who = [...b.me.mons, b.me.human].find((m) => m && m.id === ask.mon) ?? mine;
+  const modes = g.forms.flatMap((o) => o.modes);
+  const [shapes, powers] = [modes.filter((x) => !x.power), modes.filter((x) => x.power)];
   const nameOf = (id) => b.me.mons.find((m) => m.id === id)?.name ?? b.names?.[id] ?? id;
   const aiming = ask.kind === "act" && foes.length > 1 && (g.balls.some((o) => o.foes) || g.moves.some((o) => o.targets?.some((t) => t.id === aim) && (o.max ?? 1) < 2));
   const tool = (k, name, list) => list.length > 0 && <button aria-expanded={panel === k} onClick={() => setPanel(panel === k ? null : k)}>{name}</button>;
@@ -407,7 +411,8 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
             {tool("bag", "Strumenti", g.items)}
             {tool("extras", "Manovre", g.extras)}
             {tool("will", "Volontà", g.wills)}
-            {g.forms.length > 0 && <button aria-expanded={panel === "form"} onClick={() => setPanel(panel === "form" ? null : "form")}>Trasformazione</button>}
+            {shapes.length > 0 && <button aria-expanded={panel === "form"} onClick={() => setPanel(panel === "form" ? null : "form")}>Trasformazione</button>}
+            {powers.length > 0 && <button className="pk-power" aria-expanded={panel === "power"} onClick={() => setPanel(panel === "power" ? null : "power")}>Poteri</button>}
             {tool("exit", "Fuga o resa", g.exits)}
           </div>
           {g.pace.some((o) => o.type === "hold") && <p className="muted">Aspetta: passa la mano, e se l&apos;altro agisce tocca di nuovo a te. Finisci il round: non attacca più, ma può ancora difendersi.</p>}
@@ -432,7 +437,20 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
       {panel === "form" && (
         <>
           <p className="muted">Non costa azioni.</p>
-          <div className="pk-moves">{g.forms[0]?.modes.map((x) => <button key={x.id} className="pk-choice" disabled={busy} onClick={() => send({ type: "form", mode: x.id })}><strong>{x.text}</strong></button>)}</div>
+          <div className="pk-moves">{shapes.map((x) => <button key={x.id} className="pk-choice" disabled={busy} onClick={() => send({ type: "form", mode: x.id })}><strong>{x.text}</strong></button>)}</div>
+        </>
+      )}
+      {panel === "power" && (
+        <>
+          <p className="muted">Non costa azioni.{b.gear?.length > 0 && ` ${b.gear.map((x) => x.text).join(" · ")}.`}</p>
+          {powerGroups(powers).map((x) => x.key === "tera" ? (
+            <fieldset key={x.key} className="pk-aim pk-tera">
+              <legend>Teracristal: 1 Volontà, una volta per lotta. Che tipo diventa?</legend>
+              {x.list.map((p) => <button key={p.id} type="button" disabled={busy} style={{ "--type": TYPE_COLORS[p.type] }} onClick={() => send({ type: "form", mode: p.id })}>{p.title}</button>)}
+            </fieldset>
+          ) : (
+            <div key={x.key} className="pk-moves">{x.list.map((p) => <button key={p.id} className="pk-choice" disabled={busy} onClick={() => send({ type: "form", mode: p.id })}><strong>{p.title}</strong>{p.text && <small>{p.text}</small>}</button>)}</div>
+          ))}
         </>
       )}
       {panel === "will" && (
@@ -475,7 +493,7 @@ function MoveButton({ o, busy, send, aim, nameOf, campaignId }) {
   const flip = (id) => setOwn(at.includes(id) ? at.filter((x) => x !== id) : [...at, id]);
   const name = o.type === "clash" ? `Contrasta con ${o.name}` : o.type === "ice" ? `Rompi il ghiaccio con ${o.name}` : o.name;
   return (
-    <div className={`pk-choice move ${o.why ? "off" : ""}`}>
+    <div className={`pk-choice move ${o.why ? "off" : ""} ${o.power ? "power" : ""}`}>
       <button disabled={busy || !!o.why || at?.length === 0} onClick={() => send(choiceOf(o, { ...(o.hits > 1 ? { hits } : {}), ...(at ? { at } : {}), ...(o.modes ? { mode } : {}) }))}>
         <span className="pk-choice-head"><strong>{name}</strong><TypeTag type={o.move_type} /></span>
         <small>{o.type === "ice" ? `${diceText(o.dice)} di danno al ghiaccio` : rollText(o)}{seen.damage ? ` · danno circa ${diceText(seen.damage)}` : ""}{o.level ? ` · reazione ${o.level}` : ""}</small>

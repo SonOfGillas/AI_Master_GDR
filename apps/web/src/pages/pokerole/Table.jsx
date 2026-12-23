@@ -4,6 +4,7 @@ import { capital, money, search, TYPES } from "./data.js";
 import { GAPS, growBadges } from "./growth.js";
 import { TrainerGrowth } from "./Growth.jsx";
 import { AGES, label, NATURES, POCKET_HINTS, POCKETS } from "./labels.js";
+import { Face, FacePicker } from "./faces.jsx";
 import { HpBar, PkImage, Scale, TypeTag } from "./parts.jsx";
 import { rankLabel } from "./settings.js";
 
@@ -78,18 +79,23 @@ export function Team({ me, campaignId, open, run }) {
   );
 }
 
-export function TrainerSheet({ me, table, run, refresh, started }) {
+export function TrainerSheet({ me, table, run, refresh, started, campaignId }) {
+  const [picking, setPicking] = useState(false);
   const s = me.stats;
   const again = () => {
     if (window.confirm(`Cancello ${me.name}, i suoi Pokémon e la borsa, e ricominci la creazione da capo?`)) run((t) => t.startOver());
   };
   return (
     <article className="pk-entry">
-      <div>
+      <div className="pk-who">
+        <button type="button" className="pk-face-btn" aria-expanded={picking} onClick={() => setPicking(!picking)}><Face campaignId={campaignId} face={me.face} name={me.name} className="big" /><small>{picking ? "Chiudi" : "Cambia aspetto"}</small></button>
+        <div>
         <h2>{me.name}</h2>
         <p className="muted">{me.idea} · {AGES[me.age]} · Rango {rankLabel(me.rank)} · {money(me.money)}</p>
         {me.goals.length >= 3 && me.goals_done.length === me.goals.length && me.rank !== "campione" && <span className="pk-news-tags"><span>Hai raggiunto tutti i traguardi: puoi salire di rango, qui sotto</span></span>}
+        </div>
       </div>
+      {picking && <FacePicker campaignId={campaignId} value={me.face?.key ?? null} name={me.name} onChange={(key) => run((t) => t.setFace(key))} />}
       <HpBar hp={me.hp} />
       <dl className="pk-facts">
         <div><dt>Volontà</dt><dd>{me.will.now}/{me.will.max}</dd></div>
@@ -115,6 +121,7 @@ export function TrainerSheet({ me, table, run, refresh, started }) {
       <section>
         <h3>Medaglie</h3>
         <p className={me.badges.length ? "" : "muted"}>{me.badges.length ? me.badges.join(", ") : "Ancora nessuna."}</p>
+        {me.gear?.length > 0 && <p>Addosso, per oggi: {me.gear.join(" · ")}.</p>}
       </section>
       {!started && <button className="danger-text" onClick={again}>Ricomincia la creazione da capo</button>}
     </article>
@@ -177,9 +184,12 @@ export function Companions({ trainers, campaignId, open }) {
   if (!trainers.length) return <p className="muted">Nessun altro allenatore, per ora.</p>;
   return trainers.map((t) => (
     <section key={t.id} className="pk-companion">
-      <div>
-        <h3>{t.name}</h3>
-        <p className="muted">{[t.player && `Gioca ${t.player}`, t.idea, `Rango ${rankLabel(t.rank)}`].filter(Boolean).join(" · ")}</p>
+      <div className="pk-who">
+        <Face campaignId={campaignId} face={t.face} name={t.name} />
+        <div>
+          <h3>{t.name}</h3>
+          <p className="muted">{[t.player && `Gioca ${t.player}`, t.idea, `Rango ${rankLabel(t.rank)}`].filter(Boolean).join(" · ")}</p>
+        </div>
       </div>
       <HpBar hp={t.hp} />
       <div className="pk-grid">{t.team.map((p) => <PokemonCard key={p.id} p={p} campaignId={campaignId} onOpen={open} />)}</div>

@@ -111,3 +111,19 @@ export const WILLS = {
   luck: ["Tenta la sorte", "In questo round ritiri un dado fallito a ogni tiro"],
   fate: ["Sfida il destino", "Un successo sicuro nella prossima prova"],
 };
+
+/** Mega, Dynamax, crystals and bond (docs/PIANO_POKEROLE.md, chapter 13), each with its own; what comes before the first «:» or «.» is the title. */
+export function powerGroups(modes) {
+  const out = [];
+  for (const m of modes) {
+    const [key, type] = m.id.split(":");
+    const cut = key === "mega" ? m.text.indexOf(". ") : key === "tera" ? -1 : m.text.search(/: | per /);
+    const title = key === "tera" ? m.text.replace(/^Teracristal /, "") : cut > 0 ? m.text.slice(0, cut) : m.text;
+    const rest = cut > 0 ? m.text.slice(cut).replace(/^[:.\s]+/, "") : "";
+    const x = { id: m.id, type, title, text: rest && rest[0].toUpperCase() + rest.slice(1) };
+    const g = out.find((o) => o.key === key);
+    if (g) g.list.push(x);
+    else out.push({ key, list: [x] });
+  }
+  return out;
+}

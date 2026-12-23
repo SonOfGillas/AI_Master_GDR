@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Battle, ReactionSelect, SlotsFields } from "./Arena.jsx";
 import { chance, diceText, needText } from "./battle.js";
-import { money, search } from "./data.js";
+import { capital, money, search } from "./data.js";
+import { Face } from "./faces.jsx";
 import { EvolutionScene } from "./Growth.jsx";
 import { HpBar, PkImage, TypeTag } from "./parts.jsx";
 import { placeClass, weatherOf } from "./scene.js";
@@ -113,16 +114,16 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
 
   return (
     <div className="pk-story">
-      <Messages list={messages} running={running} campaignId={campaignId} />
-      {!v.fight && <SceneBar scene={v.scene} me={me} campaignId={campaignId} open={open} />}
+      <Messages list={messages} running={running} campaignId={campaignId} trainers={trainers} />
+      {!v.fight && <SceneBar scene={v.scene} climb={v.climb} me={me} campaignId={campaignId} open={open} />}
       {notice && <p className="pk-alert" role="alert">{notice}</p>}
       {others.map((e) => (
         <button key={e.id} className="pk-watch" onClick={() => setWatched(watched === e.trainer_id ? null : e.trainer_id)}>
           {watched === e.trainer_id ? "Chiudi la lotta" : `Guarda la lotta di ${e.trainer} contro ${e.name}`}
         </button>
       ))}
-      {watched && others.some((e) => e.trainer_id === watched) && <Watch key={watched} table={table} trainerId={watched} campaignId={campaignId} scene={v.scene} />}
-      {v.fight && battle && <Battle key={battle.id} b={battle} busy={busy} act={act} table={fighting} campaignId={campaignId} scene={v.scene} story />}
+      {watched && others.some((e) => e.trainer_id === watched) && <Watch key={watched} table={table} trainerId={watched} campaignId={campaignId} scene={v.scene} rival={others.find((e) => e.trainer_id === watched).face} />}
+      {v.fight && battle && <Battle key={battle.id} b={battle} busy={busy} act={act} table={fighting} campaignId={campaignId} scene={v.scene} story rival={v.encounters.find((e) => e.id === v.fight)?.face} />}
       {v.turn?.status === "failed" && (
         <div className="pk-alert" role="alert">
           <p>Il Master non è riuscito a rispondere. {v.turn.error}</p>
@@ -177,14 +178,19 @@ function Begin({ trainers, me, isAdmin, busy, notice, onStart }) {
 
 const Weather = ({ text }) => (weatherOf(text) ? <i className={`pk-weather ${weatherOf(text)}`} aria-hidden="true" /> : null);
 
-function SceneBar({ scene, me, campaignId, open }) {
+function SceneBar({ scene, climb, me, campaignId, open }) {
   return (
     <div className="pk-scene">
       {scene.place && (
         <div className={`pk-place pk-banner ${placeClass(scene)}`}>
           <Weather text={scene.weather} />
-          <div><strong>{scene.place}</strong><small>{[`Giorno ${scene.day}, ore ${scene.hour}`, scene.moment, scene.weather].filter(Boolean).join(" · ")}</small></div>
+          <div><strong>{scene.place}</strong><small>{[`Giorno ${scene.day}, ore ${scene.hour}`, scene.moment, scene.weather, climb].filter(Boolean).join(" · ")}</small></div>
         </div>
+      )}
+      {scene.people?.length > 0 && (
+        <ul className="pk-people" aria-label="Chi c'è">
+          {scene.people.map((p) => <li key={p.name}><Face campaignId={campaignId} face={p} name={p.name} /><span>{p.name}</span></li>)}
+        </ul>
       )}
       {me && (
         <div className="pk-strip" role="list" aria-label="La tua squadra">
@@ -201,7 +207,7 @@ function SceneBar({ scene, me, campaignId, open }) {
   );
 }
 
-function Messages({ list, running, campaignId }) {
+function Messages({ list, running, campaignId, trainers }) {
   const [all, setAll] = useState(false);
   // What was already there when the page opened is not acted out again.
   const [opened] = useState(() => list.at(-1)?.id ?? 0);
@@ -217,12 +223,12 @@ function Messages({ list, running, campaignId }) {
   return (
     <div className="pk-messages" aria-live="polite" aria-busy={running}>
       {shown.length < list.length && <button onClick={() => setAll(true)}>Mostra i messaggi precedenti ({list.length - shown.length})</button>}
-      {shown.map((m) => <div key={m.id} ref={m.id === master ? newest : null} className="pk-message"><Message m={m} campaignId={campaignId} fresh={m.id > opened} /></div>)}
+      {shown.map((m) => <div key={m.id} ref={m.id === master ? newest : null} className="pk-message"><Message m={m} campaignId={campaignId} face={trainers.find((t) => t.id === m.character_id)?.face} fresh={m.id > opened} /></div>)}
     </div>
   );
 }
 
-function Message({ m, campaignId, fresh }) {
+function Message({ m, campaignId, face, fresh }) {
   if (m.role === "system") {
     if (m.meta?.check) return <CheckResult text={m.content} c={m.meta.check} />;
     if (m.meta?.battle) return <BattleCard text={m.content} b={m.meta.battle} />;
@@ -233,7 +239,7 @@ function Message({ m, campaignId, fresh }) {
   return (
     <article className={`message ${oog ? `oog ${m.role}` : m.role}`}>
       {m.meta?.clock && <div className="story-clock"><strong>{m.meta.clock.text}</strong>{m.meta.clock.passed && <span>{m.meta.clock.passed}</span>}</div>}
-      <div className="message-head"><strong>{m.role === "master" ? "Master" : m.display_name}</strong>{m.role === "oog_question" && <small>domanda fuori gioco</small>}</div>
+      <div className="message-head">{face && m.role === "player" && <Face campaignId={campaignId} face={face} name={m.display_name} className="small" />}<strong>{m.role === "master" ? "Master" : m.display_name}</strong>{m.role === "oog_question" && <small>domanda fuori gioco</small>}</div>
       <div className="message-body">{m.content}</div>
       {m.meta?.train && <TrainResult t={m.meta.train} />}
     </article>
@@ -294,14 +300,16 @@ function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
     <section className="pk-ask" aria-label="Incontro">
       <div className={`pk-place pk-meeting ${placeClass(scene)}`}>
         <Weather text={scene.weather} />
+        {e.face && <Face campaignId={campaignId} face={e.face} name={e.name} className="rival" />}
         {e.look && <span className="pk-stand"><PkImage campaignId={campaignId} sha={e.look.portrait} alt={e.look.name ?? e.name} type={e.look.types[0]} /></span>}
         <div>
-          <h3>{e.kind === "wild" ? (e.count > 1 ? `Un branco: ${e.count} Pokémon selvatici` : `${e.name} selvatico`) : `${e.name} ${together ? "vi" : "ti"} sfida`}</h3>
+          <h3>{e.kind === "wild" ? (e.count > 1 ? `Un branco: ${e.count} Pokémon selvatici` : `${e.name} selvatico`) : `${capital(e.name)} ${together ? "vi" : "ti"} sfida`}</h3>
           {e.look && <span className="pk-types">{e.look.types.map((t) => <TypeTag key={t} type={t} />)}</span>}
         </div>
       </div>
       <p>{e.forced ? (e.count > 1 && e.kind === "wild" ? "Non c'è modo di evitarli." : "Non c'è modo di evitarlo.") : e.kind === "wild" ? e.count > 1 ? "Potete lottare, per batterli o catturarli. Oppure scrivi che cosa fai: avvicinarti piano, offrire da mangiare, andartene." : "Puoi lottare, per batterlo o catturarlo. Oppure scrivi che cosa fai: avvicinarti piano, offrirgli da mangiare, andartene." : "Puoi accettare la sfida, oppure scrivere che cosa fai."}{e.kind === "trainer" ? ` Ha ${e.count} Pokémon.` : ""}</p>
       {e.intro && <blockquote className="pk-tell"><span>{e.intro}</span></blockquote>}
+      {e.official && <p className="pk-note official"><strong>{e.official}.</strong>{e.double && " Si lotta in doppio: due Pokémon per parte."}</p>}
       {e.challenge && <p className="pk-note">{e.challenge}.</p>}
       {together && <p>Siete insieme: {party.map((p) => p.name).join(", ")}. {ready ? `Sei pronto. ${missing.length ? `Si aspetta ${missing.join(", ")}.` : ""}` : "La lotta comincia quando ognuno ha detto chi manda."}</p>}
       {able.length ? (
@@ -324,7 +332,7 @@ function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
   );
 }
 
-function Watch({ table, trainerId, campaignId, scene }) {
+function Watch({ table, trainerId, campaignId, scene, rival }) {
   const [b, setB] = useState(null);
   useEffect(() => {
     const load = () => table.storyBattle(trainerId).then((d) => setB(d.battle), () => {});
@@ -332,7 +340,7 @@ function Watch({ table, trainerId, campaignId, scene }) {
     const t = setInterval(load, 4_000);
     return () => clearInterval(t);
   }, [table, trainerId]);
-  return b ? <Battle b={b} busy={false} act={() => {}} table={null} campaignId={campaignId} scene={scene} watching /> : <p className="muted">Carico la lotta…</p>;
+  return b ? <Battle b={b} busy={false} act={() => {}} table={null} campaignId={campaignId} scene={scene} rival={rival} watching /> : <p className="muted">Carico la lotta…</p>;
 }
 
 function Services({ scene, me, table, busy, send, fail }) {

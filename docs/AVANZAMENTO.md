@@ -1573,3 +1573,38 @@ Nessuna chiamata nuova o cambiata: le lotte restano come approvate nella fase 7.
 ### Per pubblicare
 
 Prima l'API, poi il push della pagina, poi le 56 icone nel gioco vero: `python -m pokerole carica --campaign <id> --api <indirizzo>`.
+
+## Pokérole: personaggi del mondo e fase 9 (23/12/2026)
+
+**Stato:** scritti e provati in locale; distribuzione dei token approvata da Riccardo il 23/12/2026. Non pubblicati. Regole e scelte sono nei capitoli 12, 13 e 14 di `PIANO_POKEROLE.md`.
+
+### Che cosa c'è di nuovo
+
+- 492 personaggi canonici con squadra, carattere, voce e storia; sprite per i giocatori e per chi si affronta.
+- Megaevoluzione, Mosse Z, Dynamax, Teracristal e legame, usati anche dagli avversari più forti.
+- Palestre con medaglia, Torneo, Superquattro, Campione; avversari che ritornano cresciuti; leggendari unici.
+- Scheda dell'allenatore: volto, medaglie, cariche del giorno.
+
+### Corretto strada facendo
+
+- Dopo una lotta, uno strumento che non fosse una cura o una Ball e stava nella tasca piccola andava perso.
+- Una persona inventata con il nome di un personaggio famoso ne prendeva squadra e volto.
+
+### Token
+
+| Chiamata | Prima | Adesso |
+|---|---|---|
+| Piano, istruzioni | 12.212 caratteri (V5) | 13.081 (V7) |
+| Piano, blocco `personaggi_del_mondo` | – | 221–346 token misurati, massimo 900 |
+| Piano, blocco `sfide` | – | 184 token misurati, massimo 700; vuoto se non c'entra |
+| Narratore, istruzioni | 4.055 caratteri (V3) | 4.174 (V4) |
+| Narratore, blocco `voci` | – | circa 60 token |
+| Scenario, istruzioni | 3.396 caratteri (V2) | 3.487 (V3) |
+| Lotte, riassunto, master plan, preparazione | invariati | invariati |
+
+Nessuna chiamata in più.
+
+### Prove
+
+- API: 409 test. Lotte simulate con i dati veri: oltre 4.200 in tutta la fase, nessun errore.
+- Dal vivo in locale: sfida in palestra, Megaevoluzione, pannello «Poteri», a 1280 e 390.

@@ -215,6 +215,8 @@ export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
 function reshapes(engine: Engine, me: Mon, options: Option[], by: Mon | null): Choice | null {
   const o = options.find((x) => x.type === "form");
   if (o?.type !== "form") return null;
+  const great = by ? null : powered(engine, me, o.modes);
+  if (great) return { type: "form", mode: great };
   const take = (id: string | undefined): Choice | null => (id ? { type: "form", mode: id } : null);
   const coming = by ? engine.b.ask?.play?.move : null;
   if (by && coming) {
@@ -234,6 +236,26 @@ function reshapes(engine: Engine, me: Mon, options: Option[], by: Mon | null): C
     if (now ? now.support && me.moves.some((id) => engine.book.moves[id]!.category !== "supporto") : !stances.length && me.hp <= me.max * 0.6) return take(form);
   }
   if (find("rischio") && me.moves.filter((id) => engine.book.moves[id]!.fx.low > 0).length * 2 >= me.moves.length) return take("rischio");
+  return null;
+}
+
+/** When a trainer who has them uses its stones: at once those that heal, the others when the blow is worth it. */
+function powered(engine: Engine, me: Mon, modes: { id: string; power?: boolean }[]): string | null {
+  const all = modes.filter((x) => x.power).map((x) => x.id);
+  if (!all.length) return null;
+  const mega = all.find((x) => x.startsWith("mega:"));
+  // With its HP still full there is nothing to win back, but its last one does not wait.
+  if (mega && (me.hp <= me.max * 0.7 || !engine.bench(me.team).length)) return mega;
+  if (all.includes("max:") && (me.hp >= me.max / 2 || !engine.bench(me.team).length)) return "max:";
+  const foe = engine.foes(me)[0];
+  if (foe && all.some((x) => x.startsWith("tera:"))) {
+    // The type of its best blow against who stands in front: that is where the crystal helps the most.
+    const blows = me.moves.map((id) => engine.book.moves[id]!).filter((x) => x.category !== "supporto").map((x) => ({ type: engine.typeOf(me, x), v: (engine.against(me, foe, x, { seen: true }) ?? -9) + (me.types.includes(engine.typeOf(me, x)) ? 0.5 : 0) })).sort((x, y) => y.v - x.v);
+    if (blows[0] && blows[0].v >= 0) return `tera:${blows[0].type}`;
+  }
+  if (all.includes("legame:5") && me.hp <= me.max / 3) return "legame:5";
+  if (all.includes("legame:2") && (me.status.sonno || me.status.veleno || me.status.intossicazione || me.status.bruciatura)) return "legame:2";
+  if (all.includes("legame:3")) return "legame:3";
   return null;
 }
 

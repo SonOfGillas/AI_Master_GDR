@@ -165,6 +165,10 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | `GET /matches/:id/pokerole/growth` | giocatore | Rango dell'allenatore: che cosa manca, punti da distribuire, traguardi proposti dal Master |
 | `POST /matches/:id/pokerole/growth` | giocatore | `{ spread: { attributes, social, skills }, goals }`: sale di rango, con i traguardi nuovi |
 | `GET /matches/:id/pokerole/training` | giocatore | Chi può allenarsi, in che cosa, con quale probabilità, e il cibo che aiuta |
+| `GET /campaigns/:c/pokerole/sprites` | chi è nel gioco, admin | I volti fra cui un giocatore può scegliere |
+| `GET /campaigns/:c/pokerole/sprites/:key` | chi è nel gioco, admin | L'immagine di un volto |
+| `PUT /matches/:id/pokerole/face` | giocatore | `{ key }`: il volto del proprio allenatore; `null` lo toglie |
+| `GET`, `POST /admin/campaigns/:c/pokerole/people`, `POST …/people/finish` | admin | Personaggi e sprite del gioco: che cosa c'è già, caricamento a lotti, pulizia di ciò che non c'è più |
 | `POST /matches/:id/pokerole/bag` | giocatore | `{ item, from, to, qty }`: da una tasca all'altra |
 | `GET /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | Scheda completa, con i dadi già contati |
 | `PATCH /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | `{ place?, index?, nickname?, held?, ability? }`: squadra o Box, posizione, soprannome, strumento tenuto, abilità usata in lotta |

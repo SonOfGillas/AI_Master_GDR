@@ -4,6 +4,7 @@ import { coverage, isRepeat, repeatedIn, samePerson, type Told } from "../../mat
 import { clip } from "../../match/prep";
 import { CHALLENGE_IDS } from "./battle";
 import { LEVELS, PLACES } from "./encounters";
+import { CUPS } from "./league";
 
 // What the planner answers (prompts.ts), read with patience: too long is shortened, unknown fields are ignored, a
 // bad item is dropped without losing the rest. The server decides what becomes of it (story.ts).
@@ -36,7 +37,9 @@ export const PlanSchema = z.object({
   ore: z.coerce.number().catch(0).transform((n) => Math.min(24 * 14, Math.max(0, Math.round(n)))).default(0),
   incontro: maybe(z.object({ chi: Text(160), specie: List(Text(60), 3), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge })),
   /** `presentazione` and `battuta`: who the challenger is and what they say, for the telling and for the page. */
-  lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge })),
+  lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge,
+    /** An official challenge (league.ts). */
+    gara: z.enum(CUPS).nullable().catch(null).default(null), medaglia: S(80).catch("").default(""), tipo: S(40).catch("").default(""), doppia: Bool })),
   chiudi_incontri: List(z.object({ chi: Text(60), esito: z.enum(["evitato", "fugge", "si_unisce"]).catch("evitato") }), 4),
   /** Wild ones who go along with a trainer by their own choice, whether or not their encounter is still open. */
   si_uniscono: List(z.object({ chi: Text(60), pokemon: Text(60) }), 2),
@@ -68,7 +71,7 @@ export const ScenarioSchema = z.object({
   luoghi: List(z.object({ nome: Text(80), tipo: S(80).default(""), cosa_c_e: S(400).default(""), segreto: S(300).default("") }), 14),
   persone: List(z.object({ nome: Text(80), ruolo: S(160).default(""), vuole: S(300).default(""), nasconde: S(300).default(""), voce: S(160).default("") }), 16),
   gruppi: List(z.object({ nome: Text(80), vuole: S(300).default(""), come: S(300).default("") }), 4),
-  palestre: List(z.object({ luogo: Text(80), capo: S(80).default(""), tipo: S(40).default(""), prova: S(300).default("") }), 8),
+  palestre: List(z.object({ luogo: Text(80), capo: S(80).default(""), tipo: S(40).default(""), prova: S(300).default(""), medaglia: S(80).default("") }), 8),
   sorprese: List(Text(300), 6),
   finale: S(700).default(""),
 });

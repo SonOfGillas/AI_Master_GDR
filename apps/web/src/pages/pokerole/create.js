@@ -9,6 +9,8 @@ export const ATTRIBUTES = ["forza", "destrezza", "vitalita", "speciale", "percez
 export const emptyPokemon = () => ({ nickname: "", nature: "", attributes: {}, social: {}, skills: {}, moves: [] });
 export const emptyDraft = (goals = []) => ({
   step: 0,
+  /** The sprite: saved after the trainer, and nothing is lost without. */
+  face: null,
   trainer: { name: "", idea: "", background: "", age: "adolescente", nature: "", attributes: {}, social: {}, skills: {}, goals },
   species: null,
   pokemon: emptyPokemon(),

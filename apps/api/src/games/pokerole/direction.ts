@@ -417,7 +417,7 @@ export function renderScenario(s: Scenario): string[] {
     s.finale ? `Finale: ${s.finale}` : "",
     ...s.gruppi.map((g) => `Gruppo: ${g.nome}. Vuole: ${g.vuole}. Come agisce: ${g.come}`),
     ...s.persone.map(person), ...s.luoghi.map(place),
-    ...s.palestre.map((g) => `Palestra: ${g.luogo}, ${g.capo}, tipo ${g.tipo}. ${g.prova}`),
+    ...s.palestre.map((g) => `Palestra: ${g.luogo}, ${g.capo}, tipo ${g.tipo}${g.medaglia ? `, ${g.medaglia}` : ""}. ${g.prova}`),
     ...s.sorprese.map((x) => `Sorpresa possibile: ${x}`),
   ].filter(Boolean);
 }

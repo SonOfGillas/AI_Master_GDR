@@ -515,6 +515,36 @@ describe("the story in a match", () => {
     expect([me.team[0].hp, me.money]).toEqual([{ now: 5, max: 5 }, 300]);
   });
 
+  it("a gym: the medal comes from the server, once, and the leader comes back with the same team", async () => {
+    let step = 0;
+    const lotta = { chi: "Ada", avversario: "Orsola, capopalestra", presentazione: "Orsola aspetta al centro della vasca.", battuta: "Avanti!", specie: ["Granchione"], livello: "facile", gara: "palestra", medaglia: "Scoglio", tipo: "acqua" };
+    const s = await story({ planner: () => (++step === 2 || step === 4 ? plan({ lotta }) : plan()) });
+    const beat = async () => {
+      await s.act({ do: "fight", team: [], reactions: "incassa" });
+      const see = async () => (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
+      let b = await see();
+      for (let i = 0; i < 200 && !b.over; i++) {
+        const o = b.ask.options.find((x: any) => x.type === "move" && x.category !== "supporto" && !x.why) ?? b.ask.options.find((x: any) => ["take", "finish"].includes(x.type));
+        b = (await call("POST", `${s.base}/story/battle`, { do: "choose", seq: b.seq, choice: { type: o.type, ...(o.move ? { move: o.move } : {}) } }, s.a)).data.battle;
+      }
+      await call("POST", `${s.base}/story/battle`, { do: "close", seq: b.seq }, s.a);
+      await s.drain();
+      return b.over.result as string;
+    };
+    const v = await s.turn("Entro in palestra");
+    expect(v.encounters[0]).toMatchObject({ name: "Orsola", official: "Sfida in palestra: in palio Medaglia Scoglio", double: false });
+    const result = await beat();
+    const me = await s.table();
+    expect(me.badges).toEqual(result === "won" ? ["Medaglia Scoglio"] : []);
+    expect(result).toBe("won");
+    const asked = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(asked).toContain("riceve Medaglia Scoglio");
+    expect(asked).toMatch(/Già affrontati[\s\S]*Orsola: 1 lotta, ne ha perse 1; ha Granchione/);
+    // Undone, the medal goes back.
+    expect((await s.admin({ do: "undo" })).status).toBe(200);
+    expect((await s.table()).badges).toEqual([]);
+  });
+
   it("a challenger is introduced, and their Pokémon never becomes a wild one", async () => {
     let step = 0;
     const lotta = { chi: "Ada", avversario: "Mirta, una barcaiola", presentazione: "Mirta ha le maniche arrotolate e vuole il molo per sé", battuta: "«Vediamo se sai stare a galla!»", specie: ["Granchione"], livello: "facile" };

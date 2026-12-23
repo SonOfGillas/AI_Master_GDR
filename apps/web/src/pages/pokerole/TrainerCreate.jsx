@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { capital, search, TYPES, money } from "./data.js";
 import { cost, emptyDraft, emptyPokemon, left, missing, moveLimit, pokemonRoom, step, toRequest, trainerRoom } from "./create.js";
+import { FacePicker } from "./faces.jsx";
 import { AGES, GOALS, HINTS, label, NATURES } from "./labels.js";
 import { MoveCard, PkImage, PointRow, TypeTag } from "./parts.jsx";
 import { rankLabel } from "./settings.js";
@@ -86,7 +87,8 @@ export default function TrainerCreate({ matchId, campaignId, settings, table, fa
   const create = async () => {
     setSaving(true);
     try {
-      const view = await table.create(toRequest(draft));
+      let view = await table.create(toRequest(draft));
+      if (draft.face) view = await table.setFace(draft.face).catch(() => view);
       forget();
       onCreated(view);
     } catch (err) {
@@ -135,7 +137,7 @@ function NaturePicker({ value, onChange }) {
   );
 }
 
-function Who({ draft, trainer, data }) {
+function Who({ draft, setDraft, trainer, data, campaignId }) {
   const t = draft.trainer;
   const goal = (i, text) => trainer({ goals: t.goals.map((g, j) => (j === i ? text : g)) });
   return (
@@ -157,6 +159,7 @@ function Who({ draft, trainer, data }) {
         </div>
       </fieldset>
       <NaturePicker value={t.nature} onChange={(nature) => trainer({ nature })} />
+      <FacePicker campaignId={campaignId} value={draft.face ?? null} name={t.name} onChange={(face) => setDraft((d) => ({ ...d, face }))} />
       <label className="pk-field"><span>Storia (facoltativa)</span><textarea rows={4} value={t.background} onChange={(e) => trainer({ background: e.target.value })} maxLength={2000} placeholder="Da dove viene, cosa cerca, chi ha lasciato a casa" /></label>
       <fieldset>
         <legend>Traguardi</legend>

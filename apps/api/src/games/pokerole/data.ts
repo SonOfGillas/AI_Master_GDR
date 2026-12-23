@@ -1,3 +1,4 @@
+import { GEAR, MEGA_STONE, TERA_CRYSTAL } from "./powers";
 import { z } from "zod";
 
 import { sha256Hex } from "../../auth";
@@ -216,7 +217,8 @@ export class PokeroleData {
   /** The whole list of a kind, as JSON text. */
   list(kind: Kind): string {
     const rows = this.sql.exec<{ card_json: string }>("SELECT card_json FROM pk_entries WHERE kind = ? ORDER BY ord, rowid", kind).toArray();
-    return `{"entries":[${rows.map((r) => r.card_json).join(",")}]}`;
+    const ours = kind === "items" && rows.length ? Object.values(GEAR).map((i) => card("items", i, false)) : [];
+    return `{"entries":[${[...rows.map((r) => r.card_json), ...ours].join(",")}]}`;
   }
 
   /** The species a new trainer may choose from, as list rows. */
@@ -237,17 +239,18 @@ export class PokeroleData {
    * right types, better from this region. Never a Mega. `named`: the ranks the Master's own choices may be of, when
    * they are more than those of the others: who has already been seen in the story is not swapped for somebody else.
    */
-  meet(q: { names: string[]; named?: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean }): string[] {
+  meet(q: { names: string[]; named?: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean; not?: string[] }): string[] {
     const marks = (xs: string[]) => xs.map(() => "?").join(",");
     // Legendary and mythical ones, and forms that exist only in battle: where the others have "Pokémon this or that"
     // the book says something else (that nothing is known of them, a file number).
     const known = q.legends ? "" : "AND json_extract(data_json, '$.category') LIKE '%Pokémon%'";
     const base = `SELECT id FROM pk_entries WHERE kind = 'species' ${known} AND json_extract(card_json, '$.stage') <> 'mega' AND json_extract(card_json, '$.rank') IN (${marks(q.ranks)})`;
-    const run = (more: string, ...args: string[]) => this.sql.exec<{ id: string }>(`${base} ${more} ORDER BY random() LIMIT ?`, ...q.ranks, ...args, q.n).toArray().map((r) => r.id);
+    const run = (more: string, ...args: string[]) => this.sql.exec<{ id: string }>(`${base} ${more} ORDER BY random() LIMIT ?`, ...q.ranks, ...args, q.n + (q.not?.length ?? 0)).toArray().map((r) => r.id).filter((id) => !q.not?.includes(id));
     const wide = q.named ?? q.ranks;
-    const out = q.names.flatMap((n) => this.sql.exec<{ id: string }>(
+    const spare = (ids: string[]) => ids.filter((id) => !q.not?.includes(id));
+    const out = spare(q.names.flatMap((n) => this.sql.exec<{ id: string }>(
       `SELECT id FROM pk_entries WHERE kind = 'species' ${known} AND json_extract(card_json, '$.stage') <> 'mega' AND json_extract(card_json, '$.rank') IN (${marks(wide)}) AND json_extract(card_json, '$.name') = ? COLLATE NOCASE ORDER BY random() LIMIT 1`, ...wide, n,
-    ).toArray().map((r) => r.id));
+    ).toArray().map((r) => r.id)));
     const types = `AND EXISTS (SELECT 1 FROM json_each(card_json, '$.types') WHERE value IN (${marks(q.types)}))`;
     const region = "AND json_extract(card_json, '$.region') = ? COLLATE NOCASE";
     if (out.length < q.n && q.types.length && q.region) out.push(...run(`${types} ${region}`, ...q.types, q.region));
@@ -258,7 +261,14 @@ export class PokeroleData {
 
   /** An entry by its name, as someone writes it. */
   named(kind: Kind, name: string): string | null {
+    const ours = kind === "items" ? Object.values(GEAR).find((i) => i.id === name || i.name.toLowerCase() === name.trim().toLowerCase()) : null;
+    if (ours) return ours.id;
     return this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = ? AND (json_extract(card_json, '$.name') = ? COLLATE NOCASE OR id = ?) LIMIT 1", kind, name.trim(), name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")).toArray()[0]?.id ?? null;
+  }
+
+  /** The names of some species, in the same order; the unknown ones are left out. */
+  titles(ids: string[]): string[] {
+    return ids.flatMap((id) => this.sql.exec<{ name: string }>("SELECT json_extract(card_json, '$.name') AS name FROM pk_entries WHERE kind = 'species' AND id = ?", id).toArray().map((r) => r.name));
   }
 
   /** Some whole entries at once, corrections applied, as JSON text by kind and id; the unknown ones are left out. */
@@ -291,6 +301,16 @@ export class PokeroleData {
         for (const a of (this.entry("species", r.id)?.entry as SpeciesEntry | undefined)?.abilities ?? []) abilities.add(a);
       }
     }
+    // Who holds a stone may become something else, or blow in another way.
+    if (items.has(MEGA_STONE)) for (const id of ids.species ?? []) {
+      const num = (this.entry("species", id)?.entry as SpeciesEntry | undefined)?.num;
+      if (num == null) continue;
+      for (const r of this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = 'species' AND json_extract(card_json, '$.num') = ? AND json_extract(card_json, '$.stage') = 'mega'", num)) {
+        species.add(r.id);
+        for (const a of (this.entry("species", r.id)?.entry as SpeciesEntry | undefined)?.abilities ?? []) abilities.add(a);
+      }
+    }
+    if (items.has(TERA_CRYSTAL)) moves.add("terascoppio");
     if ([...abilities].some((a) => /la poké ball non si rompe/i.test(text("abilities", a)))) {
       for (const r of this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = 'items' AND json_extract(data_json, '$.effect') IN ('4 dadi', '6 dadi', '8 dadi')")) items.add(r.id);
     }
@@ -348,7 +368,7 @@ export class PokeroleData {
   /** An entry with the admin's corrections applied; `original` is what the import said about the corrected fields. */
   entry(kind: Kind, id: string): { entry: Entry; original: Entry | null } | null {
     const r = this.sql.exec<{ data_json: string; edit_json: string | null }>("SELECT data_json, edit_json FROM pk_entries WHERE kind = ? AND id = ?", kind, id).toArray()[0];
-    if (!r) return null;
+    if (!r) return kind === "items" && Object.hasOwn(GEAR, id) ? { entry: { ...GEAR[id]! }, original: null } : null;
     const data = JSON.parse(r.data_json) as Entry;
     const edit = r.edit_json ? (JSON.parse(r.edit_json) as Entry) : null;
     return { entry: { ...data, ...edit }, original: edit && Object.fromEntries(Object.keys(edit).map((k) => [k, data[k] ?? null])) };

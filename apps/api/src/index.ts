@@ -7,7 +7,7 @@ import { MemoryEditSchema, type LockedPlan } from "./match/turn";
 import { pushConfigured, validPushEndpoint } from "./push";
 import { characterRoutes } from "./routes/characters";
 import { contentRoutes } from "./routes/content";
-import { pokeroleIcon, pokeroleImage, pokeroleRoutes } from "./routes/pokerole";
+import { pokeroleGallery, pokeroleIcon, pokeroleImage, pokeroleRoutes, pokeroleSprite } from "./routes/pokerole";
 import { pokeroleMatchRoutes } from "./routes/pokerole-match";
 import {
   allowedOrigin,
@@ -542,6 +542,14 @@ const pkIcon: Handler = async ({ env, caller, params }) => {
   requirePokerole((await requireCampaignAccess(env, caller, params[0]!)).game);
   return pokeroleIcon(env, params[0]!, params[1]!);
 };
+const pkGallery: Handler = async ({ env, caller, params }) => {
+  requirePokerole((await requireCampaignAccess(env, caller, params[0]!)).game);
+  return pokeroleGallery(env, params[0]!);
+};
+const pkSprite: Handler = async ({ env, caller, params }) => {
+  requirePokerole((await requireCampaignAccess(env, caller, params[0]!)).game);
+  return pokeroleSprite(env, params[0]!, params[1]!);
+};
 
 async function creationCampaign(env: Env, caller: Caller, campaignId: string) {
   const keyHash = requirePlayer(caller);
@@ -658,6 +666,8 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", new RegExp(`^/campaigns/${SEG}$`), getCampaign],
   ["GET", new RegExp(`^/campaigns/${SEG}/pokerole/images/${SEG}$`), pkImage],
   ["GET", new RegExp(`^/campaigns/${SEG}/pokerole/icons/${SEG}$`), pkIcon],
+  ["GET", new RegExp(`^/campaigns/${SEG}/pokerole/sprites$`), pkGallery],
+  ["GET", new RegExp(`^/campaigns/${SEG}/pokerole/sprites/${SEG}$`), pkSprite],
   ["GET", new RegExp(`^/matches/${SEG}$`), getMatch],
   ["GET", new RegExp(`^/matches/${SEG}/seats$`), getSeats],
   ["POST", new RegExp(`^/matches/${SEG}/seats/${SEG}/claim$`), claimSeat],

@@ -4,6 +4,7 @@ import { coverage, abilityFx, heldFx, moveFx, remedy, SCENE, type Coverage, type
 import { ATTRIBUTES, label, moveDice, RANK_POINTS, pokemonStats, rankIndex, type Pokemon, type PokemonStats } from "./rules";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
 import type { Dex } from "./table";
+import { baseOf, bondOf, crystalOf, isMade, isMax, isStone, isZeta, maxId, maxMove, MEGA_STONE, TERA_CRYSTAL, zetaId, zetaMove } from "./powers";
 import { effectiveness, type PkType } from "./types";
 
 // The battle, one against one (docs/PIANO_POKEROLE.md, chapter 4; rulebook pp. 54–95). Pure code: a state, a
@@ -59,7 +60,9 @@ export type Challenge = keyof typeof CHALLENGES;
 export const CHALLENGE_IDS = Object.keys(CHALLENGES) as [Challenge, ...Challenge[]];
 export interface Place { challenges: Challenge[]; /** Cover for whoever takes it: 0 none, 1–3 more defence. */ cover: 0 | 1 | 2 | 3;
   /** Where it is (PLACES, encounters.ts): some moves draw on it. */
-  habitat?: string }
+  habitat?: string;
+  /** A stadium, or a place of the League: here a Pokémon can grow out of all measure. */
+  arena?: boolean }
 /** What the surroundings lend to a move: their types, and the problem they cause (rulebook p. 546). */
 const AROUND: Record<string, { types: PkType[]; status: Status | "forza" }> = {
   citta: { types: ["acciaio", "elettro"], status: "paralisi" }, pianura: { types: ["erba"], status: "sonno" }, foresta: { types: ["coleottero", "veleno"], status: "veleno" }, acqua: { types: ["acqua"], status: "forza" },
@@ -78,6 +81,8 @@ export interface Book {
     thrown?: number }>;
   /** The shapes those of this battle can take. */
   forms?: Record<string, FormEntry>;
+  /** The Mega evolutions someone here could reach, and what they start from. */
+  megas?: Record<string, FormEntry>;
 }
 export type FormEntry = Pick<SpeciesEntry, "id" | "num" | "name" | "form" | "full_name" | "types" | "attributes" | "hp" | "abilities" | "portrait" | "sprite" | "weight_kg" | "stage">;
 /** The power of a move the rulebook leaves to the Narrator: that of the strongest common blows. */
@@ -97,8 +102,12 @@ export function makeBook(dex: Dex): Book {
   const shapes = new Map<number, SpeciesEntry[]>();
   for (const s of Object.values(dex.species)) if (s.num !== null && s.stage !== "mega" && s.abilities.length) shapes.set(s.num, [...(shapes.get(s.num) ?? []), s]);
   const forms = [...shapes.values()].filter((all) => all.length > 1 && (sings || all.some((s) => s.abilities.some((a) => abilities[a]?.fx?.is?.includes("form"))))).flat();
+  const entry = ({ id, num, name, form, full_name, types, attributes, hp, abilities: can, portrait, sprite, weight_kg, stage }: SpeciesEntry): FormEntry => ({ id, num, name, form, full_name, types, attributes, hp, abilities: can, portrait, sprite, weight_kg, stage });
+  const mega = Object.values(dex.species).filter((s) => s.stage === "mega" && s.num !== null);
+  const megas = mega.length ? Object.values(dex.species).filter((s) => mega.some((x) => x.num === s.num)) : [];
   return {
     moves,
+    ...(megas.length ? { megas: Object.fromEntries(megas.map((x) => [x.id, entry(x)])) } : {}),
     ...(forms.length ? { forms: Object.fromEntries(forms.map(({ id, num, name, form, full_name, types, attributes, hp, abilities: can, portrait, sprite, weight_kg, stage }) => [id, { id, num, name, form, full_name, types, attributes, hp, abilities: can, portrait, sprite, weight_kg, stage }])) } : {}),
     abilities,
     items: Object.fromEntries(Object.values(dex.items).map((i: ItemEntry) => [i.id, { name: i.name, effect: i.effect ?? i.description, berry: i.id.startsWith("bacca"), fx: heldFx(i), remedy: remedy(i), seal: seal(i), thrown: !i.id.startsWith("bacca") ? 4 : /non comune/i.test(i.rarity ?? "") ? 2 : /rara/i.test(i.rarity ?? "") ? 3 : 1 }])),
@@ -216,6 +225,17 @@ export interface Mon {
   hue?: number;
   /** Poisoned by whom; whose it was before it changed sides. */
   snare?: string; origin?: { side: Side; team: number };
+  // ---- phase 9 (powers.ts) ----
+  /** What it was before its Mega evolution: that is how it will be again. */
+  mega?: { form: string; hp: number; will: number; status: Mon["status"]; fell?: boolean };
+  /** Its crystal type, and those it was born with; the first blow after it is the strongest. */
+  tera?: { type: PkType; was: PkType[]; first: boolean };
+  /** Grown out of all measure: until which round, the HP it has more, the moves it had. */
+  max_form?: { until: number; extra: number; plus: number; giant: boolean; moves: string[] };
+  /** The next roll is made twice; what it gets back when it gives its all. */
+  redo?: boolean; trusts?: boolean;
+  /** Down, but still on its feet until the round ends. */
+  stands?: boolean;
   /** What it really is, while something makes it different; it comes back when it leaves the field. */
   self?: Pick<Mon, "types" | "ability" | "moves" | "stats" | "portrait" | "sprite" | "weight">;
 }
@@ -257,6 +277,15 @@ interface Team {
   bag: { id: string; qty: number; doses: number | null }[];
   /** Balls that did not hold but are still good: picked up at the end. */
   thrown?: string[];
+  gear?: Gear;
+}
+/** What its trainer wears (powers.ts), and what of it has gone in this battle. */
+export interface Gear {
+  mega?: { left: number; spent: number };
+  /** `free`: today's has not been used; otherwise it costs Will to both, and this is the trainer's. */
+  zeta?: { free: boolean; will: number; used?: string; paid?: number };
+  max?: { used?: string };
+  tera?: { used?: string };
 }
 
 export interface Play {
@@ -305,7 +334,9 @@ export type Option =
       /** Those to choose among, when there is a choice: `max` of them at most. Without it nobody chooses. */
       targets?: Aim[]; max?: number;
       /** Something else to choose, when the move asks for it. */
-      modes?: { id: string; text: string }[] }
+      modes?: { id: string; text: string }[];
+      /** It spends something of the trainer's: nobody chooses it for them. */
+      power?: boolean }
   | { type: "hold" } | { type: "finish" }
   | { type: "switch"; to: string; when: "now" | "end"; costs?: boolean; why?: string }
   | { type: "item"; item: string; targets: string[]; max: number }
@@ -323,7 +354,7 @@ export type Option =
   | { type: "clash"; move: string; dice: number; need: number; minus: number; eff: number | null }
   | { type: "will"; use: "pain" | "luck" | "fate" }
   /** Something it may change in itself, for nothing: its shape, its type, what it is ready to risk. */
-  | { type: "form"; modes: { id: string; text: string }[] };
+  | { type: "form"; modes: { id: string; text: string; power?: boolean }[] };
 
 export interface Ask {
   side: Side;
@@ -413,6 +444,7 @@ export interface TeamInput {
   inside?: boolean;
   /** The first one tries to catch them unaware. */
   ambush?: boolean;
+  gear?: Gear;
 }
 
 /** A battle saved when there was one team, and one in the field, on each side. */
@@ -488,7 +520,7 @@ function makeMon(i: MonInput, side: Side, team: number, book: Book, settings: Po
     status, up: {}, down: {}, own: {}, stack: {}, blur: 0, marks: {}, disabled: null, torment: [], pain_off: 0, luck: false, fate: false, fated: false, lock: 0, boosted: null,
     shield: null, shields: { round: 0, streak: 0 }, charge: null, recharge: 0, frenzy: null, healed: 0, hurt: false, hurt_by: null, hits: [], missed: false, took: null, since: 0,
     once: [], count: {}, leftovers: 0, flinched: 0, yawn: 0, wish: 0, kit: i.held, ...(s.stage === "finale" || s.stage === "mega" ? { final: true } : {}), ...(i.gap ? { gap: i.gap } : {}), num: s.num,
-    ...(book.forms?.[s.id] ? { form: s.id, grown: { attributes: p.attributes, social: p.social, skills: p.skills, rank: p.rank, max: stats.hp } } : {}),
+    ...(book.forms?.[s.id] ?? book.megas?.[s.id] ? { form: s.id, grown: { attributes: p.attributes, social: p.social, skills: p.skills, rank: p.rank, max: stats.hp } } : {}),
     ...(fx?.ice && s.full_name.toLowerCase().includes(fx.ice.word) ? { ice: fx.ice.hp } : {}),
   };
 }
@@ -539,6 +571,17 @@ function rest(m: Mon) {
   for (const s of ["confusione", "tentennamento", "infatuazione"] as const) delete m.status[s];
   if (m.self) Object.assign(m, m.self);
   delete m.self;
+  shrink(m);
+}
+/** Back to its size: what it had more of goes first, then its own HP stay as they are. */
+function shrink(m: Mon) {
+  const x = m.max_form;
+  if (!x) return;
+  delete m.max_form;
+  m.max -= x.plus;
+  if (m.hp > 0) m.hp = Math.min(m.max, Math.max(1, m.hp - x.extra));
+  m.moves = x.moves;
+  if (m.self) m.self.moves = x.moves;
 }
 /** To call before changing what one is. */
 function keep(m: Mon) {
@@ -586,6 +629,8 @@ export class Engine {
   constructor(b: Battle, readonly book: Book, private dice: Dice) {
     this.b = modern(b);
     book.moves[SCUFFLE] ??= scuffle();
+    // The moves made along the way are not in the book that was saved: they are made again from their names.
+    if (this.b.teams.some((t) => t.gear)) for (const id of new Set(JSON.stringify(this.b).match(/~(max|z):[^"\\]+/g) ?? [])) this.made(id);
   }
 
   static start(kind: Battle["kind"], input: TeamInput[], book: Book, settings: PokeroleSettings, dice: Dice, dark = 0, place: Place | null = null): Engine {
@@ -594,7 +639,7 @@ export class Engine {
       const side = t.side ?? (i === 1 ? 1 : 0);
       for (const m of t.mons) mons[m.id] = makeMon(m, side, i, book, settings);
       const slots = t.slots ?? 1;
-      return { name: t.name, side, trainer: t.trainer, active: t.mons.filter((m) => mons[m.id]!.hp > 0).slice(0, slots).map((m) => m.id), slots, acts: 0, swaps: 0, moved: false, next: {}, flee: false, bag: t.bag ?? [] };
+      return { name: t.name, side, trainer: t.trainer, active: t.mons.filter((m) => mons[m.id]!.hp > 0).slice(0, slots).map((m) => m.id), slots, acts: 0, swaps: 0, moved: false, next: {}, flee: false, bag: t.bag ?? [], ...(t.gear ? { gear: structuredClone(t.gear) } : {}) };
     });
     for (const [i, t] of input.entries()) if (t.trainer?.body) {
       const h = makeHuman(t.name, t.trainer.body, teams[i]!.side, i);
@@ -603,7 +648,7 @@ export class Engine {
     }
     tellApart(Object.values(mons), teams);
     if (input[0]?.ambush && teams[0]!.active[0]) mons[teams[0]!.active[0]]!.marks.ambush = SCENE;
-    const e = new Engine({ ...(place && (place.cover || place.challenges.length || place.habitat) ? { place } : {}), kind, settings, round: 0, turn: 0, sides: [{ hazards: {}, screens: {} }, { hazards: {}, screens: {} }], teams, mons, last: null, weather: null, terrain: null, mute: {}, tasks: [{ t: "start" }], ask: null, over: null, ...(dark ? { dark } : {}) }, book, dice);
+    const e = new Engine({ ...(place && (place.cover || place.challenges.length || place.habitat || place.arena) ? { place } : {}), kind, settings, round: 0, turn: 0, sides: [{ hazards: {}, screens: {} }, { hazards: {}, screens: {} }], teams, mons, last: null, weather: null, terrain: null, mute: {}, tasks: [{ t: "start" }], ask: null, over: null, ...(dark ? { dark } : {}) }, book, dice);
     e.run();
     return e;
   }
@@ -611,7 +656,8 @@ export class Engine {
   // ---------- small helpers ----------
 
   private say(kind: Event["kind"], text: string, more: Partial<Event> = {}) {
-    this.events.push({ round: this.b.round, kind, text, ...more });
+    // "la capopalestra" begins with a small letter: not a sentence.
+    this.events.push({ round: this.b.round, kind, text: text.charAt(0).toUpperCase() + text.slice(1), ...more });
   }
   mon(id: string): Mon {
     return this.b.mons[id]!;
@@ -643,7 +689,7 @@ export class Engine {
   /** Out there, with nothing in front: orders, and everything else, cost actions. */
   private exposed(team: number): Mon | null {
     const h = this.human(team);
-    return h && h.cover?.level !== 4 ? h : null;
+    return h && h.cover?.level !== 4 && !this.b.teams[team]!.active.some((id) => this.mon(id).marks["!beside"]) ? h : null;
   }
   /** Actions of a trainer this round: their own, when in the field. */
   private spent(team: number): number {
@@ -830,6 +876,7 @@ export class Engine {
     if (this.exists("team")) for (const f of this.friends(m)) for (const p of this.passives(f)) for (const x of p.boost ?? []) if (x.team && x.stats.includes(stat) && w && x.weather?.includes(w)) best = Math.max(best, x.by);
     if (this.exists("commander") && stat !== "precisione" && this.mateOf(m)) best += 2;
     if (this.exists("slow_start") && (stat === "forza" || stat === "destrezza") && this.b.round - m.since >= 3 && this.trait(m, "slow_start")) add += 2;
+    if (m.max_form?.giant && stat !== "precisione" && stat !== "vitalita" && stat !== "percezione") best = Math.max(best, 2);
     if (m.gloom && (stat === "forza" || stat === "speciale")) add -= 2;
     for (const p of this.passives(m)) for (const x of p.shapes ?? []) if (x.stat === stat && this.inShape(m, x.word)) add += x.by;
     if (this.exists("weights") && this.trait(m, "weights") && stat === this.loadOf(m)) add += 2;
@@ -840,7 +887,7 @@ export class Engine {
     if (w === "neve" && stat === "difesa" && m.types.includes("ghiaccio")) add++;
     if (stat === "precisione") return add;
     // Changes stop at 10 and at 1; who was already over 10 stays there.
-    const n = add > 0 ? Math.max(base, cap(base + add)) : cap(base + add);
+    const n = add > 0 ? Math.max(base, m.mega ? base + add : cap(base + add)) : cap(base + add);
     return stat === "destrezza" && m.status.paralisi ? Math.max(0, n - 2) : n;
   }
   private attributes(m: Mon) {
@@ -873,7 +920,7 @@ export class Engine {
     const how = move.fx.missing || move.fx.by_will ? { traits: ["volonta"], skills: ["-"] } : move.fx.either && !move.accuracy.traits?.length ? (this.physical(m, move) ? { traits: ["forza"], skills: ["rissa"] } : { traits: ["speciale"], skills: ["incanalare"] }) : null;
     const base = moveDice(how ? { ...this.entry(move), accuracy: { ...move.accuracy, ...how } } as MoveEntry : this.entry(move), { ...m.stats, will, attributes: this.attributes(m) } as PokemonStats, m.rank, m.types).accuracy;
     if (base === null) return null;
-    let dice = base + this.value(m, "precisione") + this.sum(m, "aim_dice");
+    let dice = base + (isMax(move.id) && move.category !== "supporto" ? 2 : 0) + this.value(m, "precisione") + this.sum(m, "aim_dice");
     if (move.fx.repeat > 1) dice += this.sum(m, "multi_accuracy");
     const aimed = at ?? this.foes(m).slice(0, 1);
     const physical = this.physical(m, move);
@@ -898,6 +945,7 @@ export class Engine {
   }
 
   typeOf(m: Mon, move: BookMove): PkType {
+    if (m.tera && /^tera(scoppio|cluster)$/.test(move.id)) return m.tera.type;
     if (move.fx.tags.includes("meteo")) return ({ sole: "fuoco", desertico: "fuoco", pioggia: "acqua", temporale: "acqua", sabbia: "roccia", neve: "ghiaccio", bufera: "ghiaccio", vento: "volante" } as const)[this.weather(m) ?? ("" as Weather)] ?? move.type;
     const { type_from: from, form_type: form } = move.fx;
     let type = move.type;
@@ -923,9 +971,10 @@ export class Engine {
     if (o.seen && target.guise) return this.against(user, { ...target, types: this.mon(target.guise).types, guise: undefined }, move, o);
     const type = this.typeOf(user, move);
     if (move.category !== "supporto" && GREAT[this.weather() ?? ("" as Weather)]?.kills === type) return null;
+    if (target.max_form && (fx.finishes || fx.bonus.some((x) => x.when === "heavy" || x.when === "heavier"))) return null;
     if (fx.only_chosen && user.mode && !target.types.includes(user.mode as PkType)) return null;
     const force = !!fx.no_immunity || this.trait(target, "exposed") || (type === "terra" && this.trait(target, "weighed")) || this.trait(user, "breaks") || (type === "veleno" && this.trait(user, "corrodes"));
-    if (!force && (!o.seen || target.once.includes("known")) && this.passives(target).some((p) => p.immune?.includes(type) || (p.immune_tags && fx.tags.some((t) => p.immune_tags!.includes(t))))) return null;
+    if (!force && fx.zeta !== "blind" && (!o.seen || target.once.includes("known")) && this.passives(target).some((p) => p.immune?.includes(type) || (p.immune_tags && fx.tags.some((t) => p.immune_tags!.includes(t))))) return null;
     if (type === "terra" && target.marks.ground_free && !force) return null;
     if (fx.tags.includes("polvere") && target.types.includes("erba")) return null;
     let eff = effectiveness(type, target.types);
@@ -933,7 +982,7 @@ export class Engine {
       const bare = target.types.filter((t) => effectiveness(type, [t]) !== null);
       const ghost = target.types.includes("spettro") && (this.has(user, "ghosts") || target.marks.unveiled);
       const ground = type === "terra" && target.marks.grounded;
-      if (!ghost && !ground && !force) return null;
+      if (!ghost && !ground && !force && !(user.tera && target.tera)) return null;
       eff = bare.length ? effectiveness(type, bare)! : 0;
     }
     if (fx.super_on.some((t) => target.types.includes(t))) eff = Math.max(1, eff + 1);
@@ -943,7 +992,7 @@ export class Engine {
       eff += more;
     }
     if (type === "fuoco" && target.marks.tar) eff = Math.max(1, eff);
-    if (fx.always_super) eff = Math.max(1, eff);
+    if (fx.always_super || (user.tera && target.tera)) eff = Math.max(1, eff);
     if (eff > 0 && this.b.mute[type]) eff = 0;
     if (eff > 0 && target.types.includes("volante") && this.weather() === "vento") eff = 0;
     if (eff < 0 && this.trait(user, "tinted")) eff++;
@@ -963,7 +1012,9 @@ export class Engine {
     if (fx.bide || fx.gift) return null;
     const physical = this.physical(user, move);
     const type = this.typeOf(user, move);
-    const stabbed = user.types.includes(type) ? 1 : 0;
+    // A crystal does not take away what it was good at.
+    const native = user.tera ? [...new Set([...user.types, ...user.tera.was])] : user.types;
+    const stabbed = native.includes(type) ? 1 : 0;
     let n: number;
     if (fx.dice) {
       if (fx.dice === "rank") n = this.rankDice(user.rank);
@@ -979,7 +1030,7 @@ export class Engine {
       }
     } else if (fx.power_dice) n = this.value(user, physical ? "forza" : "speciale") + (o.power ?? 3) + stabbed;
     else {
-      const base = moveDice({ ...this.entry(move), type, ...(fx.either ? { damage: `Forza/Speciale + ${Number.parseInt(move.power, 10) || 0}` } : {}) }, { ...user.stats, attributes: this.attributes(user) } as PokemonStats, user.rank, user.types);
+      const base = moveDice({ ...this.entry(move), type, ...(fx.either ? { damage: `Forza/Speciale + ${Number.parseInt(move.power, 10) || 0}` } : {}) }, { ...user.stats, attributes: this.attributes(user) } as PokemonStats, user.rank, native);
       if (base.damage === null) return null;
       n = base.damage;
       if (this.b.mute[type] || user.marks[`!spent_${type}`]) n -= Number.parseInt(move.power, 10) || 0;
@@ -995,10 +1046,12 @@ export class Engine {
     if (fx.steps) n += (o.hit ?? 1) - 1;
     if (user.marks.edge && this.contact(move)) n++;
     n += user.cheered ?? 0;
-    const stab = user.types.includes(type) || this.trait(user, "protean");
-    if (stab && !user.types.includes(type)) n++;
+    const stab = native.includes(type) || this.trait(user, "protean");
+    if (stab && !native.includes(type)) n++;
+    if (user.tera) n += !user.tera.first ? 2 : !user.tera.was.includes(user.tera.type) ? 3 : type === user.tera.type ? 5 : 0;
+    if (user.marks.spurred) n += 3;
     if (user.mode === "forza" && this.sheer(user, move)) n += 2;
-    for (const p of this.passives(user)) if (p.choice) {
+    for (const p of this.passives(user)) if (p.choice && !isMade(move.id)) {
       const mine = user.choice ? user.choice === move.id : !p.choice.category || (p.choice.category === "fisica") === physical;
       if (!mine) n -= Math.min(3, Number.parseInt(move.power, 10) || 0);
       else n += p.choice.power ?? 0;
@@ -1085,6 +1138,7 @@ export class Engine {
       case "avenge": return this.fallen(u).some((f) => !f.avenged && f.round >= this.b.round - 1) ? u.loyalty : 0;
       case "fallen": return this.fallen(u).length;
       case "struck": return u.struck ?? 0;
+      case "maxed": return Number(!!t.max_form);
       case "thrown": return u.held ? (this.book.items[u.held]?.thrown ?? 4) : 0;
     }
   }
@@ -1104,7 +1158,14 @@ export class Engine {
 
   /** A roll of an action: successes left after what takes them away, and what remains certain. */
   private roll(m: Mon, dice: number, minus: number, sure = 0): { rolled: number[]; net: number } {
-    const rolled = this.dice.dice(dice);
+    let rolled = this.dice.dice(dice);
+    if (m.redo) {
+      delete m.redo;
+      const again = this.dice.dice(dice);
+      const good = (r: number[]) => r.filter((x) => x >= 4).length;
+      this.say("info", `${this.who(m)} ce la mette tutta: ritira ogni dado e tiene il risultato migliore (${good(rolled)} e ${good(again)}).`, { side: m.side, mon: m.id });
+      if (good(again) > good(rolled)) rolled = again;
+    }
     if (m.luck) {
       const i = rolled.findIndex((x) => x < 4);
       if (i >= 0) rolled[i] = this.dice.dice(1)[0]!;
@@ -1143,7 +1204,8 @@ export class Engine {
     if (o.type === "move" && c.mode !== undefined && !o.modes?.some((x) => x.id === c.mode)) throw new Error("bad_request: questa variante non è possibile");
     if (o.type === "form") {
       if (!o.modes.some((x) => x.id === c.mode)) throw new Error("bad_request: scegli cosa cambiare");
-      this.reshape(this.mon(a.mon!), c.mode!);
+      if (/^(mega|tera|max|legame):/.test(c.mode!)) this.empower(this.mon(a.mon!), c.mode!);
+      else this.reshape(this.mon(a.mon!), c.mode!);
       if (this.b.over) this.b.ask = null;
       else this.again(a);
       return;
@@ -1265,7 +1327,7 @@ export class Engine {
     return ([0, 1] as Side[]).flatMap((s) => this.field(s)).sort(this.before);
   }
   private before = (x: Mon, y: Mon) =>
-    (y.marks.fast ? 1 : 0) - (x.marks.fast ? 1 : 0) || (y.marks.slow ? 0 : 1) - (x.marks.slow ? 0 : 1) || (this.b.field?.distorta ? -1 : 1) * (y.init - x.init || y.score - x.score) || x.side - y.side || x.team - y.team || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
+    (y.marks["!first"] ? 1 : 0) - (x.marks["!first"] ? 1 : 0) || (y.marks.fast ? 1 : 0) - (x.marks.fast ? 1 : 0) || (y.marks.slow ? 0 : 1) - (x.marks.slow ? 0 : 1) || (this.b.field?.distorta ? -1 : 1) * (y.init - x.init || y.score - x.score) || x.side - y.side || x.team - y.team || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
 
   private newRound() {
     const b = this.b;
@@ -1300,6 +1362,7 @@ export class Engine {
       delete m.marks.rage;
       delete m.marks.reckless;
     }
+    this.powered();
     this.push({ t: "next" });
     this.weathers();
     if (b.over) return;
@@ -1427,6 +1490,13 @@ export class Engine {
       this.say("roll", `${this.who(m)} cerca di capire l'ordine tra ${led} Pokémon. Percezione: ${plural(r.net, "successo", "successi")} su ${led}${r.net >= led ? "" : ": fa di testa sua"}.`, { dice: r.rolled, side: m.side, mon: m.id });
       if (r.net < led || !m.gap) m.heard = { round: this.b.round, listens: r.net >= led };
     }
+    // Too much power for so thin a bond (p. 622): it has to find itself again, round by round.
+    if (m.mega && !m.gap && bondOf(m) < 1 && m.heard?.round !== this.b.round) {
+      const rolled = this.dice.dice(Math.max(1, m.happiness + m.loyalty));
+      const n = rolled.filter((x) => x >= 4).length;
+      m.heard = { round: this.b.round, listens: n >= 2 };
+      this.say("roll", `Tanto potere travolge ${this.who(m)}. Felicità e Lealtà: ${plural(n, "successo", "successi")} su 2${n >= 2 ? ": resta in sé" : ": per questo round fa di testa sua"}.`, { dice: rolled, side: m.side, mon: m.id });
+    }
     if (!m.gap) return m.heard?.round === this.b.round ? m.heard.listens : true;
     if (m.heard?.round !== this.b.round) {
       const first = !m.heard;
@@ -1456,6 +1526,9 @@ export class Engine {
     }
     if (fx.target === "self") return fx.many === "party" || fx.or_ally ? [m, ...this.friends(m)] : [];
     if (fx.target === "ally") return this.friends(m);
+    // Who towers over the field stands before everyone else on its side.
+    const giants = this.foes(m).filter((x) => x.max_form && x.hp > 0);
+    if (giants.length) return fx.many === "random" || fx.many === "foes" ? giants : [...giants, ...this.friends(m)];
     // A blow may be aimed at a friend, too: seldom wise, sometimes useful.
     return fx.many === "random" || fx.many === "foes" ? this.foes(m) : [...this.foes(m), ...this.friends(m)];
   }
@@ -1485,7 +1558,7 @@ export class Engine {
     if (!copy) return [];
     const good = (id: string) => {
       const x = this.book.moves[id];
-      return x && x.id !== SCUFFLE && x.id !== move.id && !x.fx.copy && !exclusive(x) && x.coverage !== "manuale" && !x.fx.only_reaction && !x.fx.asleep && (!copy.blows || x.category !== "supporto") ? [x] : [];
+      return x && !isMade(x.id) && x.id !== move.id && !x.fx.copy && !exclusive(x) && x.coverage !== "manuale" && !x.fx.only_reaction && !x.fx.asleep && (!copy.blows || x.category !== "supporto") ? [x] : [];
     };
     if (copy.from === "last") return this.foes(m).flatMap((f) => (f.last ? good(f.last) : []));
     if (copy.from === "own") return m.moves.flatMap(good);
@@ -1690,7 +1763,14 @@ export class Engine {
     }
     else if (wild && !this.blocked(m)) options.push({ type: "flee" });
     options.push(...this.wills(m));
-    this.b.ask = { side: m.side, team: m.team, kind: "act", mon: m.id, options, ...(this.listens(m) ? {} : { unruly: true }) };
+    const heeds = this.listens(m);
+    if (heeds) {
+      const more = this.powers(m);
+      if (more.length && modes.length) modes.push(...more);
+      else if (more.length) options.push({ type: "form", modes: more });
+      if (!m.status.congelamento) options.push(...this.zetas(m));
+    }
+    this.b.ask = { side: m.side, team: m.team, kind: "act", mon: m.id, options, ...(heeds ? {} : { unruly: true }) };
   }
 
   /** The remedies of the bag, and who they would help. */
@@ -2010,6 +2090,7 @@ export class Engine {
     if (p.hit > 1 && (m.status.tentennamento || m.status.sonno || m.status.congelamento)) return;
     m.acts++;
     m.hold = false;
+    if (p.hit === 1 && isZeta(move.id)) this.spendZeta(m, move);
     if (p.hit === 1) {
       m.used.push(move.id);
       m.ever.push(move.id);
@@ -2073,8 +2154,10 @@ export class Engine {
     if (fx.shield) m.shields = { round: this.b.round, streak: this.streak(m) + 1 };
     const lock = m.lock;
     if (fx.target === "foe") m.lock = 0;
+    const paid = m.fate;
     const r = this.roll(m, a.dice, a.minus, fx.target === "foe" ? lock : 0);
     const ok = r.net >= need;
+    if (paid) this.trusted(m, r.net - need);
     p.net = r.net;
     p.margin = r.net - need;
     const sharp = fx.sharp || !!m.marks.focus || this.has(m, "sharp");
@@ -2181,11 +2264,11 @@ export class Engine {
     if (target && !this.missesHidden(p, target) && p.level < 6) {
       const agile = m.marks.agile || this.passives(m).some((x) => x.agile && this.weather(m) && x.agile.includes(this.weather(m)!));
       const minus = this.pain(m) + this.troubles(m);
-      if (!this.social(move) && !move.fx.sure && !this.trait(by, "no_dodge") && !(move.category === "supporto" ? this.trait(by, "support_sure") : this.near(by, "sure_all")) && !move.fx.low_on?.some((x) => x.sure && x.weather.includes(this.weather(by)!)) && !m.bide && !m.marks.seen && !m.marks.reckless && !this.is("fiori") && !this.is("prova") && m.dodges < (agile ? MAX_ACTIONS : 1)) {
+      if (!m.max_form && !this.social(move) && !move.fx.sure && !this.trait(by, "no_dodge") && !(move.category === "supporto" ? this.trait(by, "support_sure") : this.near(by, "sure_all")) && !move.fx.low_on?.some((x) => x.sure && x.weather.includes(this.weather(by)!)) && !m.bide && !m.marks.seen && !m.marks.reckless && !this.is("fiori") && !this.is("prova") && m.dodges < (agile ? MAX_ACTIONS : 1)) {
         options.push({ type: "dodge", dice: Math.max(1, m.stats.evasion - m.stats.attributes.destrezza! + this.value(m, "destrezza") + (m.marks.evasive ? 1 : 0)), need: p.net, minus });
       }
       const harms = move.category !== "supporto" && !move.fx.ignore_defence && move.fx.fixed === null && !this.social(move);
-      if (harms && !m.marks.reckless && !move.fx.no_clash && !m.bide && !m.echo && !m.clashed && !m.human && p.move !== SCUFFLE && !this.is("prova")) for (const id of m.moves) {
+      if (harms && !m.marks.reckless && !m.max_form && !move.fx.no_clash && !m.bide && !m.echo && !m.clashed && !m.human && p.move !== SCUFFLE && !this.is("prova")) for (const id of m.moves) {
         const mine = this.book.moves[id]!;
         const frenzied = m.frenzy?.move === id && m.frenzy.n < 3;
         if (mine.category === "supporto" || this.barred(m, mine) || mine.fx.bide || mine.fx.gift || mine.fx.shell || mine.fx.finishes || (m.marks["!gag"] && mine.fx.tags.includes("suono")) || (m.used.includes(id) && !frenzied) || m.disabled === id || (move.fx.area && !mine.fx.area)) continue;
@@ -2205,8 +2288,13 @@ export class Engine {
     }
     if (!options.length && !(target && this.trait(m, "any_type"))) return;
     if (this.trait(m, "any_type")) options.push({ type: "form", modes: this.shapes(m).filter((x) => x.id.startsWith("tipo:")) });
+    const heeds = this.listens(m);
+    const more = heeds ? this.powers(m, options.some((o) => o.type === "clash") ? "clash" : "react") : [];
+    const form = options.find((o) => o.type === "form");
+    if (more.length && form?.type === "form") form.modes.push(...more);
+    else if (more.length) options.push({ type: "form", modes: more });
     this.b.ask = {
-      side: m.side, team: m.team, kind: "react", mon: m.id, options: [{ type: "take" }, ...options, ...this.wills(m)], ...(this.listens(m) ? {} : { unruly: true }),
+      side: m.side, team: m.team, kind: "react", mon: m.id, options: [{ type: "take" }, ...options, ...this.wills(m)], ...(heeds ? {} : { unruly: true }),
       play: { by: p.by, move: p.move, net: p.net, crit: p.crit, level: p.level },
     };
   }
@@ -2234,8 +2322,10 @@ export class Engine {
     if (o.type !== "dodge" && o.type !== "clash") return;
     m.acts++;
     this.toll(m);
+    const paid = m.fate;
     const r = this.roll(m, o.dice, o.minus);
     const ok = r.net >= p.net && r.net > 0;
+    if (paid) this.trusted(m, r.net - p.net);
     if (o.type === "dodge") {
       m.dodges++;
       if (m.frenzy) this.calm(m);
@@ -2262,7 +2352,17 @@ export class Engine {
       const e = this.against(user, t, x);
       return e === null ? 0 : Math.max(0, 1 + e);
     };
-    const [a, z] = [one(m, by, mine), one(by, m, theirs)];
+    let a = one(m, by, mine);
+    const z = one(by, m, theirs);
+    if (m.marks.in_full && a > 0) {
+      delete m.marks.in_full;
+      const d = this.damageDice(m, by, mine, false);
+      const rolled = d && d.fixed === null ? this.dice.dice(d.dice) : [];
+      const eff = this.against(m, by, mine) ?? 0;
+      const n = d ? (d.fixed ?? rolled.filter((x) => x >= 4).length) : 0;
+      a = Math.max(a, n > 0 ? n + eff : 0);
+      this.say("roll", `${this.who(m)} mette nello scontro tutta la forza di ${mine.name}.`, { dice: rolled, side: m.side, mon: m.id });
+    }
     if (this.targets(p).length < 2) this.hurt(by, a, `Lo scontro colpisce ${this.who(by)}`, undefined, m, mine);
     else if (!p.clash || a > p.clash.n) p.clash = { by: m.id, move: mine.id, n: a };
     this.hurt(m, z, `Lo scontro colpisce ${this.who(m)}`, undefined, by, theirs);
@@ -2436,6 +2536,8 @@ export class Engine {
       delete m.marks.electrified;
       delete m.marks.poised;
       delete m.cheered;
+      delete m.marks.spurred;
+      if (m.tera?.first && dealt.size && (!m.tera.was.includes(m.tera.type) || this.typeOf(m, move) === m.tera.type)) m.tera.first = false;
       for (const f of fx.bonus.some((x) => x.when === "avenge") ? this.fallen(m) : []) f.avenged = true;
     }
     if (open.length && !struck.length) return;
@@ -2494,6 +2596,7 @@ export class Engine {
         this.apply(e, m, t, move, t ? (dealt.get(t.id) ?? 0) : 0);
       }
     }
+    if (struck.length) this.strongly(m, move);
     if (fx.manual.length && p.hit === p.hits) this.say("info", `Da decidere a voce, per ora: «${fx.manual.join(". ")}».`);
     if (fx.effects.length && move.category !== "supporto") for (const t of struck) if (shielded.has(t.id) && !behind.has(t.id)) this.say("info", `La protezione di ${this.who(t)} ferma gli altri effetti.`, { side: t.side, mon: t.id });
   }
@@ -2655,6 +2758,7 @@ export class Engine {
       this.say("hit", `Il sostituto di ${this.who(t)} prende il colpo${gone ? " e si dissolve" : ""}.${tail}`, { side: t.side, mon: t.id, dice, n: 0 });
       return;
     }
+    if (t.max_form) t.max_form.extra = Math.max(0, t.max_form.extra - n);
     let left = t.hp - n;
     let saved = "";
     if (left <= 0 && by) {
@@ -2670,6 +2774,11 @@ export class Engine {
       }
       if (saved) left = 1;
     }
+    if (left <= 0 && t.marks["!bond5"] && !t.stands) {
+      t.stands = true;
+      saved = ` ${this.who(t)} dovrebbe cadere, ma resta in piedi fino alla fine del round.`;
+    }
+    if (t.stands) left = 1;
     t.hp = Math.max(0, left);
     this.say("hit", `${text}: ${plural(n, "danno", "danni")}.${tail}${saved}`, { side: t.side, mon: t.id, dice, n, ...(move ? { type: move.type } : {}) });
     if (by) {
@@ -2862,7 +2971,8 @@ export class Engine {
     const b = this.b;
     t.status = {};
     (b.falls ??= []).push({ mon: t.id, side: t.side, round: b.round });
-    const bound = !!t.marks.destiny && !!by && !!move && by.hp > 0;
+    if (t.mega) t.mega.fell = true;
+    const bound = !!t.marks.destiny && !!by && !!move && by.hp > 0 && !by.max_form;
     for (const x of Object.values(b.mons)) if (x.grips === t.id) delete x.grips;
     const ends = this.passives(t).find((x) => x.ends)?.ends ?? (this.trait(t, "backdraft") ? had : 0);
     const wide = this.trait(t, "backdraft");
@@ -2908,8 +3018,9 @@ export class Engine {
   }
   /** It becomes another shape: its points of growth inside the new limits, its wounds with it unless it heals. */
   private become(m: Mon, id: string, o: { full?: boolean; will?: boolean; rank?: number; most?: boolean; quiet?: boolean }) {
-    const s = this.book.forms?.[id];
+    const s = this.book.forms?.[id] ?? this.book.megas?.[id];
     if (!s || !m.grown) return;
+    if (m.max_form) shrink(m);
     const was = this.who(m);
     // One with no name of its own goes by its species.
     if (m.name.startsWith(m.species)) m.name = s.full_name + m.name.slice(m.species.length);
@@ -3084,7 +3195,9 @@ export class Engine {
           this.say("status", `${this.abilityName(m)}: ${this.who(m)} ora è di tipo ${m.types.map(label).join("/")}.`, on);
         }
       }
-      if (this.exists("symbiosis") && m.held && this.trait(m, "symbiosis")) {
+      // Nothing dulls a crystal.
+      if (m.tera && (m.types.length !== 1 || m.types[0] !== m.tera.type)) m.types = [m.tera.type];
+      if (this.exists("symbiosis") && m.held && !isStone(m.held) && this.trait(m, "symbiosis")) {
         const x = this.friends(m).find((f) => f.kit && !f.held && f.hp > 0 && !f.human);
         if (x) {
           [x.held, m.held] = [m.held, null];
@@ -3225,6 +3338,11 @@ export class Engine {
       (t.thrown ??= []).push(ball);
       this.say("info", `${this.abilityName(dog)}: ${dog.name} riporta ${this.book.items[ball]!.name}.`, { side: t.side, mon: dog.id });
     }
+    for (const m of Object.values(this.b.mons)) {
+      shrink(m);
+      if (m.stands) [m.hp, m.stands] = [0, false];
+      if (m.mega) this.unmega(m, true);
+    }
     // Back to the size it had: another shape may have had more room.
     for (const m of Object.values(this.b.mons)) if (m.grown) m.hp = Math.min(m.hp, m.grown.max);
     for (const m of Object.values(this.b.mons)) if (m.lost) {
@@ -3279,6 +3397,10 @@ export class Engine {
   /** `by` null: nobody did it to it (its own frenzy, a yawn already received). */
   private afflict(t: Mon, status: Status, degree: number, by: Mon | null, dice?: number[]): boolean {
     if (t.hp <= 0) return false;
+    if (t.max_form && (status === "tentennamento" || status === "infatuazione")) {
+      this.say("info", `${this.who(t)} è troppo grande per farci caso.`, { side: t.side, mon: t.id, dice });
+      return false;
+    }
     // Whoever gives it gets it back; once, so that two alike do not go on for ever.
     if (by && by.side !== t.side && !this.echoing && this.trait(t, "synced") && (!this.trait(t, "lead") || status === "infatuazione" || this.book.abilities[t.ability ?? ""]?.fx?.is?.includes("synced"))) {
       this.echoing = true;
@@ -3749,7 +3871,7 @@ export class Engine {
         keep(m);
         const { hp, will } = m.stats;
         m.stats = { ...structuredClone(foe.stats), hp, will };
-        Object.assign(m, { types: [...foe.types], ability: foe.ability, up: { ...foe.up }, down: { ...foe.down }, moves: [...foe.moves.filter((id) => id !== SCUFFLE), move.id], portrait: foe.portrait, sprite: foe.sprite, weight: foe.weight });
+        Object.assign(m, { types: [...(foe.tera?.was ?? foe.types)], ability: foe.ability, up: { ...foe.up }, down: { ...foe.down }, moves: [...(foe.max_form?.moves ?? foe.moves).filter((id) => id !== SCUFFLE), move.id], portrait: foe.portrait, sprite: foe.sprite, weight: foe.weight });
         return this.say("status", `${this.who(m)} prende l'aspetto di ${this.who(foe)}.`, on(m));
       }
       case "snatch": {
@@ -3868,7 +3990,7 @@ export class Engine {
 
   private item(what: Extract<Op, { op: "item" }>["what"], m: Mon, t: Mon | null) {
     if (what === "spend") {
-      if (!m.held) return;
+      if (!m.held || isStone(m.held)) return;
       this.say("info", `${this.who(m)} lancia ${this.book.items[m.held]?.name ?? "il suo strumento"}.`, { side: m.side, mon: m.id });
       if (this.book.items[m.held]?.berry) this.eaten(m);
       else {
@@ -3879,6 +4001,7 @@ export class Engine {
       return;
     }
     if (!t) return;
+    if (what !== "eat" && (isStone(t.held) || isStone(m.held))) return this.say("info", "Una pietra come quella non cambia padrone durante una lotta.");
     if (t.held && what !== "eat" && t.side !== m.side && this.trait(t, "sticky")) return this.say("info", `${this.abilityName(t)}: lo strumento di ${this.who(t)} non si può togliere.`, { side: t.side, mon: t.id });
     const name = (id: string) => this.book.items[id]?.name ?? "uno strumento";
     if (what === "give" || what === "swap") {
@@ -3914,6 +4037,7 @@ export class Engine {
     const mine = this.team(by);
     if (mine.moved) return this.say("info", "Per questo round il cambio con una mossa è già stato fatto.");
     if (who.origin) return this.say("info", `${this.who(who)} resta in campo.`, { side: who.side, mon: who.id });
+    if (who !== by && who.max_form) return this.say("info", `${this.who(who)} è troppo grande per essere spostato.`, { side: who.side, mon: who.id });
     if (who !== by && this.blocked(who)) return this.say("info", `${this.who(who)} è bloccato e resta in campo.`, { side: who.side, mon: who.id });
     if (who !== by && who.hp <= 0) return;
     if (who !== by && this.trait(who, "rooted")) return this.say("info", `${this.abilityName(who)}: ${this.who(who)} non si lascia smuovere.`, { side: who.side, mon: who.id });
@@ -4046,6 +4170,188 @@ export class Engine {
       }
     }
     this.berries(m);
+  }
+
+  // ---------- the advanced ways (powers.ts) ----------
+
+  /** A move made from one it knows, put in the book under a name anyone can read back. */
+  private made(id: string): BookMove | null {
+    if (this.book.moves[id]) return this.book.moves[id]!;
+    const base = this.book.moves[baseOf(id)];
+    if (!base) return null;
+    const blank = (text: string) => moveFx({ effect: text, damage: base.damage, category: base.category, power: base.power, accuracy: base.accuracy, name: "", type: base.type } as MoveEntry);
+    const m = isMax(id) ? maxMove(base, blank) : zetaMove(base, this.mon(id.split(":")[1]!), blank);
+    return (this.book.moves[id] = m);
+  }
+
+  /** How close it is to its trainer; only one of a team at the top, the others stay a step below. */
+  bond(m: Mon): number {
+    if (m.human || m.gap || m.origin || !this.team(m).trainer) return 0;
+    const n = bondOf(m);
+    if (!n) return 0;
+    const near = (x: Mon) => x.happiness + x.loyalty;
+    const mates = Object.values(this.b.mons).filter((x) => x.team === m.team && !x.human && !x.gap);
+    const top = Math.max(...mates.map(bondOf));
+    const first = mates.filter((x) => bondOf(x) === top).sort((x, y) => near(y) - near(x))[0]!;
+    return n === top && first.id !== m.id ? n - 1 : n;
+  }
+
+  /** What it and its trainer can start now, besides its moves. `when`: on its own turn, or while something is coming. */
+  private powers(m: Mon, when: "act" | "react" | "clash" = "act"): { id: string; text: string; power: true }[] {
+    const t = this.team(m);
+    if (m.human || !t.trainer) return [];
+    const out: { id: string; text: string; power: true }[] = [];
+    const add = (id: string, text: string) => out.push({ id, text, power: true });
+    const g = t.gear;
+    if (when === "act" && g?.mega && g.mega.left > 0 && m.held === MEGA_STONE && !m.mega && !m.max_form && m.final && m.will > 0 && m.grown) {
+      for (const s of Object.values(this.book.megas ?? {})) if (s.stage === "mega" && s.num === m.num) add(`mega:${s.id}`, `Megaevoluzione: ${s.full_name}. 1 carica (ne restano ${g.mega.left}) e 1 Volontà`);
+    }
+    if (when === "act" && g?.max && !g.max.used && this.b.place?.arena && !m.acts && !m.used.length && !m.mega) add("max:", "Dynamax per 3 round: 6 PS in più e mosse Dynamax");
+    if (g?.tera && !g.tera.used && m.held === TERA_CRYSTAL && m.will > 0) for (const x of TYPES) add(`tera:${x}`, `Teracristal ${label(x)}`);
+    const bond = this.bond(m);
+    const free = (n: number) => bond >= n && !m.count[`bond${n}`];
+    if (free(1)) add("legame:1", "Legame 1: ritira tutti i dadi della prossima prova e tiene la migliore");
+    if (when === "act" && free(2) && Object.keys(m.status).length) add("legame:2", "Legame 2: 5 dadi opportunità per liberarsi da ciò che lo affligge");
+    if (when === "clash" && free(2)) add("legame:2:scontro", "Legame 2: se lo scontro riesce, colpisce con tutta la forza della mossa");
+    if (when === "act" && free(3)) {
+      add("legame:3", "Legame 3: la prossima mossa che va a segno ha 3 dadi di danno in più");
+      add("legame:3:fiducia", "Legame 3: d'ora in poi la Volontà spesa per un successo torna, se la prova riesce con 3 in più");
+    }
+    if (when === "act" && free(4)) {
+      add("legame:4", "Legame 4: d'ora in poi agisce per primo");
+      if (this.human(m.team)) add("legame:4:fianco", "Legame 4: tu e lui fianco a fianco, dare ordini in campo non costa azioni");
+    }
+    if (when === "act" && free(5)) add("legame:5", "Legame 5: si trasforma. PS e Volontà pieni, niente problemi di stato, e a 0 PS resta in piedi fino a fine round");
+    return out;
+  }
+
+  private empower(m: Mon, mode: string) {
+    const [what, a, b] = mode.split(":") as [string, string, string | undefined];
+    const g = this.team(m).gear;
+    const on = { side: m.side, mon: m.id };
+    const boss = this.team(m).name;
+    if (what === "mega") {
+      g!.mega!.left--;
+      g!.mega!.spent++;
+      m.will--;
+      m.mega = { form: m.form!, hp: m.hp, will: m.will, status: structuredClone(m.status) };
+      const was = this.who(m);
+      this.become(m, a, { full: true, will: true, quiet: true });
+      this.say("status", `La Pietrachiave di ${boss} risponde: ${was} megaevolve in ${m.species}! PS e Volontà tornano pieni.`, on);
+    } else if (what === "tera") {
+      g!.tera!.used = m.id;
+      m.will--;
+      m.tera = { type: a as PkType, was: [...m.types], first: true };
+      m.types = [m.tera.type];
+      const burst = this.book.moves.terascoppio ? ["terascoppio"] : [];
+      m.moves = [...new Set([...m.moves, ...burst])];
+      if (m.self) Object.assign(m.self, { types: [...m.types], moves: [...new Set([...m.self.moves, ...burst])] });
+      this.say("status", `Una corona di cristallo avvolge ${this.who(m)}: ora è di tipo ${label(a)}, fino alla fine della lotta.`, on);
+    } else if (what === "max") {
+      g!.max!.used = m.id;
+      // Those of the highest ranks take on the giant shape; which species can is left to the Narrator (p. 616).
+      const giant = rankIndex(m.rank) >= rankIndex("asso");
+      const plus = giant ? 12 : 6;
+      const moves = [...m.moves];
+      delete m.echo;
+      m.charge = null;
+      m.max_form = { until: this.b.round + 2, extra: plus, plus, giant, moves };
+      m.max += plus;
+      m.hp += plus;
+      m.moves = [...new Set(moves.map((id) => this.made(maxId(this.book.moves[id]!))!))].filter((x, i, all) => all.findIndex((y) => y.name === "Dynabarriera") === i || x.name !== "Dynabarriera").map((x) => x.id);
+      this.say("status", `${this.who(m)} cresce a dismisura: ${giant ? "Gigamax" : "Dynamax"}! ${plus} PS in più e mosse Dynamax per 3 round.`, on);
+    } else {
+      m.count[`bond${a}`] = 1;
+      const say = (text: string) => this.say("status", `Il legame con ${boss}: ${text}`, on);
+      if (a === "1") {
+        m.redo = true;
+        say(`${this.who(m)} ce la metterà tutta nella prossima prova.`);
+      } else if (a === "2" && b) {
+        m.marks.in_full = 1;
+        say(`${this.who(m)} non si tirerà indietro nello scontro.`);
+      } else if (a === "2") {
+        const r = this.lucky(5);
+        this.say("roll", `Il legame con ${boss}: ${this.who(m)} ${r.hit ? "si libera da tutto ciò che lo affliggeva" : "non riesce a liberarsi"}.`, { ...on, dice: r.rolled });
+        if (r.hit) m.status = {};
+      } else if (a === "3" && b) {
+        m.trusts = true;
+        say(`${this.who(m)} crede in ogni sua scelta.`);
+      } else if (a === "3") {
+        m.marks.spurred = SCENE;
+        say(`${this.who(m)} metterà nel prossimo colpo tutto quello che ha.`);
+      } else if (a === "4") {
+        m.marks[b ? "!beside" : "!first"] = SCENE;
+        say(b ? `${this.who(m)} e ${boss} lottano fianco a fianco.` : `${this.who(m)} sa già cosa gli verrà chiesto: d'ora in poi agisce per primo.`);
+      } else {
+        [m.hp, m.will, m.status] = [m.max, m.will_max, {}];
+        m.marks["!bond5"] = SCENE;
+        say(`${this.who(m)} si trasforma sotto gli occhi di tutti. È di nuovo al massimo delle forze.`);
+      }
+    }
+  }
+
+  /** The great moves its crystal makes of those it knows. */
+  private zetas(m: Mon): Option[] {
+    const z = this.team(m).gear?.zeta;
+    const type = crystalOf(m.held);
+    if (!z || !type || z.used || m.max_form || m.human || (!z.free && (m.will < 3 || z.will < 3))) return [];
+    return m.moves.map((id) => this.book.moves[id]!).filter((x) => !isMade(x.id) && x.type === type && x.category !== "supporto" && !m.used.includes(x.id) && m.disabled !== x.id).map((x) => {
+      const mine = this.made(zetaId(m.id, x.id))!;
+      return { ...this.option(m, mine), power: true };
+    });
+  }
+  private spendZeta(m: Mon, move: BookMove) {
+    const z = this.team(m).gear!.zeta!;
+    m.used.push(baseOf(move.id));
+    z.used = m.id;
+    this.say("info", `${this.team(m).name} e ${this.who(m)} si muovono come una cosa sola: il cristallo si accende.`, { side: m.side, mon: m.id });
+    if (z.free) return;
+    m.will -= 3;
+    z.will -= 3;
+    z.paid = 3;
+    this.say("info", `La seconda Mossa Z del giorno costa 3 Volontà a entrambi.`, { side: m.side, mon: m.id });
+  }
+  /** Will well spent comes back, for whoever trusts that much. */
+  private trusted(m: Mon, over: number) {
+    if (!m.trusts || over < 3 || m.will >= m.will_max) return;
+    m.will++;
+    this.say("info", `La fiducia è ripagata: ${this.who(m)} recupera 1 Volontà.`, { side: m.side, mon: m.id });
+  }
+  /** What the great moves add, besides what any move could. */
+  private strongly(m: Mon, move: BookMove) {
+    const { cheers, zeta } = move.fx;
+    if (cheers) for (const x of [m, ...this.friends(m)]) if (x.hp > 0) this.boost(x, [cheers], 1, m);
+    if (zeta === "no_screens" && Object.keys(this.b.sides[other(m.side)].screens).length) {
+      this.b.sides[other(m.side)].screens = {};
+      this.say("info", "Le barriere davanti agli avversari vanno in frantumi.");
+    }
+    if (zeta === "no_terrain" && this.b.terrain) {
+      this.b.terrain = null;
+      this.say("info", "Il terreno torna normale.");
+    }
+  }
+  /** At the start of a round: what goes on has its cost, and what has run out ends. */
+  private powered() {
+    for (const m of Object.values(this.b.mons)) {
+      if (m.max_form && this.b.round > m.max_form.until) {
+        shrink(m);
+        this.say("status", `${this.who(m)} torna della sua misura.`, { side: m.side, mon: m.id });
+      }
+      if (!m.mega || m.hp <= 0 || !this.team(m).active.includes(m.id)) continue;
+      const g = this.team(m).gear?.mega;
+      if (g && g.left > 0) {
+        g.left--;
+        g.spent++;
+      } else this.unmega(m);
+    }
+  }
+  private unmega(m: Mon, quiet = false) {
+    const was = m.mega!;
+    const down = m.hp <= 0 || !!was.fell;
+    delete m.mega;
+    this.become(m, was.form, { quiet: true });
+    Object.assign(m, { hp: down ? 0 : Math.min(was.hp, m.max), will: Math.min(was.will, m.will_max), status: down ? {} : was.status });
+    if (!quiet) this.say("status", `La Pietrachiave è spenta: ${this.who(m)} torna com'era.`, { side: m.side, mon: m.id });
   }
 
   // ---------- the end of a round ----------
@@ -4231,6 +4537,13 @@ export class Engine {
 
   private afterEnd() {
     const b = this.b;
+    for (const m of this.everyone()) if (m.stands && !b.over) {
+      delete m.stands;
+      delete m.marks["!bond5"];
+      m.hp = 0;
+      this.faint(m);
+    }
+    if (b.over) return;
     const tick = (o: Record<string, number | undefined>) => {
       for (const [k, n] of Object.entries(o)) if (n !== undefined && n < SCENE) {
         if (n <= 1) delete o[k];

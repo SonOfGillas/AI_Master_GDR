@@ -1,3 +1,6 @@
+import type { Gear } from "./battle";
+import { gearOf, gearText } from "./powers";
+import type { Face } from "./people";
 import { newId } from "../../auth";
 import { coverage, keywords, moveFx, remedy } from "./effects";
 import { EVOLUTION_COST, gapOf, rankStep, SESSION_WILL } from "./growth";
@@ -124,10 +127,10 @@ export class PokeroleTable {
       const rows = this.rows(r.id);
       const stats = trainerStats(t, settings);
       const team = rows.filter((x) => x.place === "team").map((x) => this.card(x, dex, settings, mine));
-      if (!mine) return { id: r.id, player, mine, name: t.name, idea: t.idea, rank: t.rank, hp: { now: t.hp, max: stats.hp }, team };
+      if (!mine) return { id: r.id, player, mine, name: t.name, idea: t.idea, rank: t.rank, face: t.face ?? null, hp: { now: t.hp, max: stats.hp }, team };
       return {
         id: r.id, player, mine: viewer !== null, ...t, hp: { now: t.hp, max: stats.hp }, will: { now: t.will, max: stats.will }, stats,
-        team, box: rows.filter((x) => x.place === "box").map((x) => this.card(x, dex, settings, true)), bag: this.bag(r.id, dex),
+        team, box: rows.filter((x) => x.place === "box").map((x) => this.card(x, dex, settings, true)), bag: this.bag(r.id, dex), gear: gearText(this.gear(r.id)).map((x) => x.text),
       };
     });
     const seen = this.sql.exec<{ species_id: string; seen_at: string; caught_at: string | null }>("SELECT * FROM pk_dex").toArray().flatMap((r) => {
@@ -173,7 +176,15 @@ export class PokeroleTable {
       bag: this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ? AND pocket <> 'grande'", trainerId).toArray().map((r) => ({ id: r.item_id, qty: r.qty, doses: r.doses })),
       /** Out of reach in a battle, there for the story. */
       big: this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ? AND pocket = 'grande'", trainerId).toArray().map((r) => ({ id: r.item_id, qty: r.qty })),
+      /** What it wears, in whichever pocket it was put. */
+      gear: this.gear(trainerId),
     };
+  }
+
+  private gear(trainerId: string): Gear | undefined {
+    const has = new Set(this.sql.exec<{ item_id: string }>("SELECT DISTINCT item_id FROM pk_bag WHERE trainer_id = ? AND qty > 0", trainerId).toArray().map((r) => r.item_id));
+    const t = this.trainer(trainerId);
+    return gearOf([...has], t);
   }
 
   // ---------- growing (coach.ts) ----------
@@ -514,6 +525,10 @@ export class PokeroleTable {
     return { trainer: r.trainer_id, text: `L'admin corregge ${name}: ${said.join(", ")}.` };
   }
 
+  setFace(trainerId: string, face: Face | null) {
+    this.saveTrainer(trainerId, { ...this.trainer(trainerId), face });
+  }
+
   fixTrainer(trainerId: string, fix: { hp?: number; will?: number }, settings: PokeroleSettings): string {
     const t = this.trainer(trainerId);
     const max = trainerStats(t, settings);
@@ -577,7 +592,7 @@ export class PokeroleTable {
     for (const id of this.trainerIds()) {
       const t = this.trainer(id);
       const st = trainerStats(t, settings);
-      this.saveTrainer(id, { ...t, hp: Math.min(st.hp, t.hp + hp), will: Math.min(st.will, t.will + days) });
+      this.saveTrainer(id, { ...t, hp: Math.min(st.hp, t.hp + hp), will: Math.min(st.will, t.will + days), ...(days ? { spent: undefined } : {}) });
       for (const r of this.rows(id)) {
         const p = JSON.parse(r.data_json) as Pokemon;
         const s = dex.species[p.species];
@@ -719,9 +734,11 @@ export class PokeroleTable {
   }
 
   /** What a battle leaves: HP, will, problems, what they carried, the bag. */
-  afterBattle(trainerId: string, o: { mons: { id: string; hp: number; will: number; status: string[]; held: string | null; training: number; /** Social traits given up for good, for a move that asks for them. */ gave?: string[] }[]; bag: { id: string; qty: number; doses: number | null }[]; carried: string[]; won: boolean; money: number; hp?: number }, settings: PokeroleSettings) {
+  afterBattle(trainerId: string, o: { gear?: Gear; badge?: string; mons: { id: string; hp: number; will: number; status: string[]; held: string | null; training: number; /** Social traits given up for good, for a move that asks for them. */ gave?: string[] }[]; bag: { id: string; qty: number; doses: number | null }[]; carried: string[]; won: boolean; money: number; hp?: number }, settings: PokeroleSettings) {
     const t = this.trainer(trainerId);
-    this.saveTrainer(trainerId, { ...t, ...(o.hp === undefined ? {} : { hp: o.hp }), money: t.money + o.money, will: o.won ? Math.max(t.will, Math.min(trainerStats(t, settings).will, t.will + 1)) : t.will });
+    this.saveTrainer(trainerId, { ...t, ...(o.hp === undefined ? {} : { hp: o.hp }), money: t.money + o.money, will: Math.max(0, (o.won ? Math.max(t.will, Math.min(trainerStats(t, settings).will, t.will + 1)) : t.will) - (o.gear?.zeta?.paid ?? 0)),
+      ...(o.gear?.mega?.spent || o.gear?.zeta?.used ? { spent: { mega: (t.spent?.mega ?? 0) + (o.gear.mega?.spent ?? 0), zeta: (t.spent?.zeta ?? 0) + (o.gear.zeta?.used ? 1 : 0) } } : {}),
+      ...(o.badge && !t.badges.includes(o.badge) ? { badges: [...t.badges, o.badge] } : {}) });
     for (const m of o.mons) {
       const r = this.sql.exec<PokemonRow>("SELECT * FROM pk_pokemon WHERE id = ? AND trainer_id = ?", m.id, trainerId).toArray()[0];
       if (!r) continue;

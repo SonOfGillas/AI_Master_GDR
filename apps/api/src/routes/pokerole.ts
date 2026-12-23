@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { Env } from "../env";
 import { ENTRY, KINDS, TYPES, type Kind } from "../games/pokerole/data";
+import { PersonSchema, SpriteSchema } from "../games/pokerole/people";
 import { badRequest, json, notFound, parseBody } from "../http";
 import { campaignFor, fromBase64, type ContentHandler } from "./content";
 
@@ -16,6 +17,11 @@ const ImagesBody = z.object({
   images: z.array(z.object({
     mime: z.enum(["image/webp", "image/png"]), width: z.number().int().min(1).max(4_000), height: z.number().int().min(1).max(4_000), data_base64: z.string().min(4).max(700_000), icon: z.string().regex(/^[a-z_0-9]{2,30}$/).optional(),
   })).min(1).max(40),
+});
+const Hash = z.string().regex(/^[0-9a-f]{8,64}$/);
+const PeopleBody = z.object({
+  people: z.array(z.object({ hash: Hash, data: PersonSchema })).max(60).default([]),
+  sprites: z.array(z.object({ hash: Hash, data: SpriteSchema })).max(200).default([]),
 });
 const Ids = z.array(z.string().max(80)).max(5_000);
 const FinishBody = z.object({
@@ -65,6 +71,24 @@ export const pokeroleRoutes: [string, string, ContentHandler][] = [
       return json(await (await campaignFor(env, c!)).pkFinish(body.ids, body.doubts));
     },
   ],
+  // The people of the setting and the sprites (people.ts).
+  ["GET", "pokerole/people", async (_r, env, [c]) => json(await (await campaignFor(env, c!)).pkPeopleState())],
+  [
+    "POST",
+    "pokerole/people",
+    async (r, env, [c]) => {
+      const body = await parseBody(r, PeopleBody);
+      return json(await (await campaignFor(env, c!)).pkPutPeople(body.people, body.sprites));
+    },
+  ],
+  [
+    "POST",
+    "pokerole/people/finish",
+    async (r, env, [c]) => {
+      const { people, sprites } = await parseBody(r, z.object({ people: Ids, sprites: Ids }));
+      return json(await (await campaignFor(env, c!)).pkKeepPeople(people, sprites));
+    },
+  ],
   [
     "PUT",
     "pokerole/doubts/:id",
@@ -112,6 +136,17 @@ export async function pokeroleImage(env: Env, campaignId: string, sha: string): 
 /** The picture of a keyword, by its key. A new import may bring a better one: kept for a day. */
 export async function pokeroleIcon(env: Env, campaignId: string, key: string): Promise<Response> {
   const f = /^[a-z_0-9]{2,30}$/.test(key) ? await (await campaignFor(env, campaignId)).pkIcon(key) : null;
+  if (!f) throw notFound("Immagine non trovata");
+  return new Response(f.data, { headers: { "content-type": f.mime, "cache-control": "private, max-age=86400" } });
+}
+
+/** The faces a player can choose from. */
+export async function pokeroleGallery(env: Env, campaignId: string): Promise<Response> {
+  return json({ sprites: await (await campaignFor(env, campaignId)).pkGallery() });
+}
+
+export async function pokeroleSprite(env: Env, campaignId: string, key: string): Promise<Response> {
+  const f = /^[a-z0-9-]{1,60}$/.test(key) ? await (await campaignFor(env, campaignId)).pkSprite(key) : null;
   if (!f) throw notFound("Immagine non trovata");
   return new Response(f.data, { headers: { "content-type": f.mime, "cache-control": "private, max-age=86400" } });
 }

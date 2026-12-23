@@ -188,6 +188,8 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
     },
   ],
   ["DELETE", "/matches/:id/pokerole/trainer", async ({ stub, keyHash }) => text(await stub.pkRemove(player(keyHash), null))],
+  // The face of one's own trainer: null takes it away.
+  ["PUT", "/matches/:id/pokerole/face", async ({ request, stub, keyHash }) => text(await stub.pkSetFace(player(keyHash), (await parseBody(request, z.object({ key: z.string().max(60).nullable() }))).key))],
   [
     "PUT",
     "/matches/:id/pokerole/goals/:id",

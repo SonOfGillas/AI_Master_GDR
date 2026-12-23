@@ -63,7 +63,7 @@ export interface Bonus {
   when:
     | "lost_hp" | "hit_it" | "hit_by_it" | "hurt" | "status" | "poisoned" | "paralysed" | "half" | "faster" | "slower" | "weather" | "holds" | "bare_hands" | "own_status"
     | "boosts" | "screen" | "happiness" | "missed" | "snow" | "repeat" | "heavier" | "heavy" | "their_boosts" | "last_hit" | "asleep"
-    | "their_lost_hp" | "their_hp_over" | "first" | "sun" | "lowered" | "terrain" | "weak" | "pair" | "low_will" | "unhappy" | "avenge" | "fallen" | "struck" | "thrown";
+    | "their_lost_hp" | "their_hp_over" | "first" | "sun" | "lowered" | "terrain" | "weak" | "pair" | "low_will" | "unhappy" | "avenge" | "fallen" | "struck" | "thrown" | "maxed";
   /** Below 0 they are taken away. */
   dice: number;
   max?: number;
@@ -168,6 +168,11 @@ export interface MoveFx {
   /** Reaches those out of the field, or fallen. */
   bench?: boolean; fallen?: boolean;
   modes?: "tipo" | "effetto" | "forma" | "rinuncia";
+  // ---- phase 9 (powers.ts) ----
+  /** Raised for who uses it and for its friends. */
+  cheers?: Stat;
+  /** What a Z-Move does that no other one does. */
+  zeta?: "blind" | "no_screens" | "no_terrain";
   /** Sentences the engine does not apply. */
   manual: string[];
 }
@@ -296,8 +301,9 @@ const PRECISE: Rule[] = [
   [/^questa mossa pi?[uò]ò? essere utilizzata solo se il bersaglio sta tenendo uno strumento/, flag({ vs: "item" })],
   [/^se il bersaglio è di tipo volante o è troppo pesante da trasportare, questa mossa fallisce$/, flag({ vs: "light" })],
   [/^questo effetto funziona solo se l'utilizzatore non è tipo (\w+)$/, (m, fx) => { fx.not_type = typesIn(m[1]!)[0]; }],
-  // Giant and crystal forms are not in play yet: without them these sentences change nothing.
-  [/^se (l'avversario|il bersaglio) è sotto l'effetto dynamax|^se l'utilizzatore è attivamente teracristal/, () => {}],
+  // What a crystal does to the type of a move is in the engine (typeOf).
+  [/^se (l'avversario|il bersaglio) è sotto l'effetto dynamax/, (_, fx) => { fx.bonus.push({ when: "maxed", dice: 4 }); }],
+  [/^se l'utilizzatore è attivamente teracristal/, () => {}],
 
   // ---- its type ----
   [/^il tipo di questa mossa (?:diventa lo stesso del|diventa uguale al) (?:secondo tipo|tipo secondario) dell'utilizzatore/, flag({ type_from: "second" })],

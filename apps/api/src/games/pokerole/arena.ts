@@ -1,3 +1,5 @@
+import type { Gear } from "./battle";
+import { TERA_CRYSTAL, gearText, isStone } from "./powers";
 import { newId } from "../../auth";
 import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, SCUFFLE, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side } from "./battle";
 import { keywords, SCENE, type FieldKind, type Stat, type Status } from "./effects";
@@ -41,7 +43,7 @@ export interface ArenaSetup {
 /** One of those who fight on the same side, with what they bring. */
 export interface Fighter {
   id: string; trainer: Trainer; team: { id: string; pokemon: Pokemon }[]; bag: { id: string; qty: number; doses: number | null }[];
-  order: { id: string; ability: string | null }[]; reactions: Order; slots?: number; inside?: boolean; ambush?: boolean;
+  order: { id: string; ability: string | null }[]; reactions: Order; slots?: number; inside?: boolean; ambush?: boolean; gear?: Gear;
 }
 /** Most Pokémon one player fields together; past two they may not make out the orders. */
 export const MOST_SLOTS = 3;
@@ -55,17 +57,27 @@ interface StepRow extends Record<string, SqlStorageValue> { seq: number; state_j
 /** What a Pokémon does by itself; the rest is up to its trainer. */
 const ITS_OWN = new Set<string>(["move", "hold", "finish", "flames", "ice", "will", "take", "dodge", "clash", "hide", "spring", "form"]);
 
+/** Without what only its trainer can start: stones, bracelets, the bond. */
+const unpowered = (options: Option[]) => options.flatMap((o): Option[] => {
+  if (o.type === "move" && o.power) return [];
+  if (o.type !== "form") return [o];
+  const modes = o.modes.filter((x) => !x.power);
+  return modes.length ? [{ ...o, modes }] : [];
+});
+
 /** The ranks at which one usually meets the species a rank can face. */
 export const facing = (rank: Rank) => RANKS.slice(0, rankIndex(rank) + 1);
 
 /** An opponent, ready to fight. */
-export interface Foe { species: string; rank: Rank; ability: string | null; draft: PokemonDraft }
+export interface Foe { species: string; rank: Rank; ability: string | null; draft: PokemonDraft; /** What it holds: a stone, for those who know how to use it. */ held?: string | null }
 
 /** A battle of the story: against whom, and what to remember of it. */
 export interface StoryFight {
   foes: Foe[];
   /** null = a wild one. */
   opponent: string | null;
+  /** What the one in front wears (powers.ts). */
+  gear?: Gear;
   dark: number;
   meta: Record<string, unknown>;
 }
@@ -145,12 +157,12 @@ export class PokeroleArena {
     const theirs: MonInput[] = (story?.foes ?? this.foes(opponents, setup.rank, dex)).map((f, i) => {
       const s = dex.species[f.species];
       if (!s) throw bad("questo avversario non è nei dati di gioco");
-      return { id: `foe${i}`, pokemon: { ...f.draft, rank: f.rank, happiness: 2, loyalty: 2 }, species: s, ability: f.ability, held: null };
+      return { id: `foe${i}`, pokemon: { ...f.draft, rank: f.rank, happiness: 2, loyalty: 2, ...(f.held ? { happiness: 3, loyalty: 3 } : {}) }, species: s, ability: f.ability, held: f.held ?? null };
     });
     if (!theirs.length) throw bad("non ci sono avversari adatti nei dati di gioco");
 
     // Only what this battle uses.
-    const uses = new Set([...mine.flat(), ...theirs].flatMap((m) => m.pokemon.moves));
+    const uses = new Set([...mine.flat(), ...theirs].flatMap((m) => [...m.pokemon.moves, ...(m.held === TERA_CRYSTAL ? ["terascoppio"] : [])]));
     const book = makeBook({ ...dex, moves: Object.fromEntries(Object.entries(dex.moves).filter(([id]) => uses.has(id))) });
     const ours = fighters.map((f, i) => {
       const st = trainerStats(f.trainer, settings);
@@ -161,13 +173,14 @@ export class PokeroleArena {
       return {
         name: f.trainer.name, side: 0 as const, slots: Math.min(MOST_SLOTS, Math.max(1, f.slots ?? 1)), inside: !!f.inside && setup.kind === "wild", ambush: !!f.ambush && setup.kind === "wild", mons: mine[i]!,
         trainer: { name: f.trainer.name, medicine: st.social.acume! + (st.skills.medicina ?? 0), athletics: st.attributes.destrezza! + (st.skills.atletica ?? 0), throwing: Math.max(st.attributes.destrezza!, st.attributes.forza!) + (st.skills.lancio ?? 0), body },
+        ...(f.gear ? { gear: f.gear } : {}),
         bag: f.bag.filter((x) => book.items[x.id]?.remedy || (story && book.items[x.id]?.seal)).map((x) => ({ ...x })),
       };
     });
     const [first, ...rest] = ours;
     const e = Engine.start(setup.kind, [
       first!,
-      { name: setup.kind === "wild" ? theirs[0]!.species.full_name : (story?.opponent ?? "L'altro allenatore"), side: 1, slots: setup.kind === "wild" ? theirs.length : Math.max(1, setup.foes ?? 1), trainer: setup.kind === "wild" ? null : { name: "", medicine: 2, athletics: 2 }, mons: theirs },
+      { name: setup.kind === "wild" ? theirs[0]!.species.full_name : (story?.opponent ?? "L'altro allenatore"), side: 1, slots: setup.kind === "wild" ? theirs.length : Math.max(1, setup.foes ?? 1), trainer: setup.kind === "wild" ? null : { name: "", medicine: 2, athletics: 2 }, ...(story?.gear ? { gear: story.gear } : {}), mons: theirs },
       ...rest,
     ], book, settings, randomDice(this.rng), story?.dark ?? 0, setup.place ?? null);
     const seats = fighters.map((f, i) => ({ trainer_id: f.id, team: i === 0 ? 0 : i + 1, reactions: f.reactions, auto: 0 }));
@@ -195,13 +208,13 @@ export class PokeroleArena {
   /** For a companion who is away: their Pokémon fight on, but nothing of theirs is spent and nobody walks out. */
   private forThem(e: Engine): Choice {
     const ask = e.b.ask!;
-    return decide(e, { ...ask, options: ask.options.filter((o) => ITS_OWN.has(o.type) || o.type === "switch") }, this.rng);
+    return decide(e, { ...ask, options: unpowered(ask.options.filter((o) => ITS_OWN.has(o.type) || o.type === "switch")) }, this.rng);
   }
 
   /** What one that does not listen does by itself: it never swaps, uses items or runs away for its trainer. */
   private itsOwn(e: Engine): Choice {
     const ask = e.b.ask!;
-    return decide(e, { ...ask, options: ask.options.filter((o) => ITS_OWN.has(o.type)) }, this.rng);
+    return decide(e, { ...ask, options: unpowered(ask.options.filter((o) => ITS_OWN.has(o.type))) }, this.rng);
   }
 
   /** The trainer's choice. With one that does not listen: what a trainer does alone, or "let": it does as it likes. */
@@ -358,14 +371,14 @@ const STATUS_BADGE: Record<Status, string> = {
 const MARK_BADGE: Record<string, string> = {
   curse: "Maledetto", trap: "Intrappolato", block: "Bloccato", leech: "Semi addosso", regrow: "Recupera ogni round", agile: "Schiva 5 volte", seen: "Non può schivare", taunt: "Provocato", torment: "Tormentato", no_heal: "Non si cura", focus: "Concentrato",
   "!no_ability": "Abilità perduta", "!gag": "Senza voce", "!no_items": "Niente strumenti", chased: "Inseguito", toll: "Ogni azione costa Volontà", nightmare: "Incubi", sapped: "Germogli addosso", tar: "Debole al Fuoco", powder: "Coperto di polvere", open: "Scoperto", electrified: "Carico di elettricità",
-  lure: "Attira i colpi", mirror: "Respinge il supporto", destiny: "Destino legato", no_crit: "Niente brutti colpi", charm: "Portafortuna", edge: "Artigli affilati", poised: "In mira", keen: "Occhio fermo", adapt: "Pronto ad adattarsi", plasma: "Mosse Normale in Elettro", sealing: "Sigilla le mosse in comune", fast: "Agisce per primo", evasive: "Sfuggente",
+  lure: "Attira i colpi", spurred: "Pronto a dare tutto", in_full: "Non si tira indietro", "!first": "Agisce per primo", "!beside": "Fianco a fianco", mirror: "Respinge il supporto", destiny: "Destino legato", no_crit: "Niente brutti colpi", charm: "Portafortuna", edge: "Artigli affilati", poised: "In mira", keen: "Occhio fermo", adapt: "Pronto ad adattarsi", plasma: "Mosse Normale in Elettro", sealing: "Sigilla le mosse in comune", fast: "Agisce per primo", evasive: "Sfuggente",
   hidden: "Fuori portata", reckless: "Senza difese", no_ability: "Abilità spenta", slow: "Ultimo a muoversi", ground_free: "Sospeso da terra", grounded: "Portato a terra",
 };
-const GOOD = new Set(["regrow", "agile", "focus", "ground_free", "hidden", "lure", "mirror", "destiny", "no_crit", "charm", "edge", "poised", "keen", "adapt", "plasma", "sealing", "fast", "evasive"]);
+const GOOD = new Set(["regrow", "agile", "focus", "ground_free", "hidden", "lure", "mirror", "destiny", "no_crit", "charm", "edge", "poised", "keen", "adapt", "plasma", "sealing", "fast", "evasive", "spurred", "in_full", "!first", "!beside"]);
 const statName = (s: string) => (s === "difesa_speciale" ? "Difesa Speciale" : label(s));
 
 /** What anyone can see on a Pokémon, in words. */
-function badges(m: Mon, book: Book): { text: string; kind: "bad" | "good" | "info" }[] {
+function badges(m: Mon, book: Book, round = 0): { text: string; kind: "bad" | "good" | "info" }[] {
   const out: { text: string; kind: "bad" | "good" | "info" }[] = [];
   for (const [k, v] of Object.entries(m.status) as [Status, { n: number }][]) out.push({ text: `${STATUS_BADGE[k]}${k === "bruciatura" ? ` ${v.n}°` : k === "congelamento" ? ` (ghiaccio ${v.n} PS)` : ""}`, kind: "bad" });
   const stats = [...new Set([...Object.keys(m.up), ...Object.keys(m.down), ...Object.keys(m.own)])] as Stat[];
@@ -373,6 +386,12 @@ function badges(m: Mon, book: Book): { text: string; kind: "bad" | "good" | "inf
     const n = (m.up[s] ?? 0) + (m.own[s] ?? 0) - (m.down[s] ?? 0);
     if (n) out.push({ text: `${statName(s)} ${n > 0 ? "+" : "−"}${Math.abs(n)}`, kind: n > 0 ? "good" : "bad" });
   }
+  if (m.mega) out.push({ text: "Megaevoluto", kind: "good" });
+  if (m.tera) out.push({ text: `Teracristal ${label(m.tera.type)}`, kind: "good" });
+  if (m.max_form) out.push({ text: `${m.max_form.giant ? "Gigamax" : "Dynamax"}, ancora ${Math.max(1, m.max_form.until - round + 1)}`, kind: "good" });
+  if (m.stands) out.push({ text: "In piedi per miracolo", kind: "bad" });
+  if (m.redo) out.push({ text: "Ce la mette tutta", kind: "good" });
+  if (m.trusts) out.push({ text: "Si fida", kind: "good" });
   if (m.sex !== undefined) out.push({ text: m.sex ? "Femmina" : "Maschio", kind: "info" });
   if (m.guise && m.side === 0) out.push({ text: "Sembra un altro della squadra", kind: "good" });
   if (m.ice) out.push({ text: `Ghiaccio (${m.ice} PS)`, kind: "good" });
@@ -417,7 +436,7 @@ export function battleView(e: Engine, team = 0) {
   const own = b.teams[team]!;
   const looks = (m: Mon) => (m.guise && m.side === 1 ? e.mon(m.guise) : m);
   const seen = (m: Mon) => ({
-    id: m.id, name: looks(m).name, species: looks(m).species, types: looks(m).types, portrait: looks(m).portrait, sprite: looks(m).sprite, rank: m.rank, acts: m.acts, done: m.done, human: !!m.human, badges: badges(m, book),
+    id: m.id, name: looks(m).name, species: looks(m).species, types: looks(m).types, portrait: looks(m).portrait, sprite: looks(m).sprite, rank: m.rank, acts: m.acts, done: m.done, human: !!m.human, badges: badges(m, book, b.round),
     guard: m.guard ? e.mon(m.guard).name : null,
   });
   const bar = (m: Mon) => Math.ceil((m.hp / m.max) * 20) * 5;
@@ -427,7 +446,7 @@ export function battleView(e: Engine, team = 0) {
   const full = (m: Mon) => ({
     ...seen(m), gap: m.gap ?? 0, hp: { now: m.hp, max: m.max }, will: { now: m.will, max: m.will_max }, pain: m.hp > 0 ? e.pain(m) : 0,
     ability: m.ability ? { name: book.abilities[m.ability]?.name ?? m.ability, effect: book.abilities[m.ability]?.effect ?? "", auto: !!book.abilities[m.ability]?.fx } : null,
-    held: m.held ? { name: book.items[m.held]?.name ?? m.held, effect: book.items[m.held]?.effect ?? "", auto: !!book.items[m.held]?.fx || !!book.items[m.held]?.berry } : null,
+    held: m.held ? { name: book.items[m.held]?.name ?? m.held, effect: book.items[m.held]?.effect ?? "", auto: !!book.items[m.held]?.fx || !!book.items[m.held]?.berry || isStone(m.held) } : null,
   });
   const move = (id: string) => {
     const m = book.moves[id]!;
@@ -464,6 +483,8 @@ export function battleView(e: Engine, team = 0) {
       name: b.teams[1]!.name, trainer: b.teams[1]!.trainer !== null, left: theirs.filter((m) => m.hp > 0 && !m.gone).length, total: theirs.length, field: fieldOf(b, 1),
       active: facing ? { ...seen(facing), hp: bar(facing) } : null, actives: against.map((m) => ({ ...seen(m), hp: bar(m) })),
     },
+    // What is left of what its trainer wears.
+    gear: gearText(own.gear, !!b.place?.arena),
     names: Object.fromEntries(all.filter((m) => m.side === 0 || against.includes(m) || m.hp <= 0 || m.gone).map((m) => [m.id, looks(m).name])),
     ask, over: b.over && { result: b.over.winner === 0 ? "won" : b.over.winner === 1 ? "lost" : "even", why: b.over.why, caught: !!b.caught?.length, balls: e.afterBalls(team).map(ball) },
   };

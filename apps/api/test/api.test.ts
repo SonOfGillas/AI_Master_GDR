@@ -230,7 +230,7 @@ describe("migrations", () => {
   it("record schema_version in every DO type", async () => {
     const g = await newGame("Schema");
     const res = await call("GET", `/matches/${g.match.id}`, { admin: ADMIN });
-    expect(res.data.campaign.schema_version).toBe(8);
+    expect(res.data.campaign.schema_version).toBe(9);
     const stub = env.MATCH.get(env.MATCH.idFromName(g.match.id));
     await runInDurableObject(stub, async (_i: MatchDO, state) => {
       const v = state.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key='schema_version'").one();

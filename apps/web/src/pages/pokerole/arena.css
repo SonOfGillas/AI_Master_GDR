@@ -88,3 +88,8 @@
 .pk-keys { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
 .pk-keys li { display: flex; gap: 0.6rem; align-items: flex-start; }
 .pk-key-icon { width: 2.25rem; height: 2.25rem; flex: none; border-radius: 18%; }
+
+/* The advanced ways: a violet of their own. The general look of a button in a panel would win. */
+.pk-tools .pk-power { border-color: #9a7be0 !important; background: #2f2747 !important; }
+.pk-choice.move.power { border-color: #9a7be0; box-shadow: inset 3px 0 0 #9a7be0; }
+.pk-aim.pk-tera button { border-left: 4px solid var(--type) !important; }

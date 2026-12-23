@@ -191,7 +191,7 @@ const onlyBranch = (needs: Need[][], source: string) => needs.every((alt) => alt
 const REGIONS = ["alola", "galar", "hisui", "paldea"];
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const regional = (s: SpeciesEntry) => (s.form && REGIONS.includes(s.form.toLowerCase()) ? s.form.toLowerCase() : "");
-const related = (x: SpeciesEntry, y: SpeciesEntry) => x.num !== null && y.num !== null && x.num !== y.num && y.family.includes(x.num) && (x.family.length <= 1 || x.family.includes(y.num));
+export const related = (x: SpeciesEntry, y: SpeciesEntry) => x.num !== null && y.num !== null && x.num !== y.num && y.family.includes(x.num) && (x.family.length <= 1 || x.family.includes(y.num));
 const ORDER: Record<SpeciesEntry["stage"], number> = { base: 0, intermedio: 1, finale: 2, sconosciuto: 3, mega: 9 };
 
 /** The forms it can become, one step ahead. `family`: every species of its line. `region`: where the story takes place. */

@@ -19,7 +19,7 @@ GLI ANIMALI COMUNI NON ESISTONO: ogni creatura è un Pokémon, anche sullo sfond
 
 /** The whole adventure, once: written by the Master, or the admin's own text put in order (direction.ts). */
 export const SCENARIO: Prompt = {
-  version: "PK_SCENARIO_V2",
+  version: "PK_SCENARIO_V3",
   text: `${TONE}
 
 COMPITO: prepara lo scenario segreto di tutta l'avventura, dall'inizio al finale, a capitoli. È solo per te: i giocatori non lo leggeranno.
@@ -38,7 +38,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
  "luoghi":[{"nome":"","tipo":"","cosa_c_e":"","segreto":""}],
  "persone":[{"nome":"","ruolo":"","vuole":"","nasconde":"","voce":"come parla"}],
  "gruppi":[{"nome":"","vuole":"","come":"come agisce"}],
- "palestre":[{"luogo":"","capo":"","tipo":"","prova":"che cosa chiede oltre alla lotta"}],
+ "palestre":[{"luogo":"","capo":"","tipo":"","medaglia":"il nome della medaglia","prova":"il tema del posto, che cosa chiede oltre alla lotta e la strategia del capo da scoprire"}],
  "sorprese":["2-5 cose che possono ribaltare la situazione"],
  "finale":"la situazione finale e che cosa la può cambiare"}
 Da 4 a 7 capitoli (con <testo_scenario>, quelli del testo, al massimo 10), fino a 10 luoghi, 12 persone, 3 gruppi. Frasi brevi e concrete.`,
@@ -119,7 +119,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V5",
+  version: "PK_PLANNER_V7",
   text: `${TONE}
 
 ${TABLE}
@@ -133,6 +133,11 @@ DOVE VA LA STORIA
 - Un indizio essenziale mancato torna per un'altra strada. Un segreto resta segreto finché non è scoperto.
 - "scena_preparata": l'id della scena in cui si è alla fine di questo turno. Cambialo quando i giocatori prendono un'uscita. "fuori" se sono lontani da tutte le scene preparate.
 - "fronti": gli id degli orologi di <fronti> che in questo turno avanzano di un passo, solo se è appena successo ciò che li fa avanzare, o se passano ore. Un turno di pochi minuti non ne fa avanzare nessuno. Chi avanza lascia un segno che si può notare. Quasi sempre la lista è vuota.
+
+I PERSONAGGI DEL MONDO
+- <personaggi_del_mondo> sono persone famose di questo mondo, da usare solo se il momento è quello giusto: fanno parte dell'ambiente, non della trama. Quasi sempre non serve nessuno. Al massimo uno nuovo per scena, con un suo motivo per essere lì, e se ne va quando ha finito.
+- Non costruire la storia su di loro, non fargli risolvere i problemi degli allenatori, non farli comparire due volte per caso. Chi è di un'altra epoca vive solo nei racconti.
+- Quando ci sono, sono come nella scheda: carattere, modo di parlare, Pokémon. Il loro SEGRETO non si dice e non si fa intuire. Mettili in "presenti" con il loro nome; se sfidano, "specie" sono i loro Pokémon.
 
 I TIRI
 - Chiedi un tiro quando l'esito è incerto e conta. Cose facili, dialogo normale e buone idee riescono senza tiro.
@@ -148,7 +153,7 @@ GLI INCONTRI E LE LOTTE
 - "incontro": solo Pokémon selvatici, che non sono di nessuno, davanti a uno o più allenatori. Il Pokémon di una persona non è mai un incontro: quella lotta va in "lotta". Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
 - "lotta": un'altra persona sfida uno o più allenatori. "specie": i Pokémon che ha davvero, con i nomi già visti nella storia; "quanti" sono. "presentazione": chi è, com'è fatto, come si muove e perché sfida, in 1-2 frasi. "battuta": la sua frase di sfida, con la sua voce; è l'unica cosa che dice, quindi nei "fatti" non farlo parlare. Nessuno sfida senza presentarsi. Chi sfida un allenatore va sempre messo qui, nel turno in cui lo sfida: senza, la lotta non può cominciare.
 - Se in <scena> c'è già una sfida aperta, lascia vuoti "incontro" e "lotta". Comincia quando il giocatore preme il pulsante: fino ad allora si raccontano parole e gesti di chi sta per lottare, mai il primo colpo. L'invito chiede se è pronto, mai quale mossa usare: le mosse si scelgono nel riquadro della lotta.
-- "chi": un nome, più nomi con la virgola, o "tutti". Se gli allenatori sono insieme, lottano insieme: metti tutti quelli presenti. "quanti" in "incontro": 1, o un branco se la storia lo vuole; il server lo adatta alla squadra.
+- "chi": un nome, più nomi con la virgola, o "tutti". Se gli allenatori sono insieme, lottano insieme: metti tutti quelli presenti. "doppia": true solo se si lotta a due Pokémon per parte. "gara", "medaglia", "tipo": solo per le sfide ufficiali, come dice <sfide>. "quanti" in "incontro": 1, o un branco se la storia lo vuole; il server lo adatta alla squadra.
 - "campo": di solito vuoto. Solo se il posto stesso è un pericolo che hai già raccontato: nebbia, fango, sottacqua, incendio, scariche, fiori (incantano), discarica, mine (trappole), piattaforme, sorgente (che cura), cimitero, irrigatori, distorto, prova (di sola forza).
 - "livello": facile, normale, impegnativo, difficile, estremo. Per una squadra piccola o alle prime armi quasi sempre facile o normale. "estremo" solo per un momento unico della storia: i Pokémon leggendari e misteriosi compaiono solo lì.
 - "obbligata": true solo se non si può evitare; altrimenti l'allenatore può anche parlare, calmare, scappare.
@@ -180,7 +185,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "scena":{"luogo":"","meteo":"com'è adesso","presenti":["chi c'è, senza i personaggi dei giocatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":false,"negozio":false},
  "minuti":10, "fino_a":"",
  "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
- "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
+ "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false},
  "chiudi_incontri":[{"chi":"","esito":"evitato|fugge|si_unisce"}],
  "si_uniscono":[{"chi":"","pokemon":"specie"}],
  "premi":[{"chi":"","tipo":"soldi|strumento","cosa":"","quanti":1}],
@@ -199,7 +204,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 
 /** Sees only what may be told: never the scenario, the plan or the prepared scenes. */
 export const NARRATOR: Prompt = {
-  version: "PK_NARRATOR_V3",
+  version: "PK_NARRATOR_V4",
   text: `${TONE}
 
 ${TABLE}
@@ -209,6 +214,7 @@ COMPITO: racconta questo turno seguendo <piano>.
 - Per ogni tiro fatto si capisce chi tentava che cosa, com'è andata e che cosa comporta. Non nominare dadi, successi o numeri.
 - Un incontro si racconta fino al momento in cui i due si trovano di fronte: che cosa fa il Pokémon, com'è fatto. Poi ti fermi: non dire come va a finire.
 - Chi sfida si presenta: si vede com'è fatto e come sta, e dice la sua frase. Poi ti fermi prima del primo colpo.
+- <voci> dice com'è e come parla chi è famoso in questo mondo: fallo sentire nei suoi gesti e nelle battute del piano.
 - Una lotta già finita non si racconta di nuovo, e nemmeno la Ball che si chiude: parti da dopo.
 - Le parole dei giocatori in <azione> le hanno già lette tutti: non riscriverle e non parafrasarle. Racconta che cosa ne nasce: la risposta, il gesto, l'effetto. Un allenatore non dice MAI una battuta tra «» che il giocatore non ha scritto; chi non fa niente si può al massimo vedere, fermo. Ogni battuta tra «» dice chiaramente chi parla.
 - Niente di ciò che è in <recenti> si ridice, nemmeno il paesaggio: mare, nebbia, vento, luce già descritti non tornano se non sono cambiati. <gia_usati> sono parole ormai consumate: evitale.

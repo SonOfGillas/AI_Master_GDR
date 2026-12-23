@@ -6,17 +6,20 @@ import { safePurpose } from "../../match/spoilers";
 import type { TurnInfo, TurnRow } from "../../match/turn";
 import { estimateTokens } from "../../text/normalize";
 import type { PokeroleArena, Foe } from "./arena";
-import { CHALLENGES, type Challenge, type Choice, type Engine, type Event, type Mon, type Place } from "./battle";
+import { CHALLENGES, type Challenge, type Choice, type Engine, type Event, type Gear, type Mon, type Place } from "./battle";
 import type { ItemEntry, Kind, SpeciesEntry } from "./data";
 import { foeCount, foeRank, groupRank, hordeCount, keyOf, type Habitat, outcomeOf, OUTCOME, pokemonCheck, prizeMoney, trainerCheck, trainingPoints, typesOf, type Level, type Outcome } from "./encounters";
 import type { Order } from "./opponent";
 import { askJson, firstLines, lastLines, type Llm } from "./calls";
 import { PokeroleCoach, type GrowAct } from "./coach";
 import { Director, type Fronts, type Where } from "./direction";
+import { armed, climbText, facedAs, officialText, grownUp, named, reward, roadText, START, typeIn, wayOf, type Climb, type Cup, type Faced, type Official } from "./league";
+import { crystalOf, GEAR, MEGA_STONE, TERA_CRYSTAL, WORN } from "./powers";
 import { evolutionNote, gapOf, HARDEST, SESSION_HOURS, trainTogether, type Machine } from "./growth";
 import { freshen, inWords, onlyFacts, PlanSchema, staysDown, SummarySchema, whole, withoutAnimals, wrong, type Plan } from "./plan";
 import { BATTLE, EVOLUTION, NARRATOR, OOG, PLANNER, SUMMARY } from "./prompts";
 import { abilityOf, knownMoves, label, pokemonStats, rankIndex, trainerStats, type Pokemon, type Spread, type Trainer } from "./rules";
+import { fullSheet, shortSheet, voiceOf, type Around, type Face, type Known, type Person } from "./people";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
 import type { Dex, PokeroleTable, Pocket } from "./table";
 import { advance, dayOf, eightsIn, hourOf, lightOf, momentOf, readHour, sayPassed, saySpan, sayTime, startOf } from "./time";
@@ -32,9 +35,13 @@ import { advance, dayOf, eightsIn, hourOf, lightOf, momentOf, readHour, sayPasse
 /** Tokens of each part of a call (docs/PIANO_POKEROLE.md, 7: measured in phase 5). */
 export const LIMITS = {
   summary: 1_100, facts: 1_400, people: 1_400, trainers: 2_600,
+  /** The well-known people of the setting: who is here, and a few who could turn up. */
+  world: 900,
   /** The summary call: teams and goals, for the bonds and the goals it proposes. */
   teams: 900,
   recentPlanner: 6_000, recentNarrator: 3_000, action: 2_500,
+  /** Gyms, and those already fought. */
+  road: 700,
   /** A battle call: what happened in the round. */
   battleFacts: 650,
 } as const;
@@ -44,6 +51,8 @@ const SUMMARY_EVERY = 12;
 const SUMMARY_AT_NIGHT = 5;
 /** Turns that can be undone. */
 const SNAPSHOTS = 12;
+/** Well-known people who could turn up, offered to a turn. */
+const NEAR = 4;
 
 export interface Host {
   sql: SqlStorage;
@@ -59,8 +68,11 @@ export interface Host {
   /** The moves a machine can teach to these types. */
   teachable(types: string[], power: Machine["power"]): Promise<string[]>;
   settings(): Promise<PokeroleSettings>;
-  meet(q: { names: string[]; named?: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean }): Promise<string[]>;
+  meet(q: { names: string[]; named?: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean; not?: string[] }): Promise<string[]>;
   named(kind: Kind, names: string[]): Promise<(string | null)[]>;
+  /** The well-known people who matter now, and who somebody is with the face they have (people.ts). */
+  around(q: Around): Promise<{ here: (Person & { mons: string[] })[]; near: Person[] }>;
+  cast(names: Known[], q: Around): Promise<{ name: string; person: Person | null; face: Face | null }[]>;
   shop(): Promise<string>;
   running(): TurnRow | undefined;
   fail(turnId: number, error: string): void;
@@ -94,8 +106,15 @@ interface Encounter {
   /** Who has already said how they go in: it starts when everybody has. */
   going?: Record<string, Going>;
   challenge?: Challenge | null;
+  /** The challenger's sprite. */
+  face?: Face | null;
+  /** An official challenge, and two at a time. */
+  official?: Official;
+  double?: boolean;
 }
 interface Going { team: string[]; reactions: Order; slots: number; inside: boolean; ambush?: boolean }
+/** "Orsola, la guardiana": the name alone. */
+const shortName = (n: string) => n.split(/[,(]/)[0]!.trim();
 const partyOf = (e: Encounter) => [e.trainer, ...(e.party ?? [])];
 /** What there is to hide behind, in each kind of place. */
 const COVER: Record<Habitat, Place["cover"]> = { citta: 2, foresta: 2, montagna: 2, grotta: 2, vulcano: 1, ghiaccio: 1, pianura: 0, deserto: 0, acqua: 0 };
@@ -118,14 +137,23 @@ interface State {
   trained: Record<string, number>;
   /** The last turn already in the summary. */
   summarized: number;
+  /** The face of each person the players have met, by name: it never changes. */
+  faces: Record<string, Face>;
+  // Since phase 9 (league.ts).
+  climb: Record<string, Climb>;
+  faced: Record<string, Faced>;
+  /** The one-of-a-kind who already travel with somebody: they are not met again. */
+  legends: string[];
+  /** The last turn a rare gift was made. */
+  gifted: number;
 }
 const EMPTY: State = {
   notes: "", memory: { summary: "", episodes: [], facts: [], people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0,
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, legends: [], gifted: 0,
 };
 
-interface Party { id: string; key: string | null; trainer: Trainer; team: { id: string; pokemon: Pokemon }[]; bag: { id: string; qty: number; doses: number | null }[]; big: { id: string; qty: number }[] }
+interface Party { id: string; key: string | null; trainer: Trainer; team: { id: string; pokemon: Pokemon }[]; bag: { id: string; qty: number; doses: number | null }[]; big: { id: string; qty: number }[]; gear?: Gear }
 type Msg = { id: number; role: string; character_id: string | null; display_name: string | null; content: string; meta_json: string | null; turn_id: number | null };
 const metaOf = (m: { meta_json: string | null }) => JSON.parse(m.meta_json ?? "{}") as Meta;
 
@@ -564,14 +592,26 @@ export class PokeroleStory {
     const from = turn.mode === "opening" ? null : this.clock();
 
     this.step(turn.id, "plan");
+    // The well-known people of this world: who is here or spoken of, and a few this place could bring.
+    const asking = this.asking(players, settings, turn.id);
+    const world = await this.h.around({ ...asking, text: `${action}\n${direction.join("\n")}\n${recent.slice(-3).join("\n")}`, most: turn.mode === "opening" || this.get("encounters").length ? 0 : NEAR });
     const blocks: Block[] = [
       ...this.director.forTurn([...this.get("scene").presenti, ...names]),
       block("allenatori", firstLines(cards.split("\n"), LIMITS.trainers)),
       block("riassunto", firstLines(memory.summary.split("\n"), LIMITS.summary)),
       block("fatti", lastLines(memory.facts.map((f) => `- ${f}`), LIMITS.facts)),
       block("persone", lastLines(Object.entries(memory.people).map(([n, c]) => `- ${n}: ${c}`), LIMITS.people)),
+      block("personaggi_del_mondo", firstLines([
+        ...(world.here.length ? ["Qui, o nominati:", ...world.here.map((p) => fullSheet(p, p.mons))] : []),
+        ...(world.near.length ? ["Potrebbero passare di qui:", ...world.near.map(shortSheet)] : []),
+      ], LIMITS.world)),
       block("recenti", lastLines(recent, LIMITS.recentPlanner)),
       block("gia_usati", worn),
+      block("sfide", firstLines(roadText({
+        gyms: this.director.scenario()?.palestre ?? [], trainers: players.map((p) => ({ name: p.trainer.name, badges: p.trainer.badges, climb: this.get("climb")[p.id] ?? START })), faced: this.get("faced"),
+        near: /palestr|\blega\b|torneo|superquattro/i.test(`${this.get("scene").luogo} ${direction.join(" ")} ${action}`),
+        gifts: this.gifts(players).slice(0, 5).map((g) => g.name),
+      }), LIMITS.road)),
       block("scena", scene),
       block("regia", direction.map((d) => `- ${d}`).join("\n")),
       block("azione", action),
@@ -602,11 +642,13 @@ export class PokeroleStory {
     const begins = from ?? readHour(plan.fino_a) ?? startOf(`${plan.scena?.momento ?? ""} ${this.director.scenario()?.inizio.momento ?? ""}`);
     const time = { from: begins, to: from === null ? begins : Math.max(advance(begins, plan), trained.length ? begins + SESSION_HOURS * 60 : 0) };
     plan.ore = Math.floor((time.to - time.from) / 60);
-    const effects = await this.resolve(plan, players, dex, settings, time.to, [...recent, action, scene].join("\n"));
+    const cast = await this.casting(plan, players, dex, { ...asking, shown: [...world.here, ...world.near].map((p) => p.id) });
+    const secrets = [...this.director.hidden(), ...[...world.here, ...cast.flatMap((c) => c.person ?? [])].flatMap((p) => p.secret ?? [])];
+    const effects = await this.resolve(plan, players, dex, settings, time.to, [...recent, action, scene].join("\n"), cast, secrets);
     freshen(plan, past);
-    plan.invito = effects.rename(safeInvite(plan.invito, this.director.hidden(), [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n"), names));
+    plan.invito = effects.rename(safeInvite(plan.invito, secrets, [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n"), names));
     this.step(turn.id, "narrate");
-    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time });
+    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time, voices: cast.flatMap((c) => c.person ?? []).slice(0, 2) });
     // Not said again either: what the players wrote themselves. The last word goes back to them.
     const cut = withInvite(cutRepeats(withoutAnimals(text), [...past, ...told(plays.map((m) => m.content))], true).text, names);
     // Hours of silence before this turn: it is a new session.
@@ -616,6 +658,7 @@ export class PokeroleStory {
       this.stillOn(turn.id);
       this.message("master", cut, { name: "Master", turn: turn.id, meta: { clock: { text: sayTime(time.to), passed: sayPassed(time.from, time.to) }, place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
       this.apply(turn.id, plan, effects, players, dex, settings, time, trained);
+      this.meetFaces(cast, cut);
       this.set("checks", []);
       this.set("held", []);
       this.set("fought", []);
@@ -635,7 +678,47 @@ export class PokeroleStory {
     if (done >= (nights > 0 ? SUMMARY_AT_NIGHT : SUMMARY_EVERY)) this.h.enqueue("pk_summary", {});
   }
 
-  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; time: { from: number; to: number } }): Promise<string> {
+  /** What the choice of the well-known people looks at. */
+  private asking(players: Party[], settings: PokeroleSettings, turnId: number): Around {
+    const s = this.get("scene");
+    const known = [
+      ...Object.entries(this.get("memory").people).map(([name, about]) => ({ name, about })),
+      ...(this.director.scenario()?.persone ?? []).map((p) => ({ name: p.nome, about: `${p.ruolo} ${p.vuole} ${p.voce}` })),
+      ...players.map((p) => ({ name: p.trainer.name, about: "" })),
+      ...Object.entries(this.get("faces")).map(([name, f]) => ({ name, about: "", face: f.key })),
+    ];
+    return { region: settings.region, place: `${s.luogo} ${s.ambiente ?? ""} ${s.momento} ${s.meteo}`, present: s.presenti, text: "", taken: known, seed: Math.floor(turnId / 4), most: 0 };
+  }
+
+  /** Who is in the plan: the challenger, and those present that somebody has described. Never a Pokémon. */
+  private async casting(plan: Plan, players: Party[], dex: Dex, asking: Around): Promise<Cast> {
+    const said = [...plan.persone.map((p) => ({ name: p.nome, about: p.scheda })), ...asking.taken];
+    const rival = plan.lotta ? shortName(plan.lotta.avversario) || "Un allenatore" : null;
+    const mons = players.flatMap((p) => p.team.flatMap((x) => [x.pokemon.nickname, dex.species[x.pokemon.species]?.full_name ?? ""])).filter(Boolean);
+    const present = (plan.scena?.presenti ?? this.get("scene").presenti).map((n) => ({ name: shortName(n), about: n.slice(shortName(n).length) }))
+      .filter((x) => x.name && x.name !== rival && !this.isPlayer(players, x.name) && !/pok[eé]mon|selvatic/i.test(`${x.name}${x.about}`) && !mons.some((m) => samePerson(m, x.name)));
+    const species = present.length ? await this.h.named("species", present.map((x) => x.name)) : [];
+    const about = (n: string) => said.find((k) => samePerson(k.name, n))?.about ?? "";
+    const names: Known[] = [
+      ...(rival ? [{ name: rival, about: `${plan.lotta!.avversario.slice(rival.length)} ${about(rival)} ${plan.lotta!.presentazione}` }] : []),
+      ...present.filter((_, i) => !species[i]).map((x) => ({ name: x.name, about: `${x.about} ${about(x.name)}` })),
+    ].slice(0, 8);
+    if (!names.length) return [];
+    const faces = this.get("faces");
+    return (await this.h.cast(names, asking)).map((c, i) => ({
+      ...c,
+      // Somebody nobody has described yet has no face: it could be a crowd, or a Pokémon with a name.
+      face: faces[c.name] ?? (c.person || (rival && i === 0) || names[i]!.about.trim() ? c.face : null),
+    }));
+  }
+  /** From when the telling names them, the page shows them. */
+  private meetFaces(cast: Cast, text: string) {
+    const faces = this.get("faces");
+    const met = cast.filter((c) => c.face && !faces[c.name] && text.toLowerCase().includes(c.name.toLowerCase().split(" ").at(-1)!));
+    if (met.length) this.set("faces", { ...faces, ...Object.fromEntries(met.map((c) => [c.name, c.face!])) });
+  }
+
+  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; time: { from: number; to: number }; voices: Person[] }): Promise<string> {
     const facts = [
       ...plan.fatti.map((f) => `- ${fx.rename(f)}`),
       ...plan.pokemon.map((p) => `- ${p.nome}: ${p.gesto}`),
@@ -649,6 +732,7 @@ export class PokeroleStory {
     const blocks = [
       block("squadre", c.players.map((p) => this.card(p, c.dex, c.settings, false)).join("\n")),
       block("scena", c.scene),
+      block("voci", c.voices.map(voiceOf).join("\n")),
       block("recenti", lastLines(c.recent, LIMITS.recentNarrator)),
       block("gia_usati", c.worn),
       block("azione", c.action),
@@ -714,7 +798,7 @@ export class PokeroleStory {
   }
 
   /** What the plan asks for, turned into real things of the game. Nothing is written yet. */
-  private async resolve(plan: Plan, players: Party[], dex: Dex, settings: PokeroleSettings, clock: number, known: string): Promise<Effects> {
+  private async resolve(plan: Plan, players: Party[], dex: Dex, settings: PokeroleSettings, clock: number, known: string, cast: Cast, secrets: string[]): Promise<Effects> {
     const encounters: Encounter[] = [];
     const rename = (t: string) => swaps.reduce((s, [a, z]) => s.replace(new RegExp(`(?<![\\p{L}])${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "giu"), z), t);
     const looks = new Map<string, string>();
@@ -734,22 +818,32 @@ export class PokeroleStory {
       return !!e;
     };
     const mentioned = (name: string) => new RegExp(`(?<![\\p{L}])${name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "iu").test(known);
-    const add = async (o: { chi: string; specie: string[]; livello: Level; obbligata: boolean; campo?: Challenge | null; presentazione?: string; battuta?: string }, opponent: string | null, asked: number) => {
+    const add = async (o: { chi: string; specie: string[]; livello: Level; obbligata: boolean; campo?: Challenge | null; presentazione?: string; battuta?: string; gara?: Cup | null; medaglia?: string; tipo?: string; doppia?: boolean }, opponent: string | null, asked: number) => {
       const fit = (p: Party) => p.team.filter((x) => x.pokemon.hp > 0).length;
       // Nobody can fight: no battle is thrown at them.
       const all = this.several(players, o.chi).filter((p) => !busy.has(p.id) && fit(p));
       const p = all[0];
       if (!p) return;
       const able = all.reduce((n, x) => n + fit(x), 0);
-      const n = opponent ? Math.max(all.length, foeCount(able, asked, o.livello)) : hordeCount(all.length, able, asked, o.livello);
+      // A well-known one comes with their own team, the strongest only when it is meant to be hard.
+      const face = opponent ? cast.find((c) => c.name === opponent) : undefined;
+      const mine = face?.person?.team.length ? (await this.h.data({ species: face.person.team })).species : {};
+      const theirs = face?.person?.team.filter((id) => mine[id]) ?? [];
+      const n = opponent ? Math.max(all.length, foeCount(able, theirs.length && asked < 2 ? theirs.length : asked, o.livello)) : hordeCount(all.length, able, asked, o.livello);
       const rank = groupRank(all.map((x) => x.team.map((y) => y.pokemon)), o.livello, !opponent && n > all.length);
-      const ids = await this.h.meet({ names: o.specie, named: (opponent || o.specie.some(mentioned) ? RANKS : RANKS.slice(0, rankIndex(groupRank(all.map((x) => x.team.map((y) => y.pokemon)), "normale")) + 1)) as unknown as string[], types: opponent ? [] : typesOf(habitat, night), ranks: RANKS.slice(0, rankIndex(rank) + 1) as unknown as string[], region: settings.region, n: opponent ? n : Math.min(n, Math.max(1, o.specie.length)), legends: o.livello === "estremo" });
+      const strong = o.livello === "difficile" || o.livello === "estremo";
+      const official = opponent && o.gara ? this.official(o.gara, opponent, o.medaglia ?? "", o.tipo ?? "") : undefined;
+      // Someone who comes back has those of the last time, grown in the meantime, and maybe a new one.
+      const past = opponent && !theirs.length ? this.get("faced")[facedAs(this.get("faced"), opponent) ?? ""] : undefined;
+      const old = past ? await Promise.all(past.team.map(async (id) => grownUp(id, await this.h.family(id), rank))) : [];
+      const back = old.slice(-n);
+      const ids = theirs.length >= all.length && theirs.length ? (strong ? theirs.slice(-n) : theirs.slice(0, n)) : back.length >= n ? back : [...await this.h.meet({ names: o.specie, named: (opponent || o.specie.some(mentioned) ? RANKS : RANKS.slice(0, rankIndex(groupRank(all.map((x) => x.team.map((y) => y.pokemon)), "normale")) + 1)) as unknown as string[], types: official?.type ? [official.type] : opponent ? [] : typesOf(habitat, night), ranks: RANKS.slice(0, rankIndex(rank) + 1) as unknown as string[], region: settings.region, n: opponent ? n - back.length : Math.min(n, Math.max(1, o.specie.length)), legends: o.livello === "estremo", not: [...this.get("legends"), ...old, ...(past?.team ?? [])] }), ...back];
       if (!ids.length) return;
       // A pack: the same few kinds, over and over.
       for (let i = 0; ids.length < n && !opponent; i++) ids.push(ids[i]!);
       const { species } = await this.h.data({ species: ids });
       const names = ids.map((id) => species[id]?.full_name ?? id);
-      const e: Encounter = { id: newId(), trainer: p.id, kind: opponent ? "trainer" : "wild", species: ids, names, rank, level: o.livello, opponent, forced: o.obbligata, status: "aperto", age: 0, ...(all.length > 1 ? { party: all.slice(1).map((x) => x.id) } : {}), ...(o.campo ? { challenge: o.campo } : {}) };
+      const e: Encounter = { id: newId(), trainer: p.id, kind: opponent ? "trainer" : "wild", species: ids, names, rank, level: o.livello, opponent, forced: o.obbligata, status: "aperto", age: 0, ...(all.length > 1 ? { party: all.slice(1).map((x) => x.id) } : {}), ...(o.campo ? { challenge: o.campo } : {}), ...(face?.face ? { face: face.face } : {}), ...(official ? { official } : {}), ...(opponent && o.doppia && n >= 2 * all.length ? { double: true } : {}) };
       encounters.push(e);
       for (const x of all) busy.add(x.id);
       const s = species[ids[0]!];
@@ -757,7 +851,7 @@ export class PokeroleStory {
       // The Master may have given them one that does not exist: the words follow the one that is really there.
       if (opponent && o.specie[0] && o.specie[0].toLowerCase() !== names[0]!.toLowerCase()) swaps.push([o.specie[0], names[0]!]);
       if (opponent) {
-        const safe = (text = "") => (text && !leaks(text, this.director.hidden(), known) ? text.trim() : "");
+        const safe = (text = "") => (text && !leaks(text, secrets, known) ? text.trim() : "");
         const [who, says] = [safe(o.presentazione), safe(o.battuta).replace(/[«»"“”]/g, "").trim()];
         e.intro = rename([who && !/[.!?…]$/.test(who) ? `${who}.` : who, says ? `«${says}»` : ""].filter(Boolean).join(" ")) || undefined;
       } else {
@@ -767,7 +861,7 @@ export class PokeroleStory {
       }
     };
     if (plan.incontro && !challenged(plan.incontro.chi, null)) await add(plan.incontro, null, plan.incontro.quanti);
-    const rival = plan.lotta?.avversario.split(",")[0]!.trim() || "Un allenatore";
+    const rival = shortName(plan.lotta?.avversario ?? "") || "Un allenatore";
     if (plan.lotta && !challenged(plan.lotta.chi, rival)) await add({ ...plan.lotta }, rival, plan.lotta.quanti);
 
     const awards: Effects["awards"] = [];
@@ -782,6 +876,11 @@ export class PokeroleStory {
         if (this.get("fought").some((f) => (f.trainers ?? [f.trainer]).includes(p.id))) continue;
         const n = Math.min(1_000, x.quanti);
         if (n >= 10) awards.push({ trainer: p.id, money: n, text: `${p.trainer.name} riceve ${n} ₽.` });
+        continue;
+      }
+      const rare = GEAR[ids[items.indexOf(x)] ?? ""];
+      if (rare) {
+        if (!awards.some((a) => a.rare) && this.gifts(players).some((g) => g.id === rare.id) && !(p.gear?.[WORN[rare.id as keyof typeof WORN]])) awards.push({ trainer: p.id, rare: true, item: { id: rare.id, qty: 1 }, text: `${p.trainer.name} riceve ${rare.name}: ${rare.effect}` });
         continue;
       }
       const id = ids[items.indexOf(x)];
@@ -832,6 +931,25 @@ export class PokeroleStory {
     return { encounters, looks, awards, treats, healed: [...new Set(healed)], joins, kept, items: found, rename };
   }
 
+  /** A gym keeps the medal and the type the scenario gave it, however the plan calls them. */
+  private official(cup: Cup, opponent: string, medal: string, type: string): Official {
+    const gym = cup === "palestra" ? this.director.scenario()?.palestre.find((g) => g.capo && samePerson(g.capo, opponent)) : undefined;
+    const t = typeIn(gym?.tipo ?? "") ?? typeIn(type);
+    const name = (gym?.medaglia || medal).trim();
+    return { cup, ...(name ? { medal: /medaglia/i.test(name) ? name : `Medaglia ${name}` } : {}), ...(t ? { type: t } : {}) };
+  }
+  /** The rare things that may be given now: to those who have come far enough, and not two in a short time. */
+  private gifts(players: Party[]): ItemEntry[] {
+    const far = players.some((p) => p.trainer.badges.length >= 3 || rankIndex(p.trainer.rank) >= rankIndex("avanzato"));
+    const last = this.get("gifted");
+    if (!far || (last && (this.lastTurn()?.id ?? 0) - last < 15)) return [];
+    const all = new Set(players.flatMap((p) => Object.keys(p.gear ?? {})));
+    const worn = Object.entries(WORN).filter(([, way]) => !all.has(way)).map(([id]) => GEAR[id]!);
+    // First what the trainer wears, then the stones that go with it.
+    const stones = [...(all.has("mega") ? [GEAR[MEGA_STONE]!] : []), ...(all.has("tera") ? [GEAR[TERA_CRYSTAL]!] : []), ...(all.has("zeta") ? Object.values(GEAR).filter((g) => crystalOf(g.id)) : [])];
+    return [...worn, ...stones];
+  }
+
   private async build(e: Pick<Encounter, "species" | "rank">): Promise<Foe[]> {
     const { species } = await this.h.data({ species: e.species });
     const { moves } = await this.h.data({ moves: [...new Set(Object.values(species).flatMap((s) => knownMoves(s, e.rank)))] });
@@ -880,6 +998,7 @@ export class PokeroleStory {
     for (const a of fx.awards) {
       if (a.money) this.h.table.giveMoney(a.trainer, a.money);
       if (a.item) this.h.table.giveItem(a.trainer, a.item.id, a.item.qty, { species: {}, moves: {}, abilities: {}, items: fx.items });
+      if (a.rare) this.set("gifted", turnId);
       event(a.text, a.trainer, "award");
     }
     for (const g of plan.traguardi) {
@@ -1058,34 +1177,43 @@ export class PokeroleStory {
     }
     const ids = partyOf(e).filter((id) => going[id] && able(id));
     const people = ids.map((id) => ({ id, ...this.h.table.fighters(id), going: going[id]! }));
-    const foes = await this.build(e);
+    const plainFoes = await this.build(e);
+    // In a stadium, from a certain rank on, they use what the strongest use.
+    const great = e.kind === "trainer" && (e.official || e.level === "estremo") && rankIndex(e.rank) >= rankIndex("avanzato");
+    const { foes, gear: foeGear } = great ? await this.arm(plainFoes, settings.region) : { foes: plainFoes, gear: undefined };
     const team = people.flatMap((p) => p.team);
     const { species } = await this.h.data({ species: [...new Set([...team.map((x) => x.pokemon.species), ...e.species])] });
-    const dex = await this.h.data(this.h.fights.needs(team, species, e.species, e.rank, people.flatMap((p) => p.bag)));
+    const dex = await this.h.data(this.h.fights.needs(team, species, e.species, e.rank, [...people.flatMap((p) => p.bag), ...foes.flatMap((f) => (f.held ? [{ id: f.held }] : []))]));
     const s = this.get("scene");
     const dark = (s.ambiente === "grotta" ? 4 : 0) + (lightOf(this.clock()) === "notte" ? 5 : 0);
     this.h.tx(() => {
       const still = this.encounter(trainerId);
       if (still?.id !== e.id || still.status !== "aperto" || this.h.running()) throw new Error("stale: la storia è andata avanti: ecco com'è adesso");
       this.h.fights.start(people.map((p) => ({
-        id: p.id, trainer: p.trainer, team: p.team, bag: p.bag, reactions: p.going.reactions, inside: p.going.inside, ambush: p.going.ambush,
+        id: p.id, trainer: p.trainer, team: p.team, bag: p.bag, reactions: p.going.reactions, inside: p.going.inside, ambush: p.going.ambush, gear: p.gear,
         // Against another trainer two of them share the field; alone, one for each side as always.
-        slots: e.kind === "wild" ? p.going.slots : 1,
+        slots: e.kind === "wild" ? p.going.slots : e.double ? 2 : 1,
         // The chosen ones go first; all the others follow, in the order of the team.
         order: [...new Set([...p.going.team.filter((id) => p.team.some((x) => x.id === id)), ...p.team.map((x) => x.id)])].map((id) => {
           const m = p.team.find((x) => x.id === id)!.pokemon;
           return { id, ability: species[m.species] ? abilityOf(m, species[m.species]!) : null };
         }),
-      })), e.species, { kind: e.kind, rank: e.rank, foes: people.length, place: { challenges: e.challenge ? [e.challenge] : [], cover: COVER[(s.ambiente ?? "pianura") as Habitat] ?? 0, ...(s.ambiente ? { habitat: s.ambiente } : {}) } }, { ...dex, species: { ...dex.species, ...species } }, settings, {
-        foes, opponent: e.opponent, dark, meta: { encounter: e.id, carried: Object.fromEntries(people.map((p) => [p.id, p.bag.map((i) => i.id)])) },
+      })), e.species, { kind: e.kind, rank: e.rank, foes: people.length * (e.double ? 2 : 1), place: { ...(e.official ? { arena: true } : {}), challenges: e.challenge ? [e.challenge] : [], cover: COVER[(s.ambiente ?? "pianura") as Habitat] ?? 0, ...(s.ambiente ? { habitat: s.ambiente } : {}) } }, { ...dex, species: { ...dex.species, ...species } }, settings, {
+        foes, opponent: e.opponent, gear: foeGear, dark, meta: { encounter: e.id, carried: Object.fromEntries(people.map((p) => [p.id, p.bag.map((i) => i.id)])) },
       });
       this.set("encounters", this.get("encounters").map((x) => (x.id === e.id ? { ...x, trainer: ids[0]!, party: ids.slice(1), going: undefined, status: "lotta" as const } : x)));
       const fight = this.h.fights.open(trainerId);
       // Before the first round: who is on the other side.
-      if (fight && e.kind === "trainer") this.h.fights.tell(fight.id, 0, 1, `${e.opponent} manda in campo ${e.names.slice(0, people.length).join(" e ")}.${e.intro ? ` ${e.intro}` : ""}`);
+      if (fight && e.kind === "trainer") this.h.fights.tell(fight.id, 0, 1, `${capital(e.opponent ?? "")} manda in campo ${e.names.slice(0, people.length).join(" e ")}.${e.intro ? ` ${e.intro}` : ""}`);
       this.h.table.seen(e.kind === "wild" ? e.species : e.species.slice(0, people.length));
     });
     this.after(trainerId, []);
+  }
+
+  private async arm(foes: Foe[], region: string) {
+    const { species } = await this.h.data({ species: foes.map((f) => f.species), items: [MEGA_STONE], fight: true });
+    const { moves } = await this.h.data({ moves: [...new Set(foes.flatMap((f) => f.draft.moves))] });
+    return armed(foes, wayOf(region), { megas: new Set(Object.values(species).flatMap((s) => (s.stage === "mega" && s.num !== null ? [s.num] : []))), species, moves });
   }
 
   /** A companion steps in beside who has something wild in front, before it starts. */
@@ -1196,6 +1324,14 @@ export class PokeroleStory {
       const opponent = enc.opponent ?? (theirs.length > 1 ? `${countNames(enc.names)} selvatici` : `${enc.names[0]} selvatico`);
       const lines: string[] = [];
       const told: string[] = [];
+      if (enc.opponent && named(enc.opponent)) {
+        const faced = { ...this.get("faced") };
+        const key = facedAs(faced, enc.opponent) ?? enc.opponent;
+        const f = faced[key];
+        delete faced[key];
+        faced[key] = { team: enc.species, names: enc.names, fights: (f?.fights ?? 0) + 1, lost: (f?.lost ?? 0) + (won ? 1 : 0), ...(enc.official ? { cup: enc.official.cup } : {}) };
+        this.set("faced", Object.fromEntries(Object.entries(faced).slice(-20)));
+      }
       const trained: { name: string; points: number }[] = [];
       for (const seat of seats) {
         const team = b.teams[seat.team]!;
@@ -1204,7 +1340,9 @@ export class PokeroleStory {
         // Who walked out has not won.
         const mineWon = won && !team.gone;
         const mineLost = lost || (!!team.gone && !won);
-        const points = new Map(mine.filter((m) => m.since > 0).map((m) => [m.id, trainingPoints({ mine: m.rank, strongest, foes: theirs.length, won: mineWon, lost: mineLost, standing: team.active.includes(m.id) && m.hp > 0 })]));
+        // Who grew close to its trainer, and did not ask anything of it, learns more (p. 615).
+        const own = this.players().find((p) => p.id === seat.id);
+        const points = new Map(mine.filter((m) => m.since > 0).map((m) => [m.id, trainingPoints({ mine: m.rank, strongest, foes: theirs.length, won: mineWon, lost: mineLost, standing: team.active.includes(m.id) && m.hp > 0 }) + (f.engine.bond(m) > 0 && !m.count.bond1 ? rankIndex(own?.trainer.rank ?? "principiante") + 1 : 0)]));
         const bag = team.bag.map((x) => ({ ...x }));
         for (const id of team.thrown ?? []) {
           const at = bag.find((x) => x.id === id);
@@ -1213,16 +1351,28 @@ export class PokeroleStory {
         }
         // Someone who fought had with it what doubles the prize.
         const rich = mine.some((m) => m.since > 0 && m.kit && book.items[m.kit]?.fx?.is?.includes("riches")) ? 2 : 1;
-        const money = mineWon ? prize * rich : 0;
+        // The League adds its own to the prize.
+        const money = mineWon ? Math.round(prize * rich * (enc.official ? 1.5 : 1)) : 0;
+        const climb = this.get("climb");
+        const cup = mineWon && enc.official && own ? reward(enc.official, enc.opponent ?? "", own.trainer.badges, climb[seat.id] ?? START) : null;
+        if (cup) {
+          this.set("climb", { ...climb, [seat.id]: cup.climb });
+          lines.push(`${team.name} ${cup.text}`);
+          told.push(`${team.name} ${cup.text}`);
+        }
         this.h.table.afterBattle(seat.id, {
           mons: mine.map((m) => ({ id: m.id, hp: m.hp, will: Math.max(m.will, Math.min(m.stats.will, m.will + (mineWon && m.since > 0 ? 1 : 0))), status: status(m), held: m.held, training: points.get(m.id) ?? 0, gave: (["classe", "bellezza"] as const).filter((k) => m.count[`gave_${k}`]) })),
-          bag, carried: Array.isArray(carried) ? carried : (carried[seat.id] ?? []), won: mineWon, money, ...(human ? { hp: human.hp } : {}),
+          bag, gear: team.gear,
+          // What cannot be used in a battle never left the bag.
+          carried: (Array.isArray(carried) ? carried : (carried[seat.id] ?? [])).filter((id) => book.items[id]?.remedy || book.items[id]?.seal), won: mineWon, money, ...(cup?.medal ? { badge: cup.medal } : {}), ...(human ? { hp: human.hp } : {}),
         }, settings);
         if (money) lines.push(seats.length > 1 ? `${team.name} vince ${money} ₽.` : `Vince ${money} ₽.`);
         const caught = (b.caught ?? []).filter((c) => c.team === seat.team);
         for (const c of caught) {
           const m = b.mons[c.mon]!;
           const foe = foes[Number(m.id.slice(3))]!;
+          const rare = species[foe.species];
+          if (rare && !/pokémon/i.test(rare.category)) this.set("legends", [...new Set([...this.get("legends"), rare.id])]);
           const happy = book.items[c.item]?.seal?.happy ? 1 : 0;
           lines.push(this.h.table.welcome(seat.id, foe.draft, species[foe.species]!, foe.rank, { origin: `catturato: ${this.get("scene").luogo}`, ability: foe.ability, happiness: (c.fainted ? 0 : 2) + happy, loyalty: c.fainted ? 0 : 1, hp: m.hp, will: m.will, status: status(m) }, settings));
         }
@@ -1313,15 +1463,22 @@ export class PokeroleStory {
       begun: this.begun(), told: this.told(), turn: this.h.turnInfo(), step: t?.status === "running" ? t.step : null,
       messages: rows.map(({ meta_json, turn_id: _turn, ...m }) => ({ ...m, mine: m.character_id !== null && m.character_id === trainerId, meta: meta_json ? (JSON.parse(meta_json) as unknown) : null })),
       hidden,
-      scene: { place: s.luogo, moment: r ? momentOf(this.clock()) : "", weather: s.meteo, center: s.centro, shop: s.negozio, habitat: s.ambiente, day: r ? dayOf(this.clock()) : 1, hour: r ? hourOf(this.clock()) : "" },
+      scene: { place: s.luogo, moment: r ? momentOf(this.clock()) : "", weather: s.meteo, center: s.centro, shop: s.negozio, people: this.facesHere(s.presenti), habitat: s.ambiente, day: r ? dayOf(this.clock()) : 1, hour: r ? hourOf(this.clock()) : "" },
       no_training: r && trainerId ? this.noTraining(trainerId) : null,
       checks: this.get("checks").map(({ id, trainer, who, label: l, dice, minus, need, purpose, done }) => ({ id, mine: trainer === trainerId, who, label: l, dice, minus, need, purpose, done })),
-      encounters: this.get("encounters").map((e) => ({ id: e.id, mine: !!trainerId && partyOf(e).includes(trainerId), trainer_id: e.trainer, trainer: partyOf(e).map((id) => names.get(id) ?? "").filter(Boolean).join(" e "), party: partyOf(e).map((id) => ({ id, name: names.get(id) ?? "", ready: !!e.going?.[id], auto: e.status === "lotta" && !!this.h.fights.company(e.trainer).find((x) => x.id === id)?.auto })), can_join: !!trainerId && e.status === "aperto" && e.kind === "wild" && !fight && !partyOf(e).includes(trainerId), challenge: e.challenge ? CHALLENGES[e.challenge] : null, kind: e.kind, name: e.opponent ?? e.names[0]!, species: e.kind === "wild" ? e.species[0]! : null, look: e.look ?? null, intro: e.intro ?? null, count: e.species.length, forced: e.forced, fighting: e.status === "lotta" })),
+      encounters: this.get("encounters").map((e) => ({ id: e.id, mine: !!trainerId && partyOf(e).includes(trainerId), trainer_id: e.trainer, trainer: partyOf(e).map((id) => names.get(id) ?? "").filter(Boolean).join(" e "), party: partyOf(e).map((id) => ({ id, name: names.get(id) ?? "", ready: !!e.going?.[id], auto: e.status === "lotta" && !!this.h.fights.company(e.trainer).find((x) => x.id === id)?.auto })), can_join: !!trainerId && e.status === "aperto" && e.kind === "wild" && !fight && !partyOf(e).includes(trainerId), challenge: e.challenge ? CHALLENGES[e.challenge] : null, face: e.face ?? null, kind: e.kind, name: e.opponent ?? e.names[0]!, species: e.kind === "wild" ? e.species[0]! : null, look: e.look ?? null, official: e.official ? officialText(e.official) : null, double: !!e.double, intro: e.intro ?? null, count: e.species.length, forced: e.forced, fighting: e.status === "lotta" })),
       round: r && { phase: r.phase, waiting: r.waiting.map((id) => names.get(id) ?? ""), declared: r.declared.map((id) => names.get(id) ?? ""), me: !!trainerId && r.waiting.includes(trainerId), spoken: !!trainerId && r.declared.includes(trainerId) },
       fight: fight?.status === "lotta" ? fight.id : null,
+      climb: trainerId ? climbText(this.get("climb")[trainerId]) : null,
       can_undo: !!t && t.status !== "running" && (admin || (t.actor_character_id === trainerId && t.mode !== "opening")),
       ...(admin ? { direction: this.get("direction") } : {}),
     };
+  }
+
+  /** Those present whom the telling has already named. */
+  private facesHere(present: string[]) {
+    const faces = this.get("faces");
+    return present.flatMap((n) => { const name = shortName(n); return faces[name] ? [{ name, ...faces[name] }] : []; });
   }
 
   /** Someone else's battle, watched: the same picture without the choices. */
@@ -1342,6 +1499,7 @@ export class PokeroleStory {
   }
 }
 
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 /** "3 Brumotto e 1 Granchione". */
 function countNames(names: string[]): string {
   const n = new Map<string, number>();
@@ -1350,11 +1508,13 @@ function countNames(names: string[]): string {
   return all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} e ${all.at(-1)}`;
 }
 
+type Cast = { name: string; person: Person | null; face: Face | null }[];
+
 interface Effects {
   encounters: Encounter[];
   /** What the wild one looks like, for the telling. */
   looks: Map<string, string>;
-  awards: { trainer: string; text: string; money?: number; item?: { id: string; qty: number } }[];
+  awards: { trainer: string; text: string; rare?: boolean; money?: number; item?: { id: string; qty: number } }[];
   /** Medicines used in the story, and who had the team treated at the Center. */
   treats: { trainer: string; pokemon: string; item: string }[];
   healed: string[];
