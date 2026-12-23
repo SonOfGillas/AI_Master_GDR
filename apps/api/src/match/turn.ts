@@ -1,5 +1,6 @@
 // Phase 4 support for the MatchDO: roll requests in the Master's text, budgets, Master plan schema.
 
+import { safePurpose } from "./spoilers";
 import { z } from "zod";
 
 import { normName } from "./memory";
@@ -201,7 +202,7 @@ export function parseRollRequests(raw: string, seated: { id: string; name: strin
     // "TIRO: Ada | Persuade # per convincere l'infermiera": what the roll is for (Riccardo, 22/12/2026).
     const [rawArgs, ...why] = m[2]!.split("#");
     const args = rawArgs!.replace(/^\/(roll|tira)\s+/i, "").replace(/[*_`]/g, "").trim().slice(0, 100);
-    const purpose = why.join("#").replace(/[*_`]/g, "").trim().slice(0, 120);
+    const purpose = safePurpose(why.join("#").replace(/[*_`]/g, "").trim()).slice(0, 120);
     if (pc && args && requests.length < 8) requests.push({ character_id: pc.id, character_name: pc.name, args, ...(purpose ? { purpose } : {}) });
   }
   return { text: kept.join("\n").trim(), requests, reactions, shows };

@@ -1,0 +1,82 @@
+/**
+ * No spoilers before the dice (Riccardo, 23/12/2026: "il Master non deve mai spoilerare cose che non sono successe").
+ * On turn 19 of "Genius Loci" the button of a Spot Hidden said what the roll was meant to find, and the narration
+ * had already told it. The prompts forbid it; here the server checks what the model wrote.
+ */
+import type { TurnPlan } from "./planner";
+
+const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+/** Rough stems (first 5 letters of words of 4 or more), enough to match "manca" with "mancante". */
+const stems = (s: string) => new Set((plain(s).match(/[a-z]{4,}/g) ?? []).map((w) => w.slice(0, 5)));
+
+/** Words that say nothing about what is there to find. */
+const NEUTRAL = stems("qualcosa qualcuno qualche altro altra meglio bene dettagli dettaglio indizi indizio tracce particolare strano insolito davvero mente mentendo sincero sincera verità nasconde nascosto dice dicendo della dello delle degli dalla dallo dalle dagli nella nello nelle negli sulla sullo sulle sugli alla allo alle agli questo questa quello quella cosa come dove quando perché intorno attorno senza prima dopo sono essere stato stata");
+
+/** Rolls that find something out: here the purpose can give away the finding. */
+const DISCOVERY = /^\s*(?:per\s+|a\s+)?(notare|vedere|scorgere|trovare|scoprire|capire|comprendere|sentire|udire|ascoltare|riconoscere|identificare|individuare|ricordar(?:e|si)|sapere|intuire|percepire|distinguere|osservare|leggere|accorgersi|rendersi conto|dedurre|cogliere|avvertire)(?![a-zà-ù])/i;
+const GENERIC: Record<string, string> = {
+  notare: "per notare qualcosa", vedere: "per vedere qualcosa", scorgere: "per notare qualcosa", trovare: "per trovare qualcosa",
+  sentire: "per sentire qualcosa", udire: "per sentire qualcosa", ascoltare: "per sentire qualcosa",
+  riconoscere: "per riconoscere qualcosa", ricordare: "per ricordare qualcosa", ricordarsi: "per ricordare qualcosa",
+};
+
+/**
+ * The purpose of a roll as the player may read it. A discovery roll never states the finding ("per notare che…"),
+ * nor names anything the players have not seen yet, when `known` (their words and the visible chat) is given.
+ */
+export function safePurpose(purpose: string, known?: string): string {
+  const m = DISCOVERY.exec(purpose);
+  if (!m) return purpose;
+  const generic = GENERIC[m[1]!.toLowerCase()] ?? "per capire qualcosa di più";
+  if (/(^|\s)che\s/i.test(purpose.slice(m[0].length))) return generic;
+  if (known === undefined) return purpose;
+  const seen = stems(known);
+  const rest = [...stems(purpose.slice(m[0].length))];
+  return rest.every((w) => seen.has(w) || NEUTRAL.has(w)) ? purpose : generic;
+}
+
+/**
+ * Cleans the plan of a turn that still waits for rolls: safe purposes, and no beat or detail that tells what a
+ * roll has yet to find ("scoperta", and the finding the model put in the purpose). Returns what was held back.
+ */
+export function withholdSpoilers(plan: TurnPlan, known: string): string[] {
+  const held: string[] = [];
+  const seen = stems(known);
+  const secrets: Set<string>[] = [];
+  const subjects: Set<string>[] = [];
+  for (const r of plan.richieste_tiro) {
+    const safe = r.scopo ? safePurpose(r.scopo, known) : undefined;
+    const finding = [r.scoperta, safe !== r.scopo ? r.scopo : ""].filter(Boolean).join(" ");
+    if (safe !== r.scopo) {
+      held.push(`scopo: ${r.scopo}`);
+      r.scopo = safe;
+    }
+    const subject = new Set([...stems(finding)].filter((w) => !NEUTRAL.has(w)));
+    if (subject.size) subjects.push(subject);
+    const words = new Set([...stems(finding)].filter((w) => !seen.has(w) && !NEUTRAL.has(w)));
+    if (words.size) secrets.push(words);
+  }
+  // A detail is easy to give up: any one about the thing to find is held back, whatever its words (on turn 19 the
+  // purpose said "metà dell'orecchio le manca" and the detail "una cicatrice irregolare, come strappata").
+  plan.dettagli = plan.dettagli.filter((d) => {
+    const t = stems(d);
+    if (!subjects.some((s) => [...s].filter((w) => t.has(w)).length >= Math.min(2, s.size))) return true;
+    held.push(`dettaglio: ${d}`);
+    return false;
+  });
+  if (!secrets.length) return held;
+  // Two of the finding's new words (or its only one) make a leak.
+  const leaks = (text: string) => {
+    const t = stems(text);
+    return secrets.some((s) => [...s].filter((w) => t.has(w)).length >= Math.min(2, s.size));
+  };
+  const keep = (what: string, text: string) => {
+    if (!leaks(text)) return true;
+    held.push(`${what}: ${text}`);
+    return false;
+  };
+  plan.continuita = plan.continuita.filter((d) => keep("continuità", d));
+  plan.battute = plan.battute.filter((b) => keep("battuta", b.testo));
+  plan.azioni_png_party = plan.azioni_png_party.filter((a) => keep("PNG del party", a.cosa_fa));
+  return held;
+}

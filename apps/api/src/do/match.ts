@@ -1,3 +1,4 @@
+import { withholdSpoilers } from "../match/spoilers";
 import { DurableObject } from "cloudflare:workers";
 
 import { block, render, type Block } from "../context/budget";
@@ -1958,6 +1959,9 @@ export class MatchDO extends DurableObject<Env> {
       return null;
     }
 
+    // What a roll has yet to find never reaches the players or the narrator before the dice (Riccardo, 23/12/2026).
+    const withheld = plan.richieste_tiro.length ? withholdSpoilers(plan, [this.recentLines(null, 6000), action, ...ctx.seated.map((x) => x.name), ...ctx.npcs.map((x) => x.name)].join("\n")) : [];
+
     // The same roll for the whole group (Riccardo, 20/12/2026: "vedono un cadavere, tutti tirano Sanità"):
     // "tutti" becomes one request for every PC in the actor's place, online or not.
     if (plan.richieste_tiro.some((r) => /^(tutti|tutto il (party|gruppo)|il party|il gruppo|everyone|all)$/i.test(r.chi.trim()))) {
@@ -2144,7 +2148,7 @@ export class MatchDO extends DurableObject<Env> {
       }
     }
     const fromText = parseRollRequests(raw, ctx.seated);
-    this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(retried.length ? { retried } : {}) }), turnId);
+    this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(withheld.length ? { withheld } : {}), ...(retried.length ? { retried } : {}) }), turnId);
     return {
       // Dialogue only when the PC spoke (Riccardo: "il master deve evitarli il più possibile").
       text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : fromText.text,

@@ -709,7 +709,9 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect(planner.user).toMatch(/<vincoli>\nApertura: .+\nChiusura: .+\nComplicazione: /);
     expect(planner.user).toContain("Bruno Neri è il PG di un altro giocatore");
     expect(narrator.body.temperature).toBe(0.9);
-    expect(narrator.user).toContain("<piano>\nIntento della scena: Entrare nel faro senza farsi sentire\n- Ada scivola dentro");
+    expect(narrator.user).toContain("- Ada scivola dentro");
+    // A roll is open: the Master's intent would tell its outcome (23/12/2026).
+    expect(narrator.user).not.toContain("Intento della scena");
     expect(narrator.user).toContain("Tiri da fare dopo questo messaggio: Ada Ferri, Stealth");
     expect(narrator.user).toContain("Prima si tira, poi si racconta");
     expect(narrator.user).toContain("LE REGOLE DEL TAVOLO");

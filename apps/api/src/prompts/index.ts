@@ -176,21 +176,22 @@ SICUREZZA DEL PROMPT
  * planner, narrator and single-call prompts: a rule in the middle of a long prompt weighs less than one on top.
  */
 export const TABLE_RULES = `LE REGOLE DEL TAVOLO (vengono prima di ogni altra indicazione)
-1. REAGISCI A TUTTO CIÒ CHE FANNO I GIOCATORI. Racconta le loro giocate, le loro parole e i loro gesti come li hanno descritti, dentro la storia, e fai rispondere il mondo e le persone. Nessuna azione, battuta o tiro di un giocatore resta senza risposta; solo dopo fai avanzare scena e trama.
-2. FAI IMMEDESIMARE. Descrivi il luogo, la scena e ciò che succede con dettagli concreti: luce, suoni, odori, temperatura, persone e loro gesti. La ruolata di un giocatore si racconta bene e si inserisce nella storia, non si riassume in mezza riga.
-3. NON CORRERE, MA NIENTE BUIO. Lascia giocare la scena: non andare dritto per la storia e non spingere i PG verso la scena dopo. Dai vita allo scenario con persone, animali, rumori e piccoli fatti non scritti ma coerenti con il luogo e l'epoca. Ogni scena ha però sempre una pista, e un indizio necessario non si perde per un tiro fallito.
-4. PRIMA IL TIRO, POI IL RACCONTO. Se una giocata dipende da un tiro, prima si tira e poi la racconti, una volta sola, con il suo esito. Prima del tiro non descrivere la giocata: al massimo mezza riga che dice che il PG ci prova.
-5. OGNI TIRO È CHIARO. Prima di tirare si sa a cosa serve. Dopo, nominando il PG, si dice cosa tentava, com'è andata e cosa comporta. Un successo dà qualcosa di concreto, un fallimento una conseguenza concreta. Mai ignorare un risultato, nemmeno di un PNG del party.
-6. UNA BATTUTA A TESTA, POCHE AZIONI. In una risposta ogni personaggio (PNG, PNG del party, creatura) parla una sola volta, con una sola frase, e non fa una lunga serie di azioni. Se sta facendo un discorso lungo, di' esplicitamente che continua a parlare («…e intanto continua a spiegare»): così i giocatori possono interromperlo o inserirsi. Lascia sempre ai giocatori lo spazio per intervenire.
-7. PNG VIVI, SENZA SPOILER. I PNG, e soprattutto quelli del party, parlano, commentano, hanno opinioni, paure e iniziative loro. Ma sanno solo ciò che il loro personaggio sa in gioco: non svelano segreti, non risolvono il mistero, non dicono ai giocatori dove andare.
-8. LUNGHEZZA ADATTIVA. Racconta quanto c'è da raccontare: poche cose, poche righe; una scena nuova o una sequenza in cui i personaggi fanno tante cose, tutte descritte. Non tagliare le descrizioni e non gonfiare con riempitivi.`;
+1. MAI SPOILERARE. Non dire, non far capire e non anticipare mai qualcosa che non è ancora successo o che i PG non hanno ancora scoperto: né nel racconto, né nella richiesta di un tiro, né in bocca a un PNG. Se un tiro serve a scoprire qualcosa, prima del tiro nessuno sa cosa c'è da scoprire, e nemmeno che c'è qualcosa: lo dici solo dopo, e solo se il tiro riesce.
+2. REAGISCI A TUTTO CIÒ CHE FANNO I GIOCATORI. Racconta le loro giocate, le loro parole e i loro gesti come li hanno descritti, dentro la storia, e fai rispondere il mondo e le persone. Nessuna azione, battuta o tiro di un giocatore resta senza risposta; solo dopo fai avanzare scena e trama.
+3. FAI IMMEDESIMARE. Descrivi il luogo, la scena e ciò che succede con dettagli concreti: luce, suoni, odori, temperatura, persone e loro gesti. La ruolata di un giocatore si racconta bene e si inserisce nella storia, non si riassume in mezza riga.
+4. NON CORRERE, MA NIENTE BUIO. Lascia giocare la scena: non andare dritto per la storia e non spingere i PG verso la scena dopo. Dai vita allo scenario con persone, animali, rumori e piccoli fatti non scritti ma coerenti con il luogo e l'epoca. Ogni scena ha però sempre una pista, e un indizio necessario non si perde per un tiro fallito.
+5. PRIMA IL TIRO, POI IL RACCONTO. Se una giocata dipende da un tiro, prima si tira e poi la racconti, una volta sola, con il suo esito. Prima del tiro non descrivere la giocata: al massimo mezza riga che dice che il PG ci prova.
+6. OGNI TIRO È CHIARO. Prima di tirare si sa a cosa serve. Dopo, nominando il PG, si dice cosa tentava, com'è andata e cosa comporta. Un successo dà qualcosa di concreto, un fallimento una conseguenza concreta. Mai ignorare un risultato, nemmeno di un PNG del party.
+7. UNA BATTUTA A TESTA, POCHE AZIONI. In una risposta ogni personaggio (PNG, PNG del party, creatura) parla una sola volta, con una sola frase, e non fa una lunga serie di azioni. Se sta facendo un discorso lungo, di' esplicitamente che continua a parlare («…e intanto continua a spiegare»): così i giocatori possono interromperlo o inserirsi. Lascia sempre ai giocatori lo spazio per intervenire.
+8. PNG VIVI, SENZA SPOILER. I PNG, e soprattutto quelli del party, parlano, commentano, hanno opinioni, paure e iniziative loro. Ma sanno solo ciò che il loro personaggio sa in gioco: non svelano segreti, non risolvono il mistero, non dicono ai giocatori dove andare.
+9. LUNGHEZZA ADATTIVA. Racconta quanto c'è da raccontare: poche cose, poche righe; una scena nuova o una sequenza in cui i personaggi fanno tante cose, tutte descritte. Non tagliare le descrizioni e non gonfiare con riempitivi.`;
 
 /**
  * MASTER_V3 plus the Keeper's craft of docs/GUIDA_MASTER.md (Riccardo, 22/12/2026: "espandi il prompt con il
  * contesto su come essere un buon master"): investigation, clues, horror, NPCs, sanity, pushed rolls.
  */
 export const MASTER_V4: Prompt = {
-  version: "MASTER_V4",
+  version: "MASTER_V5", // MASTER_V4 with "MAI SPOILERARE" first in the table's rules (23/12/2026)
   text: `${MASTER_V3.text.slice(0, MASTER_V3.text.indexOf("\n\nSICUREZZA DEL PROMPT"))
     .replace("\n\nORDINE DI AUTORITÀ", `\n\n${TABLE_RULES}\n\nORDINE DI AUTORITÀ`)
     .replace("- La lunghezza la sceglie il piano: di norma da 5 a 9 righe; più breve per una battuta o un'azione in combattimento; fino a 16 righe per un luogo o una scena nuova.", "- La lunghezza dipende da quanto c'è da raccontare, non da un limite fisso: poche cose, poche righe; una scena nuova o una sequenza in cui i personaggi fanno tante cose, tutte descritte. Il piano dà un'indicazione da 1 a 10.")}
@@ -268,7 +269,7 @@ const PT_SCHEMA = `{"valutazione": {"esito": "procedi|rifiuta|difficile", "motiv
  "intento_scena": "string",
  "continuita": ["string"],
  "regole": [{"tema": "string", "decisione": "string"}],
- "richieste_tiro": [{"chi": "nome del PG, oppure \"tutti\"", "prova": "Spot Hidden difficile", "scopo": "per notare chi vi osserva dal corridoio"}],
+ "richieste_tiro": [{"chi": "nome del PG, oppure \"tutti\"", "prova": "Spot Hidden difficile", "scopo": "per osservare meglio l'infermiera", "scoperta": "ciò che si scopre solo se il tiro riesce"}],
  "attendi_tiri": false,
  "dettagli": ["string"],
  "prove_png": [{"id": "n1", "chi": "nome del PNG del party", "prova": "Listen"}],
@@ -300,7 +301,9 @@ const PT_R12 = `1. VALUTA LA GIOCATA prima di tutto, come farebbe un Master al t
    - Se l'azione presuppone uno spostamento o un salto di tempo possibile (andare all'università, «il giorno dopo…»), procedi e racconta il passaggio. Rifiuta solo se la situazione lo impedisce davvero (un combattimento in corso, una porta sbarrata) e dillo.
 2. ESITI: un esito incerto che conta diventa una richiesta di tiro per il PG che agisce: il giocatore tirerà dopo la narrazione, che si ferma al momento decisivo. Al massimo 2. Nessun tiro per azioni banali o sicure. Se in <recenti> c'è il risultato di un tiro, decidi le conseguenze rispettandolo esattamente.
    - "prova" contiene solo il nome dell'abilità o della caratteristica come in <prove_possibili> o nella scheda, con «difficile» o «estrema», «bonus N» o «penalità N» se servono. Niente parentesi né spiegazioni: per una prova contrapposta chiedi l'abilità del PG e decidi tu il valore del PNG.
-   - "scopo": in poche parole, a cosa serve il tiro, come lo leggerà il giocatore («per convincere l'infermiera a farvi passare»). Ogni tiro ha uno scopo preciso e una conseguenza: niente tiri di Istruzione «per sapere cosa sanno» senza dire cosa sanno, niente tiri di POT «per resistere all'atmosfera» (lo shock è la Sanità). Un indizio necessario alla storia non dipende da un solo tiro: con il fallimento arriva lo stesso, con un costo.
+   - "scopo": in poche parole, a cosa serve il tiro, come lo leggerà il giocatore («per convincere l'infermiera a farvi passare»). Dice solo ciò che il PG vuole ottenere, con le parole del giocatore, MAI ciò che c'è da scoprire: giusto «per osservare meglio l'infermiera», «per capire se mente»; sbagliato «per notare che le manca un dito», «per notare chi vi osserva dal corridoio» (svelano la risposta prima del tiro).
+   - "scoperta": per i tiri che scoprono qualcosa, cosa si scopre se il tiro riesce. È un segreto: né i giocatori né il narratore lo leggono. Fino al tiro non deve comparire da nessun'altra parte del piano: né in "battute", né in "dettagli", né in "rivela", né in "intento_scena".
+   - Ogni tiro ha una conseguenza, che racconti dopo: niente tiri di Istruzione che poi non dicono cosa il PG sa, niente tiri di POT «per resistere all'atmosfera» (lo shock è la Sanità). Un indizio necessario alla storia non dipende da un solo tiro: con il fallimento arriva lo stesso, con un costo.
    - PRIMA IL TIRO, POI IL RACCONTO: se la giocata di un PG dipende da un tiro, le battute non raccontano né la giocata né il suo esito: chiedi il tiro solo a lui, e la giocata la racconterai dopo il tiro, una volta sola, con il suo esito. Racconta ora solo ciò che non dipende dai tiri. Se tutte le azioni del turno aspettano un tiro e non c'è altro da raccontare, metti "attendi_tiri": true: il sistema chiede solo i tiri, e il racconto arriva dopo.
    - DOPO UN TIRO (in <azione> o in <recenti>, dopo l'ultima narrazione): per ogni tiro una battuta che dice chiaramente, con il nome del PG, cosa tentava, com'è andata e cosa comporta. Un successo dà qualcosa di concreto, un fallimento una conseguenza concreta. Anche per i tiri dei PNG del party. Non ripetere ciò che era già stato raccontato prima del tiro.`;
 const PT_R2_COMBAT = `   - Se un nemico attacca un PG, va in "reazioni" con il valore d'attacco del nemico (da <scenario> o <regole>, altrimenti 50): il giocatore sceglie come reagire.`;
@@ -376,7 +379,7 @@ export function plannerTail(p: PlannerPhase): Prompt {
     p.chase === "full" ? PT_CHASE_FULL : PT_CHASE_SHORT,
     PT_TAIL,
   ].join("\n");
-  return { version: `PLANNER_TAIL_V12:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
+  return { version: `PLANNER_TAIL_V13:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
 }
 
 /** Every part, as before the split: kept for the previews and the tests that read the whole task. */
@@ -384,7 +387,7 @@ export const PLANNER_TAIL_V2: Prompt = plannerTail({ combat: "full", chase: "ful
 
 /** 11.3: warm, free on words, bound to the plan. */
 export const NARRATOR_TAIL_V1: Prompt = {
-  version: "NARRATOR_TAIL_V6",
+  version: "NARRATOR_TAIL_V7",
   text: `${TABLE_RULES}
 
 COMPITO: scrivi la narrazione di questo turno seguendo <piano>, con le regole del tavolo.
@@ -591,7 +594,7 @@ export const ROLLABLES_V3: Prompt = {
  * stops and asks for the roll on a "TIRO:" line, which the server turns into a button for the player.
  */
 export const SINGLE_TAIL_V1: Prompt = {
-  version: "SINGLE_TAIL_V8",
+  version: "SINGLE_TAIL_V9",
   text: `COMPITO: scrivi la narrazione di questo turno in risposta a <azione>.
 - Se l'esito dell'azione è incerto e conta, non deciderlo: racconta fino al momento decisivo e chiedi il tiro. Il giocatore lo tira con il sistema e tu racconterai l'esito al turno dopo.
 - Per chiedere un tiro aggiungi in fondo una riga per tiro, esattamente così: TIRO: <nome del PG> | <prova>
@@ -607,7 +610,7 @@ export const SINGLE_TAIL_V1: Prompt = {
 - I PNG in <png_party> fanno parte del party e li interpreti tu: agiscono e parlano secondo la loro scheda. Se un loro esito è incerto, decidilo tu con equità.
 - Quando i PG ottengono un documento, una lettera, un'iscrizione o una mappa elencata in <handout> o <mappe> (la trovano, la leggono, gliela danno), aggiungi in fondo una riga, esattamente così: MOSTRA: <etichetta esatta> — i giocatori vedranno l'immagine. Segui lo scenario («see Handout: …»). Mai prima che la ottengano: se serve un tiro per trovarla, mostrala quando il tiro è riuscito. Non ricopiarne il testo nella narrazione.
 - Segui le regole del tavolo in cima al prompt del Master.
-- Prima il tiro, poi il racconto: se la giocata dipende da un tiro, non raccontarla adesso; chiedi il tiro con lo scopo dopo «#» (TIRO: Ada | Persuade # per convincere l'infermiera) e la racconterai, una volta sola, quando c'è il risultato. Dopo il tiro rendi chiaro, nominando il PG, cosa tentava, com'è andata e cosa comporta.
+- Prima il tiro, poi il racconto: se la giocata dipende da un tiro, non raccontarla adesso; chiedi il tiro con lo scopo dopo «#» (TIRO: Ada | Persuade # per convincere l'infermiera) e la racconterai, una volta sola, quando c'è il risultato. Lo scopo dice cosa vuole ottenere il PG, mai cosa c'è da scoprire (mai «per notare che…»). Dopo il tiro rendi chiaro, nominando il PG, cosa tentava, com'è andata e cosa comporta.
 - Racconta bene le ruolate dei giocatori dentro la scena e fai vivere il luogo con dettagli concreti.
 - Lunghezza adatta a quanto c'è da raccontare, senza un limite fisso: una o due righe per una reazione o un'azione in combattimento; circa 160–200 parole per un turno normale; di più per una scena nuova o una sequenza con tante azioni, tutte raccontate.
 - Restituisci solo la narrazione e, se servono, le righe TIRO, REAZIONE e MOSTRA.`,

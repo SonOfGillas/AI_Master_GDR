@@ -1180,3 +1180,17 @@ Il modello (DeepSeek V4.1 Flash) legge circa 1M token con quasi tutti i fornitor
 - **PNG del party vivi**: parlano, commentano, hanno opinioni e iniziative quasi a ogni turno. Ma sanno solo ciò che il loro personaggio sa in gioco: niente segreti, niente soluzioni, niente indicazioni su dove andare.
 - **Database**: migrazione v10 della partita (nuovi motivi di aggiornamento del piano).
 - **Test**: un test nuovo sui tre livelli (fronti, archivista, annulla, deviazione, god mode); lettura larga delle campagne lunghe; scala delle lunghezze; regole del tavolo nel pianificatore e nel narratore. 178 verdi.
+
+## Niente spoiler prima dei tiri (Riccardo, 23/12/2026)
+
+Riccardo: «il Master non deve mai spoilerare cose che non sono successe». In «Genius Loci» il pulsante di un tiro di Spot Hidden diceva già cosa c'era da scoprire, e il racconto dello stesso turno lo aveva già descritto. Il segreto passava dallo scopo del tiro e da tre campi del piano dati al narratore: dettagli, «si può rivelare», intento della scena.
+
+- **Regola «Mai spoilerare»**, la prima delle regole del tavolo, che ora sono nove (`MASTER_V5`).
+- **Scopo dei tiri**: dice ciò che il PG vuole ottenere, mai ciò che c'è da scoprire. Tolto dal prompt l'esempio sbagliato. Ciò che si scopre va in un campo a parte, `scoperta`, che né i giocatori né il narratore leggono (`PLANNER_TAIL_V13`, `NARRATOR_TAIL_V7`, `SINGLE_TAIL_V9`).
+- **Controllo sul server** (`match/spoilers.ts`), se il modello sbaglia comunque:
+  - lo scopo di un tiro di scoperta che afferma qualcosa («per notare che…») o nomina cose mai apparse in chat diventa generico («per notare qualcosa»);
+  - dettagli, continuità, battute e azioni dei PNG del party che parlano della cosa da scoprire non arrivano al narratore;
+  - finché un tiro è aperto, il narratore non riceve l'intento della scena né «si può rivelare»;
+  - ciò che è stato trattenuto resta nel piano del turno (`withheld`).
+- **Limiti**: il controllo confronta le parole, non il significato. Nella chiamata singola controlla solo lo scopo del tiro, non il racconto.
+- **Test**: `spoilers.test.ts`. 181 verdi.
