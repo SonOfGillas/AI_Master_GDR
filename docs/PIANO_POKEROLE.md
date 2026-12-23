@@ -349,3 +349,28 @@ Questi strumenti non hanno una voce nel manuale: li definisce l'app (`powers.ts`
 - **Chi ritorna**: chi ha un nome e ha già lottato torna con gli stessi Pokémon, cresciuti, e ricorda com'è andata. Così funziona il rivale.
 - **Leggendari**: solo con livello «estremo». Uno catturato non si incontra più.
 - **Doni rari**: gli strumenti dei poteri li può dare il Master da 3 medaglie o rango avanzato, uno ogni 15 turni, oppure l'admin.
+
+## 15. La mappa
+
+Richiesta di Riccardo del 23/12/2026: una schermata che si disegna con le aree inventate giocando, con gli sprite dei vecchi giochi.
+
+- **Aree e luoghi.** Un'area è una città, una strada, un bosco, una grotta. Ogni area ha dentro i suoi luoghi: molo, palestra, Centro.
+- **Chi decide.** Il Master dice in quale area si è e quali altre sono state nominate, con la direzione rispetto a una già nota. Il server sceglie il posto sulla griglia, una volta sola: un'area non si sposta più e due aree non si sovrappongono. Se il Master non dice l'area, si resta in quella di prima.
+- **Niente anticipazioni.** Un'area entra sulla mappa solo se il suo nome è comparso nel racconto. Chi l'ha solo sentita nominare la vede sotto le nuvole.
+- **Collegamenti.** Una strada unisce le aree tra cui si è passati, o quella nuova e la vicina indicata. Sull'acqua diventa un ponte di assi.
+- **Che cosa ricorda ogni area:** giorno della prima visita, Centro, negozio, palestra, luoghi, persone, Pokémon selvatici incontrati. Li scrive il server, senza chiamate.
+- **Annulla** riporta indietro anche la mappa.
+- **Partite già cominciate.** Finché non c'è un turno nuovo si vede solo il posto attuale. Al primo turno il Master riceve i posti già visitati e li mette in mappa.
+- **Disegno.** `mapart.js` decide che cosa va dove, sempre uguale per la stessa area. Le tessere sono un'immagine sola (`mappa/tessere.png`) che sta nella cartella privata e si carica nel gioco: `python -m pokerole mappa --campaign <id> --api <indirizzo>`. La grafica è di Nintendo e Game Freak: mai nel repository. Senza tessere la mappa si vede a colori piatti.
+
+## 16. Le strade
+
+Richieste di Riccardo del 23/12/2026: strade come i percorsi dei giochi, che collegano i posti, con Pokémon propri, segreti, personaggi e missioni.
+
+- **Quando nasce una strada.** Tra due paesi, verso un'isola, o quando il Master dice per che strada si arriva a un posto. È un'area a sé, in mezzo alle due: «Percorso 1», «Percorso 2» e così via, o il nome che le dà il Master. Verso un'isola passa sul mare. I posti vicini (un bosco sopra il paese) restano uniti senza strada; le aree già in mappa non si spostano.
+- **Pokémon.** Il server ne sceglie cinque dai dati del gioco, per ambiente, regione e forza del gruppo: quattro comuni e uno raro. Non cambiano più. Gli incontri su quella strada usano solo loro; quello raro esce circa una volta su otto, o se lo si cerca. Fanno eccezione un Pokémon già comparso nel racconto e le sfide estreme. Mai leggendari.
+- **Persone, segreto, missione.** Due persone, un segreto e una missione per strada, inventati da una chiamata piccola (`PK_ROAD_V1`) appena la strada è vicina. Non conosce la trama, quindi non può rovinarla. Nessuno aspetta; se non riesce, la strada funziona lo stesso.
+- **Il viaggio.** La prima volta si finisce il turno sulla strada e lì succede qualcosa; poi si arriva. Una strada già fatta si attraversa subito.
+- **Niente anticipazioni.** Segreti, persone e missioni non arrivano alla pagina finché non si scoprono. Si vede solo quante specie mancano.
+- **Missioni.** Si prendono accettando a voce e si chiudono quando la loro condizione è successa. Paga il server, una volta sola: 200 ₽ per rango a ogni allenatore (Principiante 200) e un oggetto da negozio al primo.
+- **Annulla** riporta indietro anche segreti, missioni e premi.

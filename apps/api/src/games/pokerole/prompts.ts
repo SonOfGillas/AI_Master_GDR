@@ -119,7 +119,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V7",
+  version: "PK_PLANNER_V8",
   text: `${TONE}
 
 ${TABLE}
@@ -149,6 +149,13 @@ I TIRI
 - "difficolta" è il numero di successi: 1 fastidioso, 2 impegnativo, 3 difficile, 4 molto difficile, 5 quasi impossibile. Di solito 1 o 2.
 - "per" lo leggono i giocatori prima di tirare: solo che cosa tentano («passare senza farsi sentire»), mai che cosa c'è da scoprire.
 
+LE STRADE
+- Tra un paese e l'altro, o verso un posto lontano, c'è una strada, che è un'area a sé: quando metti in "mappa" un posto così, scrivi in "strada" il nome della via che ci porta («Percorso 3»; in una regione vera quello vero).
+- Chi dice che parte, parte: a fine turno "area" è la strada, a piedi o in barca, senza preparativi, permessi o ripensamenti. La prima volta non si è già arrivati: è un pezzo di viaggio, e succede almeno una delle cose della strada. Il turno dopo si può arrivare. Una strada già percorsa si attraversa subito, a meno che ci si fermi apposta.
+- <strade> dice chi ci vive, chi ci si incontra e che cosa nasconde. Lì "incontro" usa solo i suoi selvatici. Le persone una per volta, con il loro motivo; se vogliono lottare, "lotta" con i loro Pokémon.
+- Il SEGRETO non si dice e non si accenna: lo trova chi cerca, guarda bene o riesce in un tiro. Allora raccontalo e metti "segreto_trovato": true.
+- La MISSIONE la propone a voce chi la dà, quando capita; i giocatori possono dire di no. "missioni": "presa" quando accettano, "compiuta" solo quando la sua condizione è successa davvero, "fallita" se non si può più. Il premio lo dà il server: non metterlo in "premi" e non dire quanto vale.
+
 GLI INCONTRI E LE LOTTE
 - "incontro": solo Pokémon selvatici, che non sono di nessuno, davanti a uno o più allenatori. Il Pokémon di una persona non è mai un incontro: quella lotta va in "lotta". Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
 - "lotta": un'altra persona sfida uno o più allenatori. "specie": i Pokémon che ha davvero, con i nomi già visti nella storia; "quanti" sono. "presentazione": chi è, com'è fatto, come si muove e perché sfida, in 1-2 frasi. "battuta": la sua frase di sfida, con la sua voce; è l'unica cosa che dice, quindi nei "fatti" non farlo parlare. Nessuno sfida senza presentarsi. Chi sfida un allenatore va sempre messo qui, nel turno in cui lo sfida: senza, la lotta non può cominciare.
@@ -164,6 +171,7 @@ GLI INCONTRI E LE LOTTE
 
 IL RESTO
 - "scena": dove si è alla fine di questo turno. "centro" e "negozio" sono true solo se lì c'è davvero un Centro Pokémon o un negozio aperto: accende i pulsanti per usarli.
+- La mappa: "area" in "scena" è la zona in cui sta "luogo": città, strada, bosco, grotta, collina, spiaggia, isola. Ognuna è un'area a sé anche se è vicina: chi entra nel bosco sopra la collina è nell'area del bosco. Edifici, vie, stanze e barche stanno dentro la loro area. Nome breve, con parole che si leggono nel racconto («Bosco del crinale»), uguale a <mappa> se c'è già. "mappa": ogni area che non è ancora in <mappa>, se ci si arriva o se in questo turno qualcuno dice che esiste: "da" è un'area vicina già nota, "direzione" dove sta rispetto a lei. Una regione vera ha la sua geografia: rispettala. Mai aree segrete.
 - Il tempo: <scena> dice che giorno e che ora sono adesso. Scrivi in "minuti" quanto dura questo turno (uno scambio di battute 2-5, cercare in una stanza 15, un sentiero 60), oppure in "fino_a" l'ora in cui finisce, per una notte o un lungo viaggio ("07:30"). Luce, gente e negozi seguono l'ora. Se la storia comincia adesso, "fino_a" è l'ora d'inizio. Non saltare avanti se i giocatori non lo chiedono o non hanno finito.
 - "premi": solo per qualcosa che hanno fatto. soldi: pochi (50-500). strumento: uno comune. Le vincite delle lotte le dà già il server.
 - "usa": se un giocatore usa uno strumento di cura della sua borsa su un suo Pokémon. Solo strumenti scritti in Borsa: se non ce l'ha, è un rifiuto. I PS che recupera li conta il server.
@@ -182,7 +190,10 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "fatti":["che cosa succede, in ordine: 2-6 frasi concrete, comprese le poche battute degli altri tra «», mai degli allenatori"],
  "pokemon":[{"nome":"","gesto":"che cosa fa uno dei Pokémon della squadra: al massimo due"}],
  "dettagli":["2-4 dettagli nuovi da vedere, sentire, annusare; solo se il luogo è nuovo o qualcosa cambia"],
- "scena":{"luogo":"","meteo":"com'è adesso","presenti":["chi c'è, senza i personaggi dei giocatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":false,"negozio":false},
+ "scena":{"luogo":"","area":"","meteo":"com'è adesso","presenti":["chi c'è, senza i personaggi dei giocatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":false,"negozio":false},
+ "mappa":[{"nome":"","da":"","direzione":"nord|nordest|est|sudest|sud|sudovest|ovest|nordovest","strada":"","ambiente":""}],
+ "segreto_trovato":false,
+ "missioni":[{"titolo":"","stato":"presa|compiuta|fallita"}],
  "minuti":10, "fino_a":"",
  "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
  "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false},
@@ -245,6 +256,21 @@ COMPITO: racconta un'evoluzione appena avvenuta. In <chi> c'è il Pokémon, in <
 - Il Pokémon tiene il nome che ha. Non far parlare né decidere l'allenatore. Niente numeri, niente nuovi personaggi, niente che cambi la storia.
 - Non ripetere ciò che è scritto in <dove>.
 Restituisci solo il racconto.`,
+};
+
+/** A road between two places, before anybody walks it. Small: it knows nothing of the plot, so it cannot give it away. */
+export const ROAD: Prompt = {
+  version: "PK_ROAD_V1",
+  text: `Inventi che cosa rende unica una strada nel mondo dei Pokémon, come i percorsi dei videogiochi. Tono: viaggio, meraviglia, umorismo. Niente orrore, niente animali comuni: solo Pokémon.
+In <strada> c'è dov'è, in <pokemon> chi ci vive, in <premi> che cosa si può dare in premio, in <gia_usati> nomi e idee da non ripetere.
+Rispondi SOLO con un oggetto JSON, in italiano:
+{"persone":[{"nome":"","chi_e":"mestiere, aspetto, modo di parlare: una frase","vuole":"che cosa ci fa lì","pokemon":["1-2 Pokémon"]}],
+ "segreto":{"titolo":"3-6 parole","cosa":"che cosa c'è davvero: una o due frasi","come":"quale gesto o osservazione lo rivela"},
+ "missione":{"titolo":"3-6 parole","chi":"chi la dà: una delle persone","richiesta":"che cosa chiede, in una frase","compiuta_quando":"un fatto preciso, che si riconosce quando succede","premio":"uno di <premi>, scritto uguale"}}
+- Due persone diverse tra loro: una può voler lottare, l'altra ha altro per la testa. Nomi italiani semplici, mai personaggi famosi.
+- Il segreto è piccolo e concreto, legato al posto o a chi ci vive: un passaggio, una tana, un'abitudine curiosa, qualcosa di nascosto. Non riguarda il destino del mondo e non serve un leggendario.
+- La missione si può finire in poche scene, sulla strada o in uno dei due posti che unisce, e ha più di un modo per riuscire. Non «sconfiggi N Pokémon».
+- Usa i Pokémon di <pokemon>. Niente cose ovvie, niente frasi vaghe.`,
 };
 
 /** Every few turns: the old part of the story becomes a summary; what has just been played, an episode kept for the wide calls. */

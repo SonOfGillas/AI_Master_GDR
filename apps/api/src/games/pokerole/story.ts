@@ -15,9 +15,11 @@ import { PokeroleCoach, type GrowAct } from "./coach";
 import { Director, type Fronts, type Where } from "./direction";
 import { armed, climbText, facedAs, officialText, grownUp, named, reward, roadText, START, typeIn, wayOf, type Climb, type Cup, type Faced, type Official } from "./league";
 import { crystalOf, GEAR, MEGA_STONE, TERA_CRYSTAL, WORN } from "./powers";
+import { chart, findArea, firstMap, mapText, NO_MAP, type WorldMap } from "./map";
+import { ends, missions, roadSecrets, RoadSchema, roadsText, roadView, settle, unwritten, type Mission } from "./roads";
 import { evolutionNote, gapOf, HARDEST, SESSION_HOURS, trainTogether, type Machine } from "./growth";
 import { freshen, inWords, onlyFacts, PlanSchema, staysDown, SummarySchema, whole, withoutAnimals, wrong, type Plan } from "./plan";
-import { BATTLE, EVOLUTION, NARRATOR, OOG, PLANNER, SUMMARY } from "./prompts";
+import { BATTLE, EVOLUTION, NARRATOR, OOG, PLANNER, ROAD, SUMMARY } from "./prompts";
 import { abilityOf, knownMoves, label, pokemonStats, rankIndex, trainerStats, type Pokemon, type Spread, type Trainer } from "./rules";
 import { fullSheet, shortSheet, voiceOf, type Around, type Face, type Known, type Person } from "./people";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
@@ -42,10 +44,14 @@ export const LIMITS = {
   recentPlanner: 6_000, recentNarrator: 3_000, action: 2_500,
   /** Gyms, and those already fought. */
   road: 700,
+  /** The areas of the map, nearest first. */
+  map: 350,
+  /** The roads near here: who lives there, whom one meets, what they hide. */
+  roads: 550,
   /** A battle call: what happened in the round. */
   battleFacts: 650,
 } as const;
-export const OUT = { planner: 1_500, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, evolution: 260 } as const;
+export const OUT = { planner: 1_500, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, evolution: 260, road: 700 } as const;
 /** Turns between two summaries; when a day ends, fewer are enough. */
 const SUMMARY_EVERY = 12;
 const SUMMARY_AT_NIGHT = 5;
@@ -146,11 +152,13 @@ interface State {
   legends: string[];
   /** The last turn a rare gift was made. */
   gifted: number;
+  /** The areas known so far (map.ts). */
+  map: WorldMap;
 }
 const EMPTY: State = {
   notes: "", memory: { summary: "", episodes: [], facts: [], people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, legends: [], gifted: 0,
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, legends: [], gifted: 0, map: NO_MAP,
 };
 
 interface Party { id: string; key: string | null; trainer: Trainer; team: { id: string; pokemon: Pokemon }[]; bag: { id: string; qty: number; doses: number | null }[]; big: { id: string; qty: number }[]; gear?: Gear }
@@ -612,6 +620,8 @@ export class PokeroleStory {
         near: /palestr|\blega\b|torneo|superquattro/i.test(`${this.get("scene").luogo} ${direction.join(" ")} ${action}`),
         gifts: this.gifts(players).slice(0, 5).map((g) => g.name),
       }), LIMITS.road)),
+      block("mappa", firstLines(mapText(this.get("map"), this.unmapped()), LIMITS.map)),
+      block("strade", firstLines(roadsText(this.get("map")), LIMITS.roads)),
       block("scena", scene),
       block("regia", direction.map((d) => `- ${d}`).join("\n")),
       block("azione", action),
@@ -640,10 +650,12 @@ export class PokeroleStory {
     }
 
     const begins = from ?? readHour(plan.fino_a) ?? startOf(`${plan.scena?.momento ?? ""} ${this.director.scenario()?.inizio.momento ?? ""}`);
+    const promised = this.get("map").areas.flatMap((a) => a.road?.mission?.item?.id ?? []);
+    if (plan.missioni.some((m) => m.stato === "compiuta") && promised.length) this.prizes = await this.h.data({ items: promised });
     const time = { from: begins, to: from === null ? begins : Math.max(advance(begins, plan), trained.length ? begins + SESSION_HOURS * 60 : 0) };
     plan.ore = Math.floor((time.to - time.from) / 60);
     const cast = await this.casting(plan, players, dex, { ...asking, shown: [...world.here, ...world.near].map((p) => p.id) });
-    const secrets = [...this.director.hidden(), ...[...world.here, ...cast.flatMap((c) => c.person ?? [])].flatMap((p) => p.secret ?? [])];
+    const secrets = [...this.director.hidden(), ...(plan.segreto_trovato ? [] : roadSecrets(this.get("map"))), ...[...world.here, ...cast.flatMap((c) => c.person ?? [])].flatMap((p) => p.secret ?? [])];
     const effects = await this.resolve(plan, players, dex, settings, time.to, [...recent, action, scene].join("\n"), cast, secrets);
     freshen(plan, past);
     plan.invito = effects.rename(safeInvite(plan.invito, secrets, [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n"), names));
@@ -659,6 +671,7 @@ export class PokeroleStory {
       this.message("master", cut, { name: "Master", turn: turn.id, meta: { clock: { text: sayTime(time.to), passed: sayPassed(time.from, time.to) }, place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
       this.apply(turn.id, plan, effects, players, dex, settings, time, trained);
       this.meetFaces(cast, cut);
+      this.chart(turn.id, plan, effects, players, [cut, ...recent].join("\n"), time.to);
       this.set("checks", []);
       this.set("held", []);
       this.set("fought", []);
@@ -685,6 +698,7 @@ export class PokeroleStory {
       ...Object.entries(this.get("memory").people).map(([name, about]) => ({ name, about })),
       ...(this.director.scenario()?.persone ?? []).map((p) => ({ name: p.nome, about: `${p.ruolo} ${p.vuole} ${p.voce}` })),
       ...players.map((p) => ({ name: p.trainer.name, about: "" })),
+      ...this.get("map").areas.flatMap((a) => a.road?.people ?? []).map((p) => ({ name: p.name, about: p.about })),
       ...Object.entries(this.get("faces")).map(([name, f]) => ({ name, about: "", face: f.key })),
     ];
     return { region: settings.region, place: `${s.luogo} ${s.ambiente ?? ""} ${s.momento} ${s.meteo}`, present: s.presenti, text: "", taken: known, seed: Math.floor(turnId / 4), most: 0 };
@@ -716,6 +730,106 @@ export class PokeroleStory {
     const faces = this.get("faces");
     const met = cast.filter((c) => c.face && !faces[c.name] && text.toLowerCase().includes(c.name.toLowerCase().split(" ").at(-1)!));
     if (met.length) this.set("faces", { ...faces, ...Object.fromEntries(met.map((c) => [c.name, c.face!])) });
+  }
+
+  /** The map grows with what has been told. */
+  private chart(turnId: number, plan: Plan, fx: Effects, players: Party[], text: string, at: number) {
+    const s = this.get("scene");
+    const map = structuredClone(chart(this.get("map"), {
+      area: plan.scena?.area ?? "", place: s.luogo, habitat: s.ambiente as Habitat | null, center: s.centro, shop: s.negozio, gym: fx.encounters.some((e) => e.official?.cup === "palestra"), day: dayOf(at),
+      named: plan.mappa, told: text, before: this.unmapped(), people: this.facesHere(s.presenti).map((p) => p.name), wild: fx.encounters.filter((e) => e.kind === "wild").flatMap((e) => e.names),
+    }));
+    for (const c of settle(map, plan)) {
+      this.message("system", c.text, { turn: turnId, meta: { event: c.kind === "failed" ? "note" : c.kind === "taken" ? "ready" : "goal" } });
+      if (c.kind === "done" && c.mission) this.reward(c.mission, players, turnId);
+    }
+    this.set("map", map);
+    const next = unwritten(map);
+    if (next) this.h.enqueue("pk_road", { road: next.name });
+  }
+  /** A mission pays everybody the same, by how far they have come; the thing goes to the first of them. */
+  private reward(m: Mission, players: Party[], turnId: number) {
+    const event = (text: string, who: string) => this.message("system", text, { who, turn: turnId, meta: { event: "award" } });
+    for (const [i, p] of players.entries()) {
+      const money = 200 * (rankIndex(p.trainer.rank) + 1);
+      this.h.table.giveMoney(p.id, money);
+      event(`${p.trainer.name} riceve ${money} ₽.`, p.id);
+      if (i || !m.item) continue;
+      try {
+        this.h.table.giveItem(p.id, m.item.id, 1, this.prizes);
+        event(`${p.trainer.name} riceve ${m.item.name}.`, p.id);
+      } catch {
+        // No room for it: the money is enough.
+      }
+    }
+  }
+  /** The things the missions under way promise, read before the turn is written. */
+  private prizes: Dex = { species: {}, moves: {}, abilities: {}, items: {} };
+
+  /** Who lives on a road, whom one meets there, its secret and its mission: decided once, before one goes there. */
+  async writeRoad(name: string): Promise<void> {
+    const at = () => findArea(this.get("map"), name);
+    const a = at();
+    if (!a?.road || a.road.written) return;
+    const settings = await this.h.settings();
+    const players = this.players();
+    const map = this.get("map");
+    const others = map.areas.filter((x) => x.road && x.id !== a.id);
+    let wild = a.road.wild;
+    if (!wild.length) {
+      const level = players.length ? rankIndex(groupRank(players.map((p) => p.team.map((x) => x.pokemon)), "normale")) : 0;
+      const pick = (n: number, from: number, to: number, not: string[]) => this.h.meet({ names: [], types: typesOf(a.habitat, false), ranks: RANKS.slice(Math.max(0, from), to + 1) as unknown as string[], region: settings.region, n, legends: false, not: [...this.get("legends"), ...not] });
+      const common = await pick(4, 0, level, others.flatMap((x) => x.road!.wild.map((w) => w.id)));
+      const top = Math.min(RANKS.length - 1, level + 1);
+      const rare = await pick(1, top, top, common);
+      const { species } = await this.h.data({ species: [...common, ...rare] });
+      wild = [...new Set([...common, ...rare])].flatMap((id) => (species[id] ? [{ id, name: species[id].full_name, ...(rare.includes(id) && !common.includes(id) ? { rare: true } : {}) }] : []));
+    }
+    const goods = (JSON.parse(await this.h.shop()) as { entries: ItemEntry[] }).entries.filter((i) => i.price !== null && i.price >= 100 && i.price <= 1_500);
+    // A few to choose from, not always the same.
+    const offered = goods.filter((_, i) => (i + a.id) % Math.max(1, Math.ceil(goods.length / 12)) === 0).slice(0, 12);
+    const v = await askJson(this.h.llm, null, "pk_road", ROAD, render([
+      block("strada", `${a.name}, ${a.habitat}, tra ${ends(map, a).join(" e ")}.${settings.region ? ` Regione: ${settings.region}.` : ""}`),
+      block("pokemon", wild.map((w) => w.name).join(", ")),
+      block("premi", offered.map((i) => i.name).join(", ")),
+      block("gia_usati", firstLines([
+        ...others.flatMap((x) => [...x.road!.people.map((p) => `${p.name}, ${p.about}`), x.road!.secret?.title ?? "", x.road!.mission?.title ?? ""]).filter(Boolean),
+        ...Object.keys(this.get("memory").people), ...players.map((p) => p.trainer.name),
+      ], 300)),
+    ]), RoadSchema, { maxTokens: OUT.road, temperature: 0.9 });
+    const item = offered.find((i) => i.name.toLowerCase() === v.missione.premio.toLowerCase());
+    this.h.tx(() => {
+      // Undone or changed in the meantime: only what is still there is written.
+      const now = structuredClone(this.get("map"));
+      const road = findArea(now, name)?.road;
+      if (!road || road.written) return;
+      Object.assign(road, {
+        wild, written: true,
+        people: v.persone.map((p) => ({ name: p.nome, about: p.chi_e, wants: p.vuole, team: p.pokemon })),
+        secret: { title: v.segreto.titolo, what: v.segreto.cosa, how: v.segreto.come },
+        mission: { title: v.missione.titolo, who: v.missione.chi || v.persone[0]?.nome || "Qualcuno", ask: v.missione.richiesta, done: v.missione.compiuta_quando, item: item ? { id: item.id, name: item.name } : null, state: "nascosta" },
+      });
+      this.set("map", now);
+    });
+  }
+  /** The places of a story that began before it had a map: only as long as there is none. */
+  private unmapped(): string[] {
+    if (this.get("map").areas.length) return [];
+    const rows = this.sql.exec<{ place: string | null }>("SELECT json_extract(meta_json, '$.place') AS place FROM messages WHERE role = 'master' AND hidden = 0 AND meta_json IS NOT NULL ORDER BY id").toArray();
+    return [...new Set(rows.flatMap((r) => r.place ?? []))].slice(-20);
+  }
+
+  /** The map as the players know it. */
+  map() {
+    const s = this.get("scene");
+    const known = this.get("map");
+    const map = known.areas.length || !this.told() ? known : firstMap(s.luogo, s.ambiente as Habitat | null, dayOf(this.clock()));
+    const faces = this.get("faces");
+    return {
+      ...map, place: s.luogo, missions: missions(map).map((m) => ({ title: m.title, who: m.who, ask: m.ask, state: m.state, road: m.road })),
+      // Never the road as it is: it says what has not been found.
+      areas: map.areas.map((a) => ({ ...a, road: a.road ? roadView(a) : undefined, people: a.people.map((name) => ({ name, ...faces[name] })) })),
+    };
   }
 
   private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; time: { from: number; to: number }; voices: Person[] }): Promise<string> {
@@ -837,7 +951,8 @@ export class PokeroleStory {
       const past = opponent && !theirs.length ? this.get("faced")[facedAs(this.get("faced"), opponent) ?? ""] : undefined;
       const old = past ? await Promise.all(past.team.map(async (id) => grownUp(id, await this.h.family(id), rank))) : [];
       const back = old.slice(-n);
-      const ids = theirs.length >= all.length && theirs.length ? (strong ? theirs.slice(-n) : theirs.slice(0, n)) : back.length >= n ? back : [...await this.h.meet({ names: o.specie, named: (opponent || o.specie.some(mentioned) ? RANKS : RANKS.slice(0, rankIndex(groupRank(all.map((x) => x.team.map((y) => y.pokemon)), "normale")) + 1)) as unknown as string[], types: official?.type ? [official.type] : opponent ? [] : typesOf(habitat, night), ranks: RANKS.slice(0, rankIndex(rank) + 1) as unknown as string[], region: settings.region, n: opponent ? n - back.length : Math.min(n, Math.max(1, o.specie.length)), legends: o.livello === "estremo", not: [...this.get("legends"), ...old, ...(past?.team ?? [])] }), ...back];
+      const local = !opponent && o.livello !== "estremo" && !o.specie.some(mentioned) ? this.locals(plan, o.specie, Math.min(n, Math.max(1, o.specie.length))) : [];
+      const ids = local.length ? local : theirs.length >= all.length && theirs.length ? (strong ? theirs.slice(-n) : theirs.slice(0, n)) : back.length >= n ? back : [...await this.h.meet({ names: o.specie, named: (opponent || o.specie.some(mentioned) ? RANKS : RANKS.slice(0, rankIndex(groupRank(all.map((x) => x.team.map((y) => y.pokemon)), "normale")) + 1)) as unknown as string[], types: official?.type ? [official.type] : opponent ? [] : typesOf(habitat, night), ranks: RANKS.slice(0, rankIndex(rank) + 1) as unknown as string[], region: settings.region, n: opponent ? n - back.length : Math.min(n, Math.max(1, o.specie.length)), legends: o.livello === "estremo", not: [...this.get("legends"), ...old, ...(past?.team ?? [])] }), ...back];
       if (!ids.length) return;
       // A pack: the same few kinds, over and over.
       for (let i = 0; ids.length < n && !opponent; i++) ids.push(ids[i]!);
@@ -929,6 +1044,17 @@ export class PokeroleStory {
       if (foe) joins.push({ trainer: p.id, encounter: { id: open?.id ?? "", rank }, foe, species: s });
     }
     return { encounters, looks, awards, treats, healed: [...new Set(healed)], joins, kept, items: found, rename };
+  }
+
+  /** On a road one meets those who live there: the ones asked for, else the common ones, now and then the rare one. */
+  private locals(plan: Plan, asked: string[], n: number): string[] {
+    const map = this.get("map");
+    const road = (findArea(map, plan.scena?.area ?? "") ?? map.areas.find((a) => a.id === map.here))?.road;
+    if (!road?.wild.length) return [];
+    const named = road.wild.filter((w) => asked.some((x) => samePerson(x, w.name)));
+    const common = road.wild.filter((w) => !w.rare);
+    const pool = [...named, ...(this.h.rng() < 0.12 ? road.wild.filter((w) => w.rare) : []), ...common.map((w) => ({ w, r: this.h.rng() })).sort((a, b) => a.r - b.r).map((x) => x.w), ...road.wild];
+    return [...new Set(pool.map((w) => w.id))].filter((id) => !this.get("legends").includes(id)).slice(0, n);
   }
 
   /** A gym keeps the medal and the type the scenario gave it, however the plan calls them. */

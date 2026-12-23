@@ -4,6 +4,7 @@
   .venv/bin/python -m pokerole carica --campaign ID         # -> local server; --api and AIMASTER_ADMIN_KEY for another
   .venv/bin/python -m pokerole carica --campaign ID --prova # what would be sent, sending nothing
   .venv/bin/python -m pokerole personaggi --campaign ID     # the people of the setting and the sprites (people.py)
+  .venv/bin/python -m pokerole mappa --campaign ID          # the tiles the map is drawn with (mappa/tessere.png)
 
 Everything read stays in the private folder, never in the repository. Loading again sends only what changed,
 so an interrupted load goes on by running the same command.
@@ -162,6 +163,21 @@ def people(args: argparse.Namespace) -> None:
     load_people(Client(args.api, admin_key()), args.campaign, args.home / "personaggi", {s["id"] for s in json.loads((args.home / "dati.json").read_text("utf-8"))["species"]}, args.prova, size_of)
 
 
+def map_tiles(args: argparse.Namespace) -> None:
+    """One sheet of tiles, laid out as apps/web/src/pages/pokerole/mapart.js says."""
+    path = args.home / "mappa" / "tessere.png"
+    w, h = size_of(path)
+    api = Client(args.api, admin_key())
+    base = f"/admin/campaigns/{args.campaign}/pokerole"
+    if hashlib.sha256(path.read_bytes()).hexdigest() in api.call("GET", f"{base}/state")["images"]:
+        print("Le tessere della mappa ci sono già")
+        return
+    print(f"Da inviare: tessere della mappa, {w}x{h}, {path.stat().st_size / 1000:.0f} KB")
+    if not args.prova:
+        api.call("POST", f"{base}/images", {"images": [{"mime": "image/png", "width": w, "height": h, "data_base64": base64.b64encode(path.read_bytes()).decode(), "icon": "mappa_tessere"}]})
+        print("Inviate")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="pokerole", description="Dati di Pokérole: dal PDF del manuale al gioco")
     p.add_argument("--home", type=Path, default=HOME, help="cartella privata del materiale (default: ~/gdr-materiale/pokerole)")
@@ -179,6 +195,11 @@ def main() -> None:
     g.add_argument("--api", default="http://localhost:8787")
     g.add_argument("--prova", action="store_true", help="dice cosa invierebbe, senza inviare")
     g.set_defaults(run=people)
+    m = sub.add_parser("mappa", help="invia a un gioco di Pokérole le tessere con cui si disegna la mappa")
+    m.add_argument("--campaign", required=True, help="ID del gioco")
+    m.add_argument("--api", default="http://localhost:8787")
+    m.add_argument("--prova", action="store_true", help="dice cosa invierebbe, senza inviare")
+    m.set_defaults(run=map_tiles)
     args = p.parse_args()
     args.run(args)
 

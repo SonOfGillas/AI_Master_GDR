@@ -1635,6 +1635,7 @@ export class MatchDO extends DurableObject<Env> {
         pk_plan: (_p, _job, slice) => this.jobs.alongside(this.story.director.runPlan(), PK_LIVE, slice),
         pk_prep: (p, _job, slice) => this.jobs.alongside(this.story.director.runPrep(p.trigger as PrepTrigger), PK_LIVE, slice),
         pk_summary: (_p, _job, slice) => this.jobs.alongside(this.story.summarize(), PK_LIVE, slice),
+        pk_road: (p, _job, slice) => this.jobs.alongside(this.story.writeRoad(String(p.road)), PK_LIVE, slice),
         pk_oog: (p) => this.story.answer(Number(p.message_id)),
       },
       this.env.JOB_SLICE_MS !== undefined ? Number(this.env.JOB_SLICE_MS) : undefined,
@@ -6007,6 +6008,11 @@ export class MatchDO extends DurableObject<Env> {
   async pkStoryShop(): Promise<string> {
     await this.pkSettings();
     return this.story.shop();
+  }
+
+  async pkStoryMap(): Promise<string> {
+    await this.pkSettings();
+    return JSON.stringify(this.story.map());
   }
 
   async pkStorySecrets(): Promise<string> {

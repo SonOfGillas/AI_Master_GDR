@@ -1608,3 +1608,34 @@ Nessuna chiamata in più.
 
 - API: 409 test. Lotte simulate con i dati veri: oltre 4.200 in tutta la fase, nessun errore.
 - Dal vivo in locale: sfida in palestra, Megaevoluzione, pannello «Poteri», a 1280 e 390.
+
+## Pokérole: la mappa e le strade (23/12/2026)
+
+**Stato:** scritta e provata in locale, token approvati, da pubblicare. Regole e scelte nei capitoli 15 e 16 di `PIANO_POKEROLE.md`.
+
+- Scheda «Mappa» accanto a «Storia»: le aree si aggiungono giocando, disegnate con le tessere dei vecchi giochi. Si tocca un'area per vedere luoghi, persone, Pokémon incontrati e collegamenti.
+- Le aree solo sentite nominare stanno sotto le nuvole; quelle mai nominate ai giocatori non ci sono.
+- Le partite già cominciate mettono in mappa i posti visitati al primo turno nuovo.
+- **Strade** come i percorsi dei giochi, tra due paesi, verso un'isola o per un viaggio: cinque Pokémon propri, due persone, un segreto e una missione ciascuna. Quello che non si è scoperto non arriva alla pagina.
+- **Missioni** in un riquadro sotto la mappa: in corso, compiute, fallite. Paga il server, una volta sola.
+
+### Token
+
+| Chiamata | Prima | Adesso |
+|---|---|---|
+| Piano, istruzioni | 13.081 caratteri (V7), circa 3.740 token | 15.154 (V8), circa 4.330 token |
+| Piano, blocco `mappa` | – | 64–280 token misurati, massimo 350 |
+| Piano, blocco `strade` | – | 26–431 token misurati, massimo 550 |
+| Piano, totale in ingresso | 18.800–20.600 | 21.070–22.010 misurati |
+| Strada nuova (`PK_ROAD_V1`), una volta per strada, nessuno aspetta | – | 671 in ingresso e 439 in uscita misurati, massimo 700 in uscita: 0,0005 $ |
+| Tutte le altre, lotte comprese | invariate | invariate |
+
+### Prove
+
+- API: 421 test, dodici nuovi. Pagina: quattro test nuovi sul disegno.
+- Dal vivo in locale: undici turni per la mappa; una quindicina per le strade, con partenza, persone incontrate, segreto trovato, missione presa, compiuta e pagata; a schermo a 1280 e 390.
+- Corretto durante le prove: una barca finiva in mappa come area; chi diceva di partire restava fermo ai preparativi.
+
+### Per pubblicare
+
+Prima l'API, poi il push della pagina, poi le tessere: `python -m pokerole mappa --campaign <id> --api <indirizzo>`.

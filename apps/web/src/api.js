@@ -146,6 +146,7 @@ export const api = {
       storyDo: (body, after = 0) => request("POST", `${base}/story?after=${after}`, { body, asPlayer: true }),
       storyAdmin: (body) => request("POST", `/admin${base}/story`, { body }),
       storySecrets: () => request("GET", `/admin${base}/story`),
+      storyMap: () => request("GET", `${base}/story/map`, as),
       storyShop: () => request("GET", `${base}/story/shop`, as),
       storyBattle: (trainerId = null) => request("GET", `${base}/story/battle${trainerId ? `/${trainerId}` : ""}`, as),
       storyBattleDo: (body) => request("POST", `${base}/story/battle`, { body, asPlayer: true }),

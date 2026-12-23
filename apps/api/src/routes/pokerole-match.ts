@@ -238,6 +238,7 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
   ["GET", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStory(keyHash, after(request), keyHash === null))],
   ["POST", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStoryDo(player(keyHash), await parseBody(request, StoryBody), after(request), false))],
   ["GET", "/matches/:id/pokerole/story/shop", async ({ stub }) => text(await stub.pkStoryShop())],
+  ["GET", "/matches/:id/pokerole/story/map", async ({ stub }) => text(await stub.pkStoryMap())],
   ["GET", "/matches/:id/pokerole/story/battle", async ({ stub, keyHash }) => text(await stub.pkStoryBattle(keyHash, null))],
   ["POST", "/matches/:id/pokerole/story/battle", async ({ request, stub, keyHash }) => text(await stub.pkStoryBattleDo(player(keyHash), await parseBody(request, BattleBody)))],
   ["GET", "/matches/:id/pokerole/story/battle/:id", async ({ stub, params, keyHash }) => text(await stub.pkStoryBattle(keyHash, params[1]!))],

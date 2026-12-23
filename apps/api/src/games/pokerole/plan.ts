@@ -9,12 +9,12 @@ import { CUPS } from "./league";
 // What the planner answers (prompts.ts), read with patience: too long is shortened, unknown fields are ignored, a
 // bad item is dropped without losing the rest. The server decides what becomes of it (story.ts).
 
-const S = (n: number) => z.coerce.string().trim().transform((x) => clip(x, n));
+export const S = (n: number) => z.coerce.string().trim().transform((x) => clip(x, n));
 /** A list where a wrong item disappears instead of spoiling everything. */
-const List = <T extends z.ZodTypeAny>(item: T, max: number) =>
+export const List = <T extends z.ZodTypeAny>(item: T, max: number) =>
   z.preprocess((v) => (Array.isArray(v) ? v : v ? [v] : []), z.array(z.unknown()))
     .transform((xs) => xs.flatMap((x) => { const r = item.safeParse(x); return r.success ? [r.data as z.infer<T>] : []; }).slice(0, max));
-const Text = (n: number) => S(n).pipe(z.string().min(1));
+export const Text = (n: number) => S(n).pipe(z.string().min(1));
 const maybe = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => (v && typeof v === "object" && Object.keys(v).length ? v : null), t.nullable().catch(null));
 const Level = z.enum(LEVELS).catch("normale");
 const Challenge = z.enum(CHALLENGE_IDS).nullable().catch(null).default(null);
@@ -30,7 +30,14 @@ export const PlanSchema = z.object({
   scena: maybe(z.object({
     luogo: S(120).default(""), momento: S(60).default(""), meteo: S(80).default(""), presenti: List(Text(80), 8),
     ambiente: z.enum(PLACES).nullable().catch(null).default(null), centro: Bool, negozio: Bool,
+    /** The town, road or wood the place is in (map.ts). */
+    area: S(60).catch("").default(""),
   })),
+  /** Areas new to the map: the one reached, and those named to the players. */
+  mappa: List(z.object({ nome: Text(60), da: S(60).catch("").default(""), direzione: S(30).catch("").default(""), strada: S(60).catch("").default(""), ambiente: z.enum(PLACES).nullable().catch(null).default(null) }), 6),
+  /** What a road hides (roads.ts): its secret, found now; missions taken, done or lost. */
+  segreto_trovato: Bool,
+  missioni: List(z.object({ titolo: Text(80), stato: z.enum(["presa", "compiuta", "fallita"]) }), 3),
   /** How long the turn takes, or until what hour (time.ts). `ore`: how a plan of before the clock said it. */
   minuti: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.coerce.number().nullable().catch(null).transform((n) => (n === null ? null : Math.max(0, Math.round(n))))).default(null),
   fino_a: S(20).catch("").default(""),

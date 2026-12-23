@@ -11,11 +11,12 @@ import TrainerCreate from "./TrainerCreate.jsx";
 import "./pokedex.css";
 import "./team.css";
 
-const TABS = [["storia", "Storia"], ["squadra", "Squadra"], ["arena", "Arena"], ["allenatore", "Allenatore"], ["borsa", "Borsa"], ["compagni", "Compagni"], ["pokedex", "Pokédex"]];
+const TABS = [["storia", "Storia"], ["mappa", "Mappa"], ["squadra", "Squadra"], ["arena", "Arena"], ["allenatore", "Allenatore"], ["borsa", "Borsa"], ["compagni", "Compagni"], ["pokedex", "Pokédex"]];
 const Arena = lazy(() => import("./Arena.jsx"));
 const DexPage = lazy(() => import("./DexPage.jsx"));
 const Direction = lazy(() => import("./Direction.jsx"));
 const Story = lazy(() => import("./Story.jsx"));
+const WorldMap = lazy(() => import("./WorldMap.jsx"));
 const REFRESH_MS = 20_000;
 
 /** One who has no trainer here yet: a new one, or one of theirs from another match of this game. */
@@ -123,7 +124,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
     return <div className="panel"><Suspense fallback={<p className="muted">Caricamento…</p>}><DexPage key={detail} id={detail} table={table} campaignId={campaignId} open={ctx.openDex} onClose={back} /></Suspense></div>;
   }
 
-  const tabs = TABS.filter(([k]) => me || ["storia", "compagni", "pokedex"].includes(k));
+  const tabs = TABS.filter(([k]) => me || ["storia", "mappa", "compagni", "pokedex"].includes(k));
   const tab = isAdmin && ["admin", "regia"].includes(page) ? page : tabs.some(([k]) => k === page) ? page : tabs[0][0];
   return (
     <div className="content-page pk-match">
@@ -151,6 +152,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
         ) : (
           <>
             {tab === "storia" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Story {...ctx} trainers={view.trainers} isAdmin={isAdmin} onChange={load} /></Suspense>}
+            {tab === "mappa" && <Suspense fallback={<p className="muted">Caricamento…</p>}><WorldMap table={table} campaignId={campaignId} trainers={view.trainers} fail={fail} /></Suspense>}
             {tab === "squadra" && <Team {...ctx} />}
             {tab === "arena" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Arena table={table} campaignId={campaignId} dex={view.dex} fail={fail} /></Suspense>}
             {tab === "allenatore" && <TrainerSheet {...ctx} started={view.started} />}

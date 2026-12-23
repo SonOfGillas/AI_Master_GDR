@@ -75,7 +75,7 @@ async function game(more: Record<string, { id: string }[]> = {}) {
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
-type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog";
+type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road";
 interface Asked { role: Role; system: string; user: string }
 const SCENARIO = {
   titolo: "La nebbia di Punta Nera", premessa: "Qualcuno spegne i fari.", verita: "SEGRETO-VERITA", inizio: { luogo: "Molo di Punta Nera", momento: "mattina", situazione: "Il faro è spento.", gancio: "Ada ne è la guardiana." },
@@ -92,6 +92,11 @@ const LONG = {
 };
 const scene = (id: string, over = {}) => ({ id, titolo: `Scena ${id}`, capitolo: 1, scopo: "", cosa_succede: `SEGRETO-SCENA-${id}`, cosa_mostrare: [], indizi: [{ cosa: `SEGRETO-INDIZIO-${id}`, come: "", essenziale: true, alternative: [] }], png: [], incontri: [`INCONTRO-${id}`], segreti: [], tiri_probabili: [], uscite: [{ se: "vanno avanti", verso: `s${Number(id.slice(1)) + 1}` }], ...over });
 const PREP = { dove_siamo: "Al molo.", obiettivo_sessione: "Trovare la grotta.", scene: [scene("s1"), scene("s2"), scene("s3", { capitolo: 2 }), scene("s4", { capitolo: 2, uscite: [] })], scena_corrente: "s1", reazioni_previste: [], ritmo: "", note_per_il_master: "" };
+const ROAD = {
+  persone: [{ nome: "Mirta", chi_e: "Postina con gli stivali pieni di fango.", vuole: "ritrovare una lettera", pokemon: ["Nebulone"] }],
+  segreto: { titolo: "La tana sotto la quercia", cosa: "SEGRETO-STRADA una tana piena di bottoni lucidi.", come: "seguendo le orme" },
+  missione: { titolo: "La lettera perduta", chi: "Mirta", richiesta: "Ritrovare la lettera volata nel prato.", compiuta_quando: "Mirta ha di nuovo la lettera", premio: "Spruzzo" },
+};
 let n = 0;
 /** Words never used before: a plan that says something new. */
 const fresh = () => Array.from({ length: 5 }, () => Array.from({ length: 7 }, (_, i) => "bcdfglmnprstv"[(n++ * 7 + i * 3) % 13]! + "aeiou"[(n + i) % 5]!).join("").slice(0, 9)).join(" ");
@@ -101,12 +106,12 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const [system, user] = (JSON.parse(String(init?.body)).messages as { content: string }[]).map((m) => m.content) as [string, string];
-    const role: Role = system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
+    const role: Role = system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
     const a = { role, system, user };
     asked.push(a);
     const def: Record<Role, () => unknown> = {
       scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.", evolution: () => "Una luce avvolge Fumo.",
-      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.",
+      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", road: () => ROAD,
     };
     const out = await (answers[role] ?? def[role])(a);
     if (out instanceof Response) return out;
@@ -727,6 +732,69 @@ describe("the story in a match", () => {
     expect((await w.plan()).fronts[0].passi_fatti).toBe(2);
     await s.act({ do: "undo" });
     expect([(await w.plan()).versions.length, (await w.prep()).versions.length, (await w.plan()).fronts[0].passi_fatti]).toEqual([1, 1, 1]);
+  });
+
+  it("the map grows with the story, keeps what is secret out, and goes back with the turns", async () => {
+    const s = await story({
+      planner: ({ user }) => user.split("<azione>")[1]!.includes("bosco")
+        ? plan({ scena: { luogo: "Radura", area: "Bosco Fioco", ambiente: "foresta" }, mappa: [{ nome: "Bosco Fioco", da: "Punta Nera", direzione: "nord", ambiente: "foresta" }, { nome: "Rocca Muta", da: "Bosco Fioco", direzione: "est" }] })
+        : plan({ scena: { luogo: "Molo di Punta Nera", area: "Punta Nera", ambiente: "acqua", centro: true } }),
+    });
+    const map = async (key = s.a) => (await call("GET", `${s.base}/story/map`, undefined, key)).data;
+    expect(await map()).toMatchObject({ here: 1, place: "Molo di Punta Nera", areas: [{ name: "Punta Nera", x: 0, y: 0, seen: true, center: true }], links: [] });
+    await s.turn("Vado nel bosco");
+    expect(await map()).toMatchObject({ here: 2, areas: [{ name: "Punta Nera" }, { name: "Bosco Fioco", x: 0, y: -1, habitat: "foresta" }], links: [[1, 2]] });
+    expect(JSON.stringify(await map())).not.toContain("Rocca Muta");
+    expect((await call("GET", `${s.base}/story/map`, undefined, player())).status).toBe(403);
+    expect((await s.act({ do: "undo" })).status).toBe(200);
+    expect(await map()).toMatchObject({ here: 1, areas: [{ name: "Punta Nera" }] });
+    await s.turn("Aspetto");
+    expect(s.asked.filter((x) => x.role === "planner").at(-1)!.user).toContain("Adesso si è in: Punta Nera.");
+  });
+
+  it("a road has its own wild ones, a secret and a mission: hidden until found, paid once", async () => {
+    const at = (area: string, over = {}) => plan({ scena: { luogo: area, area, ambiente: area.startsWith("Percorso") ? "pianura" : "citta" }, ...over });
+    const s = await story({
+      planner: ({ user }) => {
+        const said = user.split("<azione>")[1]!;
+        if (said.includes("parto")) return at("Percorso 1", { incontro: { chi: "Ada Ferri", specie: ["Astrobestia"], quanti: 1, livello: "facile" } });
+        if (said.includes("accetto")) return at("Percorso 1", { missioni: [{ titolo: "La lettera perduta", stato: "presa" }], chiudi_incontri: [{ chi: "Ada Ferri", esito: "evitato" }] });
+        if (said.includes("cerco")) return at("Percorso 1", { segreto_trovato: true, missioni: [{ titolo: "La lettera perduta", stato: "compiuta" }] });
+        return at("Punta Nera", { mappa: [{ nome: "Borgo Lume", da: "Punta Nera", direzione: "est", ambiente: "citta" }] });
+      },
+      narrator: () => `Si parla di Borgo Lume, ${fresh()}.`,
+    });
+    const map = async () => (await call("GET", `${s.base}/story/map`, undefined, s.a)).data;
+    let m = await map();
+    expect(m.areas.map((a: any) => [a.name, a.x, a.seen])).toEqual([["Punta Nera", 0, true], ["Percorso 1", 1, false], ["Borgo Lume", 2, false]]);
+    expect(m.links).toEqual([[1, 2], [2, 3]]);
+    // Written while nobody waits; the page is told nothing of it.
+    expect(s.asked.filter((x) => x.role === "road")).toHaveLength(1);
+    expect(s.asked.find((x) => x.role === "road")!.user).toContain("tra Punta Nera e Borgo Lume");
+    expect(JSON.stringify(m)).not.toMatch(/SEGRETO|tana|lettera|Mirta/);
+    expect(m.areas[1].road).toEqual({ unknown: 0, secret: null, mission: null });
+
+    const v = await s.turn("parto");
+    const met = v.encounters[0].name;
+    expect(["Brumotto", "Granchione", "Nebulone"]).toContain(met);
+    expect(s.asked.filter((x) => x.role === "planner").at(-1)!.user).toContain("MISSIONE da proporre «La lettera perduta»");
+    m = await map();
+    expect(m).toMatchObject({ here: 2, missions: [] });
+    expect(m.areas[1]).toMatchObject({ seen: true, wild: [met] });
+    expect(JSON.stringify(m)).not.toMatch(/SEGRETO|lettera/);
+
+    await s.turn("accetto");
+    expect((await map()).missions).toEqual([{ title: "La lettera perduta", who: "Mirta", ask: "Ritrovare la lettera volata nel prato.", state: "presa", road: "Percorso 1" }]);
+    const before = (await s.table()).money;
+    await s.turn("cerco");
+    m = await map();
+    expect(m.missions[0].state).toBe("compiuta");
+    expect(m.areas[1].road.secret.title).toBe("La tana sotto la quercia");
+    const after = (await s.table()).money;
+    expect(after).toBeGreaterThan(before);
+    await s.turn("cerco ancora");
+    expect((await s.table()).money).toBe(after);
+    expect(s.asked.filter((x) => x.role === "road")).toHaveLength(1);
   });
 
   it("off the prepared scenes: new ones, and a new plan when they ask for it", async () => {
