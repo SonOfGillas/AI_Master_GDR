@@ -54,6 +54,24 @@ La chiave admin si legge da `AIMASTER_ADMIN_KEY` oppure da `apps/api/.dev.vars`.
 
 `--dry-run` estrae e scrive il `.txt` senza caricare nulla: utile per controllare prima il risultato. Per `images` salva i ritagli in `~/gdr-materiale/immagini/<pdf>/`, mai nel repository.
 
+## Pokérole
+
+Legge il manuale di Pokérole e carica i dati in un gioco (docs/PIANO_POKEROLE.md, 6). Tutto ciò che legge resta in `~/gdr-materiale/pokerole/`.
+
+```bash
+# PDF -> dati.json e immagini, con l'elenco dei dubbi. Le correzioni stanno in correzioni.json
+.venv/bin/python -m pokerole leggi
+
+# Cosa invierebbe, senza inviare; poi il caricamento. Se si interrompe, lo stesso comando riprende
+.venv/bin/python -m pokerole carica --campaign ID --prova
+.venv/bin/python -m pokerole carica --campaign ID
+
+# Test
+.venv/bin/python -m unittest test_pokerole test_pdftext
+```
+
+Per un altro server: `--api URL` e la chiave in `AIMASTER_ADMIN_KEY`.
+
 ## Scelte (piano 8.3, 16.7)
 
 - **Numeri di pagina**: sono quelli del PDF (contando da 1), non quelli stampati sulla pagina.

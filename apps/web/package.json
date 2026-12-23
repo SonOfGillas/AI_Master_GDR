@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/rollSuggest.test.mjs"
+    "test": "node test/rollSuggest.test.mjs && node test/pokedex.test.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

@@ -158,6 +158,19 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
   ALTER TABLE characters ADD COLUMN owner_hash TEXT;
   CREATE TABLE creation_drafts (player_hash TEXT PRIMARY KEY, draft_json TEXT NOT NULL, created_at TEXT NOT NULL);
   `,
+  // v7 — Pokérole's data (docs/PIANO_POKEROLE.md, 8): species, moves, abilities and items as imported
+  // (data_json), the admin's corrections kept apart so that a new import does not lose them (edit_json), and
+  // the row of the list ready to be sent (card_json). Pictures are named after the hash of their bytes.
+  `
+  CREATE TABLE pk_entries (
+    kind TEXT NOT NULL CHECK (kind IN ('species','moves','abilities','items')), id TEXT NOT NULL, ord INTEGER NOT NULL,
+    hash TEXT NOT NULL, data_json TEXT NOT NULL, edit_json TEXT, card_json TEXT NOT NULL, PRIMARY KEY (kind, id));
+  CREATE TABLE pk_images (
+    sha256 TEXT PRIMARY KEY, mime TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes INTEGER NOT NULL, data BLOB NOT NULL);
+  CREATE TABLE pk_doubts (
+    id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, who TEXT NOT NULL, page INTEGER NOT NULL,
+    text TEXT NOT NULL, settled_at TEXT);
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [

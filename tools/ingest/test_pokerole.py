@@ -1,0 +1,91 @@
+"""Pokérole readers and checks: python -m unittest test_pokerole (from tools/ingest).
+
+Every creature, move and item here is invented: nothing of the rulebook enters the repository."""
+
+import unittest
+
+from pokerole.__main__ import grouped
+from pokerole.build import Builder, kilos, number, pool, slug, split_stage
+from pokerole.tables import read_items
+from pokerole.pages import Page, Span
+
+REGIONS = [(1, "Nord"), (50, "Sud")]
+
+
+def raw_move(name="Soffio Caldo", **over):
+    return {"page": 3, "name": name, "power": "2", "type": "fuoco", "category": "speciale", "accuracy": "Destrezza + Incanalare",
+            "damage": "Speciale + 2", "effect": "Bersaglio Singolo.", "flavour": "Un soffio.", **over}
+
+
+def raw_species(**over):
+    return {"page": 60, "order": 0, "name": "Brumotto", "num": "#1", "hp": "3", "rank": "iniziale", "stage": "Stadio Evolutivo: Base. Tempo di Evoluzione: Medio.",
+            "types": ["fuoco"], "attributes": {a: [1, 3] for a in ("forza", "destrezza", "vitalita", "speciale", "percezione")},
+            "height": "0,4m", "weight": "6kg", "category": "Creatura Nebbia", "description": "Vive dove la nebbia non si alza mai davvero.",
+            "abilities": "Passofelpato", "moves": [{"name": "Soffio Caldo", "type": "fuoco", "rank": "iniziale"}],
+            "family": [{"num": "#1", "sprite": 8}], "portrait": 7, **over}
+
+
+def build(species, moves=None, fixes=None):
+    b = Builder(fixes or {})
+    ms = b.moves(moves or [raw_move()])
+    ab = b.abilities([{"page": 9, "name": "Passofelpato", "description": "Cammina senza rumore.", "effect": "Tira un dado in più per nascondersi."}])
+    return b, b.species(species, ms, ab, REGIONS)
+
+
+class HelpersTest(unittest.TestCase):
+    def test_texts(self):
+        self.assertEqual(slug("Brumòtto (Sud)"), "brumotto-sud")
+        self.assertNotEqual(slug("Nido♀"), slug("Nido♂"))
+        self.assertEqual((number("0,4m"), kilos("6,5 kg"), kilos("2 ton"), kilos("?")), (0.4, 6.5, 2000, None))
+
+    def test_pool(self):
+        self.assertEqual(pool("Forza / Destrezza + Rissa"), {"text": "Forza/Destrezza + Rissa", "traits": ["forza", "destrezza"], "skills": ["rissa"]})
+        self.assertEqual(pool("Come la mossa copiata"), {"text": "Come la mossa copiata"})
+
+    def test_stage(self):
+        self.assertEqual(split_stage("Stadio Evolutivo: Base. Tempo di Evoluzione: Lento.", {}), {"stage": "base", "evolution_time": "lento", "evolution_how": None})
+        self.assertEqual(split_stage("Stadio Evolutivo: Intermedio. Evolve con: Pietra Nebbia.", {})["evolution_how"], "Pietra Nebbia")
+
+
+class BuilderTest(unittest.TestCase):
+    def test_a_clean_entry_has_no_doubts(self):
+        b, (s,) = build([raw_species()])
+        self.assertEqual(b.doubts, [])
+        self.assertEqual((s["id"], s["region"], s["num"], s["moves"], s["abilities"], s["sprite"]), ("brumotto", "Sud", 1, [["soffio-caldo", "iniziale"]], ["passofelpato"], 8))
+
+    def test_what_does_not_add_up_is_a_doubt(self):
+        texts = lambda **over: [d["text"] for d in build([raw_species(**over)])[0].doubts]  # noqa: E731
+        self.assertEqual(texts(moves=[{"name": "Ignota", "type": "fuoco", "rank": "asso"}]), ["mossa sconosciuta «Ignota»", "nessuna mossa"])
+        self.assertIn("nessuna abilità stampata", texts(abilities=""))
+        self.assertIn("forza 4/3", texts(attributes={**raw_species()["attributes"], "forza": [4, 3]}))
+        self.assertIn("rango non letto per «Soffio Caldo»", texts(moves=[{"name": "Soffio Caldo", "type": "fuoco", "rank": None}]))
+        self.assertEqual([d["text"] for d in build([raw_species()], [raw_move(power="5")])[0].doubts], ["potenza 5 ma danno «Speciale + 2»"])
+
+    def test_corrections_by_name_and_by_name_with_type(self):
+        moves = [raw_move(), raw_move("Soffio Freddo", type="ghiaccio")]
+        listed = [{"name": "Soffio", "type": "ghiaccio", "rank": "asso"}, {"name": "Soffio", "type": "fuoco", "rank": "asso"}]
+        fixes = {"move_names": {"Soffio|ghiaccio": "Soffio Freddo", "Soffio": "Soffio Caldo", "Mai usata": "x"}}
+        b, (s,) = build([raw_species(moves=listed)], moves, fixes)
+        self.assertEqual(s["moves"], [["soffio-freddo", "asso"], ["soffio-caldo", "asso"]])
+        self.assertEqual(b.unused(), ["move_names: Mai usata"])
+
+    def test_the_same_doubt_on_many_becomes_one(self):
+        same = [{"kind": "pokémon", "who": f"N{i}", "page": i, "text": "x"} for i in range(5)]
+        out = grouped([*same, {"kind": "mossa", "who": "M", "page": 1, "text": "y"}])
+        self.assertEqual([(d["who"], d["text"]) for d in out], [("5 voci", "x: N0, N1, N2, N3, N4"), ("M", "y")])
+
+
+class ItemsTest(unittest.TestCase):
+    def test_a_column_that_starts_before_its_title_is_not_description(self):
+        span = lambda x0, y0, x1, text, size=9.0, color=0: Span(x0, y0, x1, y0 + size, "Bliss", size, color, text)  # noqa: E731
+        page = Page(1, [
+            span(60, 100, 110, "Oggetto", 12, 0xFFFFFF), span(180, 100, 220, "Effetto", 12, 0xFFFFFF), span(250, 100, 280, "Costo", 12, 0xFFFFFF),
+            span(40, 130, 110, "Fischietto", 15), span(176, 128, 224, "Chiama da"), span(160, 139, 240, "molto lontano"), span(255, 133, 275, "50"),
+            span(20, 158, 160, "Un fischietto di legno."),
+        ], [], [])
+        (item,) = read_items(page)
+        self.assertEqual((item["name"], item["description"], item["columns"]["effetto"], item["price"]), ("Fischietto", "Un fischietto di legno.", "Chiama da molto lontano", 50))
+
+
+if __name__ == "__main__":
+    unittest.main()

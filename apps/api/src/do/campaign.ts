@@ -5,6 +5,7 @@ import { getMeta, migrate, setMeta } from "../db/migrate";
 import { CAMPAIGN_MIGRATIONS } from "../db/migrations";
 import { embedderFor, llmConfig, type Env } from "../env";
 import { asGame, DEFAULT_GAME, type GameId } from "../games";
+import { PokeroleData, type Doubt, type Kind, type PkImage } from "../games/pokerole/data";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
 import { BUDGET, WIDE_BUDGET, RULES_MIN_COSINE, block, fit, relevantGlossary, render, type Block } from "../context/budget";
@@ -214,10 +215,12 @@ function publicImage(row: Record<string, unknown>) {
 export class CampaignDO extends DurableObject<Env> {
   private sql: SqlStorage;
   private jobs: JobQueue;
+  private pk: PokeroleData;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.pk = new PokeroleData(this.sql, (f) => ctx.storage.transactionSync(f));
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, CAMPAIGN_MIGRATIONS);
     });
@@ -2445,7 +2448,7 @@ export class CampaignDO extends DurableObject<Env> {
     if (sourceGame !== info.game) return "wrong_game";
     if (sourceSchema !== info.schema_version) return "schema_mismatch";
     if (getMeta(this.sql, "import_open") === "1") return "ok";
-    const used = ["documents", "scenarios", "characters", "images"].some((tb) => this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${tb}`).one().n > 0);
+    const used = ["documents", "scenarios", "characters", "images", "pk_entries"].some((tb) => this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${tb}`).one().n > 0);
     if (used) return "not_empty";
     setMeta(this.sql, "import_open", "1");
     return "ok";
@@ -2478,6 +2481,51 @@ export class CampaignDO extends DurableObject<Env> {
   copyEnd(): CampaignInfo {
     this.sql.exec("DELETE FROM meta WHERE key = 'import_open'");
     return this.info();
+  }
+
+  // ======================= Pokérole data (games/pokerole/data.ts) =======================
+
+  pkOverview() {
+    return this.pk.overview();
+  }
+
+  pkState() {
+    return this.pk.state();
+  }
+
+  pkPutEntries(kind: Kind, rows: { hash: string; data: Record<string, unknown> }[]) {
+    return this.pk.putEntries(kind, rows);
+  }
+
+  async pkPutImages(images: PkImage[]) {
+    return this.pk.putImages(images);
+  }
+
+  pkFinish(ids: Record<Kind, string[]>, doubts: Doubt[]) {
+    return this.pk.finish(ids, doubts);
+  }
+
+  pkSettle(id: number, settled: boolean) {
+    return this.pk.settle(id, settled);
+  }
+
+  pkList(kind: Kind) {
+    return this.pk.list(kind);
+  }
+
+  // As JSON text: the RPC types cannot follow an open record.
+  pkEntry(kind: Kind, id: string): string | null {
+    const e = this.pk.entry(kind, id);
+    return e && JSON.stringify(e);
+  }
+
+  pkEdit(kind: Kind, id: string, patch: Record<string, unknown> | null): { json: string } | { error: string } | null {
+    const e = this.pk.edit(kind, id, patch);
+    return e && ("error" in e ? { error: String(e.error) } : { json: JSON.stringify(e) });
+  }
+
+  pkImage(sha: string) {
+    return this.pk.image(sha);
   }
 
   // ======================= jobs & usage =======================

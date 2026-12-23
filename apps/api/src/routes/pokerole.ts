@@ -1,0 +1,110 @@
+import { z } from "zod";
+
+import type { Env } from "../env";
+import { ENTRY, KINDS, TYPES, type Kind } from "../games/pokerole/data";
+import { badRequest, json, notFound, parseBody } from "../http";
+import { campaignFor, fromBase64, type ContentHandler } from "./content";
+
+// Admin routes for the Pokérole data (docs/API.md). The router has already checked the admin key and the game.
+// Players never get these lists: a species they have not met is a spoiler (plan, 4.2).
+
+const Sha = z.string().regex(/^[0-9a-f]{64}$/);
+const KindName = z.enum(KINDS);
+
+const EntriesBody = z.object({ kind: KindName, entries: z.array(z.object({ hash: z.string().regex(/^[0-9a-f]{8,64}$/), data: z.record(z.string(), z.unknown()) })).min(1).max(50) });
+const ImagesBody = z.object({
+  images: z.array(z.object({
+    mime: z.enum(["image/webp", "image/png"]), width: z.number().int().min(1).max(4_000), height: z.number().int().min(1).max(4_000), data_base64: z.string().min(4).max(700_000),
+  })).min(1).max(40),
+});
+const Ids = z.array(z.string().max(80)).max(5_000);
+const FinishBody = z.object({
+  ids: z.object({ species: Ids.min(1), moves: Ids.min(1), abilities: Ids.min(1), items: Ids }),
+  doubts: z.array(z.object({ kind: z.string().max(40), who: z.string().max(120), page: z.number().int().min(0), text: z.string().max(400) })).max(2_000),
+});
+const EditBody = z.object({ patch: z.record(z.string(), z.unknown()).nullable() });
+const SettleBody = z.object({ settled: z.boolean() });
+
+const jsonText = (text: string) => new Response(text, { headers: { "content-type": "application/json; charset=utf-8" } });
+
+const kindOf = (value: string | undefined): Kind => {
+  const k = KINDS.find((x) => x === value);
+  if (!k) throw notFound("Elenco sconosciuto");
+  return k;
+};
+
+export const pokeroleRoutes: [string, string, ContentHandler][] = [
+  ["GET", "pokerole", async (_r, env, [c]) => json({ ...(await (await campaignFor(env, c!)).pkOverview()), types: TYPES })],
+  ["GET", "pokerole/state", async (_r, env, [c]) => json(await (await campaignFor(env, c!)).pkState())],
+  [
+    "POST",
+    "pokerole/entries",
+    async (r, env, [c]) => {
+      const body = await parseBody(r, EntriesBody);
+      const rows = body.entries.map((e) => {
+        const parsed = ENTRY[body.kind].safeParse(e.data);
+        if (!parsed.success) throw badRequest(`${String(e.data.id)}: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+        return { hash: e.hash, data: parsed.data };
+      });
+      return json(await (await campaignFor(env, c!)).pkPutEntries(body.kind, rows));
+    },
+  ],
+  [
+    "POST",
+    "pokerole/images",
+    async (r, env, [c]) => {
+      const body = await parseBody(r, ImagesBody);
+      return json(await (await campaignFor(env, c!)).pkPutImages(body.images.map(({ data_base64, ...i }) => ({ ...i, data: fromBase64(data_base64) }))));
+    },
+  ],
+  [
+    "POST",
+    "pokerole/finish",
+    async (r, env, [c]) => {
+      const body = await parseBody(r, FinishBody);
+      return json(await (await campaignFor(env, c!)).pkFinish(body.ids, body.doubts));
+    },
+  ],
+  [
+    "PUT",
+    "pokerole/doubts/:id",
+    async (r, env, [c, n]) => {
+      const { settled } = await parseBody(r, SettleBody);
+      if (!(await (await campaignFor(env, c!)).pkSettle(Number(n), settled))) throw notFound("Dubbio non trovato");
+      return json({ settled });
+    },
+  ],
+  [
+    "GET",
+    "pokerole/:id",
+    async (_r, env, [c, kind]) => jsonText(await (await campaignFor(env, c!)).pkList(kindOf(kind))),
+  ],
+  [
+    "GET",
+    "pokerole/:id/:id",
+    async (_r, env, [c, kind, id]) => {
+      const e = await (await campaignFor(env, c!)).pkEntry(kindOf(kind), id!);
+      if (!e) throw notFound("Voce non trovata");
+      return jsonText(e);
+    },
+  ],
+  [
+    "PATCH",
+    "pokerole/:id/:id",
+    async (r, env, [c, kind, id]) => {
+      const { patch } = await parseBody(r, EditBody);
+      const e = await (await campaignFor(env, c!)).pkEdit(kindOf(kind), id!, patch);
+      if (!e) throw notFound("Voce non trovata");
+      if ("error" in e) throw badRequest(e.error);
+      return jsonText(e.json);
+    },
+  ],
+];
+
+/** A picture, for whoever is in the campaign. Its name is the hash of its bytes: it never changes. */
+export async function pokeroleImage(env: Env, campaignId: string, sha: string): Promise<Response> {
+  if (!Sha.safeParse(sha).success) throw notFound("Immagine non trovata");
+  const f = await (await campaignFor(env, campaignId)).pkImage(sha);
+  if (!f) throw notFound("Immagine non trovata");
+  return new Response(f.data, { headers: { "content-type": f.mime, "cache-control": "private, max-age=31536000, immutable" } });
+}

@@ -7,6 +7,7 @@ import { MemoryEditSchema, type LockedPlan } from "./match/turn";
 import { pushConfigured, validPushEndpoint } from "./push";
 import { characterRoutes } from "./routes/characters";
 import { contentRoutes } from "./routes/content";
+import { pokeroleImage, pokeroleRoutes } from "./routes/pokerole";
 import {
   allowedOrigin,
   ApiError,
@@ -528,6 +529,15 @@ function requireCthulhu(game: GameId): void {
   if (game !== "coc7") throw new ApiError(409, "wrong_game", `Le schede degli investigatori non valgono per ${GAMES[game].name}`);
 }
 
+function requirePokerole(game: GameId): void {
+  if (game !== "pokerole3") throw new ApiError(409, "wrong_game", `Il Pokédex non vale per ${GAMES[game].name}`);
+}
+
+const pkImage: Handler = async ({ env, caller, params }) => {
+  requirePokerole((await requireCampaignAccess(env, caller, params[0]!)).game);
+  return pokeroleImage(env, params[0]!, params[1]!);
+};
+
 async function creationCampaign(env: Env, caller: Caller, campaignId: string) {
   const keyHash = requirePlayer(caller);
   const campaign = await requireCampaignAccess(env, caller, campaignId);
@@ -641,6 +651,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/campaigns/${SEG}/creation$`), creationCreate],
   ["GET", /^\/campaigns$/, listCampaigns],
   ["GET", new RegExp(`^/campaigns/${SEG}$`), getCampaign],
+  ["GET", new RegExp(`^/campaigns/${SEG}/pokerole/images/${SEG}$`), pkImage],
   ["GET", new RegExp(`^/matches/${SEG}$`), getMatch],
   ["GET", new RegExp(`^/matches/${SEG}/seats$`), getSeats],
   ["POST", new RegExp(`^/matches/${SEG}/seats/${SEG}/claim$`), claimSeat],
@@ -701,6 +712,14 @@ const routes: [string, RegExp, Handler][] = [
     new RegExp(`^/admin/campaigns/${SEG}/${suffix.replace(/:id/g, SEG)}$`),
     async ({ request, env, caller, params }) => {
       requireCthulhu((await requireCampaignAccess(env, caller, params[0]!)).game);
+      return handler(request, env, params);
+    },
+  ]),
+  ...pokeroleRoutes.map(([method, suffix, handler]): [string, RegExp, Handler] => [
+    method,
+    new RegExp(`^/admin/campaigns/${SEG}/${suffix.replace(/:id/g, SEG)}$`),
+    async ({ request, env, caller, params }) => {
+      requirePokerole((await requireCampaignAccess(env, caller, params[0]!)).game);
       return handler(request, env, params);
     },
   ]),

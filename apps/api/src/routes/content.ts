@@ -110,7 +110,7 @@ const ImagePatch = z
   .refine((v) => Object.keys(v).length > 0, "nessun campo");
 const ImageApprove = z.object({ ids: z.array(z.string().regex(ID)).min(1).max(500), approved: z.boolean().default(true) });
 
-function fromBase64(b64: string): Uint8Array {
+export function fromBase64(b64: string): Uint8Array {
   try {
     const bin = atob(b64);
     const out = new Uint8Array(bin.length);

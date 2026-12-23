@@ -103,6 +103,18 @@ export const api = {
   creationPreview: (campaignId, choices) => request("POST", `/campaigns/${campaignId}/creation/preview`, { body: choices, asPlayer: true }),
   creationCreate: (campaignId, choices) => request("POST", `/campaigns/${campaignId}/creation`, { body: choices, asPlayer: true }),
   setMyName: (campaignId, name) => request("PUT", `/campaigns/${campaignId}/me`, { body: { display_name: name }, asPlayer: true }),
+  // Pokérole's data (docs/PIANO_POKEROLE.md, phase 2): the lists only as admin, the pictures for every member.
+  pokerole: (campaignId) => {
+    const base = `/admin/campaigns/${campaignId}/pokerole`;
+    return {
+      overview: () => request("GET", base),
+      list: (kind) => request("GET", `${base}/${kind}`),
+      entry: (kind, id) => request("GET", `${base}/${kind}/${id}`),
+      edit: (kind, id, patch) => request("PATCH", `${base}/${kind}/${id}`, { body: { patch } }),
+      settle: (id, settled) => request("PUT", `${base}/doubts/${id}`, { body: { settled } }),
+      imageUrl: (sha) => requestBlobUrl(`/campaigns/${campaignId}/pokerole/images/${sha}`),
+    };
+  },
   listCampaigns: () => request("GET", "/campaigns"),
   getCampaign: (id) => request("GET", `/campaigns/${id}`),
   getMatch: (id) => request("GET", `/matches/${id}`),

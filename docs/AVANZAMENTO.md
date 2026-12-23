@@ -1218,3 +1218,21 @@ Piano: [PIANO_POKEROLE.md](PIANO_POKEROLE.md), approvato da Riccardo il 23/12/20
 - **Punti di aggancio**: in `match.ts` c'è solo quello che ferma la partita. Quelli per tiri, effetti, stato e annulla arrivano con il motore che li usa (fasi 3 e 4).
 - **Codice**: `apps/api/src/games/`, `apps/web/src/games.js`, `apps/web/src/pages/pokerole/`. Il codice di Cthulhu non è stato spostato.
 - **Test**: `games.test.ts`, 6 nuovi; i 183 di prima passano senza modifiche. 189 verdi. Pagine provate con Chrome su un server locale vuoto, a larghezza di computer e di telefono; migrazione provata su una copia dell'elenco locale.
+
+## Pokérole, fase 2: i dati del manuale (23/12/2026)
+
+- **Lettura del PDF** (`tools/ingest/pokerole/`): `python -m pokerole leggi` legge 312 pagine di Pokédex, le mosse, le abilità, gli strumenti e le immagini. Lavora sulle posizioni, perché i valori degli attributi e i ranghi delle mosse sono disegni. Circa 15–35 secondi.
+- **Risultato**: 1.240 Pokémon (tutti i numeri da 1 a 1025, con forme e Mega), 850 mosse e manovre, 313 abilità, 154 strumenti, 2.399 immagini (11,7 MB).
+- **Dove stanno**: in `~/gdr-materiale/pokerole/` (`dati.json`, `immagini/`, `correzioni.json`) e nel database del gioco. Nel repository solo il codice: niente nomi, testi o immagini.
+- **Controlli automatici**: valori e limiti, tipi, ranghi, mosse e abilità esistenti, famiglie, numeri mancanti, righe lette contro righe stampate, potenza contro danno. Ciò che non torna diventa un dubbio da guardare.
+- **Correzioni**: gli errori di stampa e di traduzione del manuale si correggono in `correzioni.json`. Il programma segnala quelle che non servono più.
+- **Campione confrontato con le pagine**: 11 pagine di Pokédex, una per regione (43 Pokémon), e 19 pagine di mosse (circa 185). Due differenze trovate, due asterischi, corrette.
+- **Caricamento**: `python -m pokerole carica --campaign ID`. A gruppi piccoli; se si interrompe, lo stesso comando riprende. Un nuovo caricamento manda solo ciò che è cambiato e non tocca le correzioni fatte a mano.
+- **Nel gioco**: migrazione v7 della campagna (`pk_entries`, `pk_images`, `pk_doubts`). Una sola tabella per le quattro specie di dati, invece delle quattro del piano: hanno la stessa vita. La copia tra server li porta con sé.
+- **Pagina «Dati di gioco»**, solo per l'admin: ricerca per nome, numero, tipo e regione, schede con immagine, dubbi da segnare come risolti, correzione dei campi (e ritorno al valore letto). Senza immagine c'è una sagoma con il colore del tipo.
+- **Chi vede cosa**: gli elenchi solo l'admin, perché un Pokémon mai incontrato è uno spoiler. Le immagini chi è entrato nel gioco con un invito e ne conosce il codice.
+- **Dubbi rimasti, per Riccardo**:
+  - 12 Pokémon elencano una mossa che nel manuale non ha una scheda: per ora non ce l'hanno;
+  - 6 Mega non hanno un'abilità stampata.
+- **Non ancora fatto**: gli effetti delle mosse sono testo. Diventano dati che il server applica nella fase 4. In produzione non è stato pubblicato né caricato niente.
+- **Test**: 8 nuovi sul server (197 verdi), 8 sul lettore, 1 file sulla ricerca nel sito, tutti con creature inventate. Caricamento e pagine provati su un server locale vuoto, a larghezza di computer e di telefono.

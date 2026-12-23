@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useState } from "react";
 
 import { adminKey, api, logoutPlayer, setAdminKey, setPlayerKey } from "./api.js";
 import NotificationsToggle from "./Notifications.jsx";
@@ -10,6 +10,9 @@ import JoinPage from "./pages/JoinPage.jsx";
 import MatchPage from "./pages/MatchPage.jsx";
 import { byGame } from "./games.js";
 import { go, useRoute } from "./router.js";
+
+// Pages of one game only: whoever plays the other never downloads them.
+const PokedexAdmin = lazy(() => import("./pages/pokerole/PokedexAdmin.jsx"));
 
 export default function App() {
   const route = useRoute();
@@ -74,6 +77,7 @@ export default function App() {
   else if (route.name === "match") page = <MatchPage matchId={route.params[0]} {...ctx} />;
   else if (route.name === "create") page = <CreateCharacterPage campaignId={route.params[0]} {...ctx} />;
   else if (route.name === "content") page = <ContentPage campaignId={route.params[0]} {...ctx} />;
+  else if (route.name === "pokedex") page = <Suspense fallback={<div className="panel"><p className="muted">Carico…</p></div>}><PokedexAdmin key={route.params[0]} campaignId={route.params[0]} {...ctx} /></Suspense>;
   else page = <HomePage {...ctx} />;
 
   return (

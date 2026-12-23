@@ -1,0 +1,60 @@
+/* Pokérole data pages. Mobile first, like styles.css. */
+.pk-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.pk-filters input[type="search"] { flex: 1 1 100%; min-width: 0; }
+.pk-filters select { flex: 1 1 130px; min-width: 0; }
+.pk-filters input[type="search"], .pk-filters select, .pk-form input:not([type="checkbox"]), .pk-form select, .pk-form textarea {
+  background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 8px; padding: 9px 10px; min-height: 40px;
+}
+.pk-check { display: flex; align-items: center; gap: 6px; min-height: 40px; font-size: 13px; }
+
+.pk-type { color: #fff; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.pk-types { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* Some portraits have a white background of their own: on white they all look alike. */
+.pk-image { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; background: #fff; border-radius: 10px; padding: 6px; overflow: hidden; }
+.pk-image img, .pk-image svg { width: 100%; height: 100%; object-fit: contain; }
+.pk-image.big { flex: none; width: min(240px, 60vw); padding: 12px; }
+
+.pk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.pk-grid .card { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.pk-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.pk-name strong { overflow-wrap: anywhere; }
+.pk-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 8px; }
+.pk-rows .card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.pk-grid + button, .pk-rows + button { margin-top: 12px; width: 100%; }
+
+.pk-entry { display: flex; flex-direction: column; gap: 14px; }
+.pk-entry h2, .pk-entry h3, .pk-entry h4, .pk-entry p { margin: 0; }
+.pk-entry h3 { font-size: 15px; }
+.pk-entry h4 { font-size: 13px; color: var(--muted); }
+.pk-head { display: flex; flex-direction: column; gap: 14px; }
+.pk-head > div { display: flex; flex-direction: column; gap: 8px; max-width: 65ch; }
+.pk-columns { display: grid; gap: 18px; }
+.pk-columns section { display: flex; flex-direction: column; gap: 8px; }
+.pk-stats { margin: 0; display: grid; gap: 6px; max-width: 420px; }
+.pk-stats > div { display: grid; grid-template-columns: 130px 1fr; gap: 10px; align-items: center; }
+.pk-stats dt { color: var(--muted); font-size: 13px; }
+.pk-stats dd { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pk-dots { display: inline-flex; gap: 3px; }
+.pk-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--accent-text); }
+.pk-dots i.on { background: var(--accent-text); }
+.pk-rank { display: flex; flex-direction: column; gap: 6px; }
+.pk-moves { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.pk-form { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.pk-form fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 0; min-width: 0; }
+.pk-form legend { padding: 0 6px; font-size: 13px; color: var(--muted); }
+.pk-form textarea { width: 100%; resize: vertical; }
+.pk-form .field-row { grid-template-columns: 1fr; margin: 0; }
+.pk-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; }
+.pk-attributes { display: grid; gap: 8px; }
+.pk-attributes > div { display: grid; grid-template-columns: 1fr 72px 72px; gap: 8px; align-items: center; }
+.pk-move-row { display: grid; grid-template-columns: minmax(0, 1fr) 132px 40px; gap: 8px; align-items: center; padding: 4px 0; }
+.pk-add { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+
+@media (min-width: 900px) {
+  .pk-filters input[type="search"] { flex: 1 1 220px; }
+  .pk-filters select { flex: 0 0 170px; }
+  .pk-head { flex-direction: row; }
+  .pk-columns { grid-template-columns: 1fr 1fr; }
+}

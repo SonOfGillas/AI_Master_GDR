@@ -127,3 +127,20 @@ Il formato è `<url del frontend>#/join/<campaign_id>/<token>`. Il token sta nel
 
 - Tiri (20/12/2026): dopo l'inizio della partita, `/roll` è accettato solo per il tiro che il Master ha chiesto a quel personaggio nell'ultimo messaggio, una volta sola. Gli altri ricevono 409 `roll_not_requested`. Le richieste già tirate hanno `done: true`.
 - Messaggi di sistema del combattimento: `meta.event` con `kind` tra `damage`, `hp`, `defense`, `miss`, `maneuver`, `malfunction`, `aim`, `burst`, `attack_roll`, `combat` (`phase`: `start`, `round`, `end`).
+
+### Dati di Pokérole
+
+Solo per i giochi `pokerole3`: negli altri rispondono `wrong_game` (409). `:kind` è `species`, `moves`, `abilities` o `items`.
+
+| Metodo e percorso | Chi | Cosa fa |
+|---|---|---|
+| `GET /admin/campaigns/:id/pokerole` | admin | Quante voci e immagini, correzioni, dubbi |
+| `GET /admin/campaigns/:id/pokerole/state` | admin | Voci (con hash) e immagini già presenti, per riprendere un caricamento |
+| `POST /admin/campaigns/:id/pokerole/entries` | admin | `{ kind, entries: [{ hash, data }] }`, fino a 50. Se una voce non è valida non ne scrive nessuna |
+| `POST /admin/campaigns/:id/pokerole/images` | admin | `{ images: [{ mime, width, height, data_base64 }] }`, fino a 40 |
+| `POST /admin/campaigns/:id/pokerole/finish` | admin | `{ ids, doubts }`: toglie ciò che non c'è più, sostituisce i dubbi (quelli risolti restano risolti), segnala i collegamenti a vuoto |
+| `PUT /admin/campaigns/:id/pokerole/doubts/:n` | admin | `{ settled }` |
+| `GET /admin/campaigns/:id/pokerole/:kind` | admin | Elenco breve |
+| `GET /admin/campaigns/:id/pokerole/:kind/:voce` | admin | `{ entry, original }`: `original` ha i valori letti dei campi corretti |
+| `PATCH /admin/campaigns/:id/pokerole/:kind/:voce` | admin | `{ patch }` corregge alcuni campi; `{ patch: null }` toglie le correzioni |
+| `GET /campaigns/:id/pokerole/images/:sha256` | chi è nel gioco | Un'immagine |
