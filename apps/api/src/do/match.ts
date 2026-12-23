@@ -1,3 +1,4 @@
+import { dayTime, REMIND_EVERY_MS, REMIND_MAX } from "../match/reminder";
 import { withholdSpoilers } from "../match/spoilers";
 import { DurableObject } from "cloudflare:workers";
 
@@ -729,6 +730,7 @@ export class MatchDO extends DurableObject<Env> {
    */
   private pushAfterMaster(text: string, rollFor: string[], attacked: { id: string; attacker: string }[] = []): void {
     if (!pushConfigured(this.env)) return;
+    void this.armReminder(true);
     const seats = this.sql.exec<{ character_id: string; player_key_hash: string }>("SELECT character_id, player_key_hash FROM seats").toArray();
     if (!seats.length) return;
     const world = loadWorld(this.sql);
@@ -760,6 +762,83 @@ export class MatchDO extends DurableObject<Env> {
       return { hash: seat.player_key_hash, payload };
     });
     this.ctx.waitUntil(this.sendPushes(sends).catch((err) => console.warn("push", err)));
+  }
+
+  // ---------- the daily reminder (Riccardo, 23/12/2026) ----------
+  // Its time is in meta ("remind_at"), next to the job queue on the same alarm: the alarm is only ever moved
+  // earlier, and set again after it fires.
+
+  /** 24 hours from now; `restart` when the Master has answered, otherwise only if no reminder is set. */
+  private async armReminder(restart: boolean): Promise<void> {
+    if (!pushConfigured(this.env)) return;
+    if (restart || !getMeta(this.sql, "remind_at")) setMeta(this.sql, "remind_at", String(dayTime(Date.now() + REMIND_EVERY_MS)));
+    if (restart) setMeta(this.sql, "remind_count", "0");
+    await this.scheduleReminder();
+  }
+
+  private async scheduleReminder(): Promise<void> {
+    if (!Number(getMeta(this.sql, "remind_at") || 0)) return;
+    const current = await this.ctx.storage.getAlarm();
+    // Read again after the await: a job queued meanwhile (a turn of the Master) shares this alarm and must not
+    // be pushed a day away.
+    const job = this.sql.exec<{ t: string }>("SELECT run_after AS t FROM jobs WHERE status = 'queued' ORDER BY run_after LIMIT 1").toArray()[0]?.t;
+    const at = Math.min(Number(getMeta(this.sql, "remind_at") || Infinity), job ? Date.parse(job) : Infinity);
+    if (Number.isFinite(at) && (current === null || current > at)) await this.ctx.storage.setAlarm(Math.max(at, Date.now()));
+  }
+
+  /** The seated PCs the story waits for: the turn in a fight or a chase, the open rolls and reactions, the round. */
+  private awaitedPcIds(): string[] {
+    if (!this.storyBegun() || this.runningTurn()) return [];
+    const world = loadWorld(this.sql);
+    const active = this.activePcIds();
+    const out = new Set<string>();
+    if (this.gathering()) {
+      for (const id of active) if (this.roundOf(this.groupOf(id, world)).waiting.includes(id)) out.add(id);
+    } else {
+      const cs = world[COMBAT_KEY] as CombatState | undefined;
+      const ch = world[CHASE_KEY] as ChaseState | undefined;
+      const w = cs ? waitingPc(cs, this.combatOut(world)) : ch?.fase === "in_corso" ? waitingPc(ch, this.chaseOut(world)) : undefined;
+      const meta = this.sql.exec<{ meta_json: string | null }>("SELECT meta_json FROM messages WHERE id = ?", this.lastMasterId()).toArray()[0]?.meta_json;
+      const reactions = (meta ? (JSON.parse(meta) as { reaction_requests?: ReactionRequest[] }).reaction_requests : undefined) ?? [];
+      for (const id of active) {
+        if ((w && sameName(w.nome, this.characterName(id) ?? "")) || this.openRollRequests(id).length || reactions.some((r) => r.character_id === id && !r.done)) out.add(id);
+      }
+    }
+    return [...out];
+  }
+
+  private async remindIfDue(): Promise<void> {
+    const at = Number(getMeta(this.sql, "remind_at") || 0);
+    if (!at) return;
+    const t = Date.now();
+    if (t < at) return this.scheduleReminder();
+    if (dayTime(t) !== t) {
+      setMeta(this.sql, "remind_at", String(dayTime(t)));
+      return this.scheduleReminder();
+    }
+    const count = Number(getMeta(this.sql, "remind_count") || 0);
+    const awaited = this.awaitedPcIds();
+    // Set before sending: a push that fails is not sent twice.
+    setMeta(this.sql, "remind_at", count + 1 < REMIND_MAX ? String(dayTime(t + REMIND_EVERY_MS)) : "");
+    setMeta(this.sql, "remind_count", String(count + 1));
+    await this.scheduleReminder();
+    if (!awaited.length) return;
+    const matchId = getMeta(this.sql, "match_id") ?? "";
+    const title = getMeta(this.sql, "title") ?? "Partita";
+    const sends = this.sql.exec<{ character_id: string; player_key_hash: string }>("SELECT character_id, player_key_hash FROM seats").toArray()
+      .filter((s) => awaited.includes(s.character_id))
+      .map((s) => ({
+        hash: s.player_key_hash,
+        payload: {
+          title: `${title}: la storia aspetta te`,
+          body: this.openRollRequests(s.character_id).length
+            ? `${this.characterName(s.character_id) ?? "Il tuo personaggio"} ha un tiro da fare.`
+            : `Che cosa fa ${this.characterName(s.character_id) ?? "il tuo personaggio"}? Bastano due righe.`,
+          url: `#/match/${matchId}`,
+          tag: `match-${matchId}`,
+        },
+      }));
+    await this.sendPushes(sends).catch((err) => console.warn("push", err));
   }
 
   private async sendPushes(sends: { hash: string; payload: PushPayload }[]): Promise<void> {
@@ -923,6 +1002,8 @@ export class MatchDO extends DurableObject<Env> {
       // A round: the Master answers once the group has spoken (or the rolls he asked are in).
       turn = this.gathering() ? this.startRound(c.id, id) : this.startTurn("narrative", c.id, id);
     });
+    if (getMeta(this.sql, "remind_count") !== "0") setMeta(this.sql, "remind_count", "0"); // someone plays again
+    void this.armReminder(false);
     if (newSession) void this.queuePrep("nuova_sessione", true);
     return {
       messages: [{ id, turn_id: (turn as TurnRow | null)?.id ?? null, role: "player", character_id: c.id, display_name: c.name, content: text, created_at: created }],
@@ -1112,6 +1193,8 @@ export class MatchDO extends DurableObject<Env> {
         byMessage.set(r.message_id!, this.rollInfo(r));
       }
     }
+    // A round already under way when the reminders arrived (23/12/2026): set the first one when the page reads it.
+    if (getMeta(this.sql, "remind_at") === null && this.roundInfo()?.some((r) => r.declared.length)) void this.armReminder(false);
     const changed = this.sql.exec<RollRow>("SELECT * FROM rolls WHERE rev > ? ORDER BY rev", rollsRev).toArray();
     // Messages hidden by an undo after the page read them: the page drops them (ids of undone turns).
     const hidden = this.sql
@@ -1485,6 +1568,7 @@ export class MatchDO extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     await this.jobs.runDue();
+    await this.remindIfDue();
   }
 
   private logUsage(u: UsageRecord, turnId: number | null) {

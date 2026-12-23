@@ -7,6 +7,7 @@ import { setWorld } from "../src/match/memory";
 import { startCombat } from "../src/match/combat";
 import type { MatchDO } from "../src/do/match";
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
+import { dayTime } from "../src/match/reminder";
 import { drainJobs } from "./helpers/jobs";
 
 // Phase 4: the single-call turn, live memory, undo, out of game, Master plan. The LLM is mocked by
@@ -2192,5 +2193,52 @@ describe("three planning levels: short, medium and long term (Riccardo, 22/12/20
     await drainJobs(stub);
     expect((await call("GET", `/admin/matches/${m}/master-plan`)).data.versions[0].trigger).toBe("god");
     expect(calls2.find((x) => x.role === "master_plan")!.user).toContain("<indicazioni_admin>\n- [guardiano] Il guardiano deve sopravvivere fino alla fine");
+  });
+});
+
+describe("daily reminder (Riccardo, 23/12/2026)", () => {
+  it("waits for the morning, Italian time", () => {
+    const noon = Date.parse("2027-01-10T11:00:00Z");
+    expect(dayTime(noon)).toBe(noon);
+    expect(new Date(dayTime(Date.parse("2027-01-10T21:05:00Z"))).toISOString()).toBe("2027-01-11T08:00:00.000Z");
+    expect(new Date(dayTime(Date.parse("2027-07-10T03:20:00Z"))).toISOString()).toBe("2027-07-10T07:00:00.000Z");
+  });
+
+  it("reaches only who is missing, every 24 hours, never at night, and stops after a week", async () => {
+    const { m, stub } = await setup();
+    const key = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+    const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const p256dh = b64u(new Uint8Array((await crypto.subtle.exportKey("raw", key.publicKey)) as ArrayBuffer));
+    for (const [who, k] of [["ada", KEY_A], ["bruno", KEY_B]] as const) {
+      await call("POST", "/push/subscribe", { endpoint: `https://fcm.googleapis.com/fcm/send/${who}`, keys: { p256dh, auth: b64u(crypto.getRandomValues(new Uint8Array(16))) } }, as(k));
+    }
+    mockLlm({ master: "Il faro è buio." });
+    expect((await call("POST", `/admin/matches/${m}/start`)).status).toBeLessThan(300);
+    await drainJobs(stub);
+    const at = () => runInDurableObject(stub, (_i: unknown, state: DurableObjectState) => Number(state.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'remind_at'").toArray()[0]?.value || 0));
+    const fire = async (time: string) => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(time) });
+      try {
+        await runInDurableObject(stub, (i: unknown) => (i as { alarm(): Promise<void> }).alarm());
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+    expect(await at()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+    // Ada has spoken: the round waits for Bruno.
+    expect((await say(m, "Salgo la scala")).status).toBe(201);
+    pushed.length = 0;
+    await drainJobs(stub);
+    expect(pushed).toHaveLength(0); // not yet
+    await fire("2027-06-10T01:00:00Z"); // 3 in the morning
+    expect(pushed).toHaveLength(0);
+    expect(new Date(await at()).toISOString()).toBe("2027-06-10T07:00:00.000Z");
+    await fire("2027-06-10T07:00:00Z");
+    expect(pushed.map((p) => p.url)).toEqual(["https://fcm.googleapis.com/fcm/send/bruno"]);
+    await fire("2027-06-10T12:00:00Z"); // the same day: nothing more
+    expect(pushed).toHaveLength(1);
+    for (let d = 11; d < 22; d++) await fire(`2027-06-${d}T10:00:00Z`);
+    expect(pushed).toHaveLength(7);
+    expect(await at()).toBe(0);
   });
 });

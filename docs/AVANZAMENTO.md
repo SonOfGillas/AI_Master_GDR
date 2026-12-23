@@ -1194,3 +1194,13 @@ Riccardo: «il Master non deve mai spoilerare cose che non sono successe». In �
   - ciò che è stato trattenuto resta nel piano del turno (`withheld`).
 - **Limiti**: il controllo confronta le parole, non il significato. Nella chiamata singola controlla solo lo scopo del tiro, non il racconto.
 - **Test**: `spoilers.test.ts`. 181 verdi.
+
+## Promemoria ogni 24 ore a chi manca (Riccardo, 23/12/2026)
+
+- **A chi**: solo ai giocatori che la storia sta aspettando: chi non ha ancora detto cosa fa nel giro, chi ha un tiro o una reazione in sospeso, chi è di turno in combattimento o in inseguimento. Se nessuno ha ancora scritto, a tutti quelli del giro.
+- **Quando**: 24 ore dopo l'ultima risposta del Master, poi ogni 24 ore. Mai tra le 22 e le 9, ora italiana: se cade di notte arriva alle 9.
+- **Quando smette**: a ogni risposta del Master riparte da capo. Dopo 7 promemoria senza che nessuno scriva la partita viene lasciata in pace, finché qualcuno non torna a giocare.
+- **Testo**: «Titolo: la storia aspetta te», con «Che cosa fa Nome? Bastano due righe.» oppure «Nome ha un tiro da fare.». Un clic apre la partita. Niente della trama.
+- **Come**: gratis, con le notifiche push già attive e l'alarm del Durable Object della partita (`match/reminder.ts`, `remindIfDue` in `do/match.ts`). L'ora sta in `meta` (`remind_at`, `remind_count`), nessuna migrazione.
+- **Limite**: arriva solo a chi ha attivato le notifiche sul proprio dispositivo.
+- **Test**: due nuovi. 183 verdi.
