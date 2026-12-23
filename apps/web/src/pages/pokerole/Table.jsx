@@ -1,0 +1,189 @@
+import { useMemo, useState } from "react";
+
+import { capital, search, TYPES } from "./data.js";
+import { AGES, label, NATURES, POCKET_HINTS, POCKETS } from "./labels.js";
+import { HpBar, PkImage, Scale, TypeTag } from "./parts.jsx";
+import { rankLabel } from "./settings.js";
+
+const TEAM_SIZE = 6;
+const money = (n) => `${n.toLocaleString("it")} ₽`;
+
+/** A Pokémon as seen at a glance: picture, name, types, HP, state. */
+export function PokemonCard({ p, campaignId, onOpen, children }) {
+  const inside = (
+    <>
+      <PkImage campaignId={campaignId} sha={p.portrait} alt="" type={p.types[0]} />
+      <span className="pk-name"><strong>{p.name}</strong><small className="muted">{p.name !== p.species && `${p.species} · `}{rankLabel(p.rank)}</small></span>
+      <span className="pk-types">{p.types.map((t) => <TypeTag key={t} type={t} />)}</span>
+      <HpBar hp={p.hp} />
+      {p.will && <small className="muted">Volontà {p.will.now}/{p.will.max}</small>}
+      {p.status.length > 0 && <small className="warn-text">{p.status.map(capital).join(", ")}</small>}
+      {p.held && <small className="muted">Tiene: {p.held}</small>}
+    </>
+  );
+  return (
+    <div className={`pk-slot ${p.hp.now <= 0 ? "out" : ""}`}>
+      {onOpen ? <button className="card card-btn" onClick={() => onOpen(p.id)}>{inside}</button> : <div className="card">{inside}</div>}
+      {children}
+    </div>
+  );
+}
+
+export function Team({ me, campaignId, open, run }) {
+  const [query, setQuery] = useState("");
+  const [type, setType] = useState("");
+  const found = useMemo(() => search(me.box, query, { types: type }), [me.box, query, type]);
+  const place = (id, body) => run((t) => t.change(id, body));
+  const full = me.team.length >= TEAM_SIZE;
+  return (
+    <>
+      <h3>In squadra ({me.team.length} su {TEAM_SIZE})</h3>
+      <div className="pk-grid team">
+        {me.team.map((p, i) => (
+          <PokemonCard key={p.id} p={p} campaignId={campaignId} onOpen={open}>
+            {me.team.length > 1 && (
+              <div className="pk-slot-actions">
+                <button onClick={() => place(p.id, { place: "team", index: i - 1 })} disabled={i === 0} aria-label={`Sposta ${p.name} prima`}>←</button>
+                <button onClick={() => place(p.id, { place: "box" })} aria-label={`Metti ${p.name} nel Box`}>Box</button>
+                <button onClick={() => place(p.id, { place: "team", index: i + 1 })} disabled={i === me.team.length - 1} aria-label={`Sposta ${p.name} dopo`}>→</button>
+              </div>
+            )}
+          </PokemonCard>
+        ))}
+        {Array.from({ length: Math.max(0, TEAM_SIZE - me.team.length) }, (_, i) => <div key={i} className="pk-slot empty"><span className="muted">Posto libero</span></div>)}
+      </div>
+      <h3>Box ({me.box.length})</h3>
+      {me.box.length === 0 && <p className="muted">Vuoto. Qui vanno i Pokémon che non entrano in squadra.</p>}
+      {me.box.length > 6 && (
+        <div className="pk-filters">
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Nome o numero" aria-label="Cerca nel Box" />
+          <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Tipo">
+            <option value="">Tutti i tipi</option>
+            {TYPES.map((t) => <option key={t} value={t}>{capital(t)}</option>)}
+          </select>
+        </div>
+      )}
+      <div className="pk-grid">
+        {found.map((p) => (
+          <PokemonCard key={p.id} p={p} campaignId={campaignId} onOpen={open}>
+            <div className="pk-slot-actions"><button onClick={() => place(p.id, { place: "team" })} disabled={full} title={full ? "La squadra è piena" : undefined}>In squadra</button></div>
+          </PokemonCard>
+        ))}
+      </div>
+      {me.box.length > 0 && !found.length && <p className="muted">Nessun Pokémon con questi filtri.</p>}
+      {me.box.length > 0 && full && <p className="muted">La squadra è piena: prima metti un Pokémon nel Box.</p>}
+    </>
+  );
+}
+
+export function TrainerSheet({ me, run, started }) {
+  const s = me.stats;
+  const again = () => {
+    if (window.confirm(`Cancello ${me.name}, i suoi Pokémon e la borsa, e ricominci la creazione da capo?`)) run((t) => t.startOver());
+  };
+  return (
+    <article className="pk-entry">
+      <div>
+        <h2>{me.name}</h2>
+        <p className="muted">{me.idea} · {AGES[me.age]} · Rango {rankLabel(me.rank)} · {money(me.money)}</p>
+      </div>
+      <HpBar hp={me.hp} />
+      <dl className="pk-facts">
+        <div><dt>Volontà</dt><dd>{me.will.now}/{me.will.max}</dd></div>
+        <div><dt>Iniziativa</dt><dd>1 dado + {s.initiative}</dd></div>
+        <div><dt>Difesa</dt><dd>{s.defense}</dd></div>
+        <div><dt>Difesa Speciale</dt><dd>{s.special_defense}</dd></div>
+        <div><dt>Schivata</dt><dd>{s.evasion} dadi</dd></div>
+      </dl>
+      <p><strong>{capital(me.nature)}.</strong> {NATURES[me.nature]}.</p>
+      {me.background && <p>{me.background}</p>}
+      <Traits stats={s} />
+      <section>
+        <h3>Traguardi</h3>
+        {me.goals.length === 0 && <p className="muted">Nessun traguardo scritto.</p>}
+        {me.goals.map((g, i) => (
+          <label key={i} className="pk-check goal">
+            <input type="checkbox" checked={me.goals_done.includes(i)} onChange={(e) => run((t) => t.goal(i, e.target.checked))} />
+            <span>{g}</span>
+          </label>
+        ))}
+      </section>
+      <section>
+        <h3>Medaglie</h3>
+        <p className={me.badges.length ? "" : "muted"}>{me.badges.length ? me.badges.join(", ") : "Ancora nessuna."}</p>
+      </section>
+      {!started && <button className="danger-text" onClick={again}>Ricomincia la creazione da capo</button>}
+    </article>
+  );
+}
+
+/** Attributes, social attributes and skills: the same for people and Pokémon. */
+export function Traits({ stats }) {
+  const rows = (values, limit) => Object.entries(values).map(([k, v]) => <div key={k}><dt>{label(k)}</dt><dd><Scale value={v} max={limit?.[k] ?? 5} /></dd></div>);
+  const known = Object.entries(stats.skills).filter(([, v]) => v > 0);
+  return (
+    <div className="pk-columns">
+      <section><h3>Attributi</h3><dl className="pk-stats">{rows(stats.attributes, stats.limits)}</dl></section>
+      <section><h3>Attributi sociali</h3><dl className="pk-stats">{rows(stats.social)}</dl></section>
+      <section><h3>Abilità</h3>{known.length ? <dl className="pk-stats">{rows(Object.fromEntries(known))}</dl> : <p className="muted">Nessun punto speso.</p>}</section>
+    </div>
+  );
+}
+
+export function Bag({ me, run }) {
+  const move = (i, to) => run((t) => t.moveItem({ item: i.id, from: i.pocket, to, qty: 1 }));
+  return (
+    <>
+      <p>Hai <strong>{money(me.money)}</strong>.</p>
+      {Object.entries(POCKETS).map(([k, name]) => {
+        const items = me.bag.filter((i) => i.pocket === k);
+        return (
+          <section key={k} className="pk-pocket">
+            <h3>{name} <small className="muted">{POCKET_HINTS[k]}</small></h3>
+            {!items.length && <p className="muted">Vuota.</p>}
+            <div className="pk-rows">
+              {items.map((i) => (
+                <div key={i.id} className="card pk-item">
+                  <span className="pk-name"><strong>{i.name} ×{i.qty}</strong><small className="muted">{i.doses !== null ? `Restano ${i.doses} dosi` : i.effect}</small><small>{i.description}</small></span>
+                  {i.movable && <button onClick={() => move(i, k === "grande" ? "piccola" : "grande")}>{k === "grande" ? "Nella piccola" : "Nella grande"}</button>}
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+export function Companions({ trainers, campaignId, open }) {
+  if (!trainers.length) return <p className="muted">Nessun altro allenatore, per ora.</p>;
+  return trainers.map((t) => (
+    <section key={t.id} className="pk-companion">
+      <div>
+        <h3>{t.name}</h3>
+        <p className="muted">{[t.player && `Gioca ${t.player}`, t.idea, `Rango ${rankLabel(t.rank)}`].filter(Boolean).join(" · ")}</p>
+      </div>
+      <HpBar hp={t.hp} />
+      <div className="pk-grid">{t.team.map((p) => <PokemonCard key={p.id} p={p} campaignId={campaignId} onOpen={open} />)}</div>
+    </section>
+  ));
+}
+
+export function Dex({ entries, campaignId }) {
+  const caught = entries.filter((e) => e.caught).length;
+  return (
+    <>
+      <p className="muted">Le specie incontrate dal gruppo: {entries.length} viste, {caught} avute. Quelle mai viste non compaiono.</p>
+      <div className="pk-grid">
+        {entries.map((e) => (
+          <div key={e.id} className="card">
+            <PkImage campaignId={campaignId} sha={e.portrait} alt="" type={e.types[0]} />
+            <span className="pk-name"><strong>{e.name}</strong><small className="muted">{e.num && `#${String(e.num).padStart(3, "0")} · `}{e.caught ? "Avuto" : "Visto"}</small></span>
+            <span className="pk-types">{e.types.map((t) => <TypeTag key={t} type={t} />)}</span>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}

@@ -104,6 +104,12 @@ def _dots(page: Page, x: float, y: float) -> tuple[int, int]:
     return sum(seen.values()), len(seen)
 
 
+def is_starter(shapes: list[Shape], x: float, top: float) -> bool:
+    """The rulebook marks the species fit to begin with by a big dark ball, over the portrait's left corner."""
+    halves = [s for s in shapes if 22 < s.w < 30 and 10 < s.h < 16 and x - 150 < s.cx < x - 90 and top - 2 < s.cy < top + 66 and _tone(s.fill) == "dark"]
+    return len(halves) >= 2
+
+
 def _label(spans: list[Span], start: str) -> Span | None:
     return next((s for s in spans if s.font.startswith("SquareFont") and fold(s.text).startswith((start, ENGLISH.get(start, start)))), None)
 
@@ -189,7 +195,7 @@ def read_species(page: Page) -> list[dict]:
         out.append({
             "page": page.number, "order": round(ps.y0), "num": number, "name": name, "types": types, "attributes": attributes, "hp": hp, "rank": {"champion": "campione"}.get(fold(rank), fold(rank)),
             "abilities": abilities, "stage": stage_text, "height": height, "weight": weight, "category": category, "description": description,
-            "family": family, "portrait": portrait.xref if portrait else None, "moves": moves, "warnings": warn,
+            "family": family, "portrait": portrait.xref if portrait else None, "starter": is_starter(page.shapes, x, top), "moves": moves, "warnings": warn,
         })
     out.sort(key=lambda s: s["order"])
     return out

@@ -341,4 +341,17 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   DROP TABLE master_plans;
   ALTER TABLE master_plans_v10 RENAME TO master_plans;
   `,
+  // v11 — Pokérole (docs/PIANO_POKEROLE.md, 8 and phase 3): trainers, their Pokémon, bags, and the species met.
+  // Who plays a trainer is in `seats`, as for every character.
+  `
+  CREATE TABLE pk_trainers (id TEXT PRIMARY KEY, data_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE pk_pokemon (
+    id TEXT PRIMARY KEY, trainer_id TEXT NOT NULL, place TEXT NOT NULL CHECK (place IN ('team','box')),
+    ord INTEGER NOT NULL, data_json TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE INDEX pk_pokemon_by_trainer ON pk_pokemon (trainer_id, place, ord);
+  CREATE TABLE pk_bag (
+    trainer_id TEXT NOT NULL, item_id TEXT NOT NULL, pocket TEXT NOT NULL CHECK (pocket IN ('grande','piccola','pozioni')),
+    qty INTEGER NOT NULL, doses INTEGER, PRIMARY KEY (trainer_id, item_id, pocket));
+  CREATE TABLE pk_dex (species_id TEXT PRIMARY KEY, seen_at TEXT NOT NULL, caught_at TEXT);
+  `,
 ];

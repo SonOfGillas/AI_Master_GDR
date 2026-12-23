@@ -8,6 +8,7 @@ import { pushConfigured, validPushEndpoint } from "./push";
 import { characterRoutes } from "./routes/characters";
 import { contentRoutes } from "./routes/content";
 import { pokeroleImage, pokeroleRoutes } from "./routes/pokerole";
+import { pokeroleMatchRoutes } from "./routes/pokerole-match";
 import {
   allowedOrigin,
   ApiError,
@@ -713,6 +714,15 @@ const routes: [string, RegExp, Handler][] = [
     async ({ request, env, caller, params }) => {
       requireCthulhu((await requireCampaignAccess(env, caller, params[0]!)).game);
       return handler(request, env, params);
+    },
+  ]),
+  // Trainers and teams: /matches/:id/pokerole… for the players, /admin/matches/:id/pokerole… for the admin.
+  ...pokeroleMatchRoutes.map(([method, path, handler]): [string, RegExp, Handler] => [
+    method,
+    new RegExp(`^${path.replace(/:id/g, SEG)}$`),
+    async ({ request, env, caller, params }) => {
+      const stub = await requireMatchAccess(env, caller, params[0]!);
+      return await handler({ request, env, stub, params, keyHash: caller.kind === "player" ? caller.keyHash : null, campaignId: (await stub.info()).campaign_id });
     },
   ]),
   ...pokeroleRoutes.map(([method, suffix, handler]): [string, RegExp, Handler] => [

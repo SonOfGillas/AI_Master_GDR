@@ -137,7 +137,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   }, [seats, mine, spectator]);
 
   if (error) return <div className="empty-state"><h2>Partita non disponibile</h2><p>{error}</p></div>;
-  if (info && gameOf(info.match) === "pokerole3") return <Suspense fallback={<div className="empty-state"><p>Caricamento…</p></div>}><PokeroleMatch info={info} /></Suspense>;
+  if (info && gameOf(info.match) === "pokerole3") return <Suspense fallback={<div className="empty-state"><p>Caricamento…</p></div>}><PokeroleMatch info={info} isAdmin={isAdmin} fail={fail} /></Suspense>;
   if (!info || !seats) return <div className="empty-state"><p>Caricamento…</p></div>;
 
   const myChar = seats.characters.find((ch) => ch.id === mine);

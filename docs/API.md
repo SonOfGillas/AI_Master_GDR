@@ -144,3 +144,21 @@ Solo per i giochi `pokerole3`: negli altri rispondono `wrong_game` (409). `:kind
 | `GET /admin/campaigns/:id/pokerole/:kind/:voce` | admin | `{ entry, original }`: `original` ha i valori letti dei campi corretti |
 | `PATCH /admin/campaigns/:id/pokerole/:kind/:voce` | admin | `{ patch }` corregge alcuni campi; `{ patch: null }` toglie le correzioni |
 | `GET /campaigns/:id/pokerole/images/:sha256` | chi è nel gioco | Un'immagine |
+
+### Allenatori e squadre di Pokérole
+
+Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modifica risponde con la vista della partita aggiornata, la stessa di `GET /matches/:id/pokerole`.
+
+| Rotta | Chi | Cosa |
+| --- | --- | --- |
+| `GET /matches/:id/pokerole` | chi è nel gioco, admin | `{ settings, started, trainers, dex }`. Il proprio allenatore è intero; degli altri solo ciò che si vede al tavolo. L'admin vede tutto |
+| `GET /matches/:id/pokerole/creation` | chi è nel gioco | Regole (punti, limiti), specie consigliate per cominciare, strumenti in vendita |
+| `GET /matches/:id/pokerole/creation/:specie` | chi è nel gioco | Scheda della specie, mosse e abilità al rango di partenza, e una proposta già pronta. Solo specie consigliate: le altre danno 404 |
+| `POST /matches/:id/pokerole/trainer` | giocatore | `{ trainer, pokemon, purchases: [{ item, qty }] }`: crea tutto insieme → 201. Se qualcosa non torna, 400 con l'elenco dei problemi e niente viene scritto |
+| `DELETE /matches/:id/pokerole/trainer` | giocatore | Cancella il proprio allenatore, solo prima della storia |
+| `PUT /matches/:id/pokerole/goals/:n` | giocatore | `{ done }` |
+| `POST /matches/:id/pokerole/bag` | giocatore | `{ item, from, to, qty }`: da una tasca all'altra |
+| `GET /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | Scheda completa, con i dadi già contati |
+| `PATCH /matches/:id/pokerole/pokemon/:pid` | proprietario, admin | `{ place?, index?, nickname?, held? }`: squadra o Box, posizione, soprannome, strumento tenuto |
+| `POST /admin/matches/:id/pokerole/trainers/:tid/give` | admin | Una cosa sola tra `{ pokemon: { species, rank, nickname? } }`, `{ item: { id, qty } }`, `{ money }` |
+| `DELETE /admin/matches/:id/pokerole/trainers/:tid` | admin | Cancella un allenatore con i suoi Pokémon |

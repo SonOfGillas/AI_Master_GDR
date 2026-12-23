@@ -2524,6 +2524,18 @@ export class CampaignDO extends DurableObject<Env> {
     return e && ("error" in e ? { error: String(e.error) } : { json: JSON.stringify(e) });
   }
 
+  pkStarters() {
+    return this.pk.starters();
+  }
+
+  pkPick(ids: Partial<Record<Kind, string[]>>) {
+    return this.pk.pick(ids);
+  }
+
+  pkShop() {
+    return this.pk.shop();
+  }
+
   pkImage(sha: string) {
     return this.pk.image(sha);
   }

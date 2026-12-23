@@ -1,7 +1,7 @@
 // The games of the app (docs/PIANO_POKEROLE.md, 3.1). Ids as in apps/api/src/games.
 export const GAMES = [
   { id: "coc7", name: "Call of Cthulhu", hint: "Indagini e orrore. Il Master segue uno scenario caricato da te." },
-  { id: "pokerole3", name: "Pokérole", hint: "Allenatori e Pokémon, con lotte a turni. In costruzione: per ora si può creare il gioco e invitare gli amici." },
+  { id: "pokerole3", name: "Pokérole", hint: "Allenatori e Pokémon, con lotte a turni. In costruzione: per ora si creano gli allenatori e le loro squadre, la storia arriva più avanti." },
 ];
 
 /** A server not updated yet sends no game: it is Cthulhu. */

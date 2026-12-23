@@ -1,0 +1,94 @@
+/* Trainers, teams and creation. Mobile first, like styles.css; shared pieces are in pokedex.css. */
+.pk-welcome { padding: 18px var(--pad); display: flex; flex-direction: column; gap: 10px; align-items: flex-start; border-bottom: 1px solid var(--line); }
+.pk-welcome h2, .pk-welcome p { margin: 0; }
+.pk-welcome p { max-width: 60ch; }
+.pk-note { color: var(--muted); font-size: 13px; margin: 0; padding: 4px 0; }
+.content-page > .pk-note { padding: 8px var(--pad); }
+.panel h3 { margin: 0; font-size: 15px; }
+.card.chosen { border-color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-text); }
+.chip.chosen { border-color: var(--accent-text); }
+
+.pk-hp { display: flex; flex-direction: column; gap: 3px; max-width: 320px; width: 100%; }
+.pk-hp .bar { height: 8px; border-radius: 4px; background: #34343f; overflow: hidden; }
+.pk-hp .bar i { display: block; height: 100%; background: #43a35c; }
+.pk-hp.ferito .bar i { background: #c99a12; }
+.pk-hp.critico .bar i { background: #d8512c; }
+.pk-hp small { font-size: 12px; }
+
+.pk-slot { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pk-slot > .card { flex: 1; }
+.pk-slot.out .pk-image { filter: grayscale(1); opacity: .6; }
+.pk-slot.empty { border: 1px dashed var(--field-border); border-radius: 10px; min-height: 90px; align-items: center; justify-content: center; }
+.pk-slot-actions { display: flex; gap: 6px; }
+.pk-slot-actions button { flex: 1; padding: 6px 4px; font-size: 13px; min-width: 0; }
+.pk-grid.team { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.pk-facts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; }
+.pk-facts > div { background: #1d1d28; border: 1px solid #30303e; border-radius: 10px; padding: 8px 10px; }
+.pk-facts dt { color: var(--muted); font-size: 12px; }
+.pk-facts dd { margin: 2px 0 0; font-weight: 600; }
+.pk-scale { display: inline-flex; align-items: center; gap: 8px; }
+.pk-stats.wide { max-width: none; }
+.pk-versus { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.goal { align-items: flex-start; font-size: 14px; padding: 8px 0; min-height: 0; }
+
+.pk-move { display: flex; flex-direction: column; gap: 6px; }
+.pk-move p { margin: 0; font-size: 14px; }
+.pk-move p.muted { font-size: 12px; }
+.pk-dice { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.pk-move button { margin-top: auto; }
+.pk-item { align-items: flex-start !important; }
+.pk-pocket { display: flex; flex-direction: column; gap: 8px; }
+.pk-companion { display: flex; flex-direction: column; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.pk-companion:last-child { border: 0; }
+.pk-companion p { margin: 2px 0 0; }
+
+.pk-create { display: flex; flex-direction: column; gap: 14px; }
+.pk-create > h2 { margin: 0; outline: none; scroll-margin-top: 8px; }
+.pk-create p { margin: 0; }
+.pk-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
+.pk-steps button { white-space: nowrap; font-size: 13px; padding: 6px 10px; }
+.pk-steps button.active { border-color: var(--accent-text) !important; }
+.pk-field { display: flex; flex-direction: column; gap: 6px; }
+.pk-field > span { font-weight: 600; font-size: 14px; }
+.pk-field small { color: var(--muted); }
+.pk-ages { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.pk-ages label { display: flex; gap: 8px; align-items: flex-start; padding: 10px; cursor: pointer; }
+.pk-ages span { display: flex; flex-direction: column; gap: 2px; }
+.pk-goal { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; margin: 8px 0; }
+
+.pk-points { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 0; min-width: 0; }
+.pk-points legend { padding: 0 6px; color: var(--muted); font-size: 13px; }
+.pk-points h4 { margin: 12px 0 2px; font-size: 13px; color: var(--muted); }
+.pk-left { position: sticky; top: -16px; z-index: 1; background: var(--panel); padding: 6px 0; font-weight: 600; font-size: 14px; }
+.pk-left.done { color: #7fce94; }
+.pk-point { display: grid; grid-template-columns: minmax(0, 1fr) 44px auto 44px; gap: 8px; align-items: center; padding: 5px 0; }
+.pk-point .what { display: flex; flex-direction: column; min-width: 0; }
+.pk-point .what small { color: var(--muted); font-size: 12px; }
+.pk-point button, .pk-qty button { min-width: 44px; min-height: 44px; padding: 0; font-size: 18px; }
+.pk-point .pk-dots { min-width: 62px; justify-content: center; flex-wrap: wrap; max-width: 78px; }
+.pk-dots i.new { background: #f0b429; border-color: #f0b429; }
+.pk-qty { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.pk-chosen { display: flex; gap: 14px; align-items: flex-start; }
+.pk-chosen .pk-image { flex: 0 0 112px; }
+.pk-chosen > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pk-bar {
+  position: sticky; bottom: calc(-1 * 16px); z-index: 2; background: var(--panel); border-top: 1px solid var(--line);
+  margin: 0 calc(-1 * var(--pad)); padding: 10px var(--pad) max(10px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px;
+}
+.pk-bar p { font-size: 13px; color: #f0b429; }
+.pk-bar p:empty { display: none; }
+.pk-bar .row-actions { flex-wrap: nowrap; margin: 0; }
+.pk-bar .row-actions button { flex: 1; }
+
+@media (min-width: 700px) {
+  .pk-grid.team { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1100px) {
+  .pk-grid.team { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .pk-bar { flex-direction: row; align-items: center; justify-content: space-between; }
+  .pk-bar .row-actions button { flex: 0 0 auto; min-width: 150px; }
+}
+@media (max-width: 480px) {
+  .pk-tabs button { padding-left: 7px; padding-right: 7px; font-size: 14px; }
+}

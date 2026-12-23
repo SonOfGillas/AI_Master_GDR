@@ -115,6 +115,24 @@ export const api = {
       imageUrl: (sha) => requestBlobUrl(`/campaigns/${campaignId}/pokerole/images/${sha}`),
     };
   },
+  // Trainers and teams of a match (phase 3). Own things always with the player's key; asAdmin sees and does everything.
+  pkTable: (matchId, asAdmin = false) => {
+    const base = `/matches/${matchId}/pokerole`;
+    const as = { asPlayer: !asAdmin };
+    return {
+      view: () => request("GET", base, as),
+      creation: () => request("GET", `${base}/creation`, as),
+      starter: (species) => request("GET", `${base}/creation/${species}`, as),
+      create: (body) => request("POST", `${base}/trainer`, { body, asPlayer: true }),
+      startOver: () => request("DELETE", `${base}/trainer`, { asPlayer: true }),
+      sheet: (id) => request("GET", `${base}/pokemon/${id}`, as),
+      change: (id, body) => request("PATCH", `${base}/pokemon/${id}`, { body, ...as }),
+      moveItem: (body) => request("POST", `${base}/bag`, { body, asPlayer: true }),
+      goal: (index, done) => request("PUT", `${base}/goals/${index}`, { body: { done }, asPlayer: true }),
+      give: (trainerId, gift) => request("POST", `/admin${base}/trainers/${trainerId}/give`, { body: gift }),
+      remove: (trainerId) => request("DELETE", `/admin${base}/trainers/${trainerId}`),
+    };
+  },
   listCampaigns: () => request("GET", "/campaigns"),
   getCampaign: (id) => request("GET", `/campaigns/${id}`),
   getMatch: (id) => request("GET", `/matches/${id}`),

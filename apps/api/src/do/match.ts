@@ -30,6 +30,9 @@ import { getMeta, migrate, setMeta } from "../db/migrate";
 import { MATCH_MIGRATIONS } from "../db/migrations";
 import { campaignStub, directory, embedderFor, llmConfig, type Env } from "../env";
 import { asGame, DEFAULT_GAME, GAMES, type GameId } from "../games";
+import { buildPokemon, knownMoves, type PokemonDraft, type TrainerDraft } from "../games/pokerole/rules";
+import type { PokeroleSettings, Rank } from "../games/pokerole/settings";
+import { PokeroleTable, type Dex, type Pocket } from "../games/pokerole/table";
 import { pushConfigured, sendPush, type PushPayload } from "../push";
 import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
@@ -252,10 +255,12 @@ const STABILIZED = "stabilizzato";
 
 export class MatchDO extends DurableObject<Env> {
   private sql: SqlStorage;
+  private pk: PokeroleTable;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.pk = new PokeroleTable(this.sql, (f) => ctx.storage.transactionSync(f));
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, MATCH_MIGRATIONS);
     });
@@ -463,6 +468,7 @@ export class MatchDO extends DurableObject<Env> {
   release(characterId: string, keyHash: string | null) {
     const seat = this.sql.exec<SeatRow>("SELECT * FROM seats WHERE character_id = ?", characterId).toArray()[0];
     if (!seat) return { released: false };
+    this.requirePlayable();
     if (keyHash !== null && seat.player_key_hash !== keyHash) throw new Error("forbidden: puoi liberare solo il tuo posto");
     this.sql.exec("DELETE FROM seats WHERE character_id = ?", characterId);
     this.settlePending(characterId); // a roll left waiting keeps its result
@@ -938,6 +944,7 @@ export class MatchDO extends DurableObject<Env> {
     // workerd as an unhandled rejection.
     const seat = this.seatOf(keyHash);
     if (!seat) throw new Error("character_required: scegli un personaggio prima di scrivere");
+    this.requirePlayable();
     // Synchronous 409 before any await (an async throw before the first await is an unhandled rejection).
     if (!/^\/(?:roll|tira)\b/i.test(content.trim()) && mode === "narrative" && this.runningTurn()) {
       throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
@@ -5490,6 +5497,111 @@ export class MatchDO extends DurableObject<Env> {
     if (!raw) return;
     for (const s of (JSON.parse(raw) as GodUndo).sheets) await this.campaign().updateCharacterSheet(s.id, s.data, s.verified);
     this.sql.exec("DELETE FROM meta WHERE key = ?", `god_undo:${turnId}`);
+  }
+
+  // ======================= Pokérole: trainers and teams (games/pokerole/table.ts) =======================
+  // Answers are JSON text: the RPC types cannot follow them. Every method awaits before it can throw.
+
+  private async pkData(ids: { species?: string[]; moves?: string[]; abilities?: string[]; items?: string[] }): Promise<Dex> {
+    return JSON.parse(await this.campaign().pkPick(ids)) as Dex;
+  }
+
+  private async pkSettings(): Promise<PokeroleSettings> {
+    const info = await this.campaignInfo();
+    if (info.game !== "pokerole3") throw new Error("wrong_game: questa partita non è di Pokérole");
+    return info.game_settings as unknown as PokeroleSettings;
+  }
+
+  /** The caller's trainer; null = the admin, who may act on any. */
+  private pkMine(keyHash: string | null): string | null {
+    if (keyHash === null) return null;
+    const id = this.pk.trainerOf(keyHash);
+    if (!id) throw new Error("character_required: prima crea il tuo allenatore");
+    return id;
+  }
+
+  async pkView(keyHash: string | null): Promise<string> {
+    const settings = await this.pkSettings();
+    // A player without a trainer sees the others like any companion.
+    const viewer = keyHash === null ? null : (this.pk.trainerOf(keyHash) ?? "");
+    const view = this.pk.view(viewer, await this.pkData(this.pk.wanted(viewer)), settings);
+    return JSON.stringify({ ...view, settings, started: this.storyBegun() });
+  }
+
+  /** A species for the creation page: its data, the moves it can already know, its abilities, and one ready-made. */
+  async pkStarter(species: string): Promise<string> {
+    const settings = await this.pkSettings();
+    const first = (await this.pkData({ species: [species] })).species[species];
+    if (!first?.starter) throw new Error("not_found: questo Pokémon non è tra quelli per iniziare");
+    const rank = settings.starting_rank;
+    const ids = knownMoves(first, rank);
+    const dex = await this.pkData({ moves: ids, abilities: first.abilities });
+    return JSON.stringify({ species: first, moves: ids.flatMap((id) => dex.moves[id] ?? []), abilities: Object.values(dex.abilities), suggestion: buildPokemon(first, dex.moves, rank, Math.random) });
+  }
+
+  async pkCreate(keyHash: string, player: string, trainer: TrainerDraft, pokemon: PokemonDraft, purchases: { item: string; qty: number }[]): Promise<string> {
+    const settings = await this.pkSettings();
+    const dex = await this.pkData({ species: [pokemon.species], items: purchases.map((x) => x.item) });
+    const { id, message } = this.pk.create(keyHash, player, settings.starting_rank, trainer, pokemon, purchases, dex, settings);
+    this.systemMessage(message, id);
+    return this.pkView(keyHash);
+  }
+
+  /** Before the story begins a player may start over; afterwards only the admin removes a trainer. */
+  async pkRemove(keyHash: string | null, trainerId: string | null): Promise<string> {
+    await this.pkSettings();
+    const id = keyHash === null ? trainerId! : this.pkMine(keyHash)!;
+    if (keyHash !== null && this.storyBegun()) throw new Error("bad_request: la storia è cominciata: il tuo allenatore non si può più rifare");
+    this.systemMessage(`${this.pk.remove(id)} lascia la partita.`, null);
+    return this.pkView(keyHash);
+  }
+
+  async pkSheet(keyHash: string | null, pokemonId: string): Promise<string> {
+    const settings = await this.pkSettings();
+    const viewer = this.pkMine(keyHash);
+    const need = this.pk.sheetNeeds(pokemonId, viewer);
+    const { species } = await this.pkData({ species: [need.species] });
+    const dex = await this.pkData({ moves: need.moves, abilities: species[need.species]?.abilities ?? [], items: need.held ? [need.held] : [] });
+    return JSON.stringify(this.pk.sheet(pokemonId, viewer, { ...dex, species }, settings));
+  }
+
+  async pkEditPokemon(keyHash: string | null, pokemonId: string, change: { place?: "team" | "box"; index?: number; nickname?: string; held?: string | null }): Promise<string> {
+    await this.pkSettings();
+    const viewer = this.pkMine(keyHash);
+    if (change.held !== undefined) {
+      const { held } = this.pk.sheetNeeds(pokemonId, viewer);
+      this.pk.hold(pokemonId, viewer, change.held, await this.pkData({ items: [held, change.held].filter((x) => x !== null) }));
+    }
+    if (change.nickname !== undefined) this.pk.rename(pokemonId, viewer, change.nickname);
+    if (change.place) this.pk.place(pokemonId, viewer, change.place, change.index ?? null);
+    return this.pkView(keyHash);
+  }
+
+  async pkMoveItem(keyHash: string, item: string, from: Pocket, to: Pocket, qty: number): Promise<string> {
+    await this.pkSettings();
+    this.pk.move(this.pkMine(keyHash)!, item, from, to, qty, await this.pkData({ items: [item] }));
+    return this.pkView(keyHash);
+  }
+
+  async pkGoal(keyHash: string, index: number, done: boolean): Promise<string> {
+    await this.pkSettings();
+    this.pk.goal(this.pkMine(keyHash)!, index, done);
+    return this.pkView(keyHash);
+  }
+
+  /** Admin: a Pokémon, an item or money, until the story hands them out by itself (phase 5). */
+  async pkGive(trainerId: string, gift: { pokemon?: { species: string; rank: Rank; nickname: string }; item?: { id: string; qty: number }; money?: number }): Promise<string> {
+    const settings = await this.pkSettings();
+    let said: string;
+    if (gift.pokemon) {
+      const { species, rank, nickname } = gift.pokemon;
+      const { species: found } = await this.pkData({ species: [species] });
+      const { moves } = await this.pkData({ moves: found[species] ? knownMoves(found[species], rank) : [] });
+      said = this.pk.givePokemon(trainerId, species, rank, nickname, { species: found, moves, abilities: {}, items: {} }, settings, Math.random);
+    } else if (gift.item) said = this.pk.giveItem(trainerId, gift.item.id, gift.item.qty, await this.pkData({ items: [gift.item.id] }));
+    else said = this.pk.giveMoney(trainerId, gift.money ?? 0);
+    this.systemMessage(said, trainerId);
+    return this.pkView(null);
   }
 
   // ======================= out of game (10.3, 11.5) =======================

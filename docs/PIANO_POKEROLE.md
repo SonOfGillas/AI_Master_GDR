@@ -1,6 +1,6 @@
 # Pokérole: piano per il secondo gioco dell'app
 
-Stato: **proposta, da approvare**. Nessun codice scritto. Data: 23/12/2026.
+Stato: **approvato da Riccardo** il 23/12/2026. Fasi 1, 2 e 3 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
 
 Richiesta di Riccardo: una sezione dell'app per giocare a Pokérole, un combattimento molto più elaborato di quello di Cthulhu, e poter vedere i Pokémon che si hanno e quelli in campo, soprattutto durante le lotte.
 

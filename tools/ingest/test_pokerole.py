@@ -7,7 +7,8 @@ import unittest
 from pokerole.__main__ import grouped
 from pokerole.build import Builder, kilos, number, pool, slug, split_stage
 from pokerole.tables import read_items
-from pokerole.pages import Page, Span
+from pokerole.dex import is_starter
+from pokerole.pages import Page, Shape, Span
 
 REGIONS = [(1, "Nord"), (50, "Sud")]
 
@@ -80,6 +81,15 @@ class BuilderTest(unittest.TestCase):
         same = [{"kind": "pokémon", "who": f"N{i}", "page": i, "text": "x"} for i in range(5)]
         out = grouped([*same, {"kind": "mossa", "who": "M", "page": 1, "text": "y"}])
         self.assertEqual([(d["who"], d["text"]) for d in out], [("5 voci", "x: N0, N1, N2, N3, N4"), ("M", "y")])
+
+
+class StarterTest(unittest.TestCase):
+    def test_the_dark_ball_by_the_portrait_marks_a_species_for_beginners(self):
+        ball = [Shape(180, 100, 206, 113, "202020"), Shape(180, 114, 206, 127, "202020")]
+        self.assertTrue(is_starter(ball, 313, 80))
+        self.assertFalse(is_starter(ball[:1], 313, 80))
+        self.assertFalse(is_starter(ball, 313, 300))  # the ball of the entry above
+        self.assertFalse(is_starter([Shape(b.x0, b.y0, b.x1, b.y1, "ffffff") for b in ball], 313, 80))
 
 
 class ItemsTest(unittest.TestCase):

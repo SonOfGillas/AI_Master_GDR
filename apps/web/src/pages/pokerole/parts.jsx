@@ -54,3 +54,60 @@ export function PkImage({ campaignId, sha, alt, type, className = "" }) {
     </span>
   );
 }
+
+const share = ({ now, max }) => (max ? Math.max(0, Math.min(100, (now / max) * 100)) : 0);
+
+/** HP: colour and words say the same thing. */
+export function HpBar({ hp }) {
+  const p = share(hp);
+  const state = hp.now <= 0 ? "esausto" : p <= 25 ? "critico" : p <= 50 ? "ferito" : "in forma";
+  return (
+    <span className={`pk-hp ${state.replace(" ", "-")}`}>
+      <span className="bar"><i style={{ width: `${p}%` }} /></span>
+      <small>PS {hp.now}/{hp.max}{hp.now <= 0 ? " · esausto" : ""}</small>
+    </span>
+  );
+}
+
+/** Points on a five-step scale, for happiness, loyalty and people's traits. */
+export const Scale = ({ value, max = 5 }) => <span className="pk-scale"><Dots value={value} limit={Math.max(max, value)} /> {value}</span>;
+
+/** A row to share points: what is there from the start, what is added, and the room left. */
+export function PointRow({ name, hint, base = 0, spent, room, canAdd, onStep }) {
+  return (
+    <div className="pk-point">
+      <span className="what"><strong>{name}</strong>{hint && <small>{hint}</small>}</span>
+      <button type="button" onClick={() => onStep(-1)} disabled={!spent} aria-label={`Togli un punto a ${name}`}>−</button>
+      <span className="pk-dots" role="img" aria-label={`${name}: ${base + spent} su ${base + room}`}>
+        {Array.from({ length: base + room }, (_, i) => <i key={i} className={i < base ? "on" : i < base + spent ? "on new" : ""} />)}
+      </span>
+      <button type="button" onClick={() => onStep(1)} disabled={!canAdd} aria-label={`Aggiungi un punto a ${name}`}>+</button>
+    </div>
+  );
+}
+
+const dice = (n) => (n === 1 ? "1 dado" : `${n} dadi`);
+
+/** A move with the dice already worked out. `dice` missing = as printed (creation page). */
+export function MoveCard({ m, picked, onPick, disabled }) {
+  if (m.missing) return <div className="card pk-move"><strong>{m.name}</strong><p className="muted">Questa mossa non è più nei dati di gioco.</p></div>;
+  const d = m.dice;
+  const accuracy = m.accuracy_text ?? m.accuracy.text;
+  const damage = m.damage_text ?? m.damage;
+  return (
+    <div className={`card pk-move ${picked ? "chosen" : ""}`}>
+      <div className="card-title">
+        <strong>{m.name}</strong>
+        <TypeTag type={m.type} />
+      </div>
+      <p className="pk-dice">
+        <span>Precisione <b>{d && d.accuracy !== null ? dice(d.accuracy) : accuracy}</b></span>
+        {m.category !== "supporto" && <span>Danno <b>{d && d.damage !== null ? `${dice(d.damage)}${d.variable ? " o più" : ""}` : damage}</b></span>}
+        <span>{capital(m.category)}</span>
+      </p>
+      {d && <p className="muted">{accuracy}{m.category !== "supporto" && ` · ${damage}${d.stab ? " + 1 perché è del suo tipo" : ""}`}</p>}
+      <p>{m.effect}</p>
+      {onPick && <button type="button" onClick={onPick} disabled={disabled} aria-pressed={picked}>{picked ? "Togli" : "Scegli"}</button>}
+    </div>
+  );
+}

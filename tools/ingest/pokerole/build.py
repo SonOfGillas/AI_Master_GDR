@@ -198,6 +198,8 @@ class Builder:
                 "family": list(dict.fromkeys(family)), "abilities": [], "moves": [], "page": page, "order": s["order"], "portrait": s["portrait"],
                 "sprite": next((f["sprite"] for f in s["family"] if f["sprite"] and num and f["num"].strip("# ").isdigit() and int(f["num"].strip("# ")) == num), None),
             }
+            if s.get("starter"):
+                rec["starter"] = True
             if "mega" == rec["stage"]:
                 rec["sprite"] = next((f["sprite"] for f in reversed(s["family"]) if f["sprite"]), None)
             for a in re.split(r"\s+e\s+(?=[A-ZÀ-Ý])|\s*,\s*|\s*/\s*", clean(s["abilities"])):

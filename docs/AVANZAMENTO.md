@@ -1257,3 +1257,28 @@ Dalle ultime due serate di «Genius Loci»: le stesse frasi e la stessa scena de
 - **Limiti**: il confronto è sulle parole, non sul significato: una frase detta con parole tutte diverse può passare. Per far cambiare la scena il Master inventa più spesso piccoli fatti non scritti nello scenario.
 - **Prova**: tre turni veri rigiocati in locale con lo stesso modello, senza toccare la partita. Nei due messaggi peggiori il 39–48% del testo era già stato letto; nelle nuove versioni il 2–15%, prima ancora che il server tolga le frasi ripetute.
 - **Test**: `repeats.test.ts` e tre nuovi in `turns.test.ts`. 210 verdi.
+
+## Pokérole, fase 3: allenatore e squadra (23/12/2026)
+
+**Stato:** completa in locale, in attesa dell'ok di Riccardo. In produzione non è stato pubblicato né caricato niente.
+
+- **Creazione guidata** in sette passi: chi sei, attributi, abilità, il Pokémon, com'è fatto, acquisti, riepilogo. Ogni passo dice cosa manca. La bozza resta sul dispositivo, quindi si può interrompere. Il Pokémon scelto arriva con punti e mosse già distribuiti: si va avanti così o si cambia.
+- **Pokémon iniziale**: tra i 315 che il manuale segna come adatti a chi comincia. Il lettore del PDF ora riconosce quel simbolo (`starter`); il resto dei dati è identico a prima.
+- **La partita**: Squadra (sei posti, ordine, Box con ricerca), Allenatore (scheda, traguardi, medaglie), Borsa (tre tasche, dosi), Compagni, Pokédex del gruppo.
+- **Scheda del Pokémon**: immagine, PS, Volontà, difese, mosse con i dadi già contati, debolezze e resistenze, legame, strumento tenuto, abilità speciali.
+- **Admin**: dà Pokémon, strumenti e soldi, e può cancellare un allenatore. Serve finché la storia non lo fa da sola.
+- **Server**: `apps/api/src/games/pokerole/rules.ts` (punti, limiti, valori derivati, dadi), `types.ts` (tabella dei tipi), `table.ts` (ciò che appartiene agli allenatori). Migrazione v11 della partita: solo tabelle nuove. Il server ricontrolla tutto ciò che manda la pagina.
+- **Chi vede cosa**: le schede complete solo il proprietario e l'admin. Dei compagni si vedono specie, PS e stato. Le specie mai incontrate non compaiono.
+- **Protezione**: con un allenatore al posto, scrivere nella partita continua a non svegliare il Master di Cthulhu.
+- **Scelte da confermare**:
+  - il manuale lascia libera la scelta del Pokémon iniziale: qui i giocatori vedono solo i consigliati, gli altri li dà l'admin;
+  - i punti del rango si aggiungono ai valori stampati nel Pokédex, come nell'esempio di p. 45; p. 136 dice altro;
+  - il tipo Acciaio segue la tabella stampata, dove non resiste a Volante e Psico;
+  - con la Difesa Speciale sulla Percezione, i PS di un Pokémon crescono con la Percezione se il suo limite è più alto di quello della Vitalità;
+  - le abilità speciali restano tutte sulla scheda: se ne sceglie una all'inizio della lotta (fase 4);
+  - le abilità extra, a discrezione del Narratore, non sono nella creazione;
+  - finché la storia non c'è, spostare i Pokémon tra squadra e Box è libero, e un giocatore può rifare l'allenatore.
+- **Correzioni ai dati**: due refusi di stampa nel danno di due mosse, in `correzioni.json`.
+- **Prova sui dati veri**: per tutte le 1.240 specie e gli 8 ranghi il server costruisce un Pokémon che rispetta le regole (9.920, nessun errore). Percorso completo in un browser su un server locale vuoto, a larghezza di telefono (390) e di computer (1280): creazione, schede, Box con 14 Pokémon, doni dell'admin, strumento tenuto. Non provato su un telefono vero.
+- **Limiti**: 32 mosse hanno precisione o danno che dipendono dalla lotta («Variabili», danno fisso e simili): la scheda mostra il testo del manuale al posto dei dadi. Diventano regole nella fase 4.
+- **Test**: 14 nuovi sul server (224 verdi), 1 sul lettore, 1 file sui conti della creazione nel sito, tutti con creature inventate.

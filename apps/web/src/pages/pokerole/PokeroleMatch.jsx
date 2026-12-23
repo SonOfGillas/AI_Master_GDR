@@ -1,20 +1,116 @@
-import { go } from "../../router.js";
-import SettingsSummary from "./SettingsSummary.jsx";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-/** A Pokérole match, until its own table exists: it says what is there and what is not. */
-export default function PokeroleMatch({ info }) {
+import { api } from "../../api.js";
+import { go, useRoute } from "../../router.js";
+import AdminGifts from "./AdminGifts.jsx";
+import PokemonSheet from "./PokemonSheet.jsx";
+import SettingsSummary from "./SettingsSummary.jsx";
+import { Bag, Companions, Dex, Team, TrainerSheet } from "./Table.jsx";
+import TrainerCreate from "./TrainerCreate.jsx";
+import "./pokedex.css";
+import "./team.css";
+
+const TABS = [["squadra", "Squadra"], ["allenatore", "Allenatore"], ["borsa", "Borsa"], ["compagni", "Compagni"], ["pokedex", "Pokédex"]];
+const REFRESH_MS = 20_000;
+
+/**
+ * A Pokérole match (docs/PIANO_POKEROLE.md, 3.2 and 3.3). Until the story exists: the trainer, the team, the
+ * box and the bag. Pages have their own address, so the phone's back button works:
+ * #/match/<id>, …/crea, …/allenatore, …/pokemon/<id>.
+ */
+export default function PokeroleMatch({ info, isAdmin, fail }) {
+  const matchId = info.match.match_id;
+  const campaignId = info.campaign.campaign_id;
+  const { params } = useRoute();
+  const [view, setView] = useState(null);
+  const [asAdmin, setAsAdmin] = useState(false);
+  const [everything, setEverything] = useState(null);
+  const table = useMemo(() => api.pkTable(matchId, asAdmin), [matchId, asAdmin]);
+
+  const load = useCallback(async () => {
+    try {
+      setView(await table.view());
+    } catch (err) {
+      // The admin who never joined with an invite looks on.
+      if (isAdmin && !asAdmin && err.status === 403) setAsAdmin(true);
+      else fail(err);
+    }
+    if (isAdmin) api.pkTable(matchId, true).view().then(setEverything, () => {});
+  }, [table, isAdmin, asAdmin, matchId, fail]);
+
+  useEffect(() => {
+    load();
+    // The companions' teams change too: a light refresh while the page is in view.
+    const t = setInterval(() => document.visibilityState === "visible" && load(), REFRESH_MS);
+    return () => clearInterval(t);
+  }, [load]);
+
+  if (!view) return <div className="empty-state"><p>Caricamento…</p></div>;
+
+  const base = `/match/${matchId}`;
+  const me = view.trainers.find((t) => t.mine) ?? null;
+  const [page = "squadra", detail] = params.slice(1);
+  const creating = page === "crea" && !me && !asAdmin;
+  // Every action answers with the table as it is now.
+  const run = async (action) => {
+    try {
+      const next = await action(table);
+      setView(next);
+      return next;
+    } catch (err) {
+      fail(err);
+      return null;
+    }
+  };
+  const ctx = { table, campaignId, me, run, fail, open: (id) => go(`${base}/pokemon/${id}`) };
+
+  if (creating) {
+    return (
+      <div className="panel">
+        <TrainerCreate matchId={matchId} campaignId={campaignId} settings={view.settings} table={table} fail={fail} onCreated={(v) => { setView(v); go(base); }} onLeave={() => go(base)} />
+      </div>
+    );
+  }
+  if (page === "pokemon" && detail) {
+    return <div className="panel"><PokemonSheet key={detail} id={detail} {...ctx} onClose={() => go(base)} /></div>;
+  }
+
+  const tabs = TABS.filter(([k]) => me || k === "compagni" || k === "pokedex");
+  const tab = isAdmin && page === "admin" ? "admin" : tabs.some(([k]) => k === page) ? page : tabs[0][0];
   return (
-    <div className="panel">
-      <div className="panel-head">
+    <div className="content-page">
+      <div className="panel-head padded">
         <div>
-          <button className="link-btn" onClick={() => go(`/campaign/${info.campaign.campaign_id}`)}>← {info.campaign.title}</button>
+          <button className="link-btn" onClick={() => go(`/campaign/${campaignId}`)}>← {info.campaign.title}</button>
           <h2>{info.match.title}</h2>
           <SettingsSummary settings={info.campaign.game_settings} />
         </div>
       </div>
-      <div className="empty-state">
-        <h2>Pokérole è in costruzione</h2>
-        <p>Questa partita esiste già, ma non si può ancora giocare. Allenatori, squadra e lotte arriveranno qui.</p>
+      {!me && !asAdmin && (
+        <div className="pk-welcome">
+          <h2>Crea il tuo allenatore</h2>
+          <p>Scegli chi sei e con quale Pokémon parti. Bastano pochi minuti, e puoi interrompere quando vuoi: le scelte restano su questo dispositivo.</p>
+          <button className="primary" onClick={() => go(`${base}/crea`)}>Comincia</button>
+        </div>
+      )}
+      {asAdmin && <p className="pk-note">Guardi la partita come admin: per giocare entra con un link d'invito.</p>}
+      <div className="tabs pk-tabs" role="tablist">
+        {tabs.map(([k, name]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => go(`${base}/${k}`)}>{name}</button>)}
+        {isAdmin && <button role="tab" aria-selected={tab === "admin"} className={tab === "admin" ? "active" : ""} onClick={() => go(`${base}/admin`)}>Admin</button>}
+      </div>
+      <div className="panel" key={tab}>
+        {tab === "admin" ? (
+          <AdminGifts matchId={matchId} campaignId={campaignId} trainers={everything?.trainers ?? []} fail={fail} onDone={load} />
+        ) : (
+          <>
+            {tab === "squadra" && <Team {...ctx} />}
+            {tab === "allenatore" && <TrainerSheet {...ctx} started={view.started} />}
+            {tab === "borsa" && <Bag {...ctx} />}
+            {tab === "compagni" && <Companions trainers={view.trainers.filter((t) => !t.mine)} campaignId={campaignId} open={asAdmin ? ctx.open : null} />}
+            {tab === "pokedex" && <Dex entries={view.dex} campaignId={campaignId} />}
+            {tab === "squadra" && !view.started && <p className="pk-note">La storia e le lotte non ci sono ancora: per ora si preparano gli allenatori.</p>}
+          </>
+        )}
       </div>
     </div>
   );

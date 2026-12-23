@@ -44,6 +44,8 @@ const Species = z.object({
   family: z.array(z.number().int().min(1).max(9_999)).max(20),
   abilities: z.array(Slug).max(8),
   moves: z.array(z.tuple([Slug, Rank])).max(80),
+  // Marked by the rulebook as fit for a new trainer: the ones a player may look through when creating.
+  starter: z.boolean().optional(),
   // It may learn any move there is.
   any_move: z.boolean().optional(),
   portrait: Sha.nullable(),
@@ -73,6 +75,11 @@ const Item = z.object({
   rarity: z.string().max(60).nullable(), held: z.boolean(), page: Page,
 });
 
+export type SpeciesEntry = z.infer<typeof Species>;
+export type MoveEntry = z.infer<typeof Move>;
+export type AbilityEntry = z.infer<typeof Ability>;
+export type ItemEntry = z.infer<typeof Item>;
+
 export const ENTRY: Record<Kind, z.ZodObject> = { species: Species, moves: Move, abilities: Ability, items: Item };
 
 export interface PkImage {
@@ -100,7 +107,10 @@ function card(kind: Kind, e: Entry, edited: boolean): string {
     items: ["id", "name", "price", "rarity", "held"],
   };
   const out: Entry = Object.fromEntries(pick[kind].map((k) => [k, e[k]]));
-  if (kind === "species") out.name = e.full_name;
+  if (kind === "species") {
+    out.name = e.full_name;
+    if (e.starter) out.starter = true;
+  }
   if (edited) out.edited = true;
   return JSON.stringify(out);
 }
@@ -202,6 +212,30 @@ export class PokeroleData {
   list(kind: Kind): string {
     const rows = this.sql.exec<{ card_json: string }>("SELECT card_json FROM pk_entries WHERE kind = ? ORDER BY ord, rowid", kind).toArray();
     return `{"entries":[${rows.map((r) => r.card_json).join(",")}]}`;
+  }
+
+  /** The species a new trainer may choose from, as list rows. */
+  starters(): string {
+    const rows = this.sql.exec<{ card_json: string }>("SELECT card_json FROM pk_entries WHERE kind = 'species' AND json_extract(card_json, '$.starter') = 1 ORDER BY ord, rowid").toArray();
+    return `{"entries":[${rows.map((r) => r.card_json).join(",")}]}`;
+  }
+
+  /** Some whole entries at once, corrections applied, as JSON text by kind and id; the unknown ones are left out. */
+  pick(ids: Partial<Record<Kind, string[]>>): string {
+    const kinds = KINDS.map((kind) => {
+      const rows = [...new Set(ids[kind] ?? [])].flatMap((id) => {
+        const e = this.entry(kind, id);
+        return e ? [`${JSON.stringify(id)}:${JSON.stringify(e.entry)}`] : [];
+      });
+      return `"${kind}":{${rows.join(",")}}`;
+    });
+    return `{${kinds.join(",")}}`;
+  }
+
+  /** What a shop sells: whatever has a price. */
+  shop(): string {
+    const ids = this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = 'items' AND json_extract(card_json, '$.price') IS NOT NULL ORDER BY ord, rowid").toArray();
+    return `{"entries":[${ids.map((r) => JSON.stringify(this.entry("items", r.id)!.entry)).join(",")}]}`;
   }
 
   /** An entry with the admin's corrections applied; `original` is what the import said about the corrected fields. */
