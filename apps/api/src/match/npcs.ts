@@ -243,19 +243,23 @@ const calmCase = (n: string) => (n === n.toUpperCase() ? n.toLowerCase().replace
 /** "Che cosa fa Ada?", "Che cosa fate?": always safe. */
 export const plainInvite = (players: string[]) => (players.length === 1 ? `Che cosa fa ${calmCase(players[0]!)}?` : "Che cosa fate?");
 
+/** The text says something of a secret that `known` does not. */
+export function leaks(text: string, secrets: string[], known: string): boolean {
+  const seen = stems(known);
+  const words = stems(text);
+  return secrets.some((s) => {
+    const hidden = [...stems(s)].filter((w) => !seen.has(w));
+    return hidden.length > 0 && hidden.filter((w) => words.has(w)).length >= Math.min(2, hidden.length);
+  });
+}
+
 /** The planner's invitation, or a plain one when it would give away something the players do not know. */
 export function safeInvite(invite: string, secrets: string[], known: string, players: string[]): string {
   let text = invite.replace(/^[(\s]+|[)\s]+$/g, "");
   // Cut by the limit: only its whole sentences.
   if (text.endsWith("…")) text = /^[\s\S]*[.!?]["»”']?(?=\s)/.exec(text)?.[0] ?? "";
   if (!text) return "";
-  const seen = stems(known);
-  const words = stems(text);
-  const leaks = secrets.some((s) => {
-    const hidden = [...stems(s)].filter((w) => !seen.has(w));
-    return hidden.length > 0 && hidden.filter((w) => words.has(w)).length >= Math.min(2, hidden.length);
-  });
-  if (leaks) return plainInvite(players);
+  if (leaks(text, secrets, known)) return plainInvite(players);
   return /\?["»”')\s]*$/.test(text) ? text : `${text.replace(/[.…\s]+$/, "")}. ${plainInvite(players)}`;
 }
 

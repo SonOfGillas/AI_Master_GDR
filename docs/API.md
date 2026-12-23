@@ -182,7 +182,7 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 
 ### Storia di Pokérole
 
-`GET` e `POST` della storia rispondono con la vista del giocatore: `{ begun, told, turn, step, messages, hidden, scene, checks, encounters, round, fight, can_undo }`. `messages` contiene solo quelli dopo `after`; `hidden` i numeri di quelli annullati. Scenario, piani e scene preparate non escono mai da qui.
+`GET` e `POST` della storia rispondono con la vista del giocatore: `{ begun, told, turn, step, messages, hidden, scene, checks, encounters, round, fight, can_undo }`. In `encounters`, `intro` è la presentazione di chi sfida e `look` il Pokémon selvatico o quello che lo sfidante ha accanto. `messages` contiene solo quelli dopo `after`; `hidden` i numeri di quelli annullati. Scenario, piani e scene preparate non escono mai da qui.
 
 | Rotta | Chi | Cosa |
 | --- | --- | --- |

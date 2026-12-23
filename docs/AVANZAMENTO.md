@@ -1508,3 +1508,23 @@ Il resto dell'aumento del piano è la storia di prova più lunga. Le altre chiam
 ### Per pubblicare
 
 L'API va pubblicata **prima** del sito: le pagine nuove mandano all'arena campi che l'API vecchia rifiuta.
+
+## Pokérole: correzioni dalla partita di prova (23/12/2026)
+
+**Stato:** scritte e provate; token approvati. Da pubblicare. La fase 8 resta a parte, non ancora finita.
+
+### Che cosa non andava
+
+- Un Pokémon convinto a venire con l'allenatore non entrava in squadra: il suo incontro era già chiuso e il piano non aveva un modo per dirlo.
+- La lotta contro una sfidante era diventata un incontro selvatico, quindi catturabile. In più il server aveva cambiato la specie, perché quella giusta non era del rango cercato.
+- Chi sfidava non veniva presentato.
+- Nel racconto comparivano animali comuni.
+
+### Che cosa cambia
+
+- Piano: `si_uniscono` (chi va con chi, anche a incontro chiuso). Il server lo accetta solo per specie già comparse nella storia, non leggendarie e che l'allenatore non ha già.
+- Una sfida aperta resta quella: un `incontro` o una `lotta` ripetuti non la sostituiscono. I Pokémon degli allenatori, e quelli già visti nella storia, non vengono più scambiati con altri.
+- `lotta` ha `presentazione` e `battuta`: vanno nel racconto, nel riquadro della sfida (`encounters[].intro`) e all'inizio della lotta (racconto del round 0). Se mancano, il piano viene richiesto una volta. Non passano se svelano un segreto.
+- Se il racconto invita ad accettare una sfida che il piano non ha aperto, il piano viene richiesto.
+- Gli animali comuni non esistono: regola nei prompt, controllo sul piano, e le frasi che ne nominano uno escono dal racconto. I modi di dire («come un gatto») restano.
+

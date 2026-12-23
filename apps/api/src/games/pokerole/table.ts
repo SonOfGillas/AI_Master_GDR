@@ -92,6 +92,11 @@ export class PokeroleTable {
   }
 
   /** What the view needs from the campaign. */
+  /** One of this species is already with the trainer, in the team or in the Box. */
+  owns(trainerId: string, species: string): boolean {
+    return this.sql.exec<PokemonRow>("SELECT * FROM pk_pokemon WHERE trainer_id = ?", trainerId).toArray().some((r) => (JSON.parse(r.data_json) as Pokemon).species === species);
+  }
+
   wanted(viewer: string | null) {
     const species = new Set<string>();
     const items = new Set<string>();

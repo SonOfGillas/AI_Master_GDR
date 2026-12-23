@@ -1181,7 +1181,8 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     // The players never see an enemy's points: its state and a bar in tenths (Riccardo, 20/12/2026).
     const hpCard = d.messages.find((x: { content: string }) => x.content.startsWith("Il guardiano: ferito"));
     expect(hpCard.meta.event).toMatchObject({ kind: "hp", from_pct: 100, to_pct: 70, stato: "ferito", enemy: true });
-    expect(JSON.stringify(hpCard)).not.toMatch(/\b(14|20)\b/);
+    // Not the whole message: the time it was written may hold those numbers too.
+    expect(JSON.stringify([hpCard.content, hpCard.meta])).not.toMatch(/\b(14|20)\b/);
     expect(d.combat.order.find((x: { nome: string }) => x.nome === "Il guardiano")).toMatchObject({ pf: null, pf_max: null, vita: 70 });
     expect(d.combat.waiting).toBe("Bruno Neri");
     // The roll was asked once: it cannot be rolled again.

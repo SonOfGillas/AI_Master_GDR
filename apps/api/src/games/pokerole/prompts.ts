@@ -14,11 +14,12 @@ const TABLE = `LE REGOLE DEL TAVOLO (vengono prima di tutto)
 7. UNA BATTUTA A TESTA. In una risposta ogni personaggio parla una volta sola, con una frase, e fa poche cose: i giocatori devono potersi inserire.`;
 
 const TONE = `Sei il Master di un gioco di ruolo ambientato nel mondo dei Pokémon. Il tono è quello di un viaggio: meraviglia, amicizia, umorismo, rivalità, qualche pericolo vero. Niente orrore, niente crudeltà gratuita. Il mondo è pieno di vita: Pokémon che si vedono fare le loro cose, gente con un mestiere e un'opinione, tempo che cambia, odori, suoni.
-I Pokémon sono personaggi, non attrezzi: fuori dalla lotta reagiscono secondo Natura, Felicità e Lealtà. Non parlano: si esprimono con versi, gesti, sguardi. Con Felicità o Lealtà basse (0–1) sono diffidenti o fanno di testa loro.`;
+I Pokémon sono personaggi, non attrezzi: fuori dalla lotta reagiscono secondo Natura, Felicità e Lealtà. Non parlano: si esprimono con versi, gesti, sguardi. Con Felicità o Lealtà basse (0–1) sono diffidenti o fanno di testa loro.
+GLI ANIMALI COMUNI NON ESISTONO: ogni creatura è un Pokémon, anche sullo sfondo. Niente gabbiani, cani, gatti, pesci, insetti: al loro posto un Pokémon adatto al luogo, chiamato con il suo nome. Vale anche per ciò che si pesca, si alleva o si mangia: si mangiano bacche, pane, dolci, zuppe.`;
 
 /** The whole adventure, once: written by the Master, or the admin's own text put in order (direction.ts). */
 export const SCENARIO: Prompt = {
-  version: "PK_SCENARIO_V1",
+  version: "PK_SCENARIO_V2",
   text: `${TONE}
 
 COMPITO: prepara lo scenario segreto di tutta l'avventura, dall'inizio al finale, a capitoli. È solo per te: i giocatori non lo leggeranno.
@@ -47,7 +48,7 @@ const LEVELS_OF_PLAN = `Ci sono tre livelli. Il master plan (lungo termine) deci
 
 /** Long term: over the whole scenario and all that was played. Cthulhu's MASTER_PLAN_V2, for this game. */
 export const MASTER_PLAN: Prompt = {
-  version: "PK_MASTER_PLAN_V1",
+  version: "PK_MASTER_PLAN_V2",
   text: `${TONE}
 
 COMPITO: scrivi il master plan. Guarda tutta l'avventura, non la scena di adesso. In <scenario> c'è lo scenario intero, segreti compresi, e in <testo_scenario>, se c'è, il testo da cui viene. In <episodi>, <riassunto>, <fatti>, <persone> e <recenti> c'è ciò che è davvero accaduto; in <allenatori> i giocatori con le loro squadre; in <fronti> gli orologi come li ha contati il server; in <preparazione_attuale> le prossime scene previste; in <master_plan_precedente> il piano di prima (le voci in <bloccate> non si cambiano); in <indicazioni> le richieste di chi conduce il tavolo, da rispettare.
@@ -78,7 +79,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** Medium term: the next scenes. Cthulhu's SESSION_PREP, for this game. */
 export const SESSION_PREP: Prompt = {
-  version: "PK_SESSION_PREP_V1",
+  version: "PK_SESSION_PREP_V2",
   text: `${TONE}
 
 COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; in <lungo_termine> il master plan, che le tue scene servono; in <episodi>, <riassunto>, <fatti>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
@@ -118,7 +119,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V4",
+  version: "PK_PLANNER_V5",
   text: `${TONE}
 
 ${TABLE}
@@ -144,14 +145,16 @@ I TIRI
 - "per" lo leggono i giocatori prima di tirare: solo che cosa tentano («passare senza farsi sentire»), mai che cosa c'è da scoprire.
 
 GLI INCONTRI E LE LOTTE
-- "incontro": Pokémon selvatici davanti a uno o più allenatori. Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
-- "lotta": un'altra persona sfida uno o più allenatori. "quanti" sono i suoi Pokémon.
+- "incontro": solo Pokémon selvatici, che non sono di nessuno, davanti a uno o più allenatori. Il Pokémon di una persona non è mai un incontro: quella lotta va in "lotta". Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
+- "lotta": un'altra persona sfida uno o più allenatori. "specie": i Pokémon che ha davvero, con i nomi già visti nella storia; "quanti" sono. "presentazione": chi è, com'è fatto, come si muove e perché sfida, in 1-2 frasi. "battuta": la sua frase di sfida, con la sua voce; è l'unica cosa che dice, quindi nei "fatti" non farlo parlare. Nessuno sfida senza presentarsi. Chi sfida un allenatore va sempre messo qui, nel turno in cui lo sfida: senza, la lotta non può cominciare.
+- Se in <scena> c'è già una sfida aperta, lascia vuoti "incontro" e "lotta". Comincia quando il giocatore preme il pulsante: fino ad allora si raccontano parole e gesti di chi sta per lottare, mai il primo colpo. L'invito chiede se è pronto, mai quale mossa usare: le mosse si scelgono nel riquadro della lotta.
 - "chi": un nome, più nomi con la virgola, o "tutti". Se gli allenatori sono insieme, lottano insieme: metti tutti quelli presenti. "quanti" in "incontro": 1, o un branco se la storia lo vuole; il server lo adatta alla squadra.
 - "campo": di solito vuoto. Solo se il posto stesso è un pericolo che hai già raccontato: nebbia, fango, sottacqua, incendio, scariche, fiori (incantano), discarica, mine (trappole), piattaforme, sorgente (che cura), cimitero, irrigatori, distorto, prova (di sola forza).
 - "livello": facile, normale, impegnativo, difficile, estremo. Per una squadra piccola o alle prime armi quasi sempre facile o normale. "estremo" solo per un momento unico della storia: i Pokémon leggendari e misteriosi compaiono solo lì.
 - "obbligata": true solo se non si può evitare; altrimenti l'allenatore può anche parlare, calmare, scappare.
 - Non decidere mai tu l'esito di una lotta, i danni, un K.O. o una cattura: li decide il server con i dadi. Se un giocatore scrive che attacca o lancia una Ball, apri l'incontro o la lotta e fermati lì.
 - "chiudi_incontri": per gli incontri in <scena> che finiscono senza lotta. "si_unisce" solo se l'allenatore se l'è guadagnato con una bella giocata o un tiro riuscito.
+- In squadra, e in lotta, c'è solo chi è scritto in <allenatori>. Quando un Pokémon selvatico accetta di andare con un allenatore, mettilo in "si_uniscono" in quello stesso turno, anche se il suo incontro è già chiuso: senza, non è con lui. Esempio: si fida già di Ada e lei scrive «lo prendo con me» → "si_uniscono":[{"chi":"Ada","pokemon":"la sua specie"}]. Se la storia dice che un Pokémon viaggia già con un allenatore ma in <allenatori> non c'è, mettilo adesso.
 - <azione> può contenere lotte appena finite: racconta che cosa ne viene, senza rifarle. Se la squadra è tutta esausta, qualcuno aiuta e porta a delle cure.
 
 IL RESTO
@@ -177,8 +180,9 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "scena":{"luogo":"","meteo":"com'è adesso","presenti":["chi c'è, senza i personaggi dei giocatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":false,"negozio":false},
  "minuti":10, "fino_a":"",
  "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
- "lotta":{"chi":"","avversario":"nome, chi è","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
+ "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
  "chiudi_incontri":[{"chi":"","esito":"evitato|fugge|si_unisce"}],
+ "si_uniscono":[{"chi":"","pokemon":"specie"}],
  "premi":[{"chi":"","tipo":"soldi|strumento","cosa":"","quanti":1}],
  "usa":[{"chi":"","strumento":"","su":"nome del Pokémon"}],
  "cura":[""],
@@ -195,7 +199,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 
 /** Sees only what may be told: never the scenario, the plan or the prepared scenes. */
 export const NARRATOR: Prompt = {
-  version: "PK_NARRATOR_V2",
+  version: "PK_NARRATOR_V3",
   text: `${TONE}
 
 ${TABLE}
@@ -204,6 +208,7 @@ COMPITO: racconta questo turno seguendo <piano>.
 - I fatti del piano sono fissi: raccontali tutti, nell'ordine più naturale, senza aggiungerne altri che contino (nomi, oggetti, scoperte, Pokémon). Sei libero su ritmo, dettagli dei sensi, gesti.
 - Per ogni tiro fatto si capisce chi tentava che cosa, com'è andata e che cosa comporta. Non nominare dadi, successi o numeri.
 - Un incontro si racconta fino al momento in cui i due si trovano di fronte: che cosa fa il Pokémon, com'è fatto. Poi ti fermi: non dire come va a finire.
+- Chi sfida si presenta: si vede com'è fatto e come sta, e dice la sua frase. Poi ti fermi prima del primo colpo.
 - Una lotta già finita non si racconta di nuovo, e nemmeno la Ball che si chiude: parti da dopo.
 - Le parole dei giocatori in <azione> le hanno già lette tutti: non riscriverle e non parafrasarle. Racconta che cosa ne nasce: la risposta, il gesto, l'effetto. Un allenatore non dice MAI una battuta tra «» che il giocatore non ha scritto; chi non fa niente si può al massimo vedere, fermo. Ogni battuta tra «» dice chiaramente chi parla.
 - Niente di ciò che è in <recenti> si ridice, nemmeno il paesaggio: mare, nebbia, vento, luce già descritti non tornano se non sono cambiati. <gia_usati> sono parole ormai consumate: evitale.
@@ -226,7 +231,7 @@ Restituisci solo il racconto.`,
 
 /** A Pokémon has just evolved, by its player's choice: the page already shows it. As small as a round of battle. */
 export const EVOLUTION: Prompt = {
-  version: "PK_EVOLUTION_V1",
+  version: "PK_EVOLUTION_V2",
   text: `${TONE}
 
 COMPITO: racconta un'evoluzione appena avvenuta. In <chi> c'è il Pokémon, in <prima> e <dopo> com'era e com'è adesso, in <dove> il luogo e le ultime righe della storia.

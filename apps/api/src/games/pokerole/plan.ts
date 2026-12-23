@@ -35,8 +35,11 @@ export const PlanSchema = z.object({
   fino_a: S(20).catch("").default(""),
   ore: z.coerce.number().catch(0).transform((n) => Math.min(24 * 14, Math.max(0, Math.round(n)))).default(0),
   incontro: maybe(z.object({ chi: Text(160), specie: List(Text(60), 3), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge })),
-  lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge })),
+  /** `presentazione` and `battuta`: who the challenger is and what they say, for the telling and for the page. */
+  lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge })),
   chiudi_incontri: List(z.object({ chi: Text(60), esito: z.enum(["evitato", "fugge", "si_unisce"]).catch("evitato") }), 4),
+  /** Wild ones who go along with a trainer by their own choice, whether or not their encounter is still open. */
+  si_uniscono: List(z.object({ chi: Text(60), pokemon: Text(60) }), 2),
   /** Medicines used in the telling, and a stop at the Center: the server does them for real. */
   usa: List(z.object({ chi: Text(60), strumento: Text(80), su: S(60).default("") }), 6),
   cura: List(Text(60), 6),
@@ -102,7 +105,21 @@ export function wrong(plan: Plan, players: string[], past: Told, rolled: boolean
     if (STILL.test(g.cosa_cambia) || coverage(g.cosa_cambia, past) >= 0.6) return `la giocata di ${p} lascia la scena com'era («${g.cosa_cambia}»): serve un fatto nuovo, che non è in <recenti>`;
   }
   if (plan.fatti.every((f) => repeatedIn(f, past).share >= 0.6)) return "tutti i fatti ripetono cose già dette in <recenti>: fai succedere qualcosa di nuovo";
+  if (plan.lotta && !(plan.lotta.presentazione && plan.lotta.battuta)) return `in "lotta" mancano "presentazione" e "battuta": ${plan.lotta.avversario} va presentato, con una frase di sfida`;
+  const animal = animalIn([...plan.fatti, ...plan.dettagli, ...plan.pokemon.map((p) => p.gesto), plan.chiusura, plan.invito].join("\n"));
+  if (animal) return `c'è un animale comune («${animal}»): in questo mondo non esistono, al suo posto metti un Pokémon adatto, con il suo nome`;
   return null;
+}
+
+// In this world there are only Pokémon (Riccardo, 23/12/2026). Not what is a way of saying ("come un gatto") nor the
+// kind of a Pokémon ("Pokémon Gatto"); fish as food is left to the prompt.
+const ANIMAL = /(?<![\p{L}])(?<!pokémon )(?<!come (?:un |una |un'|un’|il |la |i |le |gli |dei |delle )?)(gabbian[oi]|uccell(?:o|i|in[oi])|piccion[ei]|passer(?:o|i|otti)|corv[oi]|guf[oi]|gallin[ae]|gall[oi]|can[ei]|cagnolin[oi]|gatt(?:o|i|a|in[oi])|top(?:o|i|olin[oi])|ratt[oi]|caval(?:lo|li)|mucc(?:a|he)|pecor[ae]|capr[ae]|maial[ei]|conigli(?:o|)|scoiattol[oi]|lup[oi]|volp[ei]|cerv[oi]|ran(?:a|e|occhi[oe]?)|serpent[ei]|lucertol[ae]|farfall[ae]|ap[ei]|mosc(?:a|he)|zanzar[ae]|ragn[oi]|formic(?:a|he)|cical[ae]|grill[oi]|insett[oi]|delfin[oi]|balen[ae]|squal[oi])(?![\p{L}])/iu;
+export const animalIn = (text: string): string | null => ANIMAL.exec(text)?.[1] ?? null;
+/** Takes the ordinary animals out of a telling: the sentences they are in, when nobody speaks there and enough is left. */
+export function withoutAnimals(text: string): string {
+  if (!animalIn(text)) return text;
+  const kept = text.split(/\n{2,}/).map((p) => ((/[«»]/.test(p) ? p.match(/«[^»]*»|[^«]+/g)! : [p]).map((x) => (x.startsWith("«") ? x : (x.match(/[^.!?…\n]+(?:[.!?…]+|(?=\n)|$)\s*/g) ?? [x]).filter((s) => !animalIn(s) || !/[.!?…]\s*$/.test(s)).join(""))).join("").trim())).filter(Boolean).join("\n\n");
+  return kept.length >= text.length * 0.6 ? kept : text;
 }
 
 /** Details the players have already read are not worth telling again. */

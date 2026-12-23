@@ -229,16 +229,20 @@ export class PokeroleData {
 
   /**
    * Species for a scene of the story: the ones the Master thought of, if they are fit; otherwise others of the
-   * right types, better from this region. Never a Mega.
+   * right types, better from this region. Never a Mega. `named`: the ranks the Master's own choices may be of, when
+   * they are more than those of the others: who has already been seen in the story is not swapped for somebody else.
    */
-  meet(q: { names: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean }): string[] {
+  meet(q: { names: string[]; named?: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean }): string[] {
     const marks = (xs: string[]) => xs.map(() => "?").join(",");
     // Legendary and mythical ones, and forms that exist only in battle: where the others have "Pokémon this or that"
     // the book says something else (that nothing is known of them, a file number).
     const known = q.legends ? "" : "AND json_extract(data_json, '$.category') LIKE '%Pokémon%'";
     const base = `SELECT id FROM pk_entries WHERE kind = 'species' ${known} AND json_extract(card_json, '$.stage') <> 'mega' AND json_extract(card_json, '$.rank') IN (${marks(q.ranks)})`;
     const run = (more: string, ...args: string[]) => this.sql.exec<{ id: string }>(`${base} ${more} ORDER BY random() LIMIT ?`, ...q.ranks, ...args, q.n).toArray().map((r) => r.id);
-    const out = q.names.flatMap((n) => run("AND json_extract(card_json, '$.name') = ? COLLATE NOCASE", n).slice(0, 1));
+    const wide = q.named ?? q.ranks;
+    const out = q.names.flatMap((n) => this.sql.exec<{ id: string }>(
+      `SELECT id FROM pk_entries WHERE kind = 'species' ${known} AND json_extract(card_json, '$.stage') <> 'mega' AND json_extract(card_json, '$.rank') IN (${marks(wide)}) AND json_extract(card_json, '$.name') = ? COLLATE NOCASE ORDER BY random() LIMIT 1`, ...wide, n,
+    ).toArray().map((r) => r.id));
     const types = `AND EXISTS (SELECT 1 FROM json_each(card_json, '$.types') WHERE value IN (${marks(q.types)}))`;
     const region = "AND json_extract(card_json, '$.region') = ? COLLATE NOCASE";
     if (out.length < q.n && q.types.length && q.region) out.push(...run(`${types} ${region}`, ...q.types, q.region));

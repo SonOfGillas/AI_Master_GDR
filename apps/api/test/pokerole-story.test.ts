@@ -7,7 +7,7 @@ import { Engine, makeBook, type Dice, type Option } from "../src/games/pokerole/
 import { seal, sealBonus, sealDice } from "../src/games/pokerole/capture";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
 import { foeCount, foeRank, outcomeOf, trainingPoints, typesOf } from "../src/games/pokerole/encounters";
-import { inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong } from "../src/games/pokerole/plan";
+import { animalIn, withoutAnimals, inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong } from "../src/games/pokerole/plan";
 import type { PokemonDraft, TrainerDraft } from "../src/games/pokerole/rules";
 import { PokeroleSettingsSchema } from "../src/games/pokerole/settings";
 import { told } from "../src/match/repeats";
@@ -486,7 +486,7 @@ describe("the story in a match", () => {
 
   it("losing: the team stays hurt, the Center heals it only where there is one", async () => {
     let step = 0;
-    const s = await story({ planner: () => (++step === 2 ? plan({ lotta: { chi: "Ada Ferri", avversario: "Bastiano, un pescatore", specie: ["Granchione"], quanti: 3, livello: "normale", obbligata: true } }) : step === 3 ? plan({ premi: [{ chi: "Ada", tipo: "soldi", quanti: 90 }] }) : step === 4 ? plan({ scena: { luogo: "Porto Vecchio", centro: true, negozio: true }, ore: 1 }) : plan()) });
+    const s = await story({ planner: () => (++step === 2 ? plan({ lotta: { chi: "Ada Ferri", avversario: "Bastiano, un pescatore", presentazione: "Un uomo dalle spalle larghe.", battuta: "Fatti sotto!", specie: ["Granchione"], quanti: 3, livello: "normale", obbligata: true } }) : step === 3 ? plan({ premi: [{ chi: "Ada", tipo: "soldi", quanti: 90 }] }) : step === 4 ? plan({ scena: { luogo: "Porto Vecchio", centro: true, negozio: true }, ore: 1 }) : plan()) });
     let v = await s.turn("Provoco il pescatore");
     // One Pokémon able to fight: one opponent, whatever was asked.
     expect(v.encounters).toEqual([expect.objectContaining({ kind: "trainer", name: "Bastiano", count: 1, forced: true, species: null })]);
@@ -513,6 +513,58 @@ describe("the story in a match", () => {
     expect((await s.act({ do: "trade", action: "sell", item: "sfera", qty: 1, pocket: "piccola" })).status).toBe(400);
     me = await s.table();
     expect([me.team[0].hp, me.money]).toEqual([{ now: 5, max: 5 }, 300]);
+  });
+
+  it("a challenger is introduced, and their Pokémon never becomes a wild one", async () => {
+    let step = 0;
+    const lotta = { chi: "Ada", avversario: "Mirta, una barcaiola", presentazione: "Mirta ha le maniche arrotolate e vuole il molo per sé", battuta: "«Vediamo se sai stare a galla!»", specie: ["Granchione"], livello: "facile" };
+    const s = await story({ planner: () => (++step === 2 ? plan({ lotta }) : step === 3 ? plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }) : step === 4 ? plan({ lotta }) : plan()) });
+    let v = await s.turn("Salgo sul molo");
+    const intro = "Mirta ha le maniche arrotolate e vuole il molo per sé. «Vediamo se sai stare a galla!»";
+    const [first] = v.encounters;
+    expect(first).toMatchObject({ kind: "trainer", name: "Mirta", intro, look: { name: "Granchione" } });
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain(intro);
+    // Named again as if it were wild, or challenged twice: still the same challenge.
+    for (const text of ["Incoraggio Fumo", "Faccio un cenno"]) {
+      v = await s.turn(text);
+      expect(v.encounters).toEqual([expect.objectContaining({ id: first.id, kind: "trainer", name: "Mirta" })]);
+    }
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("Mirta, che vuole lottare e ha accanto Granchione");
+    expect((await s.act({ do: "fight", team: [], reactions: "incassa" })).status).toBe(200);
+    const b = (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
+    expect(b.tells).toEqual([expect.objectContaining({ round: 0, text: `Mirta manda in campo Granchione. ${intro}` })]);
+    expect(b.ask?.options.filter((o: any) => o.type === "ball" && !o.why) ?? []).toEqual([]);
+  });
+
+  it("a challenge that is only told is asked for again, so that it can be fought", async () => {
+    let step = 0;
+    const s = await story({ planner: () => (++step === 2 ? plan({ invito: "Mirta aspetta. Accetti la sfida?" }) : plan()) });
+    await s.turn("Salgo sul molo");
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain('\"lotta\" è vuota'.replace(/\\/g, ""));
+  });
+
+  it("a wild one told as a companion is one, even when its encounter was already over", async () => {
+    let step = 0;
+    const join = { si_uniscono: [{ chi: "Ada", pokemon: "Granchione" }] };
+    const s = await story({ planner: () => (++step === 2 ? plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" }, fatti: [`Granchione esce dall'acqua, ${fresh()}.`] }) : step === 3 ? plan({ chiudi_incontri: [{ chi: "Ada", esito: "evitato" }] }) : step === 4 || step === 5 ? plan(join) : step === 6 ? plan({ si_uniscono: [{ chi: "Ada", pokemon: "Nebulone" }] }) : plan()), narrator: () => `Granchione guarda il molo, ${fresh()}.` });
+    await s.turn("Guardo l'acqua");
+    expect((await s.turn("Lo calmo")).encounters).toEqual([]);
+    expect((await s.table()).team).toHaveLength(1);
+    const v = await s.turn("Lo prendo con me");
+    expect(last(v, "system").content).toContain("Granchione è con Ada Ferri");
+    // Said again, it is still one; and who was never met does not come from nowhere.
+    await s.turn("Andiamo");
+    await s.turn("Chiamo un amico");
+    expect((await s.table()).team.map((p: any) => p.name)).toEqual(["Fumo", "Granchione"]);
+  });
+
+  it("there are no ordinary animals: the plan is asked again, the telling loses them", async () => {
+    expect([animalIn("Un gabbiano strilla."), animalIn("Il Pokémon Gatto dorme."), animalIn("Salta come un gatto."), animalIn("Brumotto canta sul capanno.")]).toEqual(["gabbiano", null, null, null]);
+    expect(withoutAnimals("Il molo scricchiola e la barca di Orsola rientra piano. Un gabbiano strilla. Orsola saluta: «Quel cane!»\n\nChe cosa fai?")).toBe("Il molo scricchiola e la barca di Orsola rientra piano. Orsola saluta: «Quel cane!»\n\nChe cosa fai?");
+    let step = 0;
+    const s = await story({ planner: () => (++step === 2 ? plan({ fatti: ["Un gabbiano ruba il pane di Orsola."] }) : plan()) });
+    await s.turn("Mi siedo");
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("animale comune («gabbiano»)");
   });
 
   it("prizes, goals and friends come through the server, within limits", async () => {

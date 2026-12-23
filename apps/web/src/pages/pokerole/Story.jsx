@@ -293,13 +293,14 @@ function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
     <section className="pk-ask" aria-label="Incontro">
       <div className={`pk-place pk-meeting ${placeClass(scene)}`}>
         <Weather text={scene.weather} />
-        {e.look && <span className="pk-stand"><PkImage campaignId={campaignId} sha={e.look.portrait} alt={e.name} type={e.look.types[0]} /></span>}
+        {e.look && <span className="pk-stand"><PkImage campaignId={campaignId} sha={e.look.portrait} alt={e.look.name ?? e.name} type={e.look.types[0]} /></span>}
         <div>
           <h3>{e.kind === "wild" ? (e.count > 1 ? `Un branco: ${e.count} Pokémon selvatici` : `${e.name} selvatico`) : `${e.name} ${together ? "vi" : "ti"} sfida`}</h3>
           {e.look && <span className="pk-types">{e.look.types.map((t) => <TypeTag key={t} type={t} />)}</span>}
         </div>
       </div>
       <p>{e.forced ? (e.count > 1 && e.kind === "wild" ? "Non c'è modo di evitarli." : "Non c'è modo di evitarlo.") : e.kind === "wild" ? e.count > 1 ? "Potete lottare, per batterli o catturarli. Oppure scrivi che cosa fai: avvicinarti piano, offrire da mangiare, andartene." : "Puoi lottare, per batterlo o catturarlo. Oppure scrivi che cosa fai: avvicinarti piano, offrirgli da mangiare, andartene." : "Puoi accettare la sfida, oppure scrivere che cosa fai."}{e.kind === "trainer" ? ` Ha ${e.count} Pokémon.` : ""}</p>
+      {e.intro && <blockquote className="pk-tell"><span>{e.intro}</span></blockquote>}
       {e.challenge && <p className="pk-note">{e.challenge}.</p>}
       {together && <p>Siete insieme: {party.map((p) => p.name).join(", ")}. {ready ? `Sei pronto. ${missing.length ? `Si aspetta ${missing.join(", ")}.` : ""}` : "La lotta comincia quando ognuno ha detto chi manda."}</p>}
       {able.length ? (

@@ -281,7 +281,7 @@ function Tale({ t, over }) {
   if (!t && over) return null;
   return (
     <blockquote className={`pk-tell ${all ? "" : "short"}`} aria-live="polite">
-      <small className="muted">{t ? `Round ${t.round}` : "Il Master racconta ogni round qui."}</small>
+      <small className="muted">{t ? (t.round ? `Round ${t.round}` : "La sfida") : "Il Master racconta ogni round qui."}</small>
       {t && <span>{t.text}</span>}
       {t && !over && t.text.length > 150 && <button type="button" className="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Chiudi" : "Leggi tutto"}</button>}
     </blockquote>
