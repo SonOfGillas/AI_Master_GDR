@@ -1363,3 +1363,30 @@ Dalle ultime due serate di «Genius Loci»: le stesse frasi e la stessa scena de
 - **Difetti trovati giocando e corretti**: pozione raccontata ma non consumata; vincita pagata due volte; un Pokémon misterioso al secondo incontro; battute messe in bocca a chi aveva passato; numeri nella cronaca; pagina Borsa bloccata dopo «Usa»; scenario tagliato a metà dal limite di uscita; il Master che rimandava una giocata per seguire la scena preparata; orologi troppo veloci; turni fermi durante una preparazione; un Pokémon a terra che nel racconto si rialzava.
 - **Prove**: una sessione vera con il modello vero su un server locale vuoto: esplorazione, tiri, due catture, una sfida vinta, Centro, negozio, un secondo giocatore entrato a storia iniziata, rigenera e regia. In tutto 44 chiamate, circa 3 centesimi di dollaro. Una seconda sessione per i tre livelli, con uscita voluta dal piano e una lotta: 40 chiamate, circa 8 centesimi. Lo scenario incollato dall'admin è provato solo nei test automatici. Pagine viste a larghezza di telefono (390) e di computer (1280). Non provato su un telefono vero.
 - **Test**: 24 nuovi sul server (285 verdi) e 1 file nel sito, con creature e persone inventate.
+
+## Call of Cthulhu: PNG che giocano per vincere, orologio della storia, inviti a giocare (23/12/2026)
+
+**Stato:** completo in locale; distribuzione dei token approvata da Riccardo il 23/12/2026. Non pubblicato.
+
+- **Agende dei PNG** (`match/npcs.ts`, chiave `piani_png.*` nello stato del mondo). Ogni PNG ha carattere, obiettivo, teoria su ciò che succede, piano a passi, piano di riserva, ragioni di contrasto con i PG e un limite.
+  - PNG del party (`NPC_PARTY_V1`): la chiamata non riceve lo scenario, i piani del Master né i fatti segreti, quindi un compagno non può sapere troppo.
+  - PNG della trama (`NPC_PLOT_V1`): da 3 a 6, con i segreti. Ogni passo ha data e ora e una traccia che i PG possono notare. Passata l'ora, il server dà il passo per compiuto, anche se nessuno interviene; se i PG sono presenti o lo impediscono, no.
+  - PNG secondari: una mini agenda senza passi né orari (carattere, che cosa vuole, come reagisce se lo aiutano, lo pressano o lo ignorano). Per quelli dello scenario la scrive la chiamata della trama, fino a 8 per volta; per chi nasce in gioco la scrive il piano del turno quando entra in scena, e poi resta sua. Il Master la legge solo se il personaggio è presente o nominato, non a ogni turno. Nessuna chiamata in più.
+  - Si scrivono dopo il primo turno, poi ogni 8 turni o quando un piano finisce o si blocca. I turni non aspettano. Un errore si riprova dopo 3 turni.
+  - Il Master le consulta in ogni turno, anche in lotta e negli inseguimenti (in forma breve). Il narratore riceve solo le voci dei personaggi, mai i piani.
+- **Iniziativa**: il piano del turno ha `iniziative` (azioni vere, anche contro i PG) e `fuori_scena` (che cosa fanno intanto gli altri, solo per il Master). Se nessun compagno presente fa qualcosa di concreto e nuovo, il server fa riscrivere il piano. I compagni ora arrivano con la scheda completa, non solo nome e mestiere.
+- **Orologio** (`match/clock.ts`, chiave `orologio`): data e ora le tiene il server; il pianificatore dice solo quanto dura il turno. Compaiono in cima a ogni messaggio del Master con il tempo passato («20 minuti dopo»). Un party diviso ha due orari; in lotta il tempo non avanza; «Annulla» lo riporta indietro. Una partita già iniziata riceve data e ora al primo turno successivo. L'admin può correggerle nella memoria, alla chiave `orologio`, per esempio `1931-03-03T17:45`.
+- **Invito a giocare**: ogni risposta finisce con una domanda ai giocatori. Se nominerebbe un segreto, o se il narratore la dimentica, il server mette «Che cosa fa …?».
+- **Token per chiamata** (prima: media di 31 turni veri; dopo: turni veri rigiocati con il modello vero):
+
+  | Chiamata | Quando | Entrata prima | Entrata dopo | Uscita prima | Uscita dopo | Tetto uscita |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Piano del turno | ogni turno | 45.400 | 54.000–59.400 | 1.590 | 2.200–2.700 | 2.000 → 3.800 |
+  | Racconto | ogni turno | 15.900 | 17.700–18.700 | 580 | 570–910 | invariato |
+  | Agende del party (nuova) | ogni 8 turni circa | — | 13.300–14.100 | — | 1.800–2.100 | 7.000 |
+  | Agende della trama (nuova) | ogni 8 turni circa | — | 24.800–25.400 | — | 3.000–4.600 | 7.000 |
+
+  Con uno scenario lungo le agende della trama ne leggono al massimo 60.000 token.
+- **Difetti trovati nella prova e corretti**: agende tagliate dal ragionamento del modello (ora spento); anno sbagliato negli orari; un compagno che leggeva l'ora d'inizio turno invece di quella di fine; invito tagliato a metà frase.
+- **Test**: 304 verdi sul server, 5 file nel sito.
+- **Da vedere**: una partita intera di seguito con le agende, e la riga con data e ora nel browser.

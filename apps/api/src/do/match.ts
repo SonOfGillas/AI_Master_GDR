@@ -15,7 +15,7 @@ import {
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  GOD_V2, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V2, SESSION_PREP_V1, MASTER_V4, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1,
+  GOD_V2, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V2, SESSION_PREP_V1, MASTER_V4, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1, NPC_PARTY_V1, NPC_PLOT_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
@@ -41,9 +41,11 @@ import { pushConfigured, sendPush, type PushPayload } from "../push";
 import { renderSheet, sheetView } from "../sheets/render";
 import { CHECK_MODIFIERS, luckStateKey, rollKind, rollOptions, type RollKind } from "../sheets/options";
 import {
-  LENGTH_LIMIT, NARRATOR, PLANNER, PLAN_MODES, autoNeedsPlanner, effectApplies, narratorPlan, parseTurnPlan, pickConstraints, renderConstraints, renderPresence,
+  LENGTH_LIMIT, NARRATOR, PLANNER, PLAN_MODES, autoNeedsPlanner, effectApplies, narratorPlan, parseTurnPlan, pickConstraints, placeWords, renderConstraints, renderPresence, samePlace,
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
+import { advance, CLOCK_KEY, readClock, renderClock, renderSpan, sayPassed, sayTime, takeTimeLine, timeOf } from "../match/clock";
+import { AGENDA, agendasDue, agendasToWorld, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, type AgendaKind, type NpcPlan } from "../match/npcs";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
 import { applySpeed, CHASE_KEY, chaseOver, establish, moveParticipant, movementActions, renderChase, renderTrack, speedPending, startChase, type ChaseParticipant, type ChaseState } from "../match/chase";
@@ -206,7 +208,11 @@ interface TurnOutput {
   reactions: ReactionRequest[];
   /** 16.8 point 4: labels of handouts or maps the players get now (checked against the scenario's images). */
   shows?: string[];
-  meta: { refused?: boolean; difficult?: string | boolean; combat?: Record<string, unknown> };
+  meta: { refused?: boolean; difficult?: string | boolean; combat?: Record<string, unknown>; clock?: { iso: string; text: string; passed: string } };
+  /** World keys written with the message: a turn that fails and is played again counts them once. */
+  world?: [string, unknown][];
+  /** The story's time before and after the turn. */
+  time?: { from: string; to: string };
 }
 
 function findByName<T extends { name: string }>(list: T[], name: string): T | undefined {
@@ -706,7 +712,7 @@ export class MatchDO extends DurableObject<Env> {
         }
         this.sql.exec(
           "INSERT INTO messages (role, character_id, display_name, content, created_at, meta_json) VALUES ('master', ?, 'Master', ?, ?, ?)",
-          c.id, (j.arrivo as string).trim(), now(), JSON.stringify({ entry: c.id }),
+          c.id, (j.arrivo as string).trim(), now(), JSON.stringify({ entry: c.id, ...((k) => (k ? { clock: { iso: k.ora, text: sayTime(k.ora), passed: "" } } : {}))(readClock(loadWorld(this.sql))) }),
         );
       });
     } catch (err) {
@@ -1601,6 +1607,8 @@ export class MatchDO extends DurableObject<Env> {
         summarize_chapter: () => this.summarizeChapter(),
         update_profiles: (p) => this.updateProfiles(p.character_ids as string[]),
         update_master_plan: () => this.updateMasterPlan(),
+        // The turns go on meanwhile: nobody waits for the agendas.
+        npc_agendas: (_p, _job, slice) => this.jobs.alongside(this.updateAgendas(), ["run_turn", "archive_turn", "oog_answer"], slice),
         oog_answer: (p) => this.answerOog(Number(p.message_id)),
         god_turn: (p) => this.runGod(Number(p.turn_id)),
         god_undo: (p) => this.undoGodSheets(Number(p.turn_id)),
@@ -1950,7 +1958,13 @@ export class MatchDO extends DurableObject<Env> {
           maxTokens: 2600, /* a safety net, not a length (Riccardo, 22/12/2026: "non tagliare descrizioni") */ temperature: 0.95, topP: 0.95, turnId,
         });
         if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return;
-        out = { ...parseRollRequests(raw, ctx.seated), meta: {} };
+        const { text: told, time: said } = takeTimeLine(raw);
+        const at = advance(readClock(loadWorld(this.sql)), { adesso: said, minuti: null, fino_a: said },
+          [...(turn.mode === "opening" ? ctx.seated.map((x) => x.name) : this.groupOf(turn.actor_character_id).map((id) => this.characterName(id) ?? "")), ...ctx.npcs.map((x) => x.name)].filter(Boolean),
+          { usual: turn.mode === "narrative" ? 5 : 0, frozen: !!loadWorld(this.sql)[COMBAT_KEY] || !!loadWorld(this.sql)[CHASE_KEY] });
+        out = { ...parseRollRequests(told, ctx.seated), meta: {}, ...(at ? { world: [[CLOCK_KEY, at.clock]], time: at } : {}) };
+        const quiet = !loadWorld(this.sql)[COMBAT_KEY] && !loadWorld(this.sql)[CHASE_KEY];
+        if (quiet && !out.requests.length && !out.reactions.length) out.text = withInvite(out.text, turn.mode === "opening" ? ctx.seated.map((x) => x.name) : this.groupOf(turn.actor_character_id).map((id) => this.characterName(id)).filter((n): n is string => !!n));
         if (turn.mode !== "opening" && turn.mode !== "resume") {
           const cr = this.advanceCombat(turnId, actor.name, turn.mode, { actorRollPending: out.requests.some((r) => r.character_id === actor.id) });
           if (cr.meta) out.meta.combat = cr.meta;
@@ -1978,6 +1992,13 @@ export class MatchDO extends DurableObject<Env> {
           (out.meta as Record<string, unknown>).scene_for = group.map((id) => this.characterName(id) ?? id);
         }
       }
+      // Date and time on top of every message (clock.ts).
+      {
+        const c = readClock(loadWorld(this.sql));
+        const at = out.time ?? (c ? { from: timeOf(c, [actor.name]), to: timeOf(c, [actor.name]) } : null);
+        if (at) out.meta.clock = { iso: at.to, text: sayTime(at.to), passed: sayPassed(at.from, at.to) };
+      }
+      const later = out.meta.refused ? [] : out.world ?? [];
       const shows = out.meta.refused ? [] : await this.resolveShows(out.shows ?? []);
       const created = now();
       this.ctx.storage.transactionSync(() => {
@@ -1988,6 +2009,7 @@ export class MatchDO extends DurableObject<Env> {
             ? JSON.stringify({ ...out.meta, ...(requests.length ? { roll_requests: requests } : {}), ...(reactions.length ? { reaction_requests: reactions } : {}) })
             : null,
         );
+        for (const [k, v] of later) setWorld(this.sql, k, v, turnId, "archivist");
         const sentences = text.replace(/\s+/g, " ").match(/[^.!?…»]+[.!?…»]+/g) ?? [text];
         this.sql.exec(
           "INSERT OR REPLACE INTO style_memory (turn_id, first_sentence, last_sentence) VALUES (?, ?, ?)",
@@ -2065,6 +2087,12 @@ export class MatchDO extends DurableObject<Env> {
     const past = told(read);
     const worn = calm ? wornWords(read, [action, ...ctx.seated.map((x) => x.name), ...ctx.npcs.map((x) => x.name)].join("\n")) : [];
     const rhythm = sceneRhythm(calm ? this.pastTurns(turnId) : []);
+    // The NPCs' own plans, and which of them are with the one who acts (npcs.ts).
+    const worldAtStart = loadWorld(this.sql);
+    const partyNpcs = ctx.npcs.map((x) => x.name);
+    const herePlace = this.placeOf(turn.actor_character_id, worldAtStart);
+    const npcsHere = ctx.npcs.filter((x) => { const p = this.placeOf(x.id, worldAtStart); return !p || !herePlace || samePlace(placeWords(p), placeWords(herePlace)); }).map((x) => x.name);
+    const npcDone = told(Object.entries(worldAtStart).filter(([k]) => k.startsWith(NPC_PLAN_PREFIX)).flatMap(([, v]) => (v as NpcPlan | null)?.fatto ?? []));
     const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons)), block("ritmo", renderRhythm(rhythm)), block("gia_usati", worn.join(", "))])}\n\n${tail.text}${guard}${npcNote}`;
     this.sql.exec("UPDATE turns SET step = 'plan', constraints_json = ? WHERE id = ?", JSON.stringify(cons), turnId);
 
@@ -2109,7 +2137,8 @@ export class MatchDO extends DurableObject<Env> {
         plan = null;
       }
       // Written again, twice at most: a plan where a play or a roll leaves the scene as it was.
-      const stale = plan && calm && attempt < 2 ? nothingNew(plan, past, turn.mode === "roll", players) : null;
+      // Or where nobody but the players does anything.
+      const stale = plan && calm && attempt < 2 ? nothingNew(plan, past, turn.mode === "roll", players) ?? nobodyActs(plan, npcsHere, npcDone, past) : null;
       if (stale) {
         error = stale;
         spare = plan;
@@ -2126,6 +2155,17 @@ export class MatchDO extends DurableObject<Env> {
 
     // What a roll has yet to find never reaches the players or the narrator before the dice (Riccardo, 23/12/2026).
     const withheld = plan.richieste_tiro.length ? withholdSpoilers(plan, [this.recentLines(null, 6000), action, ...ctx.seated.map((x) => x.name), ...ctx.npcs.map((x) => x.name)].join("\n")) : [];
+
+    // The invitation at the end tells nothing the players do not know.
+    const table = this.groupOf(turn.actor_character_id).map((id) => this.characterName(id)).filter((n): n is string => !!n);
+    plan.invito = safeInvite(plan.invito, [...plan.non_rivelare, ...plan.fuori_scena.map((f) => f.fa), ...plan.richieste_tiro.map((r) => r.scoperta ?? "")].filter(Boolean),
+      [this.recentLines(null, 6000), action, ...plan.battute.map((b) => b.testo), ...plan.giocate.map((g) => g.cosa_cambia), ...plan.iniziative.map((i) => `${i.fa} ${i.cosa_cambia}`)].join("\n"), table);
+
+    // How long the turn takes (clock.ts): the group of the one who acts, with the companions who are there.
+    const together = [...table, ...npcsHere];
+    const time = advance(readClock(worldAtStart), plan.tempo, together, { usual: turn.mode === "roll" ? 2 : 5, frozen: !calm });
+    const worldAfter: [string, unknown][] = time ? [[CLOCK_KEY, time.clock]] : [];
+    const clockText = time ? renderSpan(time.from, time.to) : "";
 
     // What a play changes is told after its roll.
     plan.giocate = plan.giocate.filter((g) => players.some((p) => samePerson(p, g.chi)) && !plan.richieste_tiro.some((x) => sameName(x.chi, g.chi)));
@@ -2198,6 +2238,8 @@ export class MatchDO extends DurableObject<Env> {
     }
     await this.planSpells(turn, plan, ctx, turnId, diceLines);
     const attacks = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
+    const onStage = [...this.aroundNames(worldAtStart), ...plan.png.map((x) => x.nome), ...plan.iniziative.map((x) => x.chi)];
+    worldAfter.push(...Object.entries(nextNpcPlans(loadWorld(this.sql), plan, outcomes, partyNpcs, turnId, { now: time?.clock.ora, present: onStage })));
     const applied: string[] = [];
     // In a fight the server rolls the damage of the attacks: a damage the planner also wrote on HP would
     // count twice (live test, 20/12/2026: "PF 4 → 6" after the server's blow).
@@ -2241,7 +2283,7 @@ export class MatchDO extends DurableObject<Env> {
     const chaseScene = !fight.text && !!chase.text;
 
     // 3. Scene change: its own call, to reason on the passage and move to the next prepared scene.
-    const transition = plan.cambio_scena.serve ? await this.sceneChange(turnId, plan, ctx.prompt) : "";
+    const transition = plan.cambio_scena.serve ? await this.sceneChange(turnId, plan, `${ctx.prompt}\n\n${render([block("orologio_nuovo", clockText)])}`) : "";
     if (!running()) return null;
 
     // 4. The narrator: warm, with the plan stripped of the branches that did not happen.
@@ -2263,6 +2305,7 @@ export class MatchDO extends DurableObject<Env> {
     const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII CONCISO. Una o due righe per ogni azione, di solito intorno alle 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Se agiscono in tanti, una frase per ciascuno: non saltarne nessuno e chiudi sempre la frase. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
       block(chaseScene ? "inseguimento" : "combattimento", combat.text),
       block("presenze", pick("presenze")),
+      block("orologio", clockText),
       block("nemici", pick("nemici")),
       block("stato", pick("stato")),
       block("relazioni", ctx.blocks.find((b) => b.name === "relazioni")?.text.split("\n").filter((l) => !l.startsWith("  ")).join("\n") ?? ""),
@@ -2273,6 +2316,7 @@ export class MatchDO extends DurableObject<Env> {
       block("scheda_pg_attivo", combat.text ? "" : pick("scheda_pg_attivo")),
       block("altri_pg", combat.text ? "" : pick("altri_pg")),
       block("png_party", combat.text ? "" : pick("png_party")),
+      block("caratteri", combat.text ? "" : renderCharacters(worldAtStart, [...npcsHere, ...onStage])),
       block("recenti", this.recentLines(turn.trigger_message_id, combat.text ? 900 : 2500)),
       block("non_ripetere", style.join("\n")),
       block("gia_usati", worn.join(", ")),
@@ -2284,7 +2328,7 @@ export class MatchDO extends DurableObject<Env> {
     // and nothing else happens, no narration now: the rolls are asked, the story comes after them.
     const isNpc = (name: string) => !!findByName(ctx.npcs, name);
     const pcRolls = plan.richieste_tiro.filter((r) => !isNpc(r.chi));
-    const waitRolls = plan.attendi_tiri && pcRolls.length > 0 && !combat.text && !transition && !plan.mostra.length && !plan.azioni_png_party.length && !plan.reazioni.length && !plan.giocate.length;
+    const waitRolls = plan.attendi_tiri && pcRolls.length > 0 && !combat.text && !transition && !plan.mostra.length && !plan.azioni_png_party.length && !plan.iniziative.length && !plan.reazioni.length && !plan.giocate.length;
     const narrate = (extra: string) => this.llm("narrator", `${MASTER_V4.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V4.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione, di solito intorno alle 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}${extra}`, {
         // In a fight conciseness is asked in words, not cut by tokens (Riccardo, 22/12/2026: "non tagliare descrizioni").
         maxTokens: combat.text ? Math.max(900, LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens) : LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
@@ -2333,13 +2377,17 @@ export class MatchDO extends DurableObject<Env> {
     // A stuck scene: the Master asks the table whether to go on, never while a roll or a fight is open.
     const free = calm && !combat.text && !transition && !fromPlan.requests.length && !fromPlan.reactions.length && !fromText.requests.length && !fromText.reactions.length;
     const proposal = free && (rhythm.stuck || (plan.proposta && rhythm.turns >= 4 && (rhythm.askedAgo === null || rhythm.askedAgo > 3))) ? plan.proposta || DEFAULT_PROPOSAL : "";
+    // Every answer gives the word back to the players: a roll, a reaction and the Master's proposal already do.
+    const story = calm && !combat.text && !proposal && !fromPlan.requests.length && !fromPlan.reactions.length && !fromText.requests.length && !fromText.reactions.length ? withInvite(fromText.text, table) : fromText.text;
     this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(withheld.length ? { withheld } : {}), ...(repeated.length || cut.length ? { repeated: [...repeated, ...cut.map((x) => `racconto: ${x}`)] } : {}), ...(proposal ? { proposal } : {}), ...(retried.length ? { retried } : {}) }), turnId);
     return {
       // Dialogue only when the PC spoke (Riccardo: "il master deve evitarli il più possibile").
-      text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : `${fromText.text}${proposal ? `\n\n(Il Master: ${proposal.replace(/^[(\s]+|[)\s]+$/g, "")})` : ""}`,
+      text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : `${story}${proposal ? `\n\n(Il Master: ${proposal.replace(/^[(\s]+|[)\s]+$/g, "")})` : ""}`,
       requests: fromPlan.requests.length ? fromPlan.requests : fromText.requests,
       reactions: fromPlan.reactions.length ? fromPlan.reactions : fromText.reactions,
       shows: [...new Set([...fromPlan.shows, ...fromText.shows])],
+      world: worldAfter,
+      ...(time ? { time: { from: time.from, to: time.to } } : {}),
       meta: { ...(hard ? { difficult: plan.valutazione.motivo || true } : {}), ...(combat.meta ? { combat: combat.meta } : {}) },
     };
   }
@@ -3920,7 +3968,7 @@ export class MatchDO extends DurableObject<Env> {
       const arr = (k: string) => (Array.isArray(j[k]) ? (j[k] as unknown[]).map((x) => (typeof x === "string" ? x : Object.values(x as object).join(" "))).slice(0, 8) : []);
       lines = [
         `CAMBIO SCENA → ${target.titolo}. Transizione: ${typeof j.transizione === "string" ? j.transizione : target.cosa_succede}`,
-        typeof j.luogo === "string" && j.luogo ? `Nuovo luogo: ${j.luogo}${typeof j.momento === "string" && j.momento ? `, ${j.momento}` : ""}` : "",
+        typeof j.luogo === "string" && j.luogo ? `Nuovo luogo: ${j.luogo}` : "",
         ...arr("battute").map((b) => `- ${b}`),
         arr("da_mostrare").length ? `Da mostrare subito: ${arr("da_mostrare").join("; ")}` : "",
         arr("presenti").length ? `Presenti nella nuova scena: ${arr("presenti").join("; ")}` : "",
@@ -3965,7 +4013,7 @@ export class MatchDO extends DurableObject<Env> {
   private recentLines(beforeOrAt: number | null, budget: number): string {
     const rows = this.sql
       .exec<MessageRow & { meta_json: string | null }>(
-        `SELECT id, role, character_id, display_name, content FROM messages WHERE hidden = 0 AND role IN ('player','master','system') ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT ${Math.max(60, Math.ceil(budget / 40))}`,
+        `SELECT id, role, character_id, display_name, content, CASE WHEN role = 'master' THEN meta_json END AS meta_json FROM messages WHERE hidden = 0 AND role IN ('player','master','system') ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT ${Math.max(60, Math.ceil(budget / 40))}`,
         ...(beforeOrAt ? [beforeOrAt] : []),
       )
       .toArray();
@@ -3976,7 +4024,8 @@ export class MatchDO extends DurableObject<Env> {
     let used = 0;
     for (const m of rows) {
       const who = m.role === "master" ? "Master" : m.role === "system" ? "Sistema" : this.characterLabel(m);
-      const line = `[${who}] ${m.content}${waiting.has(m.id) ? " (tiro in attesa della scelta del giocatore: non ancora definitivo)" : ""}`;
+      const at = m.meta_json ? (JSON.parse(m.meta_json) as { clock?: { iso?: string } }).clock?.iso : undefined;
+      const line = `[${who}${at ? `, ${at.replace("T", " ")}` : ""}] ${m.content}${waiting.has(m.id) ? " (tiro in attesa della scelta del giocatore: non ancora definitivo)" : ""}`;
       const t = estimateTokens(line) + 1;
       if (used + t > budget) break;
       used += t;
@@ -4068,7 +4117,8 @@ export class MatchDO extends DurableObject<Env> {
       if (c.id === actor.id) continue;
       this.ensureState(c);
       npcs.push({ id: c.id, name: c.name });
-      const short = `ID ${c.id} — PNG del party, lo interpreti tu\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}`;
+      // In the story their skills and character too: without them they were only a name and a job (23/12/2026).
+      const short = `ID ${c.id} — PNG del party, lo interpreti tu\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: wide ? "full" : "short", name: c.name, concept: c.concept, verified: c.verified })}`;
       npcSheets.push(fitLines(short.split("\n"), P.otherPc).text);
     }
     const presence = renderPresence(world, [...seated.map((x) => ({ name: x.name, npc: false })), ...npcs.map((x) => ({ name: x.name, npc: true }))], actor.name);
@@ -4090,7 +4140,7 @@ export class MatchDO extends DurableObject<Env> {
     const ents = entitiesFor(this.sql, `${action}\n${recent}`, present, includeGm);
     const presentNames = [
       ...seated.map((x) => x.name), ...npcs.map((x) => x.name), ...present, ...ents.map((e) => e.name),
-      ...Object.entries(world).filter(([k]) => k.startsWith("intorno.")).flatMap(([, v]) => (Array.isArray(v) ? v.map((x) => (x as { nome?: string }).nome).filter((n): n is string => !!n) : [])),
+      ...this.aroundNames(world),
     ];
     const relations = fitLines(relationsAmong(this.sql, presentNames).map((r) => relationLine(r, o.purpose === "master" ? "full" : "short")), P.relations);
     if (relations.dropped) truncated.push(`relazioni: ${relations.dropped} escluse`);
@@ -4131,7 +4181,10 @@ export class MatchDO extends DurableObject<Env> {
         .map((f) => `${getMeta(this.sql, `name:${f.character_id}`) ?? f.character_id}: morto (${f.cause}). Non agisce più.`).join("\n")),
       block("ingressi", o.purpose === "master" ? this.entryLines(seated.map((x) => x.id)) : ""),
       block("fase", o.purpose === "master" ? this.combatPhase(world, actor.name, o.mode ?? "narrative") ?? this.chasePhase(world, actor.name, o.mode ?? "narrative") ?? phaseText(world) : ""),
+      block("orologio", renderClock(readClock(world), [actor.name, ...this.groupOf(actor.id, world).map((id) => this.characterName(id) ?? "")])),
       block("presenze", presence.text),
+      // What every character the Master plays is after, and is doing now: in every situation (Riccardo, 23/12/2026).
+      block("piani_png", o.purpose === "master" ? fitLines(renderNpcPlans(world, npcs.map((x) => x.name), currentTurn, { short: combat || chase, present: [...present, ...this.aroundNames(world), ...((world[COMBAT_KEY] as CombatState | undefined)?.ordine ?? []).map((x) => x.nome)], named: presentNames }).split("\n"), combat || chase ? 1000 : 3500).text : ""),
       block("nemici", renderEnemies(world)),
       block("stato", fitLines(renderWorld(world, { skipPresence: true }).split("\n"), P.state).text),
       block("sinossi", fitLines(synopsis.split("\n"), P.synopsis).text),
@@ -4224,6 +4277,7 @@ export class MatchDO extends DurableObject<Env> {
     const known = this.sql.exec<{ id: string; name: string; aliases_json: string }>("SELECT id, name, aliases_json FROM entities ORDER BY name").toArray();
     const recentFacts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id DESC LIMIT 15").toArray().reverse();
     const user = render([
+      block("orologio", readClock(world) ? sayTime(timeOf(readClock(world)!, pcs.map((c) => c.name))) : ""),
       block("stato", renderWorld(world)),
       block("entita_note", known.map((e) => `${e.id}: ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}`).join("\n")),
       block("memoria", recentFacts.map(factLine).join("\n")),
@@ -4309,7 +4363,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
       for (const op of a.operazioni_stato) {
-        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
+        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|orologio|piani_png\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
         setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
       }
       // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).
@@ -4505,7 +4559,93 @@ export class MatchDO extends DurableObject<Env> {
         if (n >= PREP_EVERY_TURNS) await this.queuePrep("periodico");
       }
     }
-    void turnId;
+    await this.queueAgendas(turnId);
+  }
+
+  // ======================= the NPCs' agendas (npcs.ts; Riccardo, 23/12/2026) =======================
+
+  private lastDoneTurn(): number {
+    return this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
+  }
+
+  /** The people around the PCs, from the archivist's "intorno.*". */
+  private aroundNames(world: Record<string, unknown>): string[] {
+    return Object.entries(world).filter(([k]) => k.startsWith("intorno.")).flatMap(([, v]) => (Array.isArray(v) ? v.map((x) => (x as { nome?: string }).nome).filter((n): n is string => !!n) : []));
+  }
+
+  private agendasNow(turn: number): AgendaKind[] {
+    const w = loadWorld(this.sql);
+    if (w[COMBAT_KEY] || w[CHASE_KEY]) return [];
+    const party = this.partyNpcIds().filter((id) => !this.fallenIds().includes(id)).map((id) => getMeta(this.sql, `name:${id}`)).filter((n): n is string => !!n);
+    return agendasDue(w, party, turn, !!getMeta(this.sql, "scenario_id") && !!readClock(w), JSON.parse(getMeta(this.sql, "agendas_tried") ?? "{}") as Partial<Record<AgendaKind, number>>);
+  }
+
+  private async queueAgendas(turnId: number) {
+    if (this.agendasNow(turnId).length) await this.jobs.enqueue("npc_agendas", {});
+  }
+
+  /**
+   * Two calls at most, together: the companions' agendas without any secret, the plot characters' with the scenario.
+   * Never throws: the old agendas stay, and the next try is some turns later.
+   */
+  private async updateAgendas(): Promise<void> {
+    const turn = this.lastDoneTurn();
+    const due = this.agendasNow(turn);
+    if (!due.length) return;
+    setMeta(this.sql, "agendas_tried", JSON.stringify({ ...(JSON.parse(getMeta(this.sql, "agendas_tried") ?? "{}") as object), ...Object.fromEntries(due.map((k) => [k, turn])) }));
+    const party: string[] = [];
+    const sheets: string[] = [];
+    for (const id of this.partyNpcIds()) {
+      if (this.fallenIds().includes(id)) continue;
+      const c = await this.playable(id);
+      this.ensureState(c);
+      party.push(c.name);
+      const profile = this.latestProfile(c.id)?.text;
+      sheets.push(`${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified })}${profile ? `\nProfilo: ${profile}` : ""}`);
+    }
+    const world = loadWorld(this.sql);
+    const pcs = this.pcIds().map((id) => this.characterName(id)).filter((n): n is string => !!n).join(", ");
+    const facts = (gm: boolean) => fitLines(this.sql.exec<FactRow>(`SELECT * FROM facts WHERE retracted = 0 ${gm ? "" : "AND visibility = 'party'"} ORDER BY importance DESC, id DESC LIMIT 80`).toArray().map(factLine), 4000).text;
+    const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+    const known = (mine: boolean) => Object.fromEntries(Object.entries(world).filter(([k, v]) => k.startsWith(NPC_PLAN_PREFIX) && ((v as NpcPlan | null)?.tipo === "party" || party.includes((v as NpcPlan | null)?.nome ?? "")) === mine));
+    const clock = readClock(world);
+    const played = [block("sinossi", synopsis), block("orologio", clock ? `Adesso: ${sayTime(clock.ora)} (${clock.ora}).` : ""), block("presenze", renderPresence(world, [...this.pcIds().map((id) => ({ name: this.characterName(id) ?? "", npc: false })).filter((x) => x.name), ...party.map((name) => ({ name, npc: true }))], null).text), block("recenti", this.recentLines(null, 6000))];
+    const ask = async (kind: AgendaKind): Promise<Record<string, NpcPlan | null>> => {
+      const p = kind === "party" ? NPC_PARTY_V1 : NPC_PLOT_V1;
+      let blocks: Block[];
+      if (kind === "party") {
+        const relations = this.sql.exec<RelationRow>("SELECT * FROM relations ORDER BY coalesce(updated_turn_id, 0) DESC").toArray().map((r) => relationLine(r, "full")).filter((l) => party.some((n) => l.startsWith(n)));
+        blocks = [block("compagni", sheets.join("\n\n")), block("relazioni", fitLines(relations, 2000).text), block("fatti", facts(false)), block("agende_precedenti", renderNpcPlans(known(true), party, turn))];
+      } else {
+        const pn = this.prepNow();
+        const sc = (await this.campaign().prepScenario(getMeta(this.sql, "scenario_id")!, { chapterOrd: this.currentChapterOrd(pn), budget: AGENDA.scenario })) as unknown as { blocks: Block[] };
+        const long = this.latestPlan();
+        blocks = [
+          ...sc.blocks, block("compagni", party.join(", ")), block("fatti", facts(true)), block("fronti", renderFronts(world)),
+          block("lungo_termine", long ? fitLines(planMarkdown(JSON.parse(long.plan_json) as Record<string, unknown>, null, long).split("\n"), 3000).text : ""),
+          block("agende_precedenti", renderNpcPlans(known(false), [], turn)),
+        ];
+      }
+      const text = await this.llm(kind === "party" ? "npc_party" : "npc_plot", p.version, p.text, render([...blocks, block("pg_dei_giocatori", pcs), ...played]),
+        { maxTokens: AGENDA.maxTokens, temperature: AGENDA.temperature, json: true });
+      let raw: unknown;
+      try {
+        raw = extractJson(text);
+      } catch {
+        raw = repairTruncatedJson(text);
+      }
+      // The world as it is now: a turn may have gone on meanwhile.
+      return agendasToWorld(raw, kind, loadWorld(this.sql), party, turn, readClock(loadWorld(this.sql))?.ora);
+    };
+    const answers = await Promise.allSettled(due.map(ask));
+    // Undone meanwhile: agendas based on what no longer happened are dropped.
+    if (this.turnRow(turn)?.status !== "done") return;
+    this.ctx.storage.transactionSync(() => {
+      for (const a of answers) {
+        if (a.status === "fulfilled") for (const [k, v] of Object.entries(a.value)) setWorld(this.sql, k, v, turn, "plan");
+        else console.warn("npc_agendas", a.reason instanceof Error ? a.reason.message : String(a.reason));
+      }
+    });
   }
 
   // ======================= chapters, synopsis, profiles (9.2, 7.5) =======================
@@ -4844,7 +4984,9 @@ export class MatchDO extends DurableObject<Env> {
       block("capitoli_giocati", chaptersPlayed),
       block("fatti", fitLines(facts.map(factLine), B.memory).text),
       block("stato", renderWorld(world, { skipPresence: false }).split("\n").filter((l) => !l.startsWith(FRONT_PREFIX)).join("\n")),
+      block("orologio", readClock(world) ? sayTime(readClock(world)!.ora) : ""),
       block("fronti", renderFronts(world)),
+      block("piani_png", renderNpcPlans(world, this.partyNpcIds().map((id) => getMeta(this.sql, `name:${id}`)).filter((n): n is string => !!n), this.lastDoneTurn())),
       block("entita", fitLines(ents, B.entities).text),
       block("relazioni", fitLines(relations, B.relations).text),
       block("pg", pcs.join("\n\n")),

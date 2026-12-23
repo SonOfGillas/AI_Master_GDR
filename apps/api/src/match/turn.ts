@@ -301,16 +301,22 @@ export function renderFronts(world: Record<string, unknown>): string {
 export function renderLongTermForTurn(plan: Record<string, unknown>, names: string[]): string {
   const near = new Set(names.map(normName));
   const lines: string[] = [];
+  const away: string[] = [];
   if (plan.punto_della_storia) lines.push(`Punto della storia: ${String(plan.punto_della_storia)}`);
   for (const h of (plan.indicazioni_turno as unknown[] | undefined) ?? []) lines.push(`- ${String(h)}`);
   for (const a of (plan.agende_png as { nome?: string; agenda?: string }[] | undefined) ?? []) {
-    if (a.nome && near.has(normName(a.nome))) lines.push(`- ${a.nome} vuole: ${a.agenda ?? ""}`);
+    if (!a.nome) continue;
+    const n = normName(a.nome);
+    // "Orsola, the baker" and "Orsola" are the same person.
+    if ([...near].some((x) => x === n || (x.length > 3 && n.includes(x)) || (n.length > 3 && x.includes(n)))) lines.push(`- ${a.nome} vuole: ${a.agenda ?? ""}`);
+    else away.push(`- Fuori scena, ${a.nome}: ${a.agenda ?? ""}`);
   }
   for (const f of (plan.fili_pg as { pg?: string; prossimo_aggancio?: string }[] | undefined) ?? []) {
     if (f.pg && f.prossimo_aggancio && near.has(normName(f.pg))) lines.push(`- Aggancio per ${f.pg}: ${f.prossimo_aggancio}`);
   }
   if (plan.ritmo) lines.push(`Ritmo: ${String(plan.ritmo)}`);
-  return lines.join("\n");
+  // Last: the first to go when the budget is short.
+  return [...lines, ...away].join("\n");
 }
 
 /** What the admin locked: whole fields ("ritmo"), or single items of a list field. */

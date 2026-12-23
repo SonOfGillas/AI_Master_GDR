@@ -309,6 +309,13 @@ function Transcript({ messages, colors, mine, myName, luck, matchId, onDecided, 
               {m.meta?.difficult && <span className="tag warn">quasi impossibile</span>}
               <small>{new Date(m.created_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</small>
             </div>
+            {/* The story's date and time, kept by the server (Riccardo, 23/12/2026). */}
+            {m.meta?.clock && (
+              <div className="story-clock">
+                <strong>{m.meta.clock.text}</strong>
+                {m.meta.clock.passed && <span>{m.meta.clock.passed}</span>}
+              </div>
+            )}
             <div className="message-body">{m.content}</div>
             {m === lastMaster && m.meta?.roll_requests?.some((r) => !r.done) && (
               <div className="roll-requests">

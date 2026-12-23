@@ -81,5 +81,6 @@ export function withholdSpoilers(plan: TurnPlan, known: string): string[] {
   plan.battute = plan.battute.filter((b) => keep("battuta", b.testo));
   plan.giocate = plan.giocate.filter((g) => keep("giocata", g.cosa_cambia));
   plan.azioni_png_party = plan.azioni_png_party.filter((a) => keep("PNG del party", a.cosa_fa));
+  plan.iniziative = plan.iniziative.filter((a) => keep("iniziativa", `${a.fa} ${a.cosa_cambia}`));
   return held;
 }

@@ -35,7 +35,7 @@ async function call(method: string, path: string, body?: unknown, who: { admin?:
 }
 const as = (player: string) => ({ player });
 
-type Role = "entry" | "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "master_plan" | "oog" | "push_warning" | "template" | "extract" | "god";
+type Role = "entry" | "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "npc_party" | "npc_plot" | "master_plan" | "oog" | "push_warning" | "template" | "extract" | "god";
 type Call = { role: Role; system: string; user: string; body: Record<string, unknown> };
 
 /** Web Push requests that reached a (fake) push service; an endpoint with "gone" answers 410. */
@@ -76,6 +76,8 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
       : system.includes("<modello>") || user.includes("<modello>") ? "extract"
       : system.startsWith("Sei l'archivista") ? "archivist"
       : system.startsWith("Sei il Master e prepari") ? "session_prep"
+      : system.startsWith("Sei un gruppo di giocatori") ? "npc_party"
+      : system.startsWith("Sei il Master e controlli") ? "npc_plot"
       : system.startsWith("RIASSUNTO") ? "summary"
       : system.startsWith("SINOSSI") ? "synopsis"
       : system.startsWith("Scrivi il profilo") ? "profile"
@@ -112,6 +114,8 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
       oog: "Per una prova difficile serve la metà del valore.",
       push_warning: "Se fallisci, il pavimento marcio cede e Ada precipita al piano di sotto.",
       session_prep: PREP,
+      npc_party: { agende: [] },
+      npc_plot: { agende: [] },
       planner: PLAN,
       entry: { arrivo: "Dalla porta del faro entra Carla Rossi, fradicia, con una lanterna: il guardiano del porto l'ha mandata a cercarvi.", come_arriva: "Mandata dal guardiano del porto", legame: "Conosceva Ada dal giornale", sa: ["che il faro è spento"], non_sa: ["che il guardiano è vivo"], luogo: "Faro", momento: "notte" },
       narrator: "Ada spinge la porta. Dentro, l'odore di sale e di olio bruciato; in alto, un passo.",
@@ -562,7 +566,7 @@ describe("handouts shown by the Master (16.8 point 4, Riccardo 21/12/2026)", () 
     expect(calls.find((x) => x.role === "master")!.user).toContain("Handout: Lighthouse 1");
     const msgs = (await log(m)).messages;
     const master = msgs.find((x: { role: string }) => x.role === "master");
-    expect(master.content).toBe("Nel cassetto Ada trova una lettera ingiallita.");
+    expect(master.content).toBe("Nel cassetto Ada trova una lettera ingiallita.\n\nChe cosa fate?");
     // Only the approved one, matched without "Handout:" and «»; the unknown and the unapproved are dropped.
     const cards = msgs.filter((x: { meta?: { event?: { kind: string } } }) => x.meta?.event?.kind === "image");
     expect(cards.map((x: { meta: { event: unknown } }) => x.meta.event)).toEqual([{ kind: "image", image_id: letter, label: "Handout: Lighthouse 1", category: "handout" }]);
@@ -819,6 +823,69 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
     expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.hp"]).toBe(hp0);
     expect((await log(m)).messages.some((x: { content: string }) => x.content.includes("Tiro di Bruno Neri"))).toBe(false);
+  });
+
+  it("asks again for a plan where the party NPC does nothing, keeps his aim, ends with the invitation", async () => {
+    const { m, bruno, stub } = await setup("always");
+    await call("POST", `/matches/${m}/seats/${bruno}/release`, undefined, as(KEY_B));
+    await call("PUT", `/admin/matches/${m}/party/${bruno}`);
+    let n = 0;
+    const base = { ...PLAN, richieste_tiro: [], giocate: [{ chi: "Ada Ferri", cosa_cambia: "la porta cede di un palmo" }], invito: "La botola è aperta. Che cosa fa Ada?" };
+    const calls = mockLlm({
+      planner: () => ({ ...base, iniziative: [n++ ? { chi: "Bruno Neri", ruolo: "aiuta", vuole: "ritrovare la barca", fa: "Solleva la botola con il remo", cosa_cambia: "Sotto si vede una scala", prossimo_passo: "legare la corda" } : { chi: "Bruno Neri", fa: "Guarda l'orologio" }] }),
+      narrator: "Ada spinge la porta. Bruno infila il remo e solleva la botola.",
+      archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] },
+    });
+    await say(m, "Entro");
+    await drainJobs(stub);
+    const planners = calls.filter((x) => x.role === "planner");
+    expect(planners).toHaveLength(2);
+    expect(planners[0]!.user).toContain("<piani_png>\n- Bruno Neri (PNG del party): non ha ancora uno scopo suo");
+    expect(planners[1]!.user).toContain("non fa niente di utile");
+    expect(calls.find((x) => x.role === "narrator")!.user).toContain("· Bruno Neri (per aiutare i PG): Solleva la botola con il remo. Cosa cambia: Sotto si vede una scala");
+    expect((await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1).content).toBe("Ada spinge la porta. Bruno infila il remo e solleva la botola.\n\nChe cosa fa Ada Ferri?");
+    const world = async () => (await call("GET", `/admin/matches/${m}/memory`)).data.world["piani_png.bruno_neri"];
+    expect(await world()).toMatchObject({ vuole: "ritrovare la barca", prossimo: "legare la corda" });
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect(await world()).toBeUndefined();
+  });
+
+  it("gives the companions an agenda without the scenario's secrets and the plot's people one with them", async () => {
+    const { c, m, bruno, stub } = await setup("always");
+    const sid = await uploadLighthouse(c);
+    await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: sid });
+    await call("POST", `/matches/${m}/seats/${bruno}/release`, undefined, as(KEY_B));
+    await call("PUT", `/admin/matches/${m}/party/${bruno}`);
+    const calls = mockLlm({
+      planner: { ...PLAN, tempo: { adesso: "1931-03-03T17:45", minuti: 90 }, richieste_tiro: [], giocate: [{ chi: "Ada Ferri", cosa_cambia: "la porta cede di un palmo" }], iniziative: [{ chi: "Bruno Neri", fa: "Solleva la botola", cosa_cambia: "Sotto c'è una scala" }] },
+      narrator: "Ada spinge la porta.",
+      npc_party: { agende: [{ nome: "Bruno Neri", carattere: "Burbero", obiettivo: "Ritrovare la barca", piano: [{ passo: "Cerca la mappa" }] }] },
+      npc_plot: { agende: [{ nome: "Il guardiano", obiettivo: "Tenere tutti lontani", piano: [{ passo: "Accende la lanterna", entro: "1931-03-03T19:00", traccia: "una luce in alto" }] }] },
+      archivist: { fatti: [{ testo: "Il guardiano in realtà respira ancora.", entita: [], parole_chiave: [], importanza: 3, visibilita: "gm" }], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] },
+    });
+    await say(m, "Entro");
+    await drainJobs(stub);
+    const master = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1);
+    expect(master.meta.clock).toEqual({ iso: "1931-03-03T17:45", text: "martedì 3 marzo 1931, ore 17:45", passed: "" });
+    const mine = calls.filter((x) => x.role === "npc_party");
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.user).toContain("Bruno Neri");
+    expect(mine[0]!.user).not.toMatch(/believed dead|respira ancora|Il guardiano è vivo/);
+    expect(calls.find((x) => x.role === "npc_plot")!.user).toContain("believed dead");
+    await say(m, "Salgo");
+    await drainJobs(stub);
+    const second = calls.filter((x) => x.role === "planner").at(-1)!.user;
+    expect(second).toContain("ADESSO: Cerca la mappa");
+    expect(second).toContain("- Il guardiano (PNG della trama): vuole Tenere tutti lontani");
+    expect(calls.filter((x) => x.role === "narrator").at(-1)!.user).not.toContain("Accende la lanterna");
+    expect(calls.filter((x) => x.role === "npc_party")).toHaveLength(1);
+    // An hour and a half later: the clock is on the message, the keeper has done his step; undone, it is as before.
+    expect(second).toContain("<orologio>\nAdesso: martedì 3 marzo 1931, ore 17:45 (1931-03-03T17:45).");
+    expect((await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.clock).toMatchObject({ iso: "1931-03-03T19:15", passed: "1 ora e 30 minuti dopo" });
+    const world = async () => (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect((await world())["piani_png.il_guardiano"].agenda.piano[0].fatto).toBe(true);
+    await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
+    expect((await world()).orologio.ora).toBe("1931-03-03T17:45");
   });
 
   it("changes scene with its own call and moves the party to the next prepared scene", async () => {
@@ -2262,7 +2329,7 @@ describe("every play changes the scene, nothing is said twice, stuck scenes move
     expect(narrators).toHaveLength(2);
     expect(narrators[0]!.user).not.toContain("· L'orologio sopra il banco");
     expect(narrators[1]!.user).toContain("ripeteva frasi che i giocatori hanno già letto");
-    expect((await lastMaster(m)).content).toBe("Ada trova una lanterna rotta sotto il tavolo.");
+    expect((await lastMaster(m)).content).toBe("Ada trova una lanterna rotta sotto il tavolo.\n\nChe cosa fate?");
     expect((await turnOf(m, 2)).repeated).toHaveLength(2);
   });
 

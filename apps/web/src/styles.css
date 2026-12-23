@@ -413,6 +413,9 @@ table.usage th { color: var(--muted); font-weight: 500; }
 .log-editor { resize: vertical; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 10px; padding: 12px; line-height: 1.5; }
 .input-row .primary { min-height: 44px; }
 .send-col { display: flex; gap: 8px; align-items: stretch; }
+.story-clock { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.story-clock strong { color: #e6d3a3; font-weight: 600; }
+.story-clock strong::first-letter { text-transform: uppercase; }
 .tag.scene-for { background: rgba(90, 155, 224, .16); color: #9cc3f0; border: 1px solid rgba(90, 155, 224, .35); }
 .tag.scene-for.mine { background: rgba(109, 91, 208, .25); color: #fff; border-color: var(--accent); }
 .picker-hint { margin: 8px 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(109, 91, 208, .12); border: 1px solid rgba(109, 91, 208, .35); font-size: 14px; line-height: 1.45; }

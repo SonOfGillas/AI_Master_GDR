@@ -7,14 +7,16 @@ import { SPECIAL_EFFECTS } from "./wounds";
 import { CONDITIONS, type Condition } from "./attack";
 
 import type { Rng } from "../dice/rng";
+import { initiativeLines } from "./npcs";
 import { clip } from "./prep";
+import { readClock, sayTime } from "./clock";
 
 export type PlanMode = "always" | "auto" | "off";
 export const PLAN_MODES: PlanMode[] = ["always", "auto", "off"];
 
 /** 10.7 and 11.3: planner cold and structured, narrator warm (lowered if it plays the players' PCs). */
-// 2000: on the live test (20/12/2026) a full plan took up to ~1200 tokens and got cut.
-export const PLANNER = { temperature: 0.3, maxTokens: 2_000 } as const;
+// 2000 was reached on 23/12/2026 (the tail of the plan was lost), 2800 too in a trial with three companions acting.
+export const PLANNER = { temperature: 0.3, maxTokens: 3_800 } as const;
 export const NARRATOR = { temperature: 0.9, maxTokens: 700 } as const;
 
 /** 10.2 point 6: words that make the auto mode plan. */
@@ -23,6 +25,9 @@ export const AUTO_WORDS = ["attacco", "attacca", "colpisco", "sparo", "provo a",
 // Too long is shortened, never rejected (as in prep.ts).
 const S = (n = 400) => z.string().trim().transform((x) => clip(x, n));
 const List = <T extends z.ZodTypeAny>(t: T, max: number) => z.array(t).transform((xs) => xs.slice(0, max)).default([]);
+/** A wrong item disappears without spoiling the plan. */
+const Each = <T extends z.ZodTypeAny>(t: T, max: number) =>
+  z.preprocess((v) => (Array.isArray(v) ? v : []), z.array(z.unknown())).transform((xs) => xs.flatMap((x) => { const r = t.safeParse(x); return r.success ? [r.data as z.infer<T>] : []; }).slice(0, max));
 const Cond = z.string().trim().regex(/^(sempre|successo:n\d|fallimento:n\d)$/, "sempre, successo:n1 o fallimento:n1").default("sempre");
 
 export const TurnPlanSchema = z.object({
@@ -149,8 +154,24 @@ export const TurnPlanSchema = z.object({
     speciali: List(z.object({ contro: S(40), effetto: z.enum(SPECIAL_EFFECTS) }), 6),
   }), 6),
   azioni_png_party: List(z.object({ chi: S(60), cosa_fa: S(300) }), 4),
-  png: List(z.object({ nome: S(60), obiettivo: S(200).default(""), tono: S(120).default("") }), 5),
+  /** What NPCs do of their own accord, with an aim and a result (npcs.ts). */
+  iniziative: Each(z.object({
+    chi: S(60).pipe(z.string().min(1)), ruolo: z.enum(["aiuta", "ostacola", "per_se"]).catch("per_se"), vuole: S(200).default(""), fa: S(300).pipe(z.string().min(1)),
+    cosa_cambia: S(300).default(""), prova: z.string().trim().regex(/^n\d$/).optional().catch(undefined), se_fallisce: S(300).default(""), prossimo_passo: S(200).default(""),
+    /** The step of the agenda is finished (npcs.ts). */
+    passo_compiuto: z.boolean().catch(false).default(false),
+  }), 5),
+  /** Meanwhile, elsewhere: what the plot's characters are doing out of the players' sight. For the Master only. */
+  fuori_scena: Each(z.object({ chi: S(60).pipe(z.string().min(1)), fa: S(250).default(""), passo_compiuto: z.boolean().catch(false).default(false), bloccato: S(200).default("") }), 5),
+  png: List(z.object({ nome: S(60), obiettivo: S(200).default(""), tono: S(120).default(""), reazione: S(220).catch("").default("") }), 5),
   battute: z.array(z.object({ testo: S(400), condizione: Cond })).min(1, "almeno una battuta").transform((xs) => xs.slice(0, 10)),
+  /** How long this turn takes in the story (clock.ts): the server does the sums. */
+  tempo: z.preprocess((v) => (v && typeof v === "object" ? v : {}), z.object({
+    adesso: S(30).catch("").default(""), fino_a: S(30).catch("").default(""),
+    minuti: z.preprocess((v) => (v === null || v === undefined || v === "" || !(Number(v) >= 0) ? null : Number(v)), z.number().nullable()).default(null),
+  })),
+  /** How the answer gives the word back to the players: nothing they do not know. */
+  invito: S(500).catch("").default(""),
   rivela: List(S(300), 5),
   non_rivelare: List(S(300), 6),
   stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.preprocess((v) => LENGTH_ALIASES[String(v).trim().toLowerCase()] ?? v, z.coerce.number().int().min(1).max(10)).catch(5).default(5) }).default({ apertura: "", chiusura: "", lunghezza: 5 }),
@@ -192,7 +213,11 @@ export const LENGTH_LIMIT: Record<number, { text: string; maxTokens: number }> =
 };
 
 export const OPENINGS = ["azione in corso", "battuta di un PNG", "dettaglio sensoriale insolito", "reazione dell'ambiente", "salto temporale breve", "focus su un altro PG presente"];
-export const CLOSINGS = ["domanda aperta", "cliffhanger", "battuta di un PNG", "silenzio carico", "scelta implicita", "pressione crescente"];
+/** All of them end on the players (Riccardo, 23/12/2026): the way changes, the invitation is always there. */
+export const CLOSINGS = [
+  "un PNG chiede al PG che cosa vuole fare", "qualcosa a portata di mano su cui agire subito", "un PNG propone e aspetta la risposta del PG",
+  "un'urgenza che chiede una reazione", "una scelta tra due strade che i PG conoscono già", "il Master chiede al PG che cosa fa",
+];
 export const COMPLICATIONS: [string, number][] = [["nessuna", 50], ["sociale", 10], ["ambiente", 10], ["tempo", 10], ["risorse", 10], ["rivelazione", 10]];
 
 export interface Constraints {
@@ -259,6 +284,7 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
     plan.giocate.length ? `COSA CAMBIA CON OGNI GIOCATA (deve vedersi nel racconto):\n${plan.giocate.map((g) => `  · ${g.chi}: ${g.cosa_cambia}`).join("\n")}` : "",
     plan.dettagli.length ? `Dettagli nuovi, da usare solo se servono:\n${plan.dettagli.map((d) => `  · ${d}`).join("\n")}` : "",
     ...plan.battute.filter((b) => holds(b.condizione, outcomes)).map((b) => `- ${b.testo}`),
+    plan.iniziative.length ? `INIZIATIVE DEI PNG (azioni vere, da raccontare per intero con ciò che cambiano):\n${initiativeLines(plan, outcomes).join("\n")}` : "",
     ...plan.azioni_png_party.map((a) => `- ${a.chi} (PNG del party): ${a.cosa_fa}`),
     plan.png.length ? `PNG: ${plan.png.map((n) => `${n.nome}${n.obiettivo ? `, vuole ${n.obiettivo}` : ""}${n.tono ? `, tono ${n.tono}` : ""}`).join("; ")}` : "",
     !waiting && plan.rivela.length ? `Si può rivelare: ${plan.rivela.join("; ")}` : "",
@@ -268,6 +294,7 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
     plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
     // An instruction, not a heading: on the 50-turn bench the narrator copied "Reazione dell'ambiente:" into the text.
+    !waiting && !plan.reazioni.length && plan.invito ? `ULTIMO CAPOVERSO, L'INVITO A GIOCARE (con parole tue, breve, finisce con una domanda al PG; se non torna con ciò che è successo sopra, cambialo): ${plan.invito}` : "",
     `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza indicativa: ${plan.stile.lunghezza} su 10, ${LENGTH_LIMIT[plan.stile.lunghezza]!.text}. È un'indicazione, non un limite: racconta tutto ciò che il piano e le azioni dei giocatori richiedono, e niente di più.`,
   ];
   return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");
@@ -302,6 +329,8 @@ export function renderPresence(world: Record<string, unknown>, party: { name: st
       around.set(norm(k.slice("intorno.".length)), v.filter((x): x is Around => !!x && typeof x === "object"));
     }
   }
+  // With the story's clock the time is the server's, not the archivist's words.
+  const clock = readClock(world);
   const posOf = (name: string) => positions.find((p) => norm(p.chi) === norm(name)) ?? positions.find((p) => norm(p.chi).split(" ")[0] === norm(name).split(" ")[0]);
   // One group per place. Two wordings of the same place ("tunnel sotto la cantina" and "Tunnel sotto la
   // cantina, presso il foro nel muro") are one group: the words of the shorter all appear in the longer
@@ -326,7 +355,8 @@ export function renderPresence(world: Record<string, unknown>, party: { name: st
       g.words = words;
     }
     g.places.push(p.luogo);
-    if (p.momento && !g.times.some((t) => norm(t) === norm(p.momento!))) g.times.push(p.momento);
+    const when = clock ? (clock.chi[m.name] ? sayTime(clock.chi[m.name]!) : "") : p.momento;
+    if (when && !g.times.some((t) => norm(t) === norm(when))) g.times.push(when);
     g.who.push(label);
   }
   const fallbackPlace = typeof world["scena.luogo"] === "string" ? String(world["scena.luogo"]) : null;

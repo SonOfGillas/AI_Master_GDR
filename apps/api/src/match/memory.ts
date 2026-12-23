@@ -358,7 +358,7 @@ export const LONG_DIRECTION_PREFIX = "piano_admin.";
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));
   return Object.entries(world)
-    .filter(([k]) => !k.startsWith(DIRECTION_PREFIX) && !k.startsWith(LONG_DIRECTION_PREFIX))
+    .filter(([k]) => !k.startsWith(DIRECTION_PREFIX) && !k.startsWith(LONG_DIRECTION_PREFIX) && !k.startsWith("piani_png.") && k !== "orologio")
     .filter(([k]) => !o.skipPresence || !(k.startsWith("fronte.") || k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.") || k.startsWith("combattimento.") || /^(attacchi|colpi_subiti|contrattacco|prova_cos|rinuncia_attacco|cura|incantesimo)\./.test(k)))
     .map(([k, v]) => `${k}: ${k.startsWith("oggetti.") && Array.isArray(v) ? renderInventory(v as InventoryItem[]) : Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
     .join("\n");
