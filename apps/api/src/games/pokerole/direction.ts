@@ -1,0 +1,428 @@
+import type { z } from "zod";
+
+import { block, render } from "../../context/budget";
+import { currentScene, prepMarkdown, PrepSchema, renderPrepForTurn, type Prep, type PrepRow, type PrepTrigger, type Scene } from "../../match/prep";
+import { applyLocks, FRONT_PREFIX, frontsFromPlan, MasterPlanSchema, planMarkdown, renderFronts, renderLongTermForTurn, type Front, type LockedPlan, type PlanRow, type PlanTrigger } from "../../match/turn";
+import { estimateTokens } from "../../text/normalize";
+import { askJson, firstLines, lastLines, type Llm } from "./calls";
+import { ScenarioSchema, type Plan, type Scenario } from "./plan";
+import { MASTER_PLAN, SCENARIO, SESSION_PREP } from "./prompts";
+
+// Where the story goes (Riccardo, 23/12/2026: "chiamate strutturate come per Call of Cthulhu, con la preparazione
+// della sessione e il master_plan su tutto lo scenario"). Three levels above the single turn:
+//   scenario     the whole adventure, in chapters: written once by the Master, or taken from the admin's own text;
+//   master plan  the long term, over the whole scenario and all that was played: agendas, twists, clocks ("fronti");
+//   preparation  the medium term: the next scenes, with their clues, people, encounters and ways out.
+// The turn's planner gets the scene under way, the clocks and a few directions. Tables, formats and the admin's
+// panels are Cthulhu's (master_plans, session_preps); the texts and what they read are Pokérole's own.
+
+/** Tokens of each part (docs/AVANZAMENTO.md). The two wide calls are rare. */
+export const WIDE = {
+  /** The admin's own text, whole. */
+  script: 60_000,
+  scenario: 9_000, episodes: 30_000, summary: 1_100, facts: 6_000, people: 5_000, trainers: 5_000, recent: 12_000, previousPlan: 6_000, longTerm: 6_000, prep: 5_000,
+} as const;
+/** What a turn gets of all this. */
+export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, prep: 4_000 } as const;
+export const WIDE_OUT = { scenario: 20_000, plan: 12_000, prep: 16_000 } as const;
+/** Characters of a scenario the admin brings along. */
+export const SCRIPT_MAX = 200_000;
+
+/** Story turns between two plans, between two preparations, and the fewest before an unforced preparation. */
+const PLAN_EVERY = 30;
+const PREP_EVERY = 10;
+const PREP_MIN = 6;
+/** Turns between two moves of the clocks, unless hours go by: the world must not run past the players. */
+const CLOCK_EVERY = 4;
+const CLOCK_HOURS = 4;
+/** Hours of silence after which it is a new session. */
+export const SESSION_GAP_MS = 6 * 60 * 60_000;
+
+/** Where the party is in the preparation, and the clocks as the server counts them: undone with the turns. */
+export interface Where { version: number; id: string; off: number; /** The turn the clocks last moved in. */ ticked?: number }
+export type Fronts = Record<string, Front>;
+
+/** What the director reads of the story, and the two things it keeps there. */
+export interface Desk {
+  sql: SqlStorage;
+  tx: <T>(f: () => T) => T;
+  llm: Llm;
+  enqueue(kind: string, payload: Record<string, unknown>): void;
+  notes(): string;
+  trainers(): Promise<{ names: string[]; region: string; text: string }>;
+  memory(): { summary: string; episodes: string[]; facts: string[]; people: Record<string, string> };
+  recent(): string[];
+  place(): string;
+  fronts(next?: Fronts): Fronts;
+  where(next?: Where | null): Where | null;
+}
+
+const now = () => new Date().toISOString();
+const list = (title: string, xs: string[]) => (xs.length ? `${title}: ${xs.join("; ")}` : "");
+
+export class Director {
+  constructor(private d: Desk) {}
+  private get sql() {
+    return this.d.sql;
+  }
+
+  // ---------- kept in the match ----------
+
+  private meta(key: string): string | null {
+    return this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = ?", key).toArray()[0]?.value ?? null;
+  }
+  private setMeta(key: string, value: string | null) {
+    if (value === null) this.sql.exec("DELETE FROM meta WHERE key = ?", key);
+    else this.sql.exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value);
+  }
+
+  scenario(): Scenario | null {
+    const v = this.meta("pk_scenario");
+    return v ? (JSON.parse(v) as Scenario) : null;
+  }
+  script(): string {
+    return this.meta("pk_script") ?? "";
+  }
+  private planRow(): PlanRow | undefined {
+    return this.sql.exec<PlanRow>("SELECT * FROM master_plans ORDER BY version DESC LIMIT 1").toArray()[0];
+  }
+  private plan(): Record<string, unknown> | null {
+    const r = this.planRow();
+    return r ? (JSON.parse(r.plan_json) as Record<string, unknown>) : null;
+  }
+  prepNow(): { row: PrepRow; prep: Prep; scene: Scene } | null {
+    const row = this.sql.exec<PrepRow>("SELECT * FROM session_preps ORDER BY version DESC LIMIT 1").toArray()[0];
+    if (!row) return null;
+    const prep = JSON.parse(row.prep_json) as Prep;
+    const w = this.d.where();
+    return { row, prep, scene: currentScene(prep, w?.version === row.version ? w.id : null) };
+  }
+  offPlan(): number {
+    return this.d.where()?.off ?? 0;
+  }
+  private lastDone(): number {
+    return this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
+  }
+  private turnsSince(id: number): number {
+    return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", id).one().n;
+  }
+
+  // ---------- before the opening ----------
+
+  /** A new story: whatever was planned for another one goes. */
+  begin(script: string) {
+    for (const k of ["pk_scenario", "plan_trigger", "plan_deviation", "prep_pending", "prep_error", "prep_notes", "prep_off_plan_runs", "plan_error"]) this.setMeta(k, null);
+    this.setMeta("pk_script", script || null);
+    this.sql.exec("DELETE FROM master_plans");
+    this.sql.exec("DELETE FROM session_preps");
+  }
+
+  /** Scenario, plan, first preparation: each kept as soon as it is there, so a new try goes on from the missing one. */
+  async ready(turnId: number, step: (name: string) => void): Promise<void> {
+    if (!this.scenario()) {
+      step("scenario");
+      const t = await this.d.trainers();
+      const user = render([
+        block("testo_scenario", this.scriptText()),
+        block("indicazioni", this.d.notes() || (this.script() ? "Nessuna: segui il testo." : "Nessuna: scegli tu.")),
+        block("regione", t.region || "Scegli tu, e resta coerente."),
+        block("allenatori", t.text),
+      ]);
+      const s = await askJson(this.d.llm, turnId, "pk_scenario", SCENARIO, user, ScenarioSchema, { maxTokens: WIDE_OUT.scenario, temperature: this.script() ? 0.3 : 0.9 }, unfinished);
+      this.setMeta("pk_scenario", JSON.stringify(s));
+    }
+    if (!this.planRow()) {
+      step("master_plan");
+      await this.writePlan("start", turnId);
+    }
+    if (!this.prepNow()) {
+      step("session_prep");
+      await this.writePrep("inizio", turnId);
+    }
+    // Told again after an undo, the state is the one of before: the clocks are the plan's.
+    if (!Object.keys(this.d.fronts()).length) this.syncFronts();
+  }
+
+  /** Turns taken back: what was planned knowing them goes with them. The opening keeps its preparations. */
+  takenBack(turnId: number, opening: boolean) {
+    if (!opening) {
+      this.sql.exec("DELETE FROM master_plans WHERE based_on_turn >= ? AND trigger <> 'admin'", turnId);
+      this.sql.exec("DELETE FROM session_preps WHERE based_on_turn >= ?", turnId);
+    }
+    this.syncFronts();
+  }
+
+  // ---------- the calls ----------
+
+  private scriptText = () => firstLines(this.script().split("\n"), WIDE.script);
+
+  /** The whole adventure and all that was played: what both wide calls read. */
+  private async story() {
+    const m = this.d.memory();
+    const t = await this.d.trainers();
+    return [
+      block("scenario", firstLines(renderScenario(this.scenario()!), WIDE.scenario)),
+      block("testo_scenario", this.scriptText()),
+      block("indicazioni", this.d.notes()),
+      block("episodi", lastLines(m.episodes.map((e, i) => `${i + 1}. ${e}`), WIDE.episodes)),
+      block("riassunto", firstLines(m.summary.split("\n"), WIDE.summary)),
+      block("fatti", lastLines(m.facts.map((f) => `- ${f}`), WIDE.facts)),
+      block("persone", lastLines(Object.entries(m.people).map(([n, c]) => `- ${n}: ${c}`), WIDE.people)),
+      block("allenatori", firstLines(t.text.split("\n"), WIDE.trainers)),
+      block("fronti", renderFronts(this.d.fronts())),
+      block("dove_sono", this.d.place()),
+      block("recenti", lastLines(this.d.recent(), WIDE.recent)),
+    ];
+  }
+
+  private async writePlan(trigger: PlanTrigger, turnId: number | null): Promise<void> {
+    const prev = this.planRow();
+    const basedOn = turnId ?? this.lastDone();
+    const pn = this.prepNow();
+    const locked = prev?.locked_json ? (JSON.parse(prev.locked_json) as LockedPlan) : { fields: [], items: [] };
+    const why = trigger === "start" ? "L'avventura sta per cominciare: prepara il piano di tutto lo scenario."
+      : trigger === "deviation" ? `Chi prepara le scene dice che la storia ha lasciato il piano: ${this.meta("plan_deviation") ?? ""}`
+      : trigger === "front" ? "Un orologio è arrivato alla fine: fai succedere ciò che prevedeva e ripensa il piano."
+      : trigger === "chapter" ? "Il gruppo è passato a un altro capitolo dello scenario."
+      : trigger === "admin" ? "Lo chiede chi conduce il tavolo." : "Aggiornamento periodico.";
+    const user = render([
+      ...(await this.story()),
+      block("preparazione_attuale", pn ? firstLines(prepMarkdown(pn.prep, pn.row).split("\n"), WIDE.prep) : ""),
+      block("master_plan_precedente", prev ? firstLines(planMarkdown(JSON.parse(prev.plan_json) as Record<string, unknown>, null, prev).split("\n"), WIDE.previousPlan) : ""),
+      block("bloccate", locked.fields.length || locked.items.length ? JSON.stringify(locked) : ""),
+      block("compito", why),
+    ]);
+    const { valutazione, ...body } = await askJson(this.d.llm, turnId, "pk_master_plan", MASTER_PLAN, user, MasterPlanSchema, { maxTokens: WIDE_OUT.plan, temperature: 0.5, reasoning: "medium" });
+    this.d.tx(() => {
+      if (!this.stillThere(basedOn, turnId)) return;
+      // The admin may have changed it while the model was writing.
+      const cur = this.planRow();
+      const keep = cur?.locked_json ? (JSON.parse(cur.locked_json) as LockedPlan) : locked;
+      const json = JSON.stringify(applyLocks(body, cur ? (JSON.parse(cur.plan_json) as Record<string, unknown>) : {}, keep));
+      this.sql.exec(
+        "INSERT INTO master_plans (version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (cur?.version ?? 0) + 1, basedOn, trigger, json, valutazione ? JSON.stringify(valutazione) : null, estimateTokens(json), cur?.locked_json ?? null, now(),
+      );
+      this.syncFronts();
+    });
+  }
+
+  private async writePrep(trigger: PrepTrigger, turnId: number | null): Promise<Prep | null> {
+    const basedOn = turnId ?? this.lastDone();
+    const prev = this.prepNow();
+    const plan = this.planRow();
+    const notes = this.meta("prep_notes");
+    const off = this.offPlan();
+    const user = render([
+      ...(await this.story()),
+      block("lungo_termine", plan ? firstLines(planMarkdown(JSON.parse(plan.plan_json) as Record<string, unknown>, null, plan).split("\n"), WIDE.longTerm) : ""),
+      block("preparazione_precedente", prev ? firstLines([`Il gruppo è arrivato alla scena ${prev.scene.id}, «${prev.scene.titolo}»${off ? `, ed è fuori dalle scene preparate da ${off} turni` : ""}.`, ...prepMarkdown(prev.prep, prev.row).split("\n")], WIDE.prep) : ""),
+      block("note_admin", notes ?? ""),
+      block("compito", trigger === "inizio" ? "L'avventura non è ancora cominciata: la prima scena è l'inizio dello scenario." : `Motivo della preparazione: ${trigger.replace(/_/g, " ")}.`),
+    ]);
+    const prep = await askJson(this.d.llm, turnId, "pk_session_prep", SESSION_PREP, user, PrepSchema, { maxTokens: WIDE_OUT.prep, temperature: 0.6, reasoning: "medium" });
+    // Chapters are counted from 1 in what the model reads and writes, from 0 in here, as in Cthulhu.
+    const chapters = this.scenario()!.capitoli.length;
+    for (const s of prep.scene) {
+      s.sezioni = [];
+      s.capitolo = s.capitolo !== null && s.capitolo >= 1 && s.capitolo <= chapters ? s.capitolo - 1 : (prev?.scene.capitolo ?? 0);
+    }
+    if (prep.passaggio_capitolo?.verso_capitolo) prep.passaggio_capitolo.verso_capitolo -= 1;
+    return this.d.tx(() => {
+      if (!this.stillThere(basedOn, turnId)) return null;
+      const json = JSON.stringify(prep);
+      const version = this.sql.exec<{ n: number }>("SELECT coalesce(max(version), 0) + 1 AS n FROM session_preps").one().n;
+      this.sql.exec(
+        "INSERT INTO session_preps (version, based_on_turn, trigger, chapter_ord, prep_json, notes, tokens, context_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        version, basedOn, trigger, currentScene(prep, null).capitolo, json, notes, estimateTokens(json), estimateTokens(user), now(),
+      );
+      this.d.where({ version, id: prep.scena_corrente, off: 0, ticked: this.d.where()?.ticked });
+      if (this.meta("prep_notes") === notes) this.setMeta("prep_notes", null);
+      return prep;
+    });
+  }
+
+  /** Undone in the meantime: a plan that knows turns which no longer exist is thrown away. */
+  private stillThere(basedOn: number, turnId: number | null): boolean {
+    return turnId !== null || !basedOn || this.sql.exec("SELECT 1 FROM turns WHERE id = ? AND status = 'done'", basedOn).toArray().length > 0;
+  }
+
+  /** The plan's clocks, with the steps the server has counted. */
+  private syncFronts() {
+    const plan = this.plan();
+    this.d.fronts(plan ? frontsFromPlan((Array.isArray(plan.orologi) ? plan.orologi : []) as Record<string, unknown>[], this.d.fronts()) : {});
+  }
+
+  // ---------- when they are written again ----------
+
+  queuePlan(trigger: PlanTrigger) {
+    if (this.meta("plan_trigger")) return;
+    this.setMeta("plan_trigger", trigger);
+    this.d.enqueue("pk_plan", { at: now() });
+  }
+
+  queuePrep(trigger: PrepTrigger, force = false) {
+    if (this.meta("prep_pending")) return;
+    const last = this.prepNow()?.row;
+    if (!force && last && this.turnsSince(last.based_on_turn) < PREP_MIN) return;
+    this.setMeta("prep_pending", trigger);
+    this.d.enqueue("pk_prep", { trigger, at: now() });
+  }
+
+  /** In the background: a failure is written down for the admin, not tried again (it would cost the whole call). */
+  async runPlan(): Promise<void> {
+    const trigger = (this.meta("plan_trigger") as PlanTrigger | null) ?? "periodic";
+    try {
+      await this.writePlan(trigger, null);
+      this.setMeta("plan_error", null);
+    } catch (err) {
+      this.setMeta("plan_error", String(err instanceof Error ? err.message : err).slice(0, 400));
+      return;
+    } finally {
+      this.setMeta("plan_trigger", null);
+      this.setMeta("plan_deviation", null);
+    }
+    this.queuePrep("lungo_termine", true);
+  }
+
+  async runPrep(trigger: PrepTrigger): Promise<void> {
+    let prep: Prep | null;
+    try {
+      prep = await this.writePrep(trigger, null);
+      this.setMeta("prep_error", null);
+    } catch (err) {
+      this.setMeta("prep_error", String(err instanceof Error ? err.message : err).slice(0, 400));
+      return;
+    } finally {
+      this.setMeta("prep_pending", null);
+    }
+    // Off the prepared scenes twice in a row, or told so: the long term thinks again. Never after its own preparation.
+    const runs = trigger === "fuori_piano" ? Number(this.meta("prep_off_plan_runs") ?? 0) + 1 : 0;
+    this.setMeta("prep_off_plan_runs", String(runs));
+    if (prep && trigger !== "lungo_termine" && (prep.rifare_lungo_termine?.serve || runs >= 2)) {
+      this.setMeta("plan_deviation", prep.rifare_lungo_termine?.motivo || "il gruppo è uscito due volte dalle scene preparate");
+      this.setMeta("prep_off_plan_runs", "0");
+      this.queuePlan("deviation");
+    }
+  }
+
+  /** What the turn's plan says of clocks and scenes. In the same transaction as its telling. */
+  apply(plan: Pick<Plan, "fronti" | "scena_preparata" | "ore">, turnId: number): { chapter: boolean; completed: boolean; advanced: boolean } {
+    const fronts = this.d.fronts();
+    let completed = false;
+    let advanced = false;
+    const last = this.d.where()?.ticked;
+    const time = last === undefined || plan.ore >= CLOCK_HOURS || this.turnsSince(last) >= CLOCK_EVERY - 1;
+    // One step a turn each, whatever was asked.
+    for (const key of new Set((time ? plan.fronti : []).map(({ id }) => (id.startsWith(FRONT_PREFIX) ? id : FRONT_PREFIX + id)))) {
+      const f = fronts[key];
+      if (!f || f.passi_fatti >= f.passi_totali) continue;
+      f.passi_fatti++;
+      advanced = true;
+      completed ||= f.passi_fatti >= f.passi_totali;
+    }
+    if (advanced) this.d.fronts(fronts);
+    const pn = this.prepNow();
+    if (!pn) return { chapter: false, completed, advanced };
+    const to = plan.scena_preparata.trim().toLowerCase();
+    const next = pn.prep.scene.find((s) => s.id === to);
+    this.d.where({ version: pn.row.version, id: (next ?? pn.scene).id, off: next ? 0 : to.startsWith("fuori") ? this.offPlan() + 1 : this.offPlan(), ticked: advanced ? turnId : last });
+    return { chapter: !!next && next.capitolo !== pn.scene.capitolo, completed, advanced };
+  }
+
+  /** After a turn: is it time to think again? */
+  upkeep(moved: ReturnType<Director["apply"]>, silence: number) {
+    const plan = this.planRow();
+    if (!plan) return;
+    if (moved.completed) this.queuePlan("front");
+    else if (moved.chapter) this.queuePlan("chapter");
+    else if (this.turnsSince(this.sql.exec<{ n: number }>("SELECT max(based_on_turn) AS n FROM master_plans").one().n) >= PLAN_EVERY) this.queuePlan("periodic");
+    // A new plan brings its own preparation.
+    if (this.meta("plan_trigger")) return;
+    const pn = this.prepNow();
+    if (!pn) return this.queuePrep("scene_finite", true);
+    const outOfScenes = pn.prep.scene.at(-1)!.id === pn.scene.id || pn.scene.uscite.every((u) => u.verso === "capitolo_successivo" || u.verso === "fine");
+    if (this.offPlan() >= 2) this.queuePrep("fuori_piano");
+    else if (outOfScenes) this.queuePrep("scene_finite");
+    else if (silence > SESSION_GAP_MS) this.queuePrep("nuova_sessione");
+    else if (moved.advanced) this.queuePrep("fronte");
+    else if (this.turnsSince(pn.row.based_on_turn) >= PREP_EVERY) this.queuePrep("periodico");
+  }
+
+  // ---------- what a turn gets ----------
+
+  forTurn(names: string[]) {
+    const s = this.scenario();
+    const plan = this.plan();
+    const pn = this.prepNow();
+    return [
+      block("scenario", s ? firstLines(renderChapter(s, pn?.scene.capitolo ?? 0), TURN.scenario) : ""),
+      block("lungo_termine", plan ? firstLines(renderLongTermForTurn(plan, names).split("\n"), TURN.longTerm) : ""),
+      block("fronti", firstLines(renderFronts(this.d.fronts()).split("\n"), TURN.fronts)),
+      block("preparazione", pn ? firstLines(renderPrepForTurn(pn.prep, pn.scene, { wide: true }).split("\n"), TURN.prep) : ""),
+    ];
+  }
+
+  /** How it begins. The narrator reads it too: never a prepared scene, which holds secrets. */
+  openingText(): string {
+    const o = this.scenario()!.inizio;
+    return [o.luogo, o.momento, o.situazione, o.gancio].filter(Boolean).join(". ");
+  }
+
+  // ---------- the admin ----------
+
+  requestPrep(notes: string | null) {
+    if (!this.prepNow()) throw new Error("bad_request: prima avvia la storia");
+    if (this.meta("prep_pending") || this.meta("plan_trigger")) throw new Error("bad_request: una preparazione è già in corso");
+    this.setMeta("prep_notes", notes?.trim().slice(0, 2_000) || null);
+    this.queuePrep("admin", true);
+  }
+  requestPlan() {
+    if (!this.planRow()) throw new Error("bad_request: prima avvia la storia");
+    this.queuePlan("admin");
+  }
+  /** The admin's own words on the plan were saved: its clocks follow. */
+  planSaved() {
+    this.syncFronts();
+  }
+  planError = () => this.meta("plan_error");
+}
+
+/** An answer cut short by its limit is repaired as JSON, and would leave the adventure without its end. */
+const unfinished = (s: Scenario) => (s.capitoli.length < 2 ? "servono almeno 2 capitoli" : !s.persone.length || !s.finale ? "è incompleta: mancano le persone o il finale. Usa frasi più brevi" : null);
+
+const chapterLines = (c: Scenario["capitoli"][number], n: number) => [
+  `Capitolo ${n + 1}. ${c.titolo}${c.luogo ? ` (${c.luogo})` : ""}`,
+  c.cosa_succede,
+  list("Situazioni", c.situazioni), list("Indizi", c.indizi), list("Incontri", c.incontri),
+  c.passaggio ? `Si passa oltre quando: ${c.passaggio}` : "",
+];
+const person = (p: Scenario["persone"][number]) => `Persona: ${p.nome}, ${p.ruolo}. Vuole: ${p.vuole}. Nasconde: ${p.nasconde}. Voce: ${p.voce}`;
+const place = (l: Scenario["luoghi"][number]) => `Luogo: ${l.nome} (${l.tipo}). ${l.cosa_c_e} Segreto: ${l.segreto}`;
+
+/** The whole scenario, line by line, the most important first. */
+export function renderScenario(s: Scenario): string[] {
+  return [
+    `${s.titolo}. ${s.premessa}`,
+    s.verita ? `La verità: ${s.verita}` : "",
+    ...s.capitoli.flatMap(chapterLines),
+    s.finale ? `Finale: ${s.finale}` : "",
+    ...s.gruppi.map((g) => `Gruppo: ${g.nome}. Vuole: ${g.vuole}. Come agisce: ${g.come}`),
+    ...s.persone.map(person), ...s.luoghi.map(place),
+    ...s.palestre.map((g) => `Palestra: ${g.luogo}, ${g.capo}, tipo ${g.tipo}. ${g.prova}`),
+    ...s.sorprese.map((x) => `Sorpresa possibile: ${x}`),
+  ].filter(Boolean);
+}
+
+/** What a turn needs of it: the chapter under way, what comes after in a line, people and places while they fit. */
+export function renderChapter(s: Scenario, at: number): string[] {
+  const c = s.capitoli[at] ?? s.capitoli[0];
+  const next = s.capitoli[at + 1];
+  return [
+    `${s.titolo}. ${s.premessa}`,
+    ...(c ? chapterLines(c, at) : []),
+    next ? `Capitolo dopo: ${next.titolo}.` : "",
+    ...s.luoghi.map(place), ...s.persone.map(person),
+  ].filter(Boolean);
+}
+export type ScenarioInput = z.input<typeof ScenarioSchema>;

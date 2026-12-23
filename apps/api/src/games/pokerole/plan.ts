@@ -1,0 +1,123 @@
+import { z } from "zod";
+
+import { coverage, isRepeat, repeatedIn, samePerson, type Told } from "../../match/repeats";
+import { clip } from "../../match/prep";
+import { LEVELS, PLACES } from "./encounters";
+
+// What the planner answers (prompts.ts), read with patience: too long is shortened, unknown fields are ignored, a
+// bad item is dropped without losing the rest. The server decides what becomes of it (story.ts).
+
+const S = (n: number) => z.coerce.string().trim().transform((x) => clip(x, n));
+/** A list where a wrong item disappears instead of spoiling everything. */
+const List = <T extends z.ZodTypeAny>(item: T, max: number) =>
+  z.preprocess((v) => (Array.isArray(v) ? v : v ? [v] : []), z.array(z.unknown()))
+    .transform((xs) => xs.flatMap((x) => { const r = item.safeParse(x); return r.success ? [r.data as z.infer<T>] : []; }).slice(0, max));
+const Text = (n: number) => S(n).pipe(z.string().min(1));
+const maybe = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => (v && typeof v === "object" && Object.keys(v).length ? v : null), t.nullable().catch(null));
+const Level = z.enum(LEVELS).catch("normale");
+const Bool = z.boolean().catch(false).default(false);
+
+export const PlanSchema = z.object({
+  giocate: List(z.object({ chi: Text(60), cosa_cambia: S(400).default("") }), 8),
+  tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: Text(30), abilita: Text(30), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default("") }), 6),
+  fatti: List(Text(500), 8),
+  pokemon: List(z.object({ nome: Text(60), gesto: Text(240) }), 2),
+  dettagli: List(Text(240), 5),
+  scena: maybe(z.object({
+    luogo: S(120).default(""), momento: S(60).default(""), meteo: S(80).default(""), presenti: List(Text(80), 8),
+    ambiente: z.enum(PLACES).nullable().catch(null).default(null), centro: Bool, negozio: Bool,
+  })),
+  ore: z.coerce.number().catch(0).transform((n) => Math.min(24 * 14, Math.max(0, Math.round(n)))).default(0),
+  incontro: maybe(z.object({ chi: Text(60), specie: List(Text(60), 3), livello: Level, obbligata: Bool })),
+  lotta: maybe(z.object({ chi: Text(60), avversario: Text(120), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool })),
+  chiudi_incontri: List(z.object({ chi: Text(60), esito: z.enum(["evitato", "fugge", "si_unisce"]).catch("evitato") }), 4),
+  /** Medicines used in the telling, and a stop at the Center: the server does them for real. */
+  usa: List(z.object({ chi: Text(60), strumento: Text(80), su: S(60).default("") }), 6),
+  cura: List(Text(60), 6),
+  premi: List(z.object({ chi: Text(60), tipo: z.enum(["soldi", "strumento"]), cosa: S(80).default(""), quanti: z.coerce.number().int().min(1).max(5_000).catch(1).default(1) }), 4),
+  traguardi: List(z.object({ chi: Text(60), numero: z.coerce.number().int().min(1).max(8) }), 3),
+  /** The prepared scene the party is in at the end of the turn, or "fuori"; the clocks that moved on (direction.ts). */
+  scena_preparata: S(20).default(""),
+  fronti: List(z.object({ id: Text(60) }), 3),
+  ricorda: List(Text(300), 3),
+  persone: List(z.object({ nome: Text(60), scheda: Text(400) }), 4),
+  rifiuti: List(z.object({ chi: Text(60), motivo: Text(300) }), 4),
+  chiusura: S(400).default(""),
+});
+export type Plan = z.infer<typeof PlanSchema>;
+
+/** The whole adventure (direction.ts): the Master's own, or the admin's text put in order. */
+export const ScenarioSchema = z.object({
+  titolo: S(120).default(""), premessa: S(900).default(""), verita: S(1_200).default(""),
+  inizio: z.object({ luogo: S(160).default(""), momento: S(80).default(""), situazione: S(700).default(""), gancio: S(500).default("") }),
+  capitoli: List(z.object({
+    titolo: Text(120), luogo: S(160).default(""), cosa_succede: S(1_200).default(""), situazioni: List(Text(300), 6), indizi: List(Text(300), 6), incontri: List(Text(240), 6), passaggio: S(400).default(""),
+  }), 10),
+  luoghi: List(z.object({ nome: Text(80), tipo: S(80).default(""), cosa_c_e: S(400).default(""), segreto: S(300).default("") }), 14),
+  persone: List(z.object({ nome: Text(80), ruolo: S(160).default(""), vuole: S(300).default(""), nasconde: S(300).default(""), voce: S(160).default("") }), 16),
+  gruppi: List(z.object({ nome: Text(80), vuole: S(300).default(""), come: S(300).default("") }), 4),
+  palestre: List(z.object({ luogo: Text(80), capo: S(80).default(""), tipo: S(40).default(""), prova: S(300).default("") }), 8),
+  sorprese: List(Text(300), 6),
+  finale: S(700).default(""),
+});
+export type Scenario = z.infer<typeof ScenarioSchema>;
+
+export const SummarySchema = z.object({
+  riassunto: S(3_500).pipe(z.string().min(20)),
+  episodio: S(1_800).default(""),
+  fatti: List(Text(300), 40),
+});
+
+export function parse<T extends z.ZodTypeAny>(schema: T, raw: unknown): { ok: true; value: z.infer<T> } | { ok: false; error: string } {
+  const r = schema.safeParse(raw);
+  return r.success ? { ok: true, value: r.data } : { ok: false, error: r.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+}
+
+const STILL = /\b(ripete|ribadisce|nulla cambia|niente cambia|non cambia (nulla|niente)|non succede (nulla|niente)|tutto (resta|rimane) (com'era|uguale))/i;
+
+/**
+ * Why this plan cannot be told as it is; null = fine. Above everything: whoever did something changes something
+ * (Riccardo, 23/12/2026), and it is not what the players already know.
+ */
+export function wrong(plan: Plan, players: string[], past: Told, rolled: boolean): string | null {
+  if (plan.tiri.length && !rolled) return null;
+  if (!plan.fatti.length) return "\"fatti\" è vuoto: scrivi che cosa succede adesso";
+  for (const p of players) {
+    if (plan.rifiuti.some((r) => samePerson(r.chi, p))) continue;
+    const g = plan.giocate.find((x) => samePerson(x.chi, p));
+    if (!g?.cosa_cambia) return `in "giocate" manca ${p}: scrivi che cosa cambia nella scena con la sua giocata, e mettilo nei fatti`;
+    if (STILL.test(g.cosa_cambia) || coverage(g.cosa_cambia, past) >= 0.6) return `la giocata di ${p} lascia la scena com'era («${g.cosa_cambia}»): serve un fatto nuovo, che non è in <recenti>`;
+  }
+  if (plan.fatti.every((f) => repeatedIn(f, past).share >= 0.6)) return "tutti i fatti ripetono cose già dette in <recenti>: fai succedere qualcosa di nuovo";
+  return null;
+}
+
+/** Details the players have already read are not worth telling again. */
+export function freshen(plan: Plan, past: Told) {
+  plan.dettagli = plan.dettagli.filter((d) => !isRepeat(d, past));
+}
+
+const HITS = ["un colpo leggero", "un colpo netto", "un colpo duro"];
+/** A line of the battle without its numbers, for who tells it: what came of it stays. */
+export const inWords = (text: string) => text
+  .replace(/ Sigillo: [^.!]*[.!]/g, "")
+  .replace(/ (?:Precisione|Lancio|Medicina|Percezione): \d+ success[oi](?: su \d+)?(?:, in tutto \d+ su \d+)?(?:, \d+ (?:perché è indebolito|tolt[oi]))?(?:: ([^.]+))?\./g, (_, tail?: string) => (tail ? ` ${tail[0]!.toUpperCase()}${tail.slice(1)}.` : " Ci riesce."))
+  .replace(/: \d+ success[oi](?: su \d+)?(?:, in tutto \d+ su \d+)?(?=[.:])/g, "")
+  .replace(/: (\d+) dann[oi]\b/g, (_, n: string) => `: ${HITS[Number(n) - 1] ?? "un colpo durissimo"}`)
+  .replace(/\b(?:con 1 PS|a 1 PS)\b/g, "per un soffio").replace(/Al blocco restano \d+ PS/g, "Il blocco regge ancora").replace(/\b\d+ PS\b/g, "un po' di forze");
+
+const DOWN = /\b(svien\w*|svenut\w*|esaust\w*|al tappeto|crolla\w*|non si rialz\w*|sconfitt\w*|k\.?o\b|perde i sensi|privo di sensi|priva di sensi|fuori combattimento|non può più lottare)/i;
+const CAUGHT = /\b(cattur\w*|la ball (si chiude|scatta)|sigill\w*)/i;
+const UP = /(?<!\bnon )\b(si (rialza|rimette in piedi|risolleva)|(è|resta) ancora in piedi|torna in piedi)\b/i;
+/** Whoever this round left on the ground stays there: a sentence that has them rise again gives way to the fact. */
+export function staysDown(text: string, fallen: string[]): string {
+  if (!fallen.length || !UP.test(text)) return text;
+  const kept = (text.match(/[^.!?…\n]+(?:[.!?…]+[»"”]?|(?=\n)|$)\s*/g) ?? []).filter((s) => !UP.test(s)).join("").trim();
+  return [kept, ...fallen.filter((n) => !kept.includes(`${n} è a terra`)).map((n) => `${n} è a terra.`)].filter(Boolean).join(" ");
+}
+
+/** Takes out the sentences that tell what has not happened: someone down who is standing, a catch that never was. */
+export function onlyFacts(text: string, standing: string[], caught: boolean): string {
+  const sentences = text.match(/[^.!?…\n]+(?:[.!?…]+[»"”]?|(?=\n)|$)\s*/g) ?? [];
+  return sentences.filter((s) => !(DOWN.test(s) && standing.some((n) => s.toLowerCase().includes(n.toLowerCase()))) && !(!caught && CAUGHT.test(s) && !/\b(non|libera|scappa|manca|evita|quasi)\b/i.test(s))).join("").replace(/[ \t]+/g, " ").trim();
+}

@@ -168,3 +168,20 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | `DELETE /matches/:id/pokerole/arena` | giocatore | Chiude la lotta |
 | `POST /admin/matches/:id/pokerole/trainers/:tid/give` | admin | Una cosa sola tra `{ pokemon: { species, rank, nickname? } }`, `{ item: { id, qty } }`, `{ money }` |
 | `DELETE /admin/matches/:id/pokerole/trainers/:tid` | admin | Cancella un allenatore con i suoi Pokémon |
+
+### Storia di Pokérole
+
+`GET` e `POST` della storia rispondono con la vista del giocatore: `{ begun, told, turn, step, messages, hidden, scene, checks, encounters, round, fight, can_undo }`. `messages` contiene solo quelli dopo `after`; `hidden` i numeri di quelli annullati. Scenario, piani e scene preparate non escono mai da qui.
+
+| Rotta | Chi | Cosa |
+| --- | --- | --- |
+| `GET /matches/:id/pokerole/story?after=N` | chi è nel gioco, admin | La storia |
+| `POST /matches/:id/pokerole/story?after=N` | giocatore | `{ do: "say" \| "ask", text }`, `{ do: "pass" \| "undo" \| "again" \| "retry" \| "center" }`, `{ do: "roll", check, will }`, `{ do: "fight", team, reactions }`, `{ do: "treat", item, pokemon }`, `{ do: "trade", action: "buy" \| "sell", item, qty, pocket? }` |
+| `GET /matches/:id/pokerole/story/shop` | giocatore | Cosa si vende, solo dove c'è un negozio |
+| `GET /matches/:id/pokerole/story/battle` | giocatore | La propria lotta, come quella dell'arena, con `tells` (il racconto dei round) |
+| `POST /matches/:id/pokerole/story/battle` | giocatore | `{ do: "choose", seq, choice }`, `{ do: "undo" \| "close", seq }`, `{ do: "react", reactions }`, `{ do: "ball", seq, item }` a lotta vinta |
+| `GET /matches/:id/pokerole/story/battle/:trainerId` | chi è nel gioco | La lotta di un compagno, senza scelte |
+| `GET /admin/matches/:id/pokerole/story` | admin | Scenario, memoria, spesa, errore dell'ultimo master plan |
+| `POST /admin/matches/:id/pokerole/story` | admin | `{ do: "start", notes, script? }` (`script`: uno scenario proprio, fino a 200.000 caratteri), `{ do: "direct", text }`, `{ do: "proceed" \| "undo" \| "again" \| "retry" }` |
+
+Master plan e preparazione usano le stesse rotte di Call of Cthulhu: `/admin/matches/:id/master-plan`, `/master-plan/update`, `/session-prep`. Prima dell'avvio della storia le richieste di rifarli rispondono `400`.

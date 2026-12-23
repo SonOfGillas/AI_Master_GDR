@@ -83,14 +83,14 @@ describe("two games", () => {
     for (const [method, path, body] of [
       ["POST", `/admin/matches/${m}/start`],
       ["POST", `/admin/matches/${m}/god`, { text: "cambia la scena" }],
-      ["POST", `/admin/matches/${m}/session-prep`, {}],
-      ["POST", `/admin/matches/${m}/master-plan/update`],
       ["POST", `/admin/matches/${m}/chapter`],
       ["POST", `/admin/matches/${m}/rebuild`],
     ] as const) {
       const r = await call(method, path, body);
       expect([path, r.status, r.data.error]).toEqual([path, 409, "game_not_ready"]);
     }
+    // These two are Pokérole's own as well: nothing to plan before the story begins.
+    for (const path of [`/admin/matches/${m}/session-prep`, `/admin/matches/${m}/master-plan/update`]) expect((await call("POST", path, {})).data.message).toContain("prima avvia la storia");
     await runInDurableObject(env.MATCH.get(env.MATCH.idFromName(m)), async (_i: MatchDO, state) => {
       expect(state.storage.sql.exec("SELECT (SELECT count(*) FROM turns) + (SELECT count(*) FROM jobs) AS n").one().n).toBe(0);
     });

@@ -84,6 +84,75 @@ export class JobQueue {
     if (current === null || current > at) await this.storage.setAlarm(at);
   }
 
+  private nextDue(kinds?: string[]): JobRow | undefined {
+    const of = kinds ? ` AND kind IN (${kinds.map(() => "?").join(", ")})` : "";
+    return this.sql
+      .exec<JobRow>(`SELECT * FROM jobs WHERE status = 'queued' AND run_after <= ?${of} ORDER BY run_after, id LIMIT 1`, new Date().toISOString(), ...(kinds ?? []))
+      .toArray()[0];
+  }
+
+  /**
+   * For a handler with one long wait (a wide LLM call nobody at the table waits for): the short jobs of
+   * these kinds go on meanwhile, one at a time. A failed job keeps its own attempts, as always.
+   */
+  async alongside<T>(work: Promise<T>, kinds: string[], slice: Slice, everyMs = 400): Promise<T> {
+    let over = false;
+    const end = work.then(() => void (over = true), () => void (over = true));
+    while (!over) {
+      const job = this.nextDue(kinds);
+      if (job) await this.run(job, slice);
+      else await Promise.race([end, new Promise((r) => setTimeout(r, everyMs))]);
+    }
+    return work;
+  }
+
+  /** One job, its outcome written down. */
+  private async run(job: JobRow, slice: Slice): Promise<void | "continue"> {
+    this.sql.exec(
+      "UPDATE jobs SET status = 'running', attempts = attempts + 1, run_after = ? WHERE id = ?",
+      new Date().toISOString(),
+      job.id,
+    );
+    const handler = this.handlers[job.kind];
+    try {
+      if (!handler) throw new Error(`Nessun gestore per il job ${job.kind}`);
+      const result = await handler(JSON.parse(job.payload_json), job, slice);
+      if (result === "continue") {
+        // Progress is saved by the handler: requeue without spending an attempt.
+        this.sql.exec(
+          "UPDATE jobs SET status = 'queued', attempts = attempts - 1, last_error = NULL, run_after = ? WHERE id = ?",
+          new Date().toISOString(),
+          job.id,
+        );
+        return "continue";
+      }
+      this.sql.exec(
+        "UPDATE jobs SET status = 'done', last_error = NULL, finished_at = ? WHERE id = ?",
+        new Date().toISOString(),
+        job.id,
+      );
+    } catch (err) {
+      const attempts = job.attempts + 1;
+      const message = String(err instanceof Error ? err.message : err).slice(0, 1000);
+      if (attempts >= MAX_ATTEMPTS) {
+        this.sql.exec(
+          "UPDATE jobs SET status = 'failed', last_error = ?, finished_at = ? WHERE id = ?",
+          message,
+          new Date().toISOString(),
+          job.id,
+        );
+      } else {
+        const delay = BACKOFF_MS[attempts - 1] ?? 120_000;
+        this.sql.exec(
+          "UPDATE jobs SET status = 'queued', last_error = ?, run_after = ? WHERE id = ?",
+          message,
+          new Date(Date.now() + delay).toISOString(),
+          job.id,
+        );
+      }
+    }
+  }
+
   /** Called from the DO's alarm(): runs due jobs one at a time, then reschedules. */
   async runDue(maxJobs = 20): Promise<void> {
     const deadline = Date.now() + this.sliceMs;
@@ -92,56 +161,9 @@ export class JobQueue {
     this.sql.exec("UPDATE jobs SET status = 'queued' WHERE status = 'running' AND run_after < ?", staleBefore);
 
     for (let i = 0; i < maxJobs && !(i > 0 && slice.timeUp()); i++) {
-      const job = this.sql
-        .exec<JobRow>(
-          "SELECT * FROM jobs WHERE status = 'queued' AND run_after <= ? ORDER BY run_after, id LIMIT 1",
-          new Date().toISOString(),
-        )
-        .toArray()[0];
+      const job = this.nextDue();
       if (!job) break;
-      this.sql.exec(
-        "UPDATE jobs SET status = 'running', attempts = attempts + 1, run_after = ? WHERE id = ?",
-        new Date().toISOString(),
-        job.id,
-      );
-      const handler = this.handlers[job.kind];
-      try {
-        if (!handler) throw new Error(`Nessun gestore per il job ${job.kind}`);
-        const result = await handler(JSON.parse(job.payload_json), job, slice);
-        if (result === "continue") {
-          // Progress is saved by the handler: requeue without spending an attempt.
-          this.sql.exec(
-            "UPDATE jobs SET status = 'queued', attempts = attempts - 1, last_error = NULL, run_after = ? WHERE id = ?",
-            new Date().toISOString(),
-            job.id,
-          );
-          break;
-        }
-        this.sql.exec(
-          "UPDATE jobs SET status = 'done', last_error = NULL, finished_at = ? WHERE id = ?",
-          new Date().toISOString(),
-          job.id,
-        );
-      } catch (err) {
-        const attempts = job.attempts + 1;
-        const message = String(err instanceof Error ? err.message : err).slice(0, 1000);
-        if (attempts >= MAX_ATTEMPTS) {
-          this.sql.exec(
-            "UPDATE jobs SET status = 'failed', last_error = ?, finished_at = ? WHERE id = ?",
-            message,
-            new Date().toISOString(),
-            job.id,
-          );
-        } else {
-          const delay = BACKOFF_MS[attempts - 1] ?? 120_000;
-          this.sql.exec(
-            "UPDATE jobs SET status = 'queued', last_error = ?, run_after = ? WHERE id = ?",
-            message,
-            new Date(Date.now() + delay).toISOString(),
-            job.id,
-          );
-        }
-      }
+      if ((await this.run(job, slice)) === "continue") break;
     }
     await this.schedule();
   }

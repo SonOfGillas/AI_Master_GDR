@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { choiceOf, byRound, diceText, effect, groupOptions, latest, MAX_ACTIONS, REACTIONS, rollText, WILLS } from "./battle.js";
+import { choiceOf, byRound, diceText, effect, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
 import { capital } from "./data.js";
 import { HpBar, PkImage, TypeTag } from "./parts.jsx";
 import "./arena.css";
@@ -128,7 +128,7 @@ function Setup({ team, dex, campaignId, busy, onStart }) {
   );
 }
 
-function ReactionSelect({ value, onChange, disabled }) {
+export function ReactionSelect({ value, onChange, disabled }) {
   return (
     <label className="pk-field"><span>Quando viene attaccato</span>
       <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>{REACTIONS.map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select>
@@ -137,7 +137,11 @@ function ReactionSelect({ value, onChange, disabled }) {
   );
 }
 
-function Battle({ b, busy, act, table, campaignId }) {
+/**
+ * A battle on the page. `table` is where the choices go: the arena, or the story (Story.jsx), which also has Balls,
+ * the Master's telling and a way back to the story. `watching`: someone else's, without choices.
+ */
+export function Battle({ b, busy, act, table, campaignId, story = false, watching = false }) {
   const [effects, setEffects] = useState(stored);
   const top = useRef(null);
   const shown = useRef(b.seq);
@@ -171,27 +175,34 @@ function Battle({ b, busy, act, table, campaignId }) {
           <Fighter m={mine} campaignId={campaignId} field={b.me.field} title={b.me.name} />
         </div>
       </div>
+      {b.tells?.length > 0 && <blockquote className="pk-tell" aria-live="polite"><small className="muted">Round {b.tells.at(-1).round}</small>{b.tells.at(-1).text}</blockquote>}
       <section className="pk-news" aria-live="polite" aria-label="Cosa è successo">
         {news.length ? news.map((x, i) => <Line key={i} x={x} />) : <p className="muted">La lotta comincia.</p>}
       </section>
       {b.over ? (
         <div className={`pk-over ${b.over.result}`}>
-          <h3>{{ won: "Hai vinto!", lost: "Hai perso", even: "Nessun vincitore" }[b.over.result]}</h3>
+          <h3>{b.over.caught ? "Catturato!" : { won: "Hai vinto!", lost: "Hai perso", even: "Nessun vincitore" }[b.over.result]}</h3>
           <p>{capital(b.over.why)}.</p>
-          <button className="primary" disabled={busy} onClick={() => act(() => table.arenaClose())}>Nuova lotta</button>
+          {!watching && b.over.balls?.length > 0 && (
+            <>
+              <p>Puoi ancora provare a catturarlo, ma da svenuto è più difficile: niente aiuti per le ferite, e all&apos;inizio non si fiderà di te.</p>
+              <div className="pk-moves">{b.over.balls.map((o) => <BallButton key={o.item} o={o} busy={busy} send={() => act(() => table.ballAfter(b.seq, o.item))} />)}</div>
+            </>
+          )}
+          {!watching && <button className="primary" disabled={busy} onClick={() => act(() => table.arenaClose(b.seq))}>{story ? "Torna alla storia" : "Nuova lotta"}</button>}
         </div>
       ) : b.ask && <Choices key={b.seq} b={b} mine={mine} busy={busy} send={send} />}
-      <div className="pk-battle-tools">
+      {!watching && <div className="pk-battle-tools">
         {!b.over && <ReactionSelect value={b.reactions} disabled={busy} onChange={(r) => act(() => table.arenaReactions(r))} />}
         <div className="row-actions">
           <button disabled={busy || !b.can_undo} onClick={() => act(() => table.arenaUndo(b.seq))}>↶ Annulla l&apos;ultima scelta</button>
           <button aria-pressed={effects} onClick={flip}>Effetti: {effects ? "sì" : "no"}</button>
         </div>
-      </div>
+      </div>}
       {mine && <Details m={mine} />}
       <details className="pk-log">
         <summary>Diario della lotta</summary>
-        {byRound(b.log).map((r) => <div key={r.round}><h4>Round {r.round}</h4>{r.lines.map((x, i) => <Line key={i} x={x} />)}</div>)}
+        {byRound(b.log).map((r) => <div key={r.round}><h4>Round {r.round}</h4>{b.tells?.some((t) => t.round === r.round) && <p><em>{b.tells.find((t) => t.round === r.round).text}</em></p>}{r.lines.map((x, i) => <Line key={i} x={x} />)}</div>)}
       </details>
     </div>
   );
@@ -283,6 +294,7 @@ function Choices({ b, mine, busy, send }) {
           <div className="row-actions pk-tools">
             {g.pace.map((o) => <button key={o.type} disabled={busy} onClick={() => send(choiceOf(o))}>{o.type === "hold" ? "Aspetta" : "Finisci il round"}</button>)}
             {tool("bench", "Cambia", g.switches)}
+            {tool("balls", "Lancia una Ball", g.balls)}
             {tool("bag", "Strumenti", g.items)}
             {tool("will", "Volontà", g.wills)}
             {tool("exit", "Fuga o resa", g.exits)}
@@ -291,6 +303,12 @@ function Choices({ b, mine, busy, send }) {
         </>
       )}
       {panel === "bench" && <Bench list={g.switches} b={b} busy={busy} send={send} />}
+      {panel === "balls" && (
+        <>
+          <p className="muted">Costa un&apos;azione dell&apos;allenatore. Più il Pokémon è indebolito, più è facile: metà PS, 1 PS, problemi di stato.</p>
+          <div className="pk-moves">{g.balls.map((o) => <BallButton key={o.item} o={o} busy={busy} send={() => send(choiceOf(o))} />)}</div>
+        </>
+      )}
       {panel === "bag" && g.items.map((o) => <ItemRow key={o.item} o={o} nameOf={nameOf} busy={busy} send={send} />)}
       {panel === "will" && (
         <div className="pk-moves">{g.wills.map((o) => <button key={o.use} className="pk-choice" disabled={busy} onClick={() => send(choiceOf(o))}><strong>{WILLS[o.use][0]}</strong><small>{WILLS[o.use][1]}. Costa 1 punto Volontà.</small></button>)}</div>
@@ -306,6 +324,16 @@ function Choices({ b, mine, busy, send }) {
         </div>
       )}
     </section>
+  );
+}
+
+function BallButton({ o, busy, send }) {
+  return (
+    <button className="pk-choice" disabled={busy} onClick={send}>
+      <strong>{o.name} <small>×{o.qty}</small></strong>
+      {o.need > 0 && <small>Lancio: {diceText(o.dice)}, {o.need === 1 ? "serve" : "servono"} {needText(o.need)}</small>}
+      <small>{sealText(o)}</small>
+    </button>
   );
 }
 

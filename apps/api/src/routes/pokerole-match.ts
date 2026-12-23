@@ -1,3 +1,4 @@
+import { SCRIPT_MAX } from "../games/pokerole/direction";
 import { z } from "zod";
 
 import { campaignStub, directory, type Env } from "../env";
@@ -58,14 +59,35 @@ const ArenaBody = z.object({
   reactions: z.enum(ORDERS).default("chiedi"),
 }).strict();
 const Seq = z.number().int().min(1);
-const ChoiceBody = z.object({
-  seq: Seq,
-  choice: z.object({
-    type: z.enum(["move", "hold", "finish", "switch", "item", "flames", "ice", "flee", "leave", "take", "dodge", "clash", "will"]),
+const Choice = z.object({
+    type: z.enum(["ball", "move", "hold", "finish", "switch", "item", "flames", "ice", "flee", "leave", "take", "dodge", "clash", "will"]),
     move: z.string().max(80).optional(), hits: z.number().int().min(1).max(5).optional(), to: z.string().max(80).optional(), when: z.enum(["now", "end"]).optional(),
     item: z.string().max(80).optional(), target: z.string().max(80).optional(), qty: z.number().int().min(1).max(20).optional(), use: z.enum(["pain", "luck", "fate"]).optional(),
-  }).strict(),
-}).strict();
+  }).strict();
+const ChoiceBody = z.object({ seq: Seq, choice: Choice }).strict();
+
+// The story (phase 5): one address for what a player does, one for what only the admin may.
+const Said = z.string().trim().min(1).max(4_000);
+const Id = z.string().max(80);
+const Order = z.enum(ORDERS);
+const TurnActs = [z.object({ do: z.literal("undo") }), z.object({ do: z.literal("again") }), z.object({ do: z.literal("retry") })] as const;
+const StoryBody = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("say"), text: Said }), z.object({ do: z.literal("pass") }), z.object({ do: z.literal("ask"), text: Said }),
+  z.object({ do: z.literal("roll"), check: Id, will: z.boolean().default(false) }), ...TurnActs,
+  z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi") }),
+  z.object({ do: z.literal("center") }),
+  z.object({ do: z.literal("treat"), item: Id, pokemon: Id }),
+  z.object({ do: z.literal("trade"), action: z.enum(["buy", "sell"]), item: Id, qty: z.number().int().min(1).max(99), pocket: Pocket.optional() }),
+]);
+const AdminBody = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("direct"), text: Said.max(600) }), ...TurnActs,
+]);
+const BattleBody = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("choose"), seq: Seq, choice: Choice }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),
+  z.object({ do: z.literal("ball"), seq: Seq, item: Id }), z.object({ do: z.literal("close"), seq: Seq }),
+]);
+/** The last message the page already has. */
+const after = (request: Request) => Math.max(0, Number(new URL(request.url).searchParams.get("after")) || 0);
 
 /** The tables of creation: the page does its sums with these, and the server checks them again. */
 const RULES = {
@@ -131,6 +153,14 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
   ],
   ["POST", "/matches/:id/pokerole/arena/undo", async ({ request, stub, keyHash }) => text(await stub.pkArenaUndo(player(keyHash), (await parseBody(request, z.object({ seq: Seq }))).seq))],
   ["PUT", "/matches/:id/pokerole/arena/reactions", async ({ request, stub, keyHash }) => text(await stub.pkArenaReact(player(keyHash), (await parseBody(request, z.object({ reactions: z.enum(ORDERS) }))).reactions))],
+  ["GET", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStory(keyHash, after(request), keyHash === null))],
+  ["POST", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStoryDo(player(keyHash), await parseBody(request, StoryBody), after(request), false))],
+  ["GET", "/matches/:id/pokerole/story/shop", async ({ stub }) => text(await stub.pkStoryShop())],
+  ["GET", "/matches/:id/pokerole/story/battle", async ({ stub, keyHash }) => text(await stub.pkStoryBattle(keyHash, null))],
+  ["POST", "/matches/:id/pokerole/story/battle", async ({ request, stub, keyHash }) => text(await stub.pkStoryBattleDo(player(keyHash), await parseBody(request, BattleBody)))],
+  ["GET", "/matches/:id/pokerole/story/battle/:id", async ({ stub, params, keyHash }) => text(await stub.pkStoryBattle(keyHash, params[1]!))],
+  ["GET", "/admin/matches/:id/pokerole/story", async ({ stub }) => text(await stub.pkStorySecrets())],
+  ["POST", "/admin/matches/:id/pokerole/story", async ({ request, stub }) => text(await stub.pkStoryDo(null, await parseBody(request, AdminBody), after(request), true))],
   ["DELETE", "/admin/matches/:id/pokerole/trainers/:id", async ({ stub, params }) => text(await stub.pkRemove(null, params[1]!))],
   [
     "POST",

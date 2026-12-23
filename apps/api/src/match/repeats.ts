@@ -71,8 +71,9 @@ export function repeatedIn(text: string, past: Told): { share: number; sentences
 /**
  * Takes the repeated sentences out, leaving quotes balanced. Everything repeated: the text stays as it is. What the
  * rest needs to be understood stays too: the first sentence of a paragraph (it says who), and who is about to speak.
+ * `scenery`: a first sentence that names nobody ("The sea beats on the rocks") may go as well.
  */
-export function cutRepeats(text: string, past: Told): { text: string; cut: string[] } {
+export function cutRepeats(text: string, past: Told, scenery = false): { text: string; cut: string[] } {
   const cut: string[] = [];
   const paragraphs = text.split(/\n+/).map((p) => {
     let out = "";
@@ -80,7 +81,7 @@ export function cutRepeats(text: string, past: Told): { text: string; cut: strin
     const all = sentencesOf(p);
     const allOld = all.every((s) => isRepeat(s, past));
     for (const [i, s] of all.entries()) {
-      const needed = !allOld && !s.includes("«") && !s.includes("»") && (i === 0 || !!all[i + 1]?.trimStart().startsWith("«"));
+      const needed = !allOld && !s.includes("«") && !s.includes("»") && ((i === 0 && !(scenery && !/\s[A-ZÀ-Ú]/.test(s.trim()) && /^(il|lo|la|i|gli|le|l'|un|uno|una|da|dal|dalla|sul|sulla|nel|nella|fuori|intorno|sopra|sotto)\b/i.test(s.trim()))) || !!all[i + 1]?.trimStart().startsWith("«"));
       // "Altrimenti no." makes no sense without the sentence before it.
       if ((needed || !isRepeat(s, past)) && !(gone && /^\s*(altrimenti|se no|oppure|sennò)\b/i.test(s))) {
         out += s;

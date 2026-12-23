@@ -227,6 +227,31 @@ export class PokeroleData {
     ).toArray().map((r) => r.id);
   }
 
+  /**
+   * Species for a scene of the story: the ones the Master thought of, if they are fit; otherwise others of the
+   * right types, better from this region. Never a Mega.
+   */
+  meet(q: { names: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean }): string[] {
+    const marks = (xs: string[]) => xs.map(() => "?").join(",");
+    // Legendary and mythical ones, and forms that exist only in battle: where the others have "Pokémon this or that"
+    // the book says something else (that nothing is known of them, a file number).
+    const known = q.legends ? "" : "AND json_extract(data_json, '$.category') LIKE '%Pokémon%'";
+    const base = `SELECT id FROM pk_entries WHERE kind = 'species' ${known} AND json_extract(card_json, '$.stage') <> 'mega' AND json_extract(card_json, '$.rank') IN (${marks(q.ranks)})`;
+    const run = (more: string, ...args: string[]) => this.sql.exec<{ id: string }>(`${base} ${more} ORDER BY random() LIMIT ?`, ...q.ranks, ...args, q.n).toArray().map((r) => r.id);
+    const out = q.names.flatMap((n) => run("AND json_extract(card_json, '$.name') = ? COLLATE NOCASE", n).slice(0, 1));
+    const types = `AND EXISTS (SELECT 1 FROM json_each(card_json, '$.types') WHERE value IN (${marks(q.types)}))`;
+    const region = "AND json_extract(card_json, '$.region') = ? COLLATE NOCASE";
+    if (out.length < q.n && q.types.length && q.region) out.push(...run(`${types} ${region}`, ...q.types, q.region));
+    if (out.length < q.n && q.types.length) out.push(...run(types, ...q.types));
+    if (out.length < q.n) out.push(...run(""));
+    return out.slice(0, q.n);
+  }
+
+  /** An entry by its name, as someone writes it. */
+  named(kind: Kind, name: string): string | null {
+    return this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = ? AND (json_extract(card_json, '$.name') = ? COLLATE NOCASE OR id = ?) LIMIT 1", kind, name.trim(), name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")).toArray()[0]?.id ?? null;
+  }
+
   /** Some whole entries at once, corrections applied, as JSON text by kind and id; the unknown ones are left out. */
   pick(ids: Partial<Record<Kind, string[]>>): string {
     const kinds = KINDS.map((kind) => {

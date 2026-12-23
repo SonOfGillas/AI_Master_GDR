@@ -1,5 +1,5 @@
 import { newId } from "../../auth";
-import { coverage, moveFx } from "./effects";
+import { coverage, moveFx, remedy } from "./effects";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "./data";
 import {
   buildPokemon, moveDice, pokemonProblems, pokemonStats, START_MONEY, TEAM_SIZE, trainerProblems, trainerStats,
@@ -136,7 +136,7 @@ export class PokeroleTable {
       const i = dex.items[r.item_id];
       return {
         id: r.item_id, name: i?.name ?? r.item_id, description: i?.description ?? "", effect: i?.effect ?? null, pocket: r.pocket, qty: r.qty, doses: r.doses,
-        holdable: !!i && canHold(i), movable: r.pocket !== "pozioni",
+        holdable: !!i && canHold(i), movable: r.pocket !== "pozioni", heals: !!i && !!remedy(i),
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -147,6 +147,8 @@ export class PokeroleTable {
       trainer: this.trainer(trainerId),
       team: this.rows(trainerId).filter((r) => r.place === "team").map((r) => ({ id: r.id, pokemon: JSON.parse(r.data_json) as Pokemon })),
       bag: this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ? AND pocket <> 'grande'", trainerId).toArray().map((r) => ({ id: r.item_id, qty: r.qty, doses: r.doses })),
+      /** Out of reach in a battle, there for the story. */
+      big: this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ? AND pocket = 'grande'", trainerId).toArray().map((r) => ({ id: r.item_id, qty: r.qty })),
     };
   }
 
@@ -353,5 +355,162 @@ export class PokeroleTable {
     if (t.money + amount < 0) throw bad(`${t.name} ha solo ${t.money} ₽`);
     this.saveTrainer(trainerId, { ...t, money: t.money + amount });
     return amount < 0 ? `${t.name} paga ${-amount} ₽.` : `${t.name} riceve ${amount} ₽.`;
+  }
+
+  // ---------- the story (phase 5, story.ts) ----------
+
+  trainerIds(): string[] {
+    return this.sql.exec<{ id: string }>("SELECT id FROM pk_trainers ORDER BY created_at").toArray().map((r) => r.id);
+  }
+
+  /** Everything here, as text: put aside before a turn, so that undoing the turn undoes what it did. */
+  snapshot(): string {
+    const all = (t: string) => this.sql.exec(`SELECT * FROM ${t}`).toArray();
+    return JSON.stringify({ pk_trainers: all("pk_trainers"), pk_pokemon: all("pk_pokemon"), pk_bag: all("pk_bag"), pk_dex: all("pk_dex"), pk_story: all("pk_story") });
+  }
+  restore(text: string) {
+    const data = JSON.parse(text) as Record<string, Record<string, SqlStorageValue>[]>;
+    for (const [table, rows] of Object.entries(data)) {
+      this.sql.exec(`DELETE FROM ${table}`);
+      for (const r of rows) this.sql.exec(`INSERT INTO ${table} (${Object.keys(r).join(", ")}) VALUES (${Object.keys(r).map(() => "?").join(", ")})`, ...Object.values(r));
+    }
+  }
+
+  /** Hours go by: one HP every 8 (rulebook, healing), and a point of will for each whole day. */
+  rest(hours: number, days: number, dex: Dex, settings: PokeroleSettings) {
+    const hp = Math.floor(hours / 8);
+    if (!hp && !days) return;
+    for (const id of this.trainerIds()) {
+      const t = this.trainer(id);
+      const st = trainerStats(t, settings);
+      this.saveTrainer(id, { ...t, hp: Math.min(st.hp, t.hp + hp), will: Math.min(st.will, t.will + days) });
+      for (const r of this.rows(id)) {
+        const p = JSON.parse(r.data_json) as Pokemon;
+        const s = dex.species[p.species];
+        if (!s) continue;
+        const m = pokemonStats(p, s, settings);
+        const next = { ...p, hp: Math.max(p.hp, Math.min(m.hp, p.hp + hp)), will: Math.max(p.will, Math.min(m.will, p.will + days)) };
+        if (next.hp !== p.hp || next.will !== p.will) this.savePokemon(r.id, next);
+      }
+    }
+  }
+
+  /** The Pokémon Center: the whole team as new, for free. Will comes back with time and victories, not here. */
+  center(trainerId: string, dex: Dex, settings: PokeroleSettings): string {
+    const t = this.trainer(trainerId);
+    this.tx(() => {
+      for (const r of this.rows(trainerId)) {
+        const p = JSON.parse(r.data_json) as Pokemon;
+        const s = dex.species[p.species];
+        if (s) this.savePokemon(r.id, { ...p, hp: Math.max(p.hp, pokemonStats(p, s, settings).hp), status: [] });
+      }
+      this.saveTrainer(trainerId, { ...t, hp: Math.max(t.hp, trainerStats(t, settings).hp) });
+    });
+    return `${t.name} affida la squadra al Centro Pokémon: tutti di nuovo in forma.`;
+  }
+
+  buy(trainerId: string, item: string, qty: number, dex: Dex): string {
+    const t = this.trainer(trainerId);
+    const i = dex.items[item];
+    if (!i || i.price === null) throw bad("questo strumento non è in vendita");
+    const cost = i.price * qty;
+    if (cost > t.money) throw bad(`servono ${cost} ₽ e ne hai ${t.money}`);
+    this.tx(() => {
+      this.saveTrainer(trainerId, { ...t, money: t.money - cost });
+      this.addItem(trainerId, i, qty);
+    });
+    return `${t.name} compra ${i.name}${qty > 1 ? ` ×${qty}` : ""} per ${cost} ₽.`;
+  }
+
+  /** A medicine used in peace: no check, no limit per round, no more of the bottle than needed. */
+  treat(trainerId: string, item: string, pokemonId: string, dex: Dex, settings: PokeroleSettings): string {
+    const i = dex.items[item];
+    const r = i && remedy(i);
+    if (!i || !r) throw bad("questo strumento non si usa su un Pokémon");
+    const row = this.own(pokemonId, trainerId);
+    const p = JSON.parse(row.data_json) as Pokemon;
+    const s = dex.species[p.species];
+    if (!s) throw bad("la sua specie non è più nei dati di gioco");
+    const slot = this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ? AND item_id = ? ORDER BY pocket = 'grande' LIMIT 1", trainerId, item).toArray()[0];
+    if (!slot) throw bad("non hai questo strumento nella borsa");
+    const name = p.nickname || s.full_name;
+    const max = pokemonStats(p, s, settings).hp;
+    const cures = p.status.filter((x) => (r.cures as string[]).includes(x));
+    if (r.revives ? p.hp > 0 : p.hp <= 0) throw bad(r.revives ? `${name} non è esausto` : `${name} è esausto: serve qualcosa che lo faccia riprendere`);
+    if (!r.revives && p.hp >= max && !cures.length) throw bad(`${name} non ne ha bisogno`);
+    const heal = r.hp === "all" ? max - p.hp : r.hp === "doses" ? Math.min(slot.doses ?? 0, max - p.hp) : Math.min(r.hp, max - p.hp);
+    this.tx(() => {
+      if (r.hp === "doses" && slot.doses !== null) {
+        const doses = slot.doses - heal;
+        // The bottles that are left are the full ones plus the one open.
+        const qty = Math.ceil(doses / (dosesOf(i) ?? 1));
+        if (qty > 0) this.sql.exec("UPDATE pk_bag SET qty = ?, doses = ? WHERE trainer_id = ? AND item_id = ? AND pocket = ?", qty, doses, trainerId, item, slot.pocket);
+        else this.sql.exec("DELETE FROM pk_bag WHERE trainer_id = ? AND item_id = ? AND pocket = ?", trainerId, item, slot.pocket);
+      } else this.takeItem(trainerId, item, slot.pocket, 1);
+      this.savePokemon(row.id, { ...p, hp: p.hp + heal, status: p.status.filter((x) => !cures.includes(x)) });
+    });
+    return `${this.trainer(trainerId).name} usa ${i.name} su ${name}: ${[heal ? `recupera ${heal} PS` : "", cures.length ? "sta meglio" : ""].filter(Boolean).join(" e ") || "ecco fatto"}.`;
+  }
+
+  /** Half the price. A bottle already open is not bought back. */
+  sell(trainerId: string, item: string, pocket: Pocket, qty: number, dex: Dex): string {
+    const t = this.trainer(trainerId);
+    const i = dex.items[item];
+    if (!i || !i.price) throw bad("il negozio non compra questo strumento");
+    const r = this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ? AND item_id = ? AND pocket = ?", trainerId, item, pocket).toArray()[0];
+    const per = dosesOf(i);
+    if (per && r && (r.doses ?? 0) < per * r.qty && qty === r.qty) throw bad("una boccetta è già aperta: quella non si rivende");
+    const got = Math.floor(i.price / 2) * qty;
+    this.tx(() => {
+      this.takeItem(trainerId, item, pocket, qty);
+      if (per) this.sql.exec("UPDATE pk_bag SET doses = doses - ? WHERE trainer_id = ? AND item_id = ? AND pocket = ?", per * qty, trainerId, item, pocket);
+      this.saveTrainer(trainerId, { ...t, money: t.money + got });
+    });
+    return `${t.name} vende ${i.name}${qty > 1 ? ` ×${qty}` : ""} per ${got} ₽.`;
+  }
+
+  /** Will spent on a check, by the trainer or one of the team. */
+  spendWill(trainerId: string, pokemonId: string | null) {
+    const none = () => bad("non ha più punti Volontà");
+    if (pokemonId) {
+      const r = this.own(pokemonId, trainerId);
+      const p = JSON.parse(r.data_json) as Pokemon;
+      if (p.will < 1) throw none();
+      this.savePokemon(r.id, { ...p, will: p.will - 1 });
+      return;
+    }
+    const t = this.trainer(trainerId);
+    if (t.will < 1) throw none();
+    this.saveTrainer(trainerId, { ...t, will: t.will - 1 });
+  }
+
+  seen(species: string[]) {
+    for (const s of new Set(species)) this.sql.exec("INSERT INTO pk_dex (species_id, seen_at, caught_at) VALUES (?, ?, NULL) ON CONFLICT (species_id) DO NOTHING", s, now());
+  }
+
+  /** What a battle leaves: HP, will, problems, what they carried, the bag. */
+  afterBattle(trainerId: string, o: { mons: { id: string; hp: number; will: number; status: string[]; held: string | null; training: number }[]; bag: { id: string; qty: number; doses: number | null }[]; carried: string[]; won: boolean; money: number }, settings: PokeroleSettings) {
+    const t = this.trainer(trainerId);
+    this.saveTrainer(trainerId, { ...t, money: t.money + o.money, will: o.won ? Math.max(t.will, Math.min(trainerStats(t, settings).will, t.will + 1)) : t.will });
+    for (const m of o.mons) {
+      const r = this.sql.exec<PokemonRow>("SELECT * FROM pk_pokemon WHERE id = ? AND trainer_id = ?", m.id, trainerId).toArray()[0];
+      if (!r) continue;
+      const p = JSON.parse(r.data_json) as Pokemon;
+      this.savePokemon(r.id, { ...p, hp: m.hp, will: m.will, status: m.status, held: m.held, training: p.training + m.training });
+    }
+    // Only what went into the battle: the big pocket stays as it is.
+    for (const id of o.carried) {
+      const left = o.bag.find((x) => x.id === id);
+      if (left) this.sql.exec("UPDATE pk_bag SET qty = ?, doses = ? WHERE trainer_id = ? AND item_id = ? AND pocket <> 'grande'", left.qty, left.doses, trainerId, id);
+      else this.sql.exec("DELETE FROM pk_bag WHERE trainer_id = ? AND item_id = ? AND pocket <> 'grande'", trainerId, id);
+    }
+  }
+
+  /** A new companion, as it was met: caught, or because it chose to come along. */
+  welcome(trainerId: string, draft: PokemonDraft, s: SpeciesEntry, rank: Rank, o: { origin: string; happiness: number; loyalty: number; hp?: number; will?: number; status?: string[] }, settings: PokeroleSettings): string {
+    const { id, place } = this.addPokemon(trainerId, draft, s, rank, o.origin, settings);
+    const p = JSON.parse(this.row(id).data_json) as Pokemon;
+    this.savePokemon(id, { ...p, happiness: o.happiness, loyalty: o.loyalty, hp: o.hp ?? p.hp, will: o.will ?? p.will, status: o.status ?? [] });
+    return `${s.full_name} è con ${this.trainer(trainerId).name}${place === "box" ? ": la squadra è piena, va nel Box" : ""}.`;
   }
 }

@@ -1,6 +1,6 @@
 # Pokérole: piano per il secondo gioco dell'app
 
-Stato: **approvato da Riccardo** il 23/12/2026. Fasi 1, 2, 3 e 4 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
+Stato: **approvato da Riccardo** il 23/12/2026. Fasi da 1 a 5 fatte: vedi [AVANZAMENTO.md](AVANZAMENTO.md).
 
 Richiesta di Riccardo: una sezione dell'app per giocare a Pokérole, un combattimento molto più elaborato di quello di Cthulhu, e poter vedere i Pokémon che si hanno e quelli in campo, soprattutto durante le lotte.
 
@@ -47,7 +47,7 @@ Fonte: manuale Pokérole v3.0 in italiano (657 pagine), in `~/gdr-materiale/poke
   - Difesa Speciale basata su Vitalità o su Percezione (il manuale ammette entrambe);
   - danno letale sì o no;
   - regione e rango di partenza.
-- **Storia libera.** Oggi ogni partita parte da uno scenario caricato. Il manuale di Pokérole non ne contiene uno. Serve quindi una partenza nuova: Riccardo scrive poche righe (regione, tono, obiettivo) e la pianificazione a lungo termine crea il canovaccio: luoghi, palestre, rivale, squadra criminale, fronti. Resta possibile caricare uno scenario proprio.
+- **Storia libera.** Oggi ogni partita parte da uno scenario caricato. Il manuale di Pokérole non ne contiene uno. Serve quindi una partenza nuova: Riccardo scrive poche righe (regione, tono, obiettivo) e il Master ne scrive uno scenario intero a capitoli: luoghi, palestre, rivale, squadra criminale, finale. Sopra ci lavorano il master plan e la preparazione della sessione, come in Call of Cthulhu. Resta possibile incollare uno scenario proprio.
 
 ### 3.2 Allenatore
 
@@ -164,7 +164,7 @@ I nemici non sfruttano informazioni che non potrebbero avere: le mosse e le abil
 - L'IA racconta **una volta per round**, e in più nei momenti forti: un K.O., un brutto colpo, una cattura, un'evoluzione, la fine.
 - Il racconto riceve solo fatti già avvenuti. Il server controlla che un Pokémon non sia dato per sconfitto se non lo è.
 - Se l'IA non risponde la lotta va avanti lo stesso.
-- **Contesto piccolo** (richiesta di Riccardo, 23/12/2026): le chiamate di lotta ricevono solo i fatti del round, l'essenziale sui Pokémon in campo e una riga sulla scena. Niente storia completa, niente riassunti lunghi, niente testi delle mosse. Il limite di token si fissa nella fase 5, con le misure, prima del commit.
+- **Contesto piccolo** (richiesta di Riccardo, 23/12/2026): le chiamate di lotta ricevono solo i fatti del round, l'essenziale sui Pokémon in campo e una riga sulla scena. Niente storia completa, niente riassunti lunghi, niente testi delle mosse. Fissato nella fase 5: al massimo 650 token di fatti, circa 400 in tutto nelle prove, e 220 di risposta.
 
 ---
 

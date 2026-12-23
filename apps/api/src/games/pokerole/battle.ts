@@ -1,3 +1,4 @@
+import { seal, sealBonus, sealDice, sealNeed, type Seal } from "./capture";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "./data";
 import { coverage, abilityFx, heldFx, moveFx, remedy, SCENE, type Coverage, type Hazard, type MoveFx, type Op, type Passive, type Remedy, type Stat, type Status, type Terrain, type Weather } from "./effects";
 import { ATTRIBUTES, label, moveDice, pokemonStats, rankIndex, type Pokemon, type PokemonStats } from "./rules";
@@ -38,7 +39,7 @@ export interface BookMove {
 export interface Book {
   moves: Record<string, BookMove>;
   abilities: Record<string, { name: string; effect: string; fx: Passive | null }>;
-  items: Record<string, { name: string; effect: string; berry: boolean; fx: Passive | null; remedy: Remedy | null }>;
+  items: Record<string, { name: string; effect: string; berry: boolean; fx: Passive | null; remedy: Remedy | null; seal?: Seal | null }>;
 }
 
 /** The game data of a battle, read once at its start: a correction counts from the next battle on. */
@@ -51,7 +52,7 @@ export function makeBook(dex: Dex): Book {
   return {
     moves,
     abilities: Object.fromEntries(Object.values(dex.abilities).map((a) => [a.id, { name: a.name, effect: a.effect, fx: abilityFx(a) }])),
-    items: Object.fromEntries(Object.values(dex.items).map((i: ItemEntry) => [i.id, { name: i.name, effect: i.effect ?? i.description, berry: i.id.startsWith("bacca"), fx: heldFx(i), remedy: remedy(i) }])),
+    items: Object.fromEntries(Object.values(dex.items).map((i: ItemEntry) => [i.id, { name: i.name, effect: i.effect ?? i.description, berry: i.id.startsWith("bacca"), fx: heldFx(i), remedy: remedy(i), seal: seal(i) }])),
   };
 }
 
@@ -102,6 +103,8 @@ export interface Trainer {
   name: string;
   /** Acume + Medicina, Destrezza + Atletica. */
   medicine: number; athletics: number;
+  /** Destrezza or Forza + Lancio, for the Balls. */
+  throwing?: number;
 }
 interface Team {
   name: string;
@@ -115,6 +118,8 @@ interface Team {
   hazards: Partial<Record<Hazard, boolean>>;
   screens: Partial<Record<"fisica" | "speciale" | "stati" | "nebbia", number>>;
   bag: { id: string; qty: number; doses: number | null }[];
+  /** Balls that did not hold but are still good: picked up at the end. */
+  thrown?: string[];
 }
 
 export interface Play {
@@ -144,6 +149,7 @@ export type Option =
   | { type: "item"; item: string; targets: string[]; max: number }
   | { type: "flames"; dice: number; need: number } | { type: "ice"; move: string; dice: number }
   | { type: "flee"; why?: string } | { type: "leave" }
+  | { type: "ball"; item: string; dice: number; need: number; seal: number | null; wants: number; bonus: number }
   | { type: "take" }
   | { type: "dodge"; dice: number; need: number; minus: number }
   | { type: "clash"; move: string; dice: number; need: number; minus: number; eff: number | null }
@@ -185,13 +191,22 @@ export interface Battle {
   tasks: Task[];
   ask: Ask | null;
   over: { winner: Side | null; why: string } | null;
+  /** What the place and the hour add to the Ball of the dark. */
+  dark?: number;
+  /** The wild one, caught with this Ball; `fainted`: when it was already down. */
+  caught?: { mon: string; item: string; fainted: boolean };
 }
 
 export interface MonInput {
   id: string; pokemon: Pick<Pokemon, "attributes" | "social" | "skills" | "rank" | "nature" | "nickname" | "moves" | "happiness" | "loyalty">;
   species: SpeciesEntry; ability: string | null; held: string | null; hp?: number; will?: number;
+  /** What it was already suffering from. */
+  status?: Status[];
 }
 export interface TeamInput { name: string; trainer: Trainer | null; mons: MonInput[]; bag?: Team["bag"] }
+
+/** Damage of poison, HP of the ice: how a problem already there begins. */
+const STARTS: Partial<Record<Status, number>> = { congelamento: 5, veleno: 2, intossicazione: 2 };
 
 const mid = ([a, b]: readonly number[], share: number) => Math.round(a! + (b! - a!) * share);
 
@@ -205,6 +220,7 @@ function makeMon(i: MonInput, side: Side, book: Book, settings: PokeroleSettings
   // Half-way between what the species starts with and its limit, further on the higher the rank.
   const share = 0.25 + rankIndex(p.rank) * 0.1;
   const vit = mid(s.attributes.vitalita, share);
+  const status = Object.fromEntries((i.status ?? []).map((k) => [k, { n: STARTS[k] ?? 1, got: 0 }]));
   return {
     id: i.id, side, name: p.nickname || s.full_name, species: s.full_name, types: s.types as PkType[], portrait: s.portrait, sprite: s.sprite, rank: p.rank, nature: p.nature, weight: s.weight_kg ?? 0,
     happiness: p.happiness, loyalty: p.loyalty, stats, moves: p.moves.filter((m) => book.moves[m]), ability: i.ability, held: i.held,
@@ -212,7 +228,7 @@ function makeMon(i: MonInput, side: Side, book: Book, settings: PokeroleSettings
     guess: { defense: vit, special_defense: settings.special_defense === "percezione" ? mid(s.attributes.percezione, share) : vit, forza: mid(s.attributes.forza, share), speciale: mid(s.attributes.speciale, share), hp: s.hp + vit },
     init: 0, score: stats.initiative + (i.held ? (book.items[i.held]?.fx?.initiative ?? 0) : 0),
     acts: 0, done: false, hold: false, used: [], before: [], ever: [], last: null, times: {}, dodges: 0, clashed: false, reacted: 0, unready: 0,
-    status: {}, up: {}, down: {}, own: {}, stack: {}, blur: 0, marks: {}, disabled: null, torment: [], pain_off: 0, luck: false, fate: false, fated: false, lock: 0, boosted: null,
+    status, up: {}, down: {}, own: {}, stack: {}, blur: 0, marks: {}, disabled: null, torment: [], pain_off: 0, luck: false, fate: false, fated: false, lock: 0, boosted: null,
     shield: null, shields: { round: 0, streak: 0 }, charge: null, recharge: 0, frenzy: null, healed: 0, hurt: false, hurt_by: null, hits: [], missed: false, took: null, since: 0,
     once: [], count: {}, leftovers: 0, flinched: 0, yawn: 0, wish: 0,
   };
@@ -241,14 +257,14 @@ export class Engine {
   readonly events: Event[] = [];
   constructor(readonly b: Battle, readonly book: Book, private dice: Dice) {}
 
-  static start(kind: Battle["kind"], teams: [TeamInput, TeamInput], book: Book, settings: PokeroleSettings, dice: Dice): Engine {
+  static start(kind: Battle["kind"], teams: [TeamInput, TeamInput], book: Book, settings: PokeroleSettings, dice: Dice, dark = 0): Engine {
     const mons: Record<string, Mon> = {};
     const sides = teams.map((t, side) => {
       for (const m of t.mons) mons[m.id] = makeMon(m, side as Side, book, settings);
       const first = t.mons.find((m) => mons[m.id]!.hp > 0);
       return { name: t.name, trainer: t.trainer, active: first?.id ?? null, acts: 0, swaps: 0, moved: false, next: null, flee: false, hazards: {}, screens: {}, bag: t.bag ?? [] };
     }) as [Team, Team];
-    const e = new Engine({ kind, settings, round: 0, turn: 0, sides, mons, last: null, weather: null, terrain: null, mute: {}, tasks: [{ t: "start" }], ask: null, over: null }, book, dice);
+    const e = new Engine({ kind, settings, round: 0, turn: 0, sides, mons, last: null, weather: null, terrain: null, mute: {}, tasks: [{ t: "start" }], ask: null, over: null, ...(dark ? { dark } : {}) }, book, dice);
     e.run();
     return e;
   }
@@ -514,7 +530,7 @@ export class Engine {
     const a = this.b.ask;
     if (!a || a.side !== side) throw new Error("bad_request: non tocca a te scegliere");
     const o = a.options.find((x) =>
-      x.type === c.type && (!("move" in x) || x.move === c.move) && (!("to" in x) || (x.to === c.to && x.when === (c.when ?? "now"))) && (!("item" in x) || (x.item === c.item && x.targets.includes(c.target ?? ""))) && (x.type !== "will" || x.use === c.use));
+      x.type === c.type && (!("move" in x) || x.move === c.move) && (!("to" in x) || (x.to === c.to && x.when === (c.when ?? "now"))) && (!("item" in x) || (x.item === c.item && (!("targets" in x) || x.targets.includes(c.target ?? "")))) && (x.type !== "will" || x.use === c.use));
     if (!o) throw new Error("bad_request: questa scelta non è possibile adesso");
     if ("why" in o && o.why) throw new Error(`bad_request: ${o.why}`);
     if (o.type === "will") {
@@ -792,6 +808,7 @@ export class Engine {
         const targets = (r.revives ? Object.values(this.b.mons).filter((x) => x.side === m.side && x.hp <= 0) : [m].filter((x) => (r.hp !== 0 && x.hp < x.max && !x.marks.no_heal && (r.free || x.healed < HEAL_CAP)) || r.cures.some((s) => x.status[s]))).map((x) => x.id);
         if (targets.length) options.push({ type: "item", item: i.id, targets, max: r.hp === "doses" ? Math.min(i.doses ?? 0, HEAL_CAP - m.healed, m.max - m.hp) : 1 });
       }
+      if (team.acts < MAX_ACTIONS) options.push(...this.balls(m.side));
       if (this.b.kind === "wild") options.push({ type: "flee", ...(why ? { why } : {}) });
       options.push({ type: "leave" });
     }
@@ -824,6 +841,7 @@ export class Engine {
       team.swaps += 2;
       this.swap(m.side, o.to, { fresh: true });
     } else if (o.type === "item") this.useItem(m, o, c);
+    else if (o.type === "ball") this.throwBall(m.side, o);
     else if (o.type === "flames") {
       m.acts++;
       const s = m.status.bruciatura!;
@@ -897,6 +915,88 @@ export class Engine {
       target.hp = Math.min(target.max, hp);
       this.say("heal", `${this.who(target)} si riprende, con ${target.hp} PS.`, { side: target.side, mon: target.id, only: target.side });
     } else if (hp) this.heal(target, hp, r.free ? 99 : HEAL_CAP);
+  }
+
+  // ---------- catching (rulebook pp. 103–104) ----------
+
+  /** The Balls of the bag against the wild one in front. The page shows how it stands, never its HP. */
+  private balls(side: Side, foe = this.active(other(side))): Extract<Option, { type: "ball" }>[] {
+    const team = this.b.sides[side];
+    if (this.b.kind !== "wild" || !team.trainer || !foe) return [];
+    return team.bag.flatMap((i) => {
+      const s = this.book.items[i.id]?.seal;
+      if (!s || i.qty < 1) return [];
+      return [{ type: "ball", item: i.id, dice: Math.max(1, team.trainer!.throwing ?? 1), need: foe.hp > 0 ? team.acts + 1 : 0, seal: s.sure ? null : sealDice(s, foe, this.value(foe, "destrezza"), this.b.round, this.b.dark ?? 0), wants: sealNeed(foe.rank), bonus: sealBonus(foe) }];
+    });
+  }
+
+  private takeBall(side: Side, item: string) {
+    const bag = this.b.sides[side].bag;
+    const at = bag.findIndex((x) => x.id === item);
+    if (--bag[at]!.qty <= 0) bag.splice(at, 1);
+  }
+
+  /** An action of the trainer: the throw, what the wild one does about it, the seal. */
+  private throwBall(side: Side, o: Extract<Option, { type: "ball" }>) {
+    const team = this.b.sides[side];
+    const foe = this.active(other(side))!;
+    const name = this.book.items[o.item]!.name;
+    team.acts++;
+    this.takeBall(side, o.item);
+    const rolled = this.dice.dice(o.dice);
+    const net = rolled.filter((x) => x >= 4).length;
+    const ok = net >= o.need;
+    this.say("roll", `${team.name} lancia ${name} contro ${this.who(foe)}. Lancio: ${plural(net, "successo", "successi")} su ${o.need}${ok ? "" : ": lo manca"}.`, { dice: rolled, side });
+    if (!ok) {
+      (team.thrown ??= []).push(o.item);
+      return;
+    }
+    // It dodges when it can and has a fair chance: not asleep, not frozen, once a round.
+    const minus = this.pain(foe) + this.troubles(foe);
+    const evade = Math.max(1, foe.stats.evasion - foe.stats.attributes.destrezza! + this.value(foe, "destrezza"));
+    if (!foe.status.sonno && !foe.status.congelamento && !foe.marks.seen && foe.acts < MAX_ACTIONS && foe.dodges < 1 && evade >= 2 * (net + minus)) {
+      foe.acts++;
+      foe.dodges++;
+      const r = this.roll(foe, evade, minus);
+      const away = r.net >= net && r.net > 0;
+      this.say("roll", `${this.who(foe)} prova a scansare la Ball: ${plural(r.net, "successo", "successi")} su ${net}. ${away ? "La evita!" : "Non basta."}`, { dice: r.rolled, side: foe.side, mon: foe.id });
+      if (away) {
+        (team.thrown ??= []).push(o.item);
+        return;
+      }
+    }
+    this.sealRoll(side, foe, o);
+  }
+
+  private sealRoll(side: Side, foe: Mon, o: Extract<Option, { type: "ball" }>) {
+    const team = this.b.sides[side];
+    const name = this.book.items[o.item]!.name;
+    const rolled = o.seal === null ? [] : this.dice.dice(o.seal);
+    const total = rolled.filter((x) => x >= 4).length + o.bonus;
+    if (o.seal === null || total >= o.wants) {
+      this.say("roll", o.seal === null ? `${name} si chiude e non si riapre.` : `La Ball trema… Sigillo: ${plural(total, "successo", "successi")} su ${o.wants}${o.bonus ? `, ${o.bonus} perché è indebolito` : ""}. Tiene!`, { dice: rolled, side });
+      this.b.caught = { mon: foe.id, item: o.item, fainted: foe.hp <= 0 };
+      if (this.b.over) this.say("over", `${foe.name} è catturato!`);
+      else this.finish(side, `${foe.name} è catturato`);
+      return;
+    }
+    const broken = total <= o.wants - 3;
+    if (!broken) (team.thrown ??= []).push(o.item);
+    this.say("roll", `La Ball trema… Sigillo: ${plural(total, "successo", "successi")} su ${o.wants}${o.bonus ? `, ${o.bonus} perché è indebolito` : ""}. ${foe.name} si libera${broken ? ", e la Ball si rompe" : ""}.`, { dice: rolled, side });
+  }
+
+  /** The wild one is down: what is left is to try with a Ball, without any help from its state. */
+  afterBalls(): Extract<Option, { type: "ball" }>[] {
+    const down = this.b.over?.winner === 0 && !this.b.caught ? Object.values(this.b.mons).find((m) => m.side === 1 && m.hp <= 0) : undefined;
+    return down ? this.balls(0, down) : [];
+  }
+  sealFallen(item: string) {
+    const o = this.afterBalls().find((x) => x.item === item);
+    if (!o) throw new Error("bad_request: questa Ball adesso non si può lanciare");
+    const foe = Object.values(this.b.mons).find((m) => m.side === 1)!;
+    this.takeBall(0, item);
+    this.say("info", `${this.b.sides[0].name} posa ${this.book.items[item]!.name} accanto a ${foe.name}, che è svenuto.`, { side: 0 });
+    this.sealRoll(0, foe, o);
   }
 
   // ---------- playing a move ----------

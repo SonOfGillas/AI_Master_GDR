@@ -2536,6 +2536,14 @@ export class CampaignDO extends DurableObject<Env> {
     return this.pk.someSpecies(ranks, n);
   }
 
+  async pkMeet(q: { names: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean }): Promise<string[]> {
+    return this.pk.meet(q);
+  }
+
+  async pkNamed(kind: Kind, names: string[]): Promise<(string | null)[]> {
+    return names.map((n) => this.pk.named(kind, n));
+  }
+
   pkShop() {
     return this.pk.shop();
   }

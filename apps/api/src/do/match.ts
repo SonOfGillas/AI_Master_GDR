@@ -33,6 +33,7 @@ import { asGame, DEFAULT_GAME, GAMES, type GameId } from "../games";
 import { buildPokemon, knownMoves, type PokemonDraft, type TrainerDraft } from "../games/pokerole/rules";
 import type { PokeroleSettings, Rank } from "../games/pokerole/settings";
 import { facing, PokeroleArena, type ArenaSetup } from "../games/pokerole/arena";
+import { PokeroleStory, type BattleAct, type Host as StoryHost, type StoryAct } from "../games/pokerole/story";
 import type { Choice } from "../games/pokerole/battle";
 import type { Order } from "../games/pokerole/opponent";
 import { PokeroleTable, type Dex, type Pocket } from "../games/pokerole/table";
@@ -109,6 +110,8 @@ const OPENING_ACTION =
 /** Turns of story (not fight or chase rounds) between two periodic updates of the Master plan. */
 /** The long term reads ~500k: besides its triggers (chapter, twist, front, deviation), every 30 turns of story. */
 const PLAN_EVERY_TURNS = 30;
+/** Pokérole: the jobs somebody at the table is waiting for. */
+const PK_LIVE = ["pk_turn", "pk_battle_tell", "pk_oog"];
 
 /** A "Non faccio nulla" declaration (play by post, Riccardo 20/12/2026). */
 function isPass(metaJson: string | null): boolean {
@@ -260,12 +263,16 @@ export class MatchDO extends DurableObject<Env> {
   private sql: SqlStorage;
   private pk: PokeroleTable;
   private arena: PokeroleArena;
+  private fights: PokeroleArena;
+  private story: PokeroleStory;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.pk = new PokeroleTable(this.sql, (f) => ctx.storage.transactionSync(f));
     this.arena = new PokeroleArena(this.sql, (f) => ctx.storage.transactionSync(f));
+    this.fights = new PokeroleArena(this.sql, (f) => ctx.storage.transactionSync(f), Math.random, "story");
+    this.story = new PokeroleStory(this.storyHost());
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, MATCH_MIGRATIONS);
     });
@@ -826,6 +833,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** The seated PCs the story waits for: the turn in a fight or a chase, the open rolls and reactions, the round. */
   private awaitedPcIds(): string[] {
+    if (this.game() === "pokerole3") return this.story.awaited();
     if (!this.storyBegun() || this.runningTurn()) return [];
     const world = loadWorld(this.sql);
     const active = this.activePcIds();
@@ -1599,6 +1607,14 @@ export class MatchDO extends DurableObject<Env> {
         rebuild_memory: (_p, _job, slice) => this.rebuildMemory(slice),
         prepare_session: async (p) => void (await this.prepareSession(p.trigger as PrepTrigger, null)),
         character_entry: (p) => this.runEntry(String(p.character_id)),
+        // Pokérole (games/pokerole/story.ts)
+        pk_turn: (p) => this.story.runTurn(Number(p.turn_id)),
+        pk_battle_tell: (p) => this.story.tellRounds(String(p.trainer), String(p.battle)),
+        // Nobody at the table waits for these: the turns go on meanwhile.
+        pk_plan: (_p, _job, slice) => this.jobs.alongside(this.story.director.runPlan(), PK_LIVE, slice),
+        pk_prep: (p, _job, slice) => this.jobs.alongside(this.story.director.runPrep(p.trigger as PrepTrigger), PK_LIVE, slice),
+        pk_summary: (_p, _job, slice) => this.jobs.alongside(this.story.summarize(), PK_LIVE, slice),
+        pk_oog: (p) => this.story.answer(Number(p.message_id)),
       },
       this.env.JOB_SLICE_MS !== undefined ? Number(this.env.JOB_SLICE_MS) : undefined,
     );
@@ -3922,6 +3938,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** "Riprova" on a failed turn: the same message again, if it is still the last turn. */
   retryTurn(turnId: number, keyHash: string | null) {
+    this.requirePlayable();
     const t = this.turnRow(turnId);
     if (!t) throw new Error("not_found: turno");
     this.checkTurnOwner(t, keyHash);
@@ -4577,6 +4594,11 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   async requestPlanUpdate() {
+    if (this.game() === "pokerole3") {
+      await this.pkSettings();
+      this.story.director.requestPlan();
+      return { queued: true };
+    }
     await this.playableGame();
     await this.queuePlan("admin");
     return { queued: true };
@@ -4707,7 +4729,8 @@ export class MatchDO extends DurableObject<Env> {
       "INSERT INTO master_plans (version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?)",
       (prev?.version ?? 0) + 1, prev?.based_on_turn ?? 0, json, prev?.evaluation_json ?? null, estimateTokens(json), JSON.stringify(locked), now(),
     );
-    this.syncFronts(plan);
+    if (this.game() === "pokerole3") this.story.director.planSaved();
+    else this.syncFronts(plan);
     return this.masterPlanView();
   }
 
@@ -4721,7 +4744,7 @@ export class MatchDO extends DurableObject<Env> {
       versions,
       pending: !!getMeta(this.sql, "plan_trigger"),
       // The fronts as the server counts them now (the plan's clocks moved on by the archivist).
-      fronts: Object.entries(loadWorld(this.sql)).filter(([k]) => k.startsWith(FRONT_PREFIX)).map(([k, v]) => ({ id: k.slice(FRONT_PREFIX.length), ...(v as Front) })),
+      fronts: Object.entries(this.game() === "pokerole3" ? this.story.fronts() : loadWorld(this.sql)).filter(([k]) => k.startsWith(FRONT_PREFIX)).map(([k, v]) => ({ id: k.slice(FRONT_PREFIX.length), ...(v as Front) })),
       markdown: p ? planMarkdown(JSON.parse(p.plan_json), p.evaluation_json ? JSON.parse(p.evaluation_json) : null, p) : "",
     };
   }
@@ -4734,6 +4757,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** The preparation in use and the scene the party is in. */
   private prepNow(): { row: PrepRow; prep: Prep; scene: Scene } | null {
+    if (this.game() === "pokerole3") return this.story.director.prepNow();
     const row = this.latestPrep();
     if (!row) return null;
     const prep = JSON.parse(row.prep_json) as Prep;
@@ -4772,6 +4796,11 @@ export class MatchDO extends DurableObject<Env> {
 
   /** Admin: "Prepara la sessione", with notes for the Master (where to get tonight, what to stress). */
   async requestSessionPrep(notes: string | null) {
+    if (this.game() === "pokerole3") {
+      await this.pkSettings();
+      this.story.director.requestPrep(notes);
+      return this.sessionPrepView();
+    }
     await this.playableGame();
     if (!getMeta(this.sql, "scenario_id")) throw new Error("bad_request: la partita non ha uno scenario");
     if (getMeta(this.sql, "prep_pending")) throw new Error("bad_request: una preparazione è già in corso");
@@ -4934,7 +4963,7 @@ export class MatchDO extends DurableObject<Env> {
       versions,
       pending: getMeta(this.sql, "prep_pending"),
       error: getMeta(this.sql, "prep_error"),
-      off_plan: Number(loadWorld(this.sql)["scena.fuori_piano"] ?? 0),
+      off_plan: this.game() === "pokerole3" ? this.story.director.offPlan() : Number(loadWorld(this.sql)["scena.fuori_piano"] ?? 0),
       markdown: pn ? prepMarkdown(pn.prep, pn.row) : "",
     };
   }
@@ -4943,6 +4972,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** "Annulla ultimo turno": a stack, the last turn not undone; its author or the admin. */
   undoLast(keyHash: string | null) {
+    this.requirePlayable();
     const t = this.lastTurn();
     if (!t) throw new Error("bad_request: nessun turno da annullare");
     if (t.status === "running") throw new Error("turn_in_progress: aspetta che il Master finisca");
@@ -5530,7 +5560,7 @@ export class MatchDO extends DurableObject<Env> {
     // A player without a trainer sees the others like any companion.
     const viewer = keyHash === null ? null : (this.pk.trainerOf(keyHash) ?? "");
     const view = this.pk.view(viewer, await this.pkData(this.pk.wanted(viewer)), settings);
-    return JSON.stringify({ ...view, settings, started: this.storyBegun() });
+    return JSON.stringify({ ...view, settings, started: this.story.begun() });
   }
 
   /** A species for the creation page: its data, the moves it can already know, its abilities, and one ready-made. */
@@ -5556,9 +5586,10 @@ export class MatchDO extends DurableObject<Env> {
   async pkRemove(keyHash: string | null, trainerId: string | null): Promise<string> {
     await this.pkSettings();
     const id = keyHash === null ? trainerId! : this.pkMine(keyHash)!;
-    if (keyHash !== null && this.storyBegun()) throw new Error("bad_request: la storia è cominciata: il tuo allenatore non si può più rifare");
+    if (keyHash !== null && this.story.begun()) throw new Error("bad_request: la storia è cominciata: il tuo allenatore non si può più rifare");
     this.systemMessage(`${this.pk.remove(id)} lascia la partita.`, null);
     this.arena.remove(id);
+    this.fights.remove(id);
     return this.pkView(keyHash);
   }
 
@@ -5574,6 +5605,7 @@ export class MatchDO extends DurableObject<Env> {
   async pkEditPokemon(keyHash: string | null, pokemonId: string, change: { place?: "team" | "box"; index?: number; nickname?: string; held?: string | null }): Promise<string> {
     await this.pkSettings();
     const viewer = this.pkMine(keyHash);
+    if (viewer && (change.held !== undefined || change.place)) this.outOfBattle(viewer);
     if (change.held !== undefined) {
       const { held } = this.pk.sheetNeeds(pokemonId, viewer);
       this.pk.hold(pokemonId, viewer, change.held, await this.pkData({ items: [held, change.held].filter((x) => x !== null) }));
@@ -5585,6 +5617,7 @@ export class MatchDO extends DurableObject<Env> {
 
   async pkMoveItem(keyHash: string, item: string, from: Pocket, to: Pocket, qty: number): Promise<string> {
     await this.pkSettings();
+    this.outOfBattle(this.pkMine(keyHash)!);
     this.pk.move(this.pkMine(keyHash)!, item, from, to, qty, await this.pkData({ items: [item] }));
     return this.pkView(keyHash);
   }
@@ -5662,6 +5695,92 @@ export class MatchDO extends DurableObject<Env> {
     else said = this.pk.giveMoney(trainerId, gift.money ?? 0);
     this.systemMessage(said, trainerId);
     return this.pkView(null);
+  }
+
+  // ---------- the story (phase 5) ----------
+
+  /** What the story needs of this match: everything else of the Cthulhu Master stays out of its reach. */
+  private storyHost(): StoryHost {
+    return {
+      sql: this.sql, tx: (f) => this.ctx.storage.transactionSync(f), table: this.pk, fights: this.fights, rng: () => this.pkRng(),
+      llm: (role, version, system, user, o) => this.llm(role, version, system, user, o),
+      enqueue: (kind, payload) => void this.jobs.enqueue(kind, payload),
+      data: (ids) => this.pkData(ids), settings: () => this.pkSettings(),
+      meet: (q) => this.campaign().pkMeet(q), named: (kind, names) => this.campaign().pkNamed(kind, names), shop: async () => this.campaign().pkShop(),
+      running: () => this.runningTurn(), fail: (id, error) => this.failTurn(id, error), turnInfo: () => this.turnStatus(),
+      notify: (text, checks, challenged) => this.pushAfterMaster(text, checks, challenged), remind: () => void this.armReminder(false),
+    };
+  }
+  /** Tests replace the dice. */
+  pkRng: () => number = Math.random;
+
+  private outOfBattle(trainerId: string) {
+    if (this.story.inBattle(trainerId)) throw new Error("bad_request: durante una lotta squadra e borsa non si toccano");
+  }
+
+  /** The page's poll. A companion without a trainer, and the admin, look on. */
+  async pkStory(keyHash: string | null, after: number, admin: boolean): Promise<string> {
+    await this.pkSettings();
+    return JSON.stringify(this.story.view(keyHash === null ? null : this.pk.trainerOf(keyHash), after, admin));
+  }
+
+  async pkStoryDo(keyHash: string | null, act: StoryAct, after: number, admin: boolean): Promise<string> {
+    await this.pkSettings();
+    const mine = () => {
+      const id = keyHash === null ? null : this.pkMine(keyHash);
+      if (!id) throw new Error("character_required: serve un allenatore al tavolo");
+      return id;
+    };
+    // The admin acts on any turn; a player on their own.
+    const who = () => (admin ? null : mine());
+    switch (act.do) {
+      case "start": this.story.start(act.notes, act.script); break;
+      case "say": this.story.say(mine(), act.text, false); break;
+      case "pass": this.story.say(mine(), "", true); break;
+      case "ask": this.story.ask(mine(), act.text); break;
+      case "roll": this.story.roll(mine(), act.check, act.will); break;
+      case "proceed": this.story.proceed(); break;
+      case "direct": this.story.direct(act.text); break;
+      case "undo": this.story.undo(who()); break;
+      case "again": this.story.again(who()); break;
+      case "retry": this.story.retry(); break;
+      case "fight": await this.story.fight(mine(), { team: act.team, reactions: act.reactions }); break;
+      case "center": await this.story.center(mine()); break;
+      case "treat": await this.story.treat(mine(), act.item, act.pokemon); break;
+      case "trade": await this.story.trade(mine(), act); break;
+    }
+    return this.pkStory(keyHash, after, admin);
+  }
+
+  async pkStoryShop(): Promise<string> {
+    await this.pkSettings();
+    return this.story.shop();
+  }
+
+  async pkStorySecrets(): Promise<string> {
+    await this.pkSettings();
+    return JSON.stringify(this.story.secrets());
+  }
+
+  /** The caller's battle in the story, or a companion's to watch. */
+  async pkStoryBattle(keyHash: string | null, trainerId: string | null): Promise<string> {
+    await this.pkSettings();
+    const viewer = keyHash === null ? null : this.pk.trainerOf(keyHash);
+    const id = trainerId ?? viewer;
+    return JSON.stringify({ battle: id ? this.story.battle(id, viewer) : null });
+  }
+
+  async pkStoryBattleDo(keyHash: string, act: BattleAct): Promise<string> {
+    await this.pkSettings();
+    const id = this.pkMine(keyHash)!;
+    switch (act.do) {
+      case "choose": this.story.choose(id, act.seq, act.choice); break;
+      case "undo": this.fights.undo(id, act.seq); break;
+      case "react": this.story.react(id, act.reactions); break;
+      case "ball": this.story.ballAfter(id, act.seq, act.item); break;
+      case "close": await this.story.close(id, act.seq); break;
+    }
+    return this.pkStoryBattle(keyHash, null);
   }
 
   // ======================= out of game (10.3, 11.5) =======================

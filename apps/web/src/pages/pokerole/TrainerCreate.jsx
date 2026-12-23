@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { capital, search, TYPES } from "./data.js";
+import { capital, search, TYPES, money } from "./data.js";
 import { cost, emptyDraft, emptyPokemon, left, missing, moveLimit, pokemonRoom, step, toRequest, trainerRoom } from "./create.js";
 import { AGES, GOALS, HINTS, label, NATURES } from "./labels.js";
 import { MoveCard, PkImage, PointRow, TypeTag } from "./parts.jsx";
@@ -8,7 +8,6 @@ import { rankLabel } from "./settings.js";
 
 const STEPS = ["Chi sei", "Attributi", "Abilità", "Il tuo Pokémon", "Com'è fatto", "Acquisti", "Riepilogo"];
 const PAGE = 30;
-const money = (n) => `${n.toLocaleString("it")} ₽`;
 
 /** The draft stays on this device, so that a closed page loses nothing. */
 function useDraft(matchId, rank) {

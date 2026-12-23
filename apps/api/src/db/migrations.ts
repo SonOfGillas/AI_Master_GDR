@@ -364,4 +364,19 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   CREATE TABLE pk_battle_steps (
     battle_id TEXT NOT NULL, seq INTEGER NOT NULL, state_json TEXT, events_json TEXT NOT NULL, PRIMARY KEY (battle_id, seq));
   `,
+  // v13 — Pokérole's story (docs/PIANO_POKEROLE.md, phase 5): battles that belong to it, with what the Master told of
+  // each round; the story's own memory, by key; and how the table was before each turn, so a turn can be undone.
+  `
+  CREATE TABLE pk_battles_v13 (
+    id TEXT PRIMARY KEY, trainer_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('arena','story')), reactions TEXT NOT NULL,
+    book_json TEXT NOT NULL, meta_json TEXT, created_at TEXT NOT NULL, ended_at TEXT);
+  INSERT INTO pk_battles_v13 (id, trainer_id, kind, reactions, book_json, created_at, ended_at)
+    SELECT id, trainer_id, kind, reactions, book_json, created_at, ended_at FROM pk_battles ORDER BY rowid;
+  DROP TABLE pk_battles;
+  ALTER TABLE pk_battles_v13 RENAME TO pk_battles;
+  CREATE INDEX pk_battles_by_trainer ON pk_battles (trainer_id, created_at);
+  CREATE TABLE pk_battle_tells (battle_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (battle_id, round));
+  CREATE TABLE pk_story (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+  CREATE TABLE pk_snapshots (turn_id INTEGER PRIMARY KEY, data_json TEXT NOT NULL);
+  `,
 ];

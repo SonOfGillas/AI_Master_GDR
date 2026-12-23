@@ -1,0 +1,50 @@
+/* The story page. One column, made for the phone; the reading width stays comfortable on a large screen. */
+.pk-story { display: flex; flex-direction: column; gap: 12px; max-width: 820px; }
+.pk-story p { margin: 0; }
+.pk-scene { display: flex; flex-direction: column; gap: 8px; }
+.pk-scene > p { display: flex; flex-direction: column; }
+.pk-scene small { margin: 0; }
+.pk-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.pk-strip button { flex: 0 0 104px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px; background: #1d1d28; color: inherit; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.pk-strip .pk-image { width: 48px; }
+.pk-strip .name { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-strip .pk-hp { width: 100%; }
+.pk-messages { display: flex; flex-direction: column; gap: 10px; }
+.pk-message { scroll-margin-top: 8px; }
+.pk-event { font-size: 14px; color: #c9c9d8; border-left: 3px solid #44445a; padding: 2px 10px; }
+.pk-event.award, .pk-event.goal, .pk-event.join, .pk-event.center, .pk-event.treat { border-color: #37704a; }
+.pk-check-done { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; border-left: 3px solid #44445a; padding: 4px 10px; }
+.pk-check-done.good { border-color: #37704a; }
+.pk-check-done.bad { border-color: #7a3a3f; }
+.pk-check-done small { margin: 0; flex-basis: 100%; }
+.pk-battle-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #1a1a24; font-size: 14px; display: flex; flex-direction: column; gap: 6px; }
+.pk-battle-card summary { cursor: pointer; color: var(--accent-text); min-height: 40px; display: flex; align-items: center; }
+.pk-battle-card details p { padding-bottom: 6px; line-height: 1.5; }
+.pk-tell { margin: 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: #1b1a26; border-radius: 0 10px 10px 0; line-height: 1.6; font-size: 15px; display: flex; flex-direction: column; gap: 2px; }
+.pk-ask { border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; background: #1f1c30; display: flex; flex-direction: column; gap: 10px; }
+.pk-ask h3 { margin: 0; }
+.pk-ask select { min-height: 44px; }
+.pk-ask .primary, .pk-composer .primary, .pk-services button { min-height: 44px; }
+.pk-alert { border: 1px solid #8a6416; background: #2a2414; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.pk-status { color: var(--muted); }
+.pk-status.thinking { font-style: italic; }
+.pk-watch { min-height: 44px; }
+.pk-composer { display: flex; flex-direction: column; gap: 8px; }
+.pk-composer textarea, .pk-story-tools textarea, .pk-create textarea { width: 100%; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 10px; padding: 10px 12px; resize: vertical; }
+.pk-composer .row-actions { align-items: center; }
+.pk-services, .pk-shop { display: flex; flex-direction: column; gap: 10px; }
+.pk-shop { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.pk-shop input { min-height: 44px; }
+.pk-shop button.active { border-color: var(--accent); background: #2a2540; }
+.pk-shop input { background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 8px; padding: 0 10px; }
+.pk-shop .pk-item { align-items: flex-start; }
+.pk-goods { display: flex; flex-direction: column; gap: 6px; align-items: stretch; flex: 0 0 auto; }
+.pk-goods input { width: 76px; }
+.pk-story-tools { border-top: 1px solid var(--line); padding-top: 4px; }
+.pk-story-tools form { margin-top: 10px; }
+.pk-secrets { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; font-size: 14px; }
+.pk-ask select, .pk-story select, .pk-goods select { background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 8px; padding: 0 10px; min-height: 44px; max-width: 100%; }
+.pk-direction { display: flex; flex-direction: column; gap: 10px; }
+.pk-direction p, .pk-direction li { overflow-wrap: anywhere; }
+.pk-direction ul { margin: 4px 0; padding-left: 18px; }
+.pk-direction li .tag { display: inline-block; width: auto; flex: none; align-self: flex-start; }

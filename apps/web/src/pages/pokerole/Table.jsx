@@ -1,12 +1,11 @@
 import { useMemo, useState } from "react";
 
-import { capital, search, TYPES } from "./data.js";
+import { capital, money, search, TYPES } from "./data.js";
 import { AGES, label, NATURES, POCKET_HINTS, POCKETS } from "./labels.js";
 import { HpBar, PkImage, Scale, TypeTag } from "./parts.jsx";
 import { rankLabel } from "./settings.js";
 
 const TEAM_SIZE = 6;
-const money = (n) => `${n.toLocaleString("it")} ₽`;
 
 /** A Pokémon as seen at a glance: picture, name, types, HP, state. */
 export function PokemonCard({ p, campaignId, onOpen, children }) {
@@ -130,6 +129,18 @@ export function Traits({ stats }) {
   );
 }
 
+/** A medicine given between one scene and the next: no roll, and no more doses than needed. */
+function Treat({ i, team, run }) {
+  const [to, setTo] = useState(team[0]?.id ?? "");
+  if (!team.length) return null;
+  return (
+    <span className="pk-goods">
+      {team.length > 1 && <select value={to} onChange={(e) => setTo(e.target.value)} aria-label={`A chi dare ${i.name}`}>{team.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.hp.now}/{p.hp.max})</option>)}</select>}
+      <button onClick={() => run(async (t) => { await t.storyDo({ do: "treat", item: i.id, pokemon: to }); return t.view(); })}>Usa</button>
+    </span>
+  );
+}
+
 export function Bag({ me, run }) {
   const move = (i, to) => run((t) => t.moveItem({ item: i.id, from: i.pocket, to, qty: 1 }));
   return (
@@ -145,6 +156,7 @@ export function Bag({ me, run }) {
               {items.map((i) => (
                 <div key={i.id} className="card pk-item">
                   <span className="pk-name"><strong>{i.name} ×{i.qty}</strong><small className="muted">{i.doses !== null ? `Restano ${i.doses} dosi` : i.effect}</small><small>{i.description}</small></span>
+                  {i.heals && <Treat i={i} team={me.team} run={run} />}
                   {i.movable && <button onClick={() => move(i, k === "grande" ? "piccola" : "grande")}>{k === "grande" ? "Nella piccola" : "Nella grande"}</button>}
                 </div>
               ))}

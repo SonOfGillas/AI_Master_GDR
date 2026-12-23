@@ -86,13 +86,14 @@ const MEM_HINT = {
   tools: "Modalità del turno, capitoli, profili dei personaggi e ricostruzione della memoria.",
 };
 
-const TRIGGER_IT = { inizio: "inizio della partita", nuova_sessione: "nuova sessione", scene_finite: "scene preparate finite", fuori_piano: "giocatori fuori dal piano", admin: "a mano" };
+const TRIGGER_IT = { inizio: "inizio della partita", nuova_sessione: "nuova sessione", scene_finite: "scene preparate finite", fuori_piano: "giocatori fuori dal piano", admin: "a mano",
+  fronte: "un orologio è avanzato", periodico: "aggiornamento periodico", lungo_termine: "nuovo master plan" };
 
 /**
  * Session preparation (Riccardo, 20/12/2026): the scenes the Master planned before the session, the one
  * the party is in, and "Prepara la sessione" with notes. Rare and wide: it reads the scenario ahead.
  */
-function SessionPrep({ mem, fail, refreshKey }) {
+export function SessionPrep({ mem, fail, refreshKey }) {
   const [v, setV] = useState(null);
   const [notes, setNotes] = useState("");
   const [open, setOpen] = useState(null);
@@ -145,6 +146,7 @@ function SessionPrep({ mem, fail, refreshKey }) {
                       <ul>{sc.indizi.map((i, k) => <li key={k}>{i.essenziale && <span className="tag warn">essenziale</span>} {i.cosa}{i.come ? `: ${i.come}` : ""}{i.alternative?.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}</li>)}</ul>
                     )}
                     {sc.png.length > 0 && <p><strong>PNG:</strong> {sc.png.map((n) => `${n.nome} (vuole ${n.vuole || "—"}): ${n.reazioni}`).join(" · ")}</p>}
+                    {sc.incontri?.length > 0 && <p><strong>Incontri:</strong> {sc.incontri.join("; ")}</p>}
                     {sc.segreti.length > 0 && <p><strong>Segreti:</strong> {sc.segreti.join("; ")}</p>}
                     {sc.tiri_probabili.length > 0 && <p><strong>Tiri probabili:</strong> {sc.tiri_probabili.join("; ")}</p>}
                     {sc.uscite.length > 0 && <p><strong>Uscite:</strong> {sc.uscite.map((u) => `se ${u.se} → ${u.verso}`).join("; ")}</p>}
@@ -481,7 +483,7 @@ function Backstage({ data }) {
 }
 
 /** 16.6: the plan is the Master's alone; here the admin reads it, edits it and locks what must stay. */
-function Plan({ mem, fail, refreshKey }) {
+export function Plan({ mem, fail, refreshKey }) {
   const [p, setP] = useState(null);
   const [draft, setDraft] = useState(null);
   const [locked, setLocked] = useState({ fields: [], items: [] });
@@ -499,6 +501,13 @@ function Plan({ mem, fail, refreshKey }) {
   useEffect(() => {
     load();
   }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // While a new plan is being written the page waits for it, unless something here is being changed.
+  const editing = draft !== null || (!!p?.plan && JSON.stringify(locked) !== JSON.stringify(p.plan.locked));
+  useEffect(() => {
+    if (!p?.pending || editing) return;
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [p?.pending, editing, load]);
 
   if (!p) return <p className="muted">Caricamento…</p>;
   if (!p.plan) return (

@@ -1,0 +1,384 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { Battle, ReactionSelect } from "./Arena.jsx";
+import { chance, diceText, needText } from "./battle.js";
+import { money, search } from "./data.js";
+import { HpBar, PkImage } from "./parts.jsx";
+import { canBuy, merge, outcomeText, statusText } from "./story.js";
+import "./arena.css";
+import "./story.css";
+
+const SLOW_MS = 5_000;
+const FAST_MS = 1_500;
+
+/**
+ * The story (docs/PIANO_POKEROLE.md, phase 5): what the Master tells, what the players do, the dice, who is met.
+ * A battle takes the place of the writing box; Center and shop appear only where there are some.
+ */
+export default function Story({ table, campaignId, me, trainers, isAdmin, fail, open, onChange }) {
+  const [v, setV] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [battle, setBattle] = useState(null);
+  const [watched, setWatched] = useState(null);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const last = useRef(0);
+  const reading = useRef(0);
+
+  const take = useCallback((next) => {
+    setV(next);
+    setMessages((old) => merge(old, next));
+    if (next.messages.length) last.current = Math.max(last.current, next.messages.at(-1).id);
+  }, []);
+  const load = useCallback(async () => {
+    // An answer older than the last action would bring the page back in time.
+    const mine = ++reading.current;
+    const next = await table.story(last.current);
+    if (mine !== reading.current) return;
+    take(next);
+    setBattle(next.fight ? (await table.storyBattle()).battle : null);
+  }, [table, take]);
+
+  const running = v?.turn?.status === "running";
+  // The Master's telling of a round arrives a little after the round.
+  const telling = battle && (battle.tells.at(-1)?.round ?? 0) < (battle.over ? battle.round : battle.round - 1);
+  useEffect(() => {
+    load().catch(fail);
+  }, [load, fail]);
+  useEffect(() => {
+    const t = setInterval(() => document.visibilityState === "visible" && !working.current && load().catch(() => {}), running || telling ? FAST_MS : SLOW_MS);
+    return () => clearInterval(t);
+  }, [load, running, telling]);
+  // A turn may have changed teams, money and bags.
+  const done = v?.turn && !running ? `${v.turn.id}/${v.turn.status}` : "";
+  const known = useRef(null);
+  useEffect(() => {
+    if (known.current !== null && done && known.current !== done) onChange();
+    if (v) known.current = done;
+  }, [done, v, onChange]);
+
+  const act = async (action) => {
+    if (working.current) return false;
+    working.current = true;
+    reading.current++;
+    setBusy(true);
+    setNotice("");
+    try {
+      await action();
+      return true;
+    } catch (err) {
+      if (err.code === "stale" || err.status === 409 || err.status === 400) {
+        setNotice(err.message);
+        return false;
+      }
+      fail(err);
+      return false;
+    } finally {
+      await load().catch(() => {});
+      working.current = false;
+      setBusy(false);
+    }
+  };
+  const send = (body) => act(async () => take(await table.storyDo(body, last.current)));
+  const admin = (body) => act(() => table.storyAdmin(body));
+
+  if (!v) return <p className="muted">Caricamento…</p>;
+  if (!v.begun) return <Begin trainers={trainers} me={me} isAdmin={isAdmin} busy={busy} notice={notice} onStart={(notes, script) => admin({ do: "start", notes, script })} />;
+
+  const fighting = {
+    arenaChoose: async (seq, choice) => setBattle((await table.storyBattleDo({ do: "choose", seq, choice })).battle),
+    arenaUndo: async (seq) => setBattle((await table.storyBattleDo({ do: "undo", seq })).battle),
+    arenaReactions: async (reactions) => setBattle((await table.storyBattleDo({ do: "react", reactions })).battle),
+    ballAfter: async (seq, item) => setBattle((await table.storyBattleDo({ do: "ball", seq, item })).battle),
+    arenaClose: async (seq) => {
+      await table.storyBattleDo({ do: "close", seq });
+      onChange();
+    },
+  };
+  const checks = v.checks.filter((c) => c.mine && !c.done);
+  const mine = v.encounters.find((e) => e.mine && !e.fighting);
+  const others = v.encounters.filter((e) => !e.mine && e.fighting);
+  const status = statusText(v);
+  const canPlay = me && v.told && !running && !v.fight;
+
+  return (
+    <div className="pk-story">
+      <Messages list={messages} running={running} />
+      {!v.fight && <SceneBar scene={v.scene} me={me} campaignId={campaignId} open={open} />}
+      {notice && <p className="pk-alert" role="alert">{notice}</p>}
+      {others.map((e) => (
+        <button key={e.id} className="pk-watch" onClick={() => setWatched(watched === e.trainer_id ? null : e.trainer_id)}>
+          {watched === e.trainer_id ? "Chiudi la lotta" : `Guarda la lotta di ${e.trainer} contro ${e.name}`}
+        </button>
+      ))}
+      {watched && others.some((e) => e.trainer_id === watched) && <Watch key={watched} table={table} trainerId={watched} campaignId={campaignId} />}
+      {v.fight && battle && <Battle key={battle.id} b={battle} busy={busy} act={act} table={fighting} campaignId={campaignId} story />}
+      {v.turn?.status === "failed" && (
+        <div className="pk-alert" role="alert">
+          <p>Il Master non è riuscito a rispondere. {v.turn.error}</p>
+          <div className="row-actions"><button className="primary" disabled={busy} onClick={() => (me ? send({ do: "retry" }) : admin({ do: "retry" }))}>Riprova</button></div>
+        </div>
+      )}
+      {canPlay && checks.map((c) => <Check key={c.id} c={c} me={me} busy={busy} onRoll={(will) => send({ do: "roll", check: c.id, will })} />)}
+      {canPlay && mine && !checks.length && <Meeting e={mine} me={me} busy={busy} onFight={(team, reactions) => send({ do: "fight", team, reactions }).then((ok) => ok && onChange())} />}
+      {canPlay && (v.scene.center || v.scene.shop) && <Services scene={v.scene} me={me} table={table} busy={busy} send={(b) => send(b).then((ok) => ok && onChange())} fail={fail} />}
+      {status && <p className={`pk-status ${running ? "thinking" : ""}`} role="status">{status}</p>}
+      {canPlay && !checks.length && <Composer busy={busy} send={send} canPass={trainers.length > 1 && !v.round?.spoken} />}
+      <Tools v={v} busy={busy} me={me} isAdmin={isAdmin} send={send} admin={admin} onChange={onChange} />
+    </div>
+  );
+}
+
+function Begin({ trainers, me, isAdmin, busy, notice, onStart }) {
+  const [notes, setNotes] = useState("");
+  const [script, setScript] = useState("");
+  return (
+    <div className="pk-create">
+      <h2>La storia</h2>
+      {trainers.length ? <p>Al tavolo: {trainers.map((t) => t.name).join(", ")}.</p> : <p>Nessun allenatore ancora.</p>}
+      {notice && <p className="pk-alert" role="alert">{notice}</p>}
+      {isAdmin ? (
+        <form onSubmit={(e) => { e.preventDefault(); onStart(notes, script); }}>
+          <label className="pk-field"><span>Che storia vuoi?</span>
+            <textarea rows={6} maxLength={3000} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Bastano poche righe: da dove si parte, che tono, che cosa cercano. Vuoto: ci pensa il Master." />
+            <small>Il Master scrive tutto lo scenario a capitoli, poi il piano a lungo termine e le prime scene. Servono alcuni minuti. I giocatori non vedono niente.</small>
+          </label>
+          <details className="pk-log">
+            <summary>Ho già uno scenario</summary>
+            <label className="pk-field"><span>Testo dello scenario</span>
+              <textarea rows={8} maxLength={200000} value={script} onChange={(e) => setScript(e.target.value)} placeholder="Incolla qui il testo. Il Master lo segue, con i suoi nomi e i suoi segreti." />
+              <small>Resta nella partita: lo vedono solo il Master e l&apos;admin.</small>
+            </label>
+          </details>
+          <div className="row-actions"><button className="primary" disabled={busy || !trainers.length}>{busy ? "Comincio…" : "Comincia la storia"}</button></div>
+        </form>
+      ) : <p className="muted">{me ? "Sei pronto. La storia comincia quando la avvia l'admin." : "Crea il tuo allenatore, poi l'admin avvia la storia."} Intanto puoi provare una lotta nell&apos;Arena.</p>}
+    </div>
+  );
+}
+
+function SceneBar({ scene, me, campaignId, open }) {
+  return (
+    <div className="pk-scene">
+      {scene.place && <p><strong>{scene.place}</strong><small className="muted">{[`Giorno ${scene.day}`, scene.moment, scene.weather].filter(Boolean).join(" · ")}</small></p>}
+      {me && (
+        <div className="pk-strip" role="list" aria-label="La tua squadra">
+          {me.team.map((p) => (
+            <button key={p.id} role="listitem" onClick={() => open(p.id)} aria-label={`${p.name}: PS ${p.hp.now} su ${p.hp.max}${p.status.length ? `, ${p.status.join(", ")}` : ""}`}>
+              <PkImage campaignId={campaignId} sha={p.portrait} alt="" type={p.types[0]} />
+              <span className="name">{p.name}</span>
+              <HpBar hp={p.hp} />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Messages({ list, running }) {
+  const [all, setAll] = useState(false);
+  const newest = useRef(null);
+  const seen = useRef(null);
+  const master = [...list].reverse().find((m) => m.role === "master")?.id ?? null;
+  useEffect(() => {
+    // A new telling is read from its first line.
+    if (seen.current !== master && master) newest.current?.scrollIntoView({ block: "start" });
+    seen.current = master;
+  }, [master]);
+  const shown = all ? list : list.slice(-40);
+  return (
+    <div className="pk-messages" aria-live="polite" aria-busy={running}>
+      {shown.length < list.length && <button onClick={() => setAll(true)}>Mostra i messaggi precedenti ({list.length - shown.length})</button>}
+      {shown.map((m) => <div key={m.id} ref={m.id === master ? newest : null} className="pk-message"><Message m={m} /></div>)}
+    </div>
+  );
+}
+
+function Message({ m }) {
+  if (m.role === "system") {
+    if (m.meta?.check) return <CheckResult text={m.content} c={m.meta.check} />;
+    if (m.meta?.battle) return <BattleCard text={m.content} b={m.meta.battle} />;
+    return <p className={`pk-event ${m.meta?.event ?? ""}`}>{m.content}</p>;
+  }
+  const oog = m.role.startsWith("oog");
+  return (
+    <article className={`message ${oog ? `oog ${m.role}` : m.role}`}>
+      <div className="message-head"><strong>{m.role === "master" ? "Master" : m.display_name}</strong>{m.role === "oog_question" && <small>domanda fuori gioco</small>}</div>
+      <div className="message-body">{m.content}</div>
+    </article>
+  );
+}
+
+function CheckResult({ text, c }) {
+  const [word, kind] = outcomeText(c.done.outcome);
+  return (
+    <div className={`pk-check-done ${kind}`}>
+      <span><strong>{word}</strong> · {c.who}{c.purpose ? `, ${c.purpose}` : ""}</span>
+      <span className="pk-rolled" role="img" aria-label={text}>{c.done.rolled.map((n, i) => <i key={i} className={n >= 4 ? "ok" : ""}>{n}</i>)}</span>
+      <small className="muted">{c.label}: {needText(c.done.net)} su {c.need}{c.minus ? `, ${c.minus} in meno per il dolore` : ""}{c.done.will ? ", 1 dalla Volontà" : ""}</small>
+    </div>
+  );
+}
+
+function BattleCard({ text, b }) {
+  return (
+    <div className="pk-battle-card">
+      <p>{text}</p>
+      {b.trained.length > 0 && <p className="muted">Punti Allenamento: {b.trained.map((t) => `${t.name} +${t.points}`).join(", ")}.</p>}
+      {b.tells.length > 0 && <details><summary>Rileggi la lotta</summary>{b.tells.map((t) => <p key={t.round}><strong>Round {t.round}.</strong> {t.text}</p>)}</details>}
+    </div>
+  );
+}
+
+function Check({ c, me, busy, onRoll }) {
+  const [will, setWill] = useState(false);
+  const p = Math.round(chance(c.dice, c.need + c.minus - (will ? 1 : 0)) * 100);
+  return (
+    <section className="pk-ask" aria-label={`Tiro di ${c.who}`}>
+      <h3>{c.who}{c.purpose ? `, ${c.purpose}` : ""}</h3>
+      <p>{c.label}: {diceText(c.dice)}, {c.need === 1 ? "serve" : "servono"} {needText(c.need)}{c.minus ? ` (${c.minus} in meno per il dolore)` : ""}. Probabilità circa {p}%.</p>
+      <label className="check"><input type="checkbox" checked={will} onChange={(e) => setWill(e.target.checked)} /> Spendi 1 punto Volontà per un successo sicuro</label>
+      <div className="row-actions"><button className="primary" disabled={busy || !me} onClick={() => onRoll(will)}>Tira i dadi</button></div>
+    </section>
+  );
+}
+
+function Meeting({ e, me, busy, onFight }) {
+  const able = me.team.filter((p) => p.hp.now > 0);
+  const [first, setFirst] = useState(able[0]?.id ?? "");
+  const [reactions, setReactions] = useState("chiedi");
+  return (
+    <section className="pk-ask" aria-label="Incontro">
+      <h3>{e.kind === "wild" ? `${e.name} selvatico` : `${e.name} ti sfida`}</h3>
+      <p>{e.forced ? "Non c'è modo di evitarlo." : e.kind === "wild" ? "Puoi lottare, per batterlo o catturarlo. Oppure scrivi che cosa fai: avvicinarti piano, offrirgli da mangiare, andartene." : "Puoi accettare la sfida, oppure scrivere che cosa fai."}{e.kind === "trainer" ? ` Ha ${e.count} Pokémon.` : ""}</p>
+      {able.length ? (
+        <>
+          <label className="pk-field"><span>Chi mandi per primo</span>
+            <select value={first} onChange={(x) => setFirst(x.target.value)}>{able.map((p) => <option key={p.id} value={p.id}>{p.name} (PS {p.hp.now}/{p.hp.max})</option>)}</select>
+          </label>
+          <ReactionSelect value={reactions} onChange={setReactions} />
+          <div className="row-actions"><button className="primary" disabled={busy} onClick={() => onFight([first], reactions)}>Comincia la lotta</button></div>
+        </>
+      ) : <p>La tua squadra è esausta: non puoi lottare.</p>}
+    </section>
+  );
+}
+
+function Watch({ table, trainerId, campaignId }) {
+  const [b, setB] = useState(null);
+  useEffect(() => {
+    const load = () => table.storyBattle(trainerId).then((d) => setB(d.battle), () => {});
+    load();
+    const t = setInterval(load, 4_000);
+    return () => clearInterval(t);
+  }, [table, trainerId]);
+  return b ? <Battle b={b} busy={false} act={() => {}} table={null} campaignId={campaignId} watching /> : <p className="muted">Carico la lotta…</p>;
+}
+
+function Services({ scene, me, table, busy, send, fail }) {
+  const [shop, setShop] = useState(null);
+  const hurt = [...me.team, ...me.box].some((p) => p.hp.now < p.hp.max || p.status.length);
+  return (
+    <section className="pk-services">
+      <div className="row-actions">
+        {scene.center && <button disabled={busy || !hurt} onClick={() => send({ do: "center" })}>{hurt ? "Centro Pokémon: cura la squadra" : "Centro Pokémon: stanno tutti bene"}</button>}
+        {scene.shop && <button aria-expanded={!!shop} onClick={() => (shop ? setShop(null) : table.storyShop().then((d) => setShop(d.entries), fail))}>{shop ? "Esci dal negozio" : "Entra nel negozio"}</button>}
+      </div>
+      {scene.shop && shop && <Shop items={shop} me={me} busy={busy} send={send} />}
+    </section>
+  );
+}
+
+function Shop({ items, me, busy, send }) {
+  const [query, setQuery] = useState("");
+  const [selling, setSelling] = useState(false);
+  const price = Object.fromEntries(items.map((i) => [i.id, i.price]));
+  const mine = me.bag.filter((i) => price[i.id] > 1);
+  const found = search(items, query);
+  return (
+    <div className="pk-shop">
+      <p>Hai <strong>{money(me.money)}</strong>.</p>
+      <div className="row-actions">
+        <button aria-pressed={!selling} className={selling ? "" : "active"} onClick={() => setSelling(false)}>Compra</button>
+        <button aria-pressed={selling} className={selling ? "active" : ""} onClick={() => setSelling(true)}>Vendi</button>
+      </div>
+      {!selling && <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cerca uno strumento" aria-label="Cerca uno strumento" />}
+      <div className="pk-rows">
+        {selling
+          ? mine.map((i) => <Goods key={`${i.id}/${i.pocket}`} i={i} each={Math.floor(price[i.id] / 2)} most={i.qty} verb="Vendi" busy={busy} onGo={(qty) => send({ do: "trade", action: "sell", item: i.id, qty, pocket: i.pocket })} />)
+          : found.slice(0, 30).map((i) => <Goods key={i.id} i={i} each={i.price} most={canBuy(i.price, me.money)} verb="Compra" busy={busy} onGo={(qty) => send({ do: "trade", action: "buy", item: i.id, qty })} />)}
+      </div>
+      {!selling && found.length > 30 && <p className="muted">Ce ne sono altri {found.length - 30}: cerca per nome.</p>}
+      {selling && !mine.length && <p className="muted">Non hai niente che il negozio compri.</p>}
+    </div>
+  );
+}
+
+function Goods({ i, each, most, verb, busy, onGo }) {
+  const [qty, setQty] = useState(1);
+  const n = Math.max(1, Math.min(qty, most));
+  return (
+    <div className="card pk-item">
+      <span className="pk-name"><strong>{i.name}{i.qty ? ` ×${i.qty}` : ""}</strong><small className="muted">{money(each)}{i.effect ? ` · ${i.effect}` : ""}</small><small>{i.description}</small></span>
+      <span className="pk-goods">
+        {most > 1 && <input type="number" min={1} max={most} value={qty} onChange={(e) => setQty(Number(e.target.value) || 1)} aria-label={`Quanti: ${i.name}`} />}
+        <button disabled={busy || most < 1} onClick={() => onGo(n)}>{most < 1 ? "Troppo caro" : verb}</button>
+      </span>
+    </div>
+  );
+}
+
+function Composer({ busy, send, canPass }) {
+  const [text, setText] = useState("");
+  const [oog, setOog] = useState(false);
+  const submit = async () => {
+    if (!text.trim() || busy) return;
+    if (await send({ do: oog ? "ask" : "say", text: text.trim() })) setText("");
+  };
+  return (
+    <form className="pk-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <textarea
+        rows={3} maxLength={4000} value={text} aria-label={oog ? "Domanda fuori gioco" : "Che cosa fai"}
+        placeholder={oog ? "Una domanda al Master sulle regole o sulla scena" : "Che cosa fai? Puoi anche dire che cosa fanno i tuoi Pokémon."}
+        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && submit()}
+      />
+      <div className="row-actions">
+        <button className="primary" disabled={busy || !text.trim()}>{oog ? "Chiedi" : "Invia"}</button>
+        {canPass && !oog && <button type="button" disabled={busy} onClick={() => send({ do: "pass" })}>Non faccio nulla</button>}
+        <label className="check"><input type="checkbox" checked={oog} onChange={(e) => setOog(e.target.checked)} /> Fuori gioco</label>
+      </div>
+    </form>
+  );
+}
+
+function Tools({ v, busy, me, isAdmin, send, admin, onChange }) {
+  const [sure, setSure] = useState(false);
+  const [note, setNote] = useState("");
+  const mine = v.can_undo && me;
+  const turn = (what) => (mine ? send({ do: what }) : admin({ do: what })).then((ok) => { setSure(false); if (ok) onChange(); });
+  if (!mine && !isAdmin) return null;
+  const idle = v.turn?.status !== "running";
+  return (
+    <details className="pk-log pk-story-tools">
+      <summary>Altro</summary>
+      <div className="row-actions">
+        <button disabled={busy || !idle || !!v.fight} onClick={() => turn("again")}>Rigenera la risposta</button>
+        <button disabled={busy || !idle} onClick={() => (sure ? turn("undo") : setSure(true))}>{sure ? "Sì, annulla" : "↶ Annulla l'ultima giocata"}</button>
+        {isAdmin && v.round && <button disabled={busy || !idle} onClick={() => admin({ do: "proceed" })}>Fai rispondere il Master</button>}
+      </div>
+      {sure && <p className="muted">Torna a prima dell&apos;ultima giocata, con i suoi tiri, la lotta e gli acquisti fatti dopo, per tutti.</p>}
+      {isAdmin && (
+        <form onSubmit={(e) => { e.preventDefault(); admin({ do: "direct", text: note }).then((ok) => ok && setNote("")); }}>
+          <label className="pk-field"><span>Indicazione di regia per il prossimo turno</span>
+            <textarea rows={2} maxLength={600} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Solo il Master la legge. Per esempio: fai arrivare il rivale." />
+          </label>
+          <div className="row-actions">
+            <button disabled={busy || !note.trim()}>Invia al Master</button>
+          </div>
+        </form>
+      )}
+    </details>
+  );
+}

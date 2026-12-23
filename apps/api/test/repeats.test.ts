@@ -98,4 +98,11 @@ describe("the rhythm of a scene", () => {
     expect(sceneRhythm([t(), t({ asked: true }), ...Array(10).fill(t())])).toMatchObject({ stuck: false, askedAgo: 2 });
     expect(sceneRhythm([t(), t({ moved: true }), ...Array(10).fill(t())]).turns).toBe(1);
   });
+
+  it("scenery already told goes even at the start of a paragraph, when asked; who is there stays", () => {
+    const past = told(["Il mare batte sugli scogli, ritmico, e la schiuma arriva fino ai gradini."]);
+    const text = "Il mare batte sugli scogli, ritmico. Orsola tira la barca a riva e lega la cima.";
+    expect(cutRepeats(text, past).text).toBe(text);
+    expect(cutRepeats(text, past, true).text).toBe("Orsola tira la barca a riva e lega la cima.");
+  });
 });

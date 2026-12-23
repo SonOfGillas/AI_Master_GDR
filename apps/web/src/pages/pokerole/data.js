@@ -12,6 +12,8 @@ export const STAGES = { base: "Base", intermedio: "Intermedio", finale: "Finale"
 
 export const capital = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : "");
 
+export const money = (n) => `${n.toLocaleString("it")} ₽`;
+
 /** For searches: no accents, no capitals. */
 export const fold = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 

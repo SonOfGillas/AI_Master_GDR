@@ -72,6 +72,8 @@ export const SceneSchema = z.object({
   indizi: List(z.object({ cosa: S(300), come: S(300).default(""), essenziale: z.boolean().default(false), alternative: List(S(200), 3) }).passthrough(), 8),
   png: List(z.object({ nome: S(80), vuole: S(300).default(""), reazioni: S(400).default("") }).passthrough(), 6),
   segreti: List(S(300), 6),
+  /** Pokérole: wild Pokémon and challengers of the scene. Cthulhu's prompt never asks for them. */
+  incontri: List(S(300), 6),
   tiri_probabili: List(S(120), 6),
   uscite: List(z.object({ se: S(300), verso: z.string().trim().max(20) }).passthrough(), 6),
 });
@@ -133,6 +135,7 @@ export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolea
     ...bullets("Indizi", s.indizi.map((i) => `${i.essenziale ? "[essenziale] " : ""}${i.cosa}${i.come ? `: ${i.come}` : ""}${i.alternative.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}`)),
     ...bullets("PNG", s.png.map((n) => `${n.nome}: vuole ${n.vuole || "—"}; ${n.reazioni}`)),
     ...bullets("Segreti da non rivelare ancora", s.segreti),
+    ...bullets("Incontri possibili", s.incontri ?? []),
     s.tiri_probabili.length ? `Tiri probabili: ${s.tiri_probabili.join("; ")}` : "",
   ];
   // Narrative turns (Riccardo, 22/12/2026: "molto più spazio alle istruzioni che riceve dalla sessione"): the
@@ -149,6 +152,7 @@ export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolea
     ...bullets("Indizi", current.indizi.map((i) => `${i.essenziale ? "[essenziale] " : ""}${i.cosa}${i.come ? `: ${i.come}` : ""}${i.alternative.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}`)),
     ...bullets("PNG", current.png.map((n) => `${n.nome}: vuole ${n.vuole || "—"}; ${n.reazioni}`)),
     ...bullets("Segreti da non rivelare ancora", current.segreti),
+    ...bullets("Incontri possibili", current.incontri ?? []),
     current.tiri_probabili.length ? `Tiri probabili: ${current.tiri_probabili.join("; ")}` : "",
     exits(current) && `Uscite: ${exits(current)}`,
     ...next.flatMap((s) => ["", `Scena dopo: ${s.id}. ${s.titolo}${s.capitolo !== null ? ` (capitolo ${s.capitolo + 1})` : ""}`, ...detail(s), exits(s) && `Uscite: ${exits(s)}`]),

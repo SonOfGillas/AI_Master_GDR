@@ -10,13 +10,15 @@ import TrainerCreate from "./TrainerCreate.jsx";
 import "./pokedex.css";
 import "./team.css";
 
-const TABS = [["squadra", "Squadra"], ["arena", "Arena"], ["allenatore", "Allenatore"], ["borsa", "Borsa"], ["compagni", "Compagni"], ["pokedex", "Pokédex"]];
+const TABS = [["storia", "Storia"], ["squadra", "Squadra"], ["arena", "Arena"], ["allenatore", "Allenatore"], ["borsa", "Borsa"], ["compagni", "Compagni"], ["pokedex", "Pokédex"]];
 const Arena = lazy(() => import("./Arena.jsx"));
+const Direction = lazy(() => import("./Direction.jsx"));
+const Story = lazy(() => import("./Story.jsx"));
 const REFRESH_MS = 20_000;
 
 /**
- * A Pokérole match (docs/PIANO_POKEROLE.md, 3.2 and 3.3). Until the story exists: the trainer, the team, the
- * box and the bag. Pages have their own address, so the phone's back button works:
+ * A Pokérole match (docs/PIANO_POKEROLE.md, 3.2 and 3.3). The story comes first; then the trainer, the
+ * team, the box and the bag. Pages have their own address, so the phone's back button works:
  * #/match/<id>, …/crea, …/allenatore, …/pokemon/<id>.
  */
 export default function PokeroleMatch({ info, isAdmin, fail }) {
@@ -50,7 +52,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
 
   const base = `/match/${matchId}`;
   const me = view.trainers.find((t) => t.mine) ?? null;
-  const [page = "squadra", detail] = params.slice(1);
+  const [page = "", detail] = params.slice(1);
   const creating = page === "crea" && !me && !asAdmin;
   // Every action answers with the table as it is now.
   const run = async (action) => {
@@ -76,8 +78,8 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
     return <div className="panel"><PokemonSheet key={detail} id={detail} {...ctx} onClose={() => go(base)} /></div>;
   }
 
-  const tabs = TABS.filter(([k]) => me || k === "compagni" || k === "pokedex");
-  const tab = isAdmin && page === "admin" ? "admin" : tabs.some(([k]) => k === page) ? page : tabs[0][0];
+  const tabs = TABS.filter(([k]) => me || ["storia", "compagni", "pokedex"].includes(k));
+  const tab = isAdmin && ["admin", "regia"].includes(page) ? page : tabs.some(([k]) => k === page) ? page : tabs[0][0];
   return (
     <div className="content-page">
       <div className="panel-head padded">
@@ -97,20 +99,23 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
       {asAdmin && <p className="pk-note">Guardi la partita come admin: per giocare entra con un link d'invito.</p>}
       <div className="tabs pk-tabs" role="tablist">
         {tabs.map(([k, name]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => go(`${base}/${k}`)}>{name}</button>)}
+        {isAdmin && <button role="tab" aria-selected={tab === "regia"} className={tab === "regia" ? "active" : ""} onClick={() => go(`${base}/regia`)}>Regia</button>}
         {isAdmin && <button role="tab" aria-selected={tab === "admin"} className={tab === "admin" ? "active" : ""} onClick={() => go(`${base}/admin`)}>Admin</button>}
       </div>
       <div className="panel" key={tab}>
-        {tab === "admin" ? (
+        {tab === "regia" ? (
+          <Suspense fallback={<p className="muted">Caricamento…</p>}><Direction matchId={matchId} table={table} fail={fail} /></Suspense>
+        ) : tab === "admin" ? (
           <AdminGifts matchId={matchId} campaignId={campaignId} trainers={everything?.trainers ?? []} fail={fail} onDone={load} />
         ) : (
           <>
+            {tab === "storia" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Story {...ctx} trainers={view.trainers} isAdmin={isAdmin} onChange={load} /></Suspense>}
             {tab === "squadra" && <Team {...ctx} />}
             {tab === "arena" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Arena table={table} campaignId={campaignId} dex={view.dex} fail={fail} /></Suspense>}
             {tab === "allenatore" && <TrainerSheet {...ctx} started={view.started} />}
             {tab === "borsa" && <Bag {...ctx} />}
             {tab === "compagni" && <Companions trainers={view.trainers.filter((t) => !t.mine)} campaignId={campaignId} open={asAdmin ? ctx.open : null} />}
             {tab === "pokedex" && <Dex entries={view.dex} campaignId={campaignId} />}
-            {tab === "squadra" && !view.started && <p className="pk-note">La storia non c'è ancora: per ora si preparano gli allenatori e ci si allena nell'Arena.</p>}
           </>
         )}
       </div>

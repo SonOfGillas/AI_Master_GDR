@@ -29,10 +29,29 @@ export function rollText(o) {
   return parts.join(" · ");
 }
 
+/** Chance of at least k successes with n dice: each is one half. */
+export function chance(n, k) {
+  if (k <= 0) return 1;
+  let term = 0.5 ** n;
+  let below = 0;
+  for (let i = 0; i < k && i <= n; i++) {
+    below += term;
+    term = (term * (n - i)) / (i + 1);
+  }
+  return Math.max(0, 1 - below);
+}
+
+/** «Sigillo: 4 dadi, +2 perché è indebolito, servono 6 successi · circa 11%» */
+export function sealText(o) {
+  if (o.seal === null) return "Sigillo: non fallisce mai";
+  const p = Math.round(chance(o.seal, o.wants - o.bonus) * 100);
+  return `Sigillo: ${diceText(o.seal)}${o.bonus ? `, +${o.bonus} perché è indebolito` : ""}, ${o.wants === 1 ? "serve" : "servono"} ${needText(o.wants)} · ${p <= 0 ? "impossibile così" : `circa ${p}%`}`;
+}
+
 /** What may be chosen, sorted for the page. */
 export function groupOptions(ask) {
   const of = (...types) => (ask?.options ?? []).filter((o) => types.includes(o.type));
-  return { moves: of("move", "clash", "ice"), simple: of("take", "dodge", "flames"), pace: of("hold", "finish"), switches: of("switch"), items: of("item"), wills: of("will"), exits: of("flee", "leave") };
+  return { moves: of("move", "clash", "ice"), simple: of("take", "dodge", "flames"), pace: of("hold", "finish"), switches: of("switch"), items: of("item"), balls: of("ball"), wills: of("will"), exits: of("flee", "leave") };
 }
 
 /** The choice to send: only what the server reads. */

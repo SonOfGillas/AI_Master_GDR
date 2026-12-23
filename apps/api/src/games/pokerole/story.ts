@@ -1,0 +1,989 @@
+import { newId } from "../../auth";
+import { block, render, type Block } from "../../context/budget";
+import { cutRepeats, samePerson, told, wornWords } from "../../match/repeats";
+import { safePurpose } from "../../match/spoilers";
+import type { TurnInfo, TurnRow } from "../../match/turn";
+import { estimateTokens } from "../../text/normalize";
+import type { PokeroleArena, Foe } from "./arena";
+import type { Choice, Engine, Event, Mon } from "./battle";
+import type { Kind, SpeciesEntry } from "./data";
+import { foeCount, foeRank, isNight, keyOf, outcomeOf, OUTCOME, pokemonCheck, prizeMoney, trainerCheck, trainingPoints, typesOf, type Level, type Outcome } from "./encounters";
+import type { Order } from "./opponent";
+import { askJson, firstLines, lastLines, type Llm } from "./calls";
+import { Director, type Fronts, type Where } from "./direction";
+import { freshen, inWords, onlyFacts, PlanSchema, staysDown, SummarySchema, wrong, type Plan } from "./plan";
+import { BATTLE, NARRATOR, OOG, PLANNER, SUMMARY } from "./prompts";
+import { knownMoves, label, rankIndex, trainerStats, type Pokemon, type Trainer } from "./rules";
+import { RANKS, type PokeroleSettings, type Rank } from "./settings";
+import type { Dex, PokeroleTable, Pocket } from "./table";
+
+// The story of a Pokérole match (docs/PIANO_POKEROLE.md, phase 5): the round of declarations, the Master's turn
+// (plan → narrate), checks, encounters, battles, Center and shop. It lives inside the MatchDO, next to the Cthulhu
+// Master and apart from it: they share the messages, the turns, the job queue and the notifications (`Host`).
+// Where the story goes is prepared above the turns: scenario, master plan, session preparation (direction.ts).
+//
+// A turn first asks for the dice, if any; then, with the results, it tells everything once. Whatever a turn does
+// to teams, bags and memory is written together with its telling, and undone with it (`pk_snapshots`).
+
+/** Tokens of each part of a call (docs/PIANO_POKEROLE.md, 7: measured in phase 5). */
+export const LIMITS = {
+  summary: 1_100, facts: 1_400, people: 1_400, trainers: 2_600,
+  recentPlanner: 6_000, recentNarrator: 3_000, action: 2_500,
+  /** A battle call: what happened in the round. */
+  battleFacts: 650,
+} as const;
+export const OUT = { planner: 1_500, narrator: 750, battle: 220, summary: 2_200, oog: 250 } as const;
+/** Turns between two summaries. */
+const SUMMARY_EVERY = 12;
+/** Turns that can be undone. */
+const SNAPSHOTS = 12;
+
+export interface Host {
+  sql: SqlStorage;
+  tx: <T>(f: () => T) => T;
+  table: PokeroleTable;
+  fights: PokeroleArena;
+  rng: () => number;
+  llm: Llm;
+  enqueue(kind: string, payload: Record<string, unknown>): void;
+  data(ids: Partial<Record<Kind, string[]>>): Promise<Dex>;
+  settings(): Promise<PokeroleSettings>;
+  meet(q: { names: string[]; types: string[]; ranks: string[]; region: string; n: number; legends: boolean }): Promise<string[]>;
+  named(kind: Kind, names: string[]): Promise<(string | null)[]>;
+  shop(): Promise<string>;
+  running(): TurnRow | undefined;
+  fail(turnId: number, error: string): void;
+  turnInfo(): TurnInfo | null;
+  /** To the phones: the Master has answered; who has a check to make, who is challenged. */
+  notify(text: string, checks: string[], challenged: { id: string; attacker: string }[]): void;
+  /** The daily reminder starts to count when someone has spoken. */
+  remind(): void;
+}
+
+interface Scene { luogo: string; momento: string; meteo: string; presenti: string[]; ambiente: string | null; centro: boolean; negozio: boolean; hours: number }
+interface Memory { summary: string; episodes: string[]; facts: string[]; people: Record<string, string> }
+interface CheckAsk {
+  id: string; trainer: string; who: string; pokemon: string | null; label: string; dice: number; minus: number; need: number; purpose: string;
+  done: { rolled: number[]; net: number; outcome: Outcome; will: boolean } | null;
+}
+interface Encounter {
+  id: string; trainer: string; kind: "wild" | "trainer"; species: string[]; names: string[]; rank: Rank; level: Level; opponent: string | null; forced: boolean;
+  status: "aperto" | "lotta";
+  /** Turns gone by without anybody minding it: after a few it goes its way. */
+  age: number;
+}
+interface Fought { trainer: string; text: string }
+interface State {
+  notes: string; memory: Memory; fronts: Fronts; where: Where | null; scene: Scene; checks: CheckAsk[]; encounters: Encounter[]; fought: Fought[]; direction: string[];
+  /** The plays waiting for their dice. */
+  held: number[];
+}
+const EMPTY: State = {
+  notes: "", memory: { summary: "", episodes: [], facts: [], people: {} }, fronts: {}, where: null,
+  scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
+};
+
+interface Party { id: string; key: string | null; trainer: Trainer; team: { id: string; pokemon: Pokemon }[]; bag: { id: string; qty: number; doses: number | null }[]; big: { id: string; qty: number }[] }
+type Msg = { id: number; role: string; character_id: string | null; display_name: string | null; content: string; meta_json: string | null; turn_id: number | null };
+
+const now = () => new Date().toISOString();
+const bad = (text: string) => new Error(`bad_request: ${text}`);
+const RESULT = { won: "vinta", lost: "persa", fled: "interrotta" } as const;
+/** Problems that outlast a battle. */
+const LASTING = ["bruciatura", "paralisi", "congelamento", "veleno", "intossicazione", "sonno"];
+const STATUS_WORDS: Record<string, string> = { bruciatura: "scottato", paralisi: "paralizzato", congelamento: "congelato", veleno: "avvelenato", intossicazione: "intossicato", sonno: "addormentato" };
+
+export class PokeroleStory {
+  /** Scenario, master plan and session preparation. */
+  readonly director: Director;
+  constructor(private h: Host) {
+    this.director = new Director({
+      sql: h.sql, tx: h.tx, llm: h.llm, enqueue: h.enqueue,
+      notes: () => this.get("notes"),
+      trainers: async () => {
+        const settings = await h.settings();
+        const players = this.players();
+        const dex = await this.dexOf(players);
+        return { names: players.map((p) => p.trainer.name), region: settings.region, text: players.map((p) => this.card(p, dex, settings, true, 1_500)).join("\n\n") };
+      },
+      memory: () => this.get("memory"), recent: () => this.recent(new Set()), place: () => this.sceneText(this.players()),
+      fronts: (next) => (next && this.set("fronts", next), next ?? this.get("fronts")),
+      where: (next) => (next !== undefined && this.set("where", next), next === undefined ? this.get("where") : next),
+    });
+  }
+  private get sql() {
+    return this.h.sql;
+  }
+
+  // ---------- what the story remembers ----------
+
+  private get<K extends keyof State>(key: K): State[K] {
+    const r = this.sql.exec<{ value_json: string }>("SELECT value_json FROM pk_story WHERE key = ?", key).toArray()[0];
+    return r ? (JSON.parse(r.value_json) as State[K]) : structuredClone(EMPTY[key]);
+  }
+  private set<K extends keyof State>(key: K, value: State[K]) {
+    this.sql.exec("INSERT INTO pk_story (key, value_json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json", key, JSON.stringify(value));
+  }
+
+  begun(): boolean {
+    return this.sql.exec("SELECT 1 FROM turns WHERE mode = 'opening' AND status <> 'undone' LIMIT 1").toArray().length > 0;
+  }
+  private told(): boolean {
+    return this.sql.exec("SELECT 1 FROM turns WHERE mode = 'opening' AND status = 'done' LIMIT 1").toArray().length > 0;
+  }
+
+  /** The trainers whose player sits at the table: the ones the story waits for. */
+  private players(): Party[] {
+    const seats = new Map(this.sql.exec<{ character_id: string; player_key_hash: string }>("SELECT character_id, player_key_hash FROM seats").toArray().map((s) => [s.character_id, s.player_key_hash]));
+    return this.h.table.trainerIds().filter((id) => seats.has(id)).map((id) => ({ id, key: seats.get(id)!, ...this.h.table.fighters(id) }));
+  }
+
+  private message(role: "player" | "master" | "system" | "oog_question" | "oog_answer", content: string, o: { who?: string | null; name?: string; meta?: unknown; turn?: number | null } = {}): number {
+    return this.sql.exec<{ id: number }>(
+      "INSERT INTO messages (turn_id, role, character_id, display_name, content, created_at, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      o.turn ?? null, role, o.who ?? null, o.name ?? null, content, now(), o.meta ? JSON.stringify(o.meta) : null,
+    ).one().id;
+  }
+
+  // ---------- the round: who has spoken, who is awaited ----------
+
+  private saidSince(): Msg[] {
+    return this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE role = 'player' AND hidden = 0 AND closed = 0 AND turn_id IS NULL ORDER BY id").toArray();
+  }
+
+  /**
+   * Who the story waits for, and why. Checks come first; then the battles under way; otherwise a word from everyone.
+   * After a battle the Master goes on at once, with what the others have said in the meantime.
+   */
+  private round(): { phase: "tiri" | "lotta" | "giocate"; waiting: string[]; declared: string[]; ready: boolean } {
+    const players = this.players();
+    const said = this.saidSince();
+    const declared = [...new Set(said.map((m) => m.character_id!))];
+    const checks = this.get("checks");
+    if (checks.length) {
+      const waiting = [...new Set(checks.filter((c) => !c.done && players.some((p) => p.id === c.trainer)).map((c) => c.trainer))];
+      return { phase: "tiri", waiting, declared, ready: !waiting.length };
+    }
+    const fighting = this.get("encounters").filter((e) => e.status === "lotta" && players.some((p) => p.id === e.trainer)).map((e) => e.trainer);
+    const fought = this.get("fought").length > 0;
+    if (fighting.length) {
+      const idle = fought ? [] : players.filter((p) => !fighting.includes(p.id) && !declared.includes(p.id)).map((p) => p.id);
+      return { phase: "lotta", waiting: [...fighting, ...idle], declared, ready: false };
+    }
+    if (fought) return { phase: "lotta", waiting: [], declared, ready: true };
+    const waiting = players.filter((p) => !declared.includes(p.id)).map((p) => p.id);
+    return { phase: "giocate", waiting, declared, ready: !waiting.length && declared.length > 0 };
+  }
+
+  /** For the daily reminder. */
+  awaited(): string[] {
+    return this.told() && !this.h.running() ? this.round().waiting : [];
+  }
+
+  /** The Master answers when nobody is awaited any more; `force`: the admin sends it as it is. */
+  private go(force = false): boolean {
+    if (this.h.running() || !this.told()) return false;
+    const r = this.round();
+    if (!r.ready && !force) return false;
+    const said = this.saidSince();
+    const checks = this.get("checks");
+    if (r.phase === "lotta" && !r.ready) throw bad("c'è una lotta in corso: la storia aspetta che finisca");
+    if (!said.length && !checks.length && !this.get("fought").length) {
+      if (force) throw bad("nessuno ha ancora detto che cosa fa");
+      return false;
+    }
+    if (!checks.length && !this.get("fought").length && said.every((m) => (JSON.parse(m.meta_json ?? "{}") as { pass?: boolean }).pass)) {
+      for (const m of said) this.sql.exec("UPDATE messages SET closed = 1 WHERE id = ?", m.id);
+      this.message("system", "Nessuno fa niente: la storia resta ferma qui. Scrivete che cosa fanno i vostri allenatori.");
+      return false;
+    }
+    this.begin(checks.length ? "roll" : this.get("fought").length ? "battle" : "narrative", said[0]?.character_id ?? checks[0]?.trainer ?? this.get("fought")[0]!.trainer, said.map((m) => m.id));
+    return true;
+  }
+
+  private begin(mode: "opening" | "narrative" | "roll" | "battle", actor: string, said: number[]) {
+    if (this.h.running()) throw new Error("turn_in_progress: il Master sta già rispondendo");
+    const id = this.sql.exec<{ id: number }>(
+      "INSERT INTO turns (status, mode, actor_character_id, trigger_message_id, step, started_at) VALUES ('running', ?, ?, ?, 'queued', ?) RETURNING id", mode, actor, said[0] ?? null, now(),
+    ).one().id;
+    this.sql.exec("INSERT INTO pk_snapshots (turn_id, data_json) VALUES (?, ?)", id, this.h.table.snapshot());
+    this.sql.exec("DELETE FROM pk_snapshots WHERE turn_id <= ?", id - SNAPSHOTS);
+    for (const m of said) this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", id, m);
+    this.h.enqueue("pk_turn", { turn_id: id });
+  }
+
+  // ---------- what players and admin do ----------
+
+  /** Admin: the story begins, from a few lines (region, tone, goal), or from nothing. */
+  start(notes: string, script = "") {
+    if (this.begun()) throw bad("la storia è già cominciata");
+    const players = this.players();
+    if (!players.length) throw bad("serve almeno un allenatore al tavolo");
+    this.h.tx(() => {
+      this.set("notes", notes);
+      this.director.begin(script);
+      this.begin("opening", players[0]!.id, []);
+    });
+  }
+
+  private mustTell(): void {
+    if (!this.told()) throw bad("la storia non è ancora cominciata");
+    if (this.h.running()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
+  }
+
+  say(trainerId: string, content: string, pass: boolean) {
+    this.mustTell();
+    if (this.get("encounters").some((e) => e.trainer === trainerId && e.status === "lotta")) throw bad("stai lottando: finisci la lotta, poi racconti che cosa fai");
+    const { trainer } = this.h.table.fighters(trainerId);
+    this.h.tx(() => {
+      if (this.get("checks").some((c) => c.trainer === trainerId && !c.done)) throw bad("prima fai il tiro che il Master ti ha chiesto");
+      this.message("player", pass ? "Non faccio nulla." : content, { who: trainerId, name: trainer.name, ...(pass ? { meta: { pass: true } } : {}) });
+      this.go();
+    });
+    this.h.remind();
+  }
+
+  ask(trainerId: string, content: string) {
+    if (!this.told()) throw bad("la storia non è ancora cominciata");
+    const id = this.message("oog_question", content, { who: trainerId, name: this.h.table.fighters(trainerId).trainer.name });
+    this.h.enqueue("pk_oog", { message_id: id });
+  }
+
+  roll(trainerId: string, checkId: string, will: boolean) {
+    this.mustTell();
+    const checks = this.get("checks");
+    const c = checks.find((x) => x.id === checkId);
+    if (!c || c.trainer !== trainerId) throw new Error("not_found: questo tiro non c'è più");
+    if (c.done) throw new Error("stale: questo tiro è già stato fatto");
+    this.h.tx(() => {
+      if (will) this.h.table.spendWill(trainerId, c.pokemon);
+      const rolled = Array.from({ length: c.dice }, () => 1 + Math.floor(this.h.rng() * 6));
+      const net = Math.max(0, rolled.filter((x) => x >= 4).length - c.minus) + (will ? 1 : 0);
+      c.done = { rolled, net, outcome: outcomeOf(net, c.need), will };
+      this.set("checks", checks);
+      this.message("system", `${c.who}, ${c.label}: ${net} ${net === 1 ? "successo" : "successi"} su ${c.need}. Tiro ${OUTCOME[c.done.outcome]}.`, { who: trainerId, meta: { check: { ...c } }, turn: this.lastTurn()?.id ?? null });
+      this.go();
+    });
+  }
+
+  proceed() {
+    this.mustTell();
+    this.h.tx(() => this.go(true));
+  }
+
+  direct(text: string) {
+    this.set("direction", [...this.get("direction"), text].slice(-6));
+  }
+
+  // ---------- undo ----------
+
+  private lastTurn(): TurnRow | undefined {
+    return this.sql.exec<TurnRow>("SELECT * FROM turns WHERE status <> 'undone' ORDER BY id DESC LIMIT 1").toArray()[0];
+  }
+
+  /** Undoes one turn. Returns its plays, and what the players have said since. */
+  private takeBack(t: TurnRow): { said: number[]; later: number[] } {
+    const snap = this.sql.exec<{ data_json: string }>("SELECT data_json FROM pk_snapshots WHERE turn_id = ?", t.id).toArray()[0];
+    if (!snap) throw bad("non si può tornare più indietro di così");
+    for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
+    this.h.table.restore(snap.data_json);
+    const said = this.sql.exec<{ id: number }>("SELECT id FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 ORDER BY id", t.id).toArray().map((r) => r.id);
+    const later = this.saidSince().map((m) => m.id);
+    // What came after it, too: battles, purchases, words not yet answered.
+    this.sql.exec("UPDATE messages SET hidden = 1, turn_id = coalesce(turn_id, ?) WHERE hidden = 0 AND role NOT IN ('oog_question','oog_answer') AND (turn_id = ? OR (turn_id IS NULL AND created_at >= ?))", t.id, t.id, t.started_at);
+    this.sql.exec("UPDATE turns SET status = 'undone', finished_at = coalesce(finished_at, ?) WHERE id = ?", now(), t.id);
+    this.sql.exec("DELETE FROM pk_snapshots WHERE turn_id >= ?", t.id);
+    this.director.takenBack(t.id, t.mode === "opening");
+    return { said, later };
+  }
+
+  private mayTouch(t: TurnRow | undefined, trainerId: string | null): TurnRow {
+    if (!t) throw bad("non c'è niente da annullare");
+    if (t.status === "running") throw new Error("turn_in_progress: aspetta che il Master finisca");
+    if (trainerId !== null && t.actor_character_id !== trainerId) throw new Error("forbidden: può farlo chi ha giocato per primo in quel turno, o l'admin");
+    return t;
+  }
+
+  /** Back to before the last plays: with their dice and their battles, when there were. */
+  undo(trainerId: string | null) {
+    const first = this.mayTouch(this.lastTurn(), trainerId);
+    if (first.mode === "opening" && trainerId !== null) throw new Error("forbidden: l'inizio della storia lo annulla solo l'admin");
+    this.h.tx(() => {
+      let t: TurnRow | undefined = first;
+      while (t) {
+        this.takeBack(t);
+        if (t.mode === "narrative" || t.mode === "opening") break;
+        t = this.lastTurn();
+      }
+      this.message("system", "Ultima giocata annullata: si riparte da prima.");
+    });
+  }
+
+  /** The same plays, told again. */
+  again(trainerId: string | null) {
+    const t = this.mayTouch(this.lastTurn(), trainerId);
+    this.h.tx(() => {
+      const { said, later } = this.takeBack(t);
+      for (const id of [...said, ...later]) this.sql.exec("UPDATE messages SET hidden = 0, turn_id = NULL WHERE id = ?", id);
+      this.begin(t.mode as "narrative", t.actor_character_id, said);
+    });
+  }
+
+  /** Anyone may: the turn is everybody's. */
+  retry() {
+    const t = this.lastTurn();
+    if (t?.status !== "failed") throw bad("non c'è niente da riprovare");
+    this.sql.exec("UPDATE turns SET status = 'running', step = 'queued', error = NULL, started_at = ?, finished_at = NULL WHERE id = ?", now(), t.id);
+    this.h.enqueue("pk_turn", { turn_id: t.id, retry: now() });
+  }
+
+  // ---------- the Master's turn ----------
+
+  async runTurn(turnId: number): Promise<void> {
+    const turn = this.sql.exec<TurnRow>("SELECT * FROM turns WHERE id = ?", turnId).toArray()[0];
+    if (!turn || turn.status !== "running") return;
+    // It may have waited behind a preparation: its time starts now.
+    this.sql.exec("UPDATE turns SET started_at = ? WHERE id = ?", now(), turnId);
+    try {
+      const settings = await this.h.settings();
+      const players = this.players();
+      const dex = await this.dexOf(players);
+      if (turn.mode === "opening") await this.director.ready(turn.id, (name) => this.step(turn.id, name));
+      await this.play(turn, players, dex, settings);
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      console.warn("pk_turn", turnId, text);
+      this.h.fail(turnId, text);
+    }
+  }
+
+  /** A turn given up as stuck must not come back with its answer. */
+  private stillOn(turnId: number) {
+    if (this.h.running()?.id !== turnId) throw new Error("il turno era già stato chiuso");
+  }
+
+  private step(turnId: number, step: string) {
+    this.sql.exec("UPDATE turns SET step = ? WHERE id = ?", step, turnId);
+  }
+
+  private dexOf(players: Party[]): Promise<Dex> {
+    return this.h.data({ species: players.flatMap((p) => p.team.map((x) => x.pokemon.species)), items: [...new Set(players.flatMap((p) => [...p.bag, ...p.big].map((i) => i.id)))] });
+  }
+
+  private async play(turn: TurnRow, players: Party[], dex: Dex, settings: PokeroleSettings) {
+    const checks = this.get("checks");
+    const fought = this.get("fought");
+    const held = this.get("held");
+    const said = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE role = 'player' AND hidden = 0 AND turn_id = ? ORDER BY id", turn.id).toArray();
+    const before = held.flatMap((id) => this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE id = ? AND hidden = 0", id).toArray());
+    const plays = [...before, ...said];
+    const action = this.actionText(turn.mode, plays, checks, fought);
+    const recent = this.recent(new Set(plays.map((m) => m.id)));
+    const past = told(recent.filter((l) => l.startsWith("[Master]")).slice(-12));
+    const acting = [...new Set(plays.filter((m) => !(JSON.parse(m.meta_json ?? "{}") as { pass?: boolean }).pass).map((m) => m.display_name ?? ""))].filter(Boolean);
+    const scene = this.sceneText(players);
+    const cards = players.map((p) => this.card(p, dex, settings, true)).join("\n\n");
+    const worn = wornWords(recent.filter((l) => l.startsWith("[Master]")).slice(-5), `${action} ${cards}`).join(", ");
+    const memory = this.get("memory");
+    const direction = this.get("direction");
+
+    this.step(turn.id, "plan");
+    const blocks: Block[] = [
+      ...this.director.forTurn([...this.get("scene").presenti, ...players.map((p) => p.trainer.name)]),
+      block("allenatori", firstLines(cards.split("\n"), LIMITS.trainers)),
+      block("riassunto", firstLines(memory.summary.split("\n"), LIMITS.summary)),
+      block("fatti", lastLines(memory.facts.map((f) => `- ${f}`), LIMITS.facts)),
+      block("persone", lastLines(Object.entries(memory.people).map(([n, c]) => `- ${n}: ${c}`), LIMITS.people)),
+      block("recenti", lastLines(recent, LIMITS.recentPlanner)),
+      block("gia_usati", worn),
+      block("scena", scene),
+      block("regia", direction.map((d) => `- ${d}`).join("\n")),
+      block("azione", action),
+    ];
+    const rolled = checks.length > 0;
+    const plan = await askJson(this.h.llm, turn.id, "pk_planner", PLANNER, render(blocks), PlanSchema, { maxTokens: OUT.planner, temperature: 0.5 }, (p) => {
+      if (p.tiri.length && !rolled && turn.mode !== "opening" && this.checksOf(p, players, dex, settings, "").length) return null;
+      return wrong(p, acting, past, rolled);
+    });
+    this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })) }), turn.id);
+
+    // The dice first: nothing is told until they are on the table.
+    const asked = rolled || turn.mode === "opening" ? [] : this.checksOf(plan, players, dex, settings, `${recent.join("\n")}\n${action}`);
+    if (asked.length) {
+      this.h.tx(() => {
+        this.stillOn(turn.id);
+        this.set("checks", asked);
+        this.set("held", plays.map((m) => m.id));
+        this.message("master", asked.length === 1 ? `Serve un tiro a ${asked[0]!.who}${asked[0]!.purpose ? `, ${asked[0]!.purpose}` : ""}.` : `Servono dei tiri:\n${asked.map((c) => `- ${c.who}${c.purpose ? `, ${c.purpose}` : ""}`).join("\n")}`, { name: "Master", turn: turn.id, meta: { asks: asked.map((c) => c.id) } });
+        this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ? WHERE id = ?", now(), turn.id);
+      });
+      this.h.notify("Prima del racconto servono i dadi.", asked.map((c) => c.trainer), []);
+      return;
+    }
+
+    const effects = await this.resolve(plan, players, dex, settings);
+    freshen(plan, past);
+    this.step(turn.id, "narrate");
+    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn });
+    // Not said again either: what the players wrote themselves.
+    const cut = cutRepeats(text, [...past, ...told(plays.map((m) => m.content))], true).text;
+    // Hours of silence before this turn: it is a new session.
+    const lastAt = this.sql.exec<{ at: string | null }>("SELECT max(finished_at) AS at FROM turns WHERE status = 'done' AND id < ?", turn.id).one().at;
+    const silence = lastAt ? Date.parse(turn.started_at) - Date.parse(lastAt) : 0;
+    this.h.tx(() => {
+      this.stillOn(turn.id);
+      this.message("master", cut, { name: "Master", turn: turn.id, meta: { place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
+      this.apply(turn.id, plan, effects, players, dex, settings);
+      this.set("checks", []);
+      this.set("held", []);
+      this.set("fought", []);
+      this.set("direction", []);
+      const moved = this.director.apply(turn.mode === "opening" ? { ...plan, fronti: [] } : plan, turn.id);
+      this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ? WHERE id = ?", now(), turn.id);
+      if (turn.mode !== "opening") this.director.upkeep(moved, silence);
+    });
+    if (effects.hours >= 8) {
+      const total = this.get("scene").hours;
+      const days = Math.floor(total / 24) - Math.floor((total - effects.hours) / 24);
+      const all = await this.h.data({ species: this.h.table.wanted(null).species });
+      this.h.table.rest(effects.hours, days, all, settings);
+    }
+    this.h.notify(cut, [], effects.encounters.map((e) => ({ id: e.trainer, attacker: e.opponent ?? `${e.names[0]} selvatico` })));
+    const done = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", this.summarized()).one().n;
+    if (done >= SUMMARY_EVERY) this.h.enqueue("pk_summary", {});
+  }
+
+  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string }): Promise<string> {
+    const facts = [
+      ...plan.fatti.map((f) => `- ${fx.rename(f)}`),
+      ...plan.pokemon.map((p) => `- ${p.nome}: ${p.gesto}`),
+      ...fx.encounters.map((e) => (e.kind === "wild"
+        ? `- INCONTRO: davanti a ${this.nameOf(c.players, e.trainer)} c'è un ${e.names[0]} selvatico${fx.looks.get(e.id) ? ` (${fx.looks.get(e.id)})` : ""}. ${e.forced ? "Attacca" : "Non è ancora una lotta"}: fermati quando sono di fronte.`
+        : `- SFIDA: ${e.opponent} sfida ${this.nameOf(c.players, e.trainer)}${e.forced ? " e non lascia scelta" : ""}. Fermati prima che la lotta cominci, senza nominare i suoi Pokémon.`)),
+      ...fx.awards.map((a) => `- ${a.text}`),
+      ...plan.rifiuti.map((r) => `- ${r.chi} non può farlo: ${r.motivo}. Dillo con garbo, senza farlo accadere.`),
+    ];
+    const blocks = [
+      block("squadre", c.players.map((p) => this.card(p, c.dex, c.settings, false)).join("\n")),
+      block("scena", c.scene),
+      block("recenti", lastLines(c.recent, LIMITS.recentNarrator)),
+      block("gia_usati", c.worn),
+      block("azione", c.action),
+      block("piano", [
+        plan.scena?.luogo ? `Luogo: ${plan.scena.luogo}. ${[plan.scena.momento, plan.scena.meteo].filter(Boolean).join(", ")}` : "",
+        "Che cosa succede:", ...facts,
+        plan.dettagli.length ? `Dettagli: ${plan.dettagli.join("; ")}` : "",
+        plan.chiusura ? `Situazione aperta alla fine: ${fx.rename(plan.chiusura)}` : "",
+      ].filter(Boolean).join("\n")),
+    ];
+    const text = (await this.h.llm("pk_narrator", NARRATOR.version, NARRATOR.text, render(blocks), { maxTokens: OUT.narrator, temperature: 0.9, turnId })).trim();
+    if (!text) throw new Error("Il Master non ha scritto niente. Riprova");
+    return text.replace(/^<\/?[a-z_]+>\s*|\s*<\/?[a-z_]+>$/g, "").replace(/\*\*/g, "");
+  }
+
+  // ---------- from the plan to the table ----------
+
+  private find(players: Party[], name: string): Party | undefined {
+    return players.find((p) => p.trainer.name.toLowerCase() === name.toLowerCase()) ?? players.find((p) => samePerson(name, p.trainer.name)) ?? (players.length === 1 ? players[0] : undefined);
+  }
+  private nameOf(players: Party[], id: string) {
+    return players.find((p) => p.id === id)?.trainer.name ?? "un allenatore";
+  }
+
+  private checksOf(plan: Pick<Plan, "tiri">, players: Party[], dex: Dex, settings: PokeroleSettings, known: string): CheckAsk[] {
+    const out: CheckAsk[] = [];
+    for (const t of plan.tiri) {
+      const p = this.find(players, t.chi);
+      if (!p || out.some((c) => c.trainer === p.id)) continue;
+      const [a, s] = [keyOf(t.attributo), keyOf(t.abilita)];
+      const mon = /allenator/i.test(t.con) || samePerson(t.con, p.trainer.name) ? undefined : p.team.find((x) => [x.pokemon.nickname, dex.species[x.pokemon.species]?.full_name].some((n) => n && n.toLowerCase() === t.con.toLowerCase()));
+      const sp = mon && dex.species[mon.pokemon.species];
+      const check = (mon && sp && pokemonCheck(mon.pokemon, sp, a, s, settings)) || null;
+      const by = check ? mon! : null;
+      // A pair that does not exist falls back on something the trainer has.
+      const c = check ?? trainerCheck(p.trainer, a, s, settings) ?? trainerCheck(p.trainer, "percezione", s, settings) ?? trainerCheck(p.trainer, a, "allerta", settings) ?? trainerCheck(p.trainer, "percezione", "allerta", settings)!;
+      out.push({
+        id: newId(), trainer: p.id, who: by ? `${by.pokemon.nickname || sp!.full_name} (${p.trainer.name})` : p.trainer.name, pokemon: by?.id ?? null,
+        label: c.label, dice: c.dice, minus: c.minus, need: t.difficolta, purpose: known ? safePurpose(t.per, known).replace(/^(?!per )/i, "per ").replace(/^per $/, "") : t.per, done: null,
+      });
+    }
+    return out;
+  }
+
+  /** What the plan asks for, turned into real things of the game. Nothing is written yet. */
+  private async resolve(plan: Plan, players: Party[], dex: Dex, settings: PokeroleSettings): Promise<Effects> {
+    const encounters: Encounter[] = [];
+    const looks = new Map<string, string>();
+    const swaps: [string, string][] = [];
+    // A new one takes the place of one left open.
+    const busy = new Set<string>();
+    const scene = this.get("scene");
+    const habitat = (plan.scena?.ambiente ?? scene.ambiente ?? "pianura") as Parameters<typeof typesOf>[0];
+    const night = isNight(plan.scena?.momento || scene.momento);
+    const add = async (o: { chi: string; specie: string[]; livello: Level; obbligata: boolean }, opponent: string | null, asked: number) => {
+      const p = this.find(players, o.chi);
+      if (!p || busy.has(p.id)) return;
+      const able = p.team.filter((x) => x.pokemon.hp > 0).length;
+      // Nobody can fight: no battle is thrown at them.
+      if (!able) return;
+      const rank = foeRank(p.team.map((x) => x.pokemon), o.livello);
+      const n = opponent ? foeCount(able, asked, o.livello) : 1;
+      const ids = await this.h.meet({ names: o.specie, types: opponent ? [] : typesOf(habitat, night), ranks: RANKS.slice(0, rankIndex(rank) + 1) as unknown as string[], region: settings.region, n, legends: o.livello === "estremo" });
+      if (!ids.length) return;
+      const { species } = await this.h.data({ species: ids });
+      const names = ids.map((id) => species[id]?.full_name ?? id);
+      const e: Encounter = { id: newId(), trainer: p.id, kind: opponent ? "trainer" : "wild", species: ids, names, rank, level: o.livello, opponent, forced: o.obbligata, status: "aperto", age: 0 };
+      encounters.push(e);
+      busy.add(p.id);
+      if (!opponent) {
+        const s = species[ids[0]!];
+        if (s) looks.set(e.id, [s.types.join(" e "), s.category, s.height_m ? `alto circa ${s.height_m} m` : ""].filter(Boolean).join(", "));
+        // The plan may have named one that does not live here: the telling uses the one that is really there.
+        for (const x of o.specie) if (x.toLowerCase() !== names[0]!.toLowerCase()) swaps.push([x, names[0]!]);
+      }
+    };
+    if (plan.incontro) await add(plan.incontro, null, 1);
+    if (plan.lotta) await add({ ...plan.lotta }, plan.lotta.avversario.split(",")[0]!.trim() || "Un allenatore", plan.lotta.quanti);
+
+    const awards: Effects["awards"] = [];
+    const items = plan.premi.filter((x) => x.tipo === "strumento" && x.cosa);
+    const ids = items.length ? await this.h.named("items", items.map((x) => x.cosa)) : [];
+    const { items: found } = ids.some((x) => x) ? await this.h.data({ items: ids.filter((x) => x !== null) }) : { items: {} as Dex["items"] };
+    for (const x of plan.premi) {
+      const p = this.find(players, x.chi);
+      if (!p) continue;
+      if (x.tipo === "soldi") {
+        // The money of a battle has already been paid when it ended.
+        if (this.get("fought").some((f) => f.trainer === p.id)) continue;
+        const n = Math.min(1_000, x.quanti);
+        if (n >= 10) awards.push({ trainer: p.id, money: n, text: `${p.trainer.name} riceve ${n} ₽.` });
+        continue;
+      }
+      const id = ids[items.indexOf(x)];
+      const i = id ? found[id] : undefined;
+      // Nothing priceless or out of the ordinary: that stays in the admin's hands.
+      if (i && i.price !== null && i.price <= 1_500) {
+        const qty = Math.min(3, x.quanti);
+        awards.push({ trainer: p.id, item: { id: i.id, qty }, text: `${p.trainer.name} riceve ${i.name}${qty > 1 ? ` ×${qty}` : ""}.` });
+      }
+    }
+    // A medicine used in the story: only from the bag, only on one's own team.
+    const uses = plan.usa.filter((x) => this.find(players, x.chi));
+    const named = uses.length ? await this.h.named("items", uses.map((x) => x.strumento)) : [];
+    const treats: Effects["treats"] = [];
+    for (const [k, x] of uses.entries()) {
+      const p = this.find(players, x.chi)!;
+      const item = named[k];
+      const mon = p.team.find((m) => [m.pokemon.nickname, dex.species[m.pokemon.species]?.full_name].some((n) => n && samePerson(n, x.su))) ?? (p.team.length === 1 ? p.team[0] : undefined);
+      if (item && mon && [...p.bag, ...p.big].some((b) => b.id === item)) treats.push({ trainer: p.id, pokemon: mon.id, item });
+    }
+    const healed = plan.cura.flatMap((x) => { const p = this.find(players, x); return p && (plan.scena?.centro ?? scene.centro) ? [p.id] : []; });
+
+    // Who comes along by its own choice.
+    const joins: Effects["joins"] = [];
+    for (const c of plan.chiudi_incontri.filter((x) => x.esito === "si_unisce")) {
+      const p = this.find(players, c.chi);
+      const e = this.get("encounters").find((x) => x.trainer === p?.id && x.kind === "wild" && x.status === "aperto");
+      if (!e) continue;
+      const foe = (await this.build(e))[0];
+      const { species } = await this.h.data({ species: e.species });
+      if (foe) joins.push({ encounter: e, foe, species: species[foe.species]! });
+    }
+    return { encounters, looks, awards, treats, healed: [...new Set(healed)], joins, items: found, hours: plan.ore, rename: (t) => swaps.reduce((s, [a, z]) => s.replace(new RegExp(`(?<![\\p{L}])${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "giu"), z), t) };
+  }
+
+  private async build(e: Encounter): Promise<Foe[]> {
+    const { species } = await this.h.data({ species: e.species });
+    const { moves } = await this.h.data({ moves: [...new Set(Object.values(species).flatMap((s) => knownMoves(s, e.rank)))] });
+    return this.h.fights.foes(e.species, e.rank, { species, moves, abilities: {}, items: {} });
+  }
+
+  /** Everything the turn changes, in one go with its telling. */
+  private apply(turnId: number, plan: Plan, fx: Effects, players: Party[], dex: Dex, settings: PokeroleSettings) {
+    const event = (text: string, who: string | null, kind: string) => this.message("system", text, { who, meta: { event: kind }, turn: turnId });
+    const scene = this.get("scene");
+    const s = plan.scena;
+    this.set("scene", {
+      luogo: s?.luogo || scene.luogo, momento: s?.momento || scene.momento, meteo: s ? s.meteo : scene.meteo, presenti: s ? s.presenti : scene.presenti, ambiente: s?.ambiente ?? scene.ambiente,
+      centro: s ? s.centro : scene.centro, negozio: s ? s.negozio : scene.negozio, hours: scene.hours + fx.hours,
+    });
+    const closed = new Set(plan.chiudi_incontri.map((c) => this.find(players, c.chi)?.id));
+    const words = plan.fatti.join(" ").toLowerCase();
+    const old = this.get("encounters").filter((e) => !closed.has(e.trainer) && !fx.encounters.some((x) => x.trainer === e.trainer))
+      .map((e) => ({ ...e, age: words.includes((e.opponent ?? e.names[0]!).toLowerCase()) ? 0 : e.age + 1 })).filter((e) => e.age < (e.forced ? 3 : 2));
+    this.set("encounters", [...old, ...fx.encounters]);
+    this.h.table.seen(fx.encounters.filter((e) => e.kind === "wild").flatMap((e) => e.species));
+    for (const j of fx.joins) {
+      event(this.h.table.welcome(j.encounter.trainer, j.foe.draft, j.species, j.encounter.rank, { origin: `incontrato: ${this.get("scene").luogo}`, happiness: 3, loyalty: 2 }, settings), j.encounter.trainer, "join");
+    }
+    for (const t of fx.treats) {
+      try {
+        event(this.h.table.treat(t.trainer, t.item, t.pokemon, dex, settings), t.trainer, "treat");
+      } catch {
+        // Not needed, or finished in the meantime: nothing is spent.
+      }
+    }
+    for (const id of fx.healed) event(this.h.table.center(id, dex, settings), id, "center");
+    for (const a of fx.awards) {
+      if (a.money) this.h.table.giveMoney(a.trainer, a.money);
+      if (a.item) this.h.table.giveItem(a.trainer, a.item.id, a.item.qty, { species: {}, moves: {}, abilities: {}, items: fx.items });
+      event(a.text, a.trainer, "award");
+    }
+    for (const g of plan.traguardi) {
+      const p = this.find(players, g.chi);
+      if (!p || !p.trainer.goals[g.numero - 1] || p.trainer.goals_done.includes(g.numero - 1)) continue;
+      this.h.table.goal(p.id, g.numero - 1, true);
+      event(`${p.trainer.name} raggiunge un traguardo: ${p.trainer.goals[g.numero - 1]}.`, p.id, "goal");
+    }
+    const m = this.get("memory");
+    for (const p of plan.persone) m.people[p.nome] = p.scheda;
+    this.set("memory", { ...m, facts: [...m.facts, ...plan.ricorda.filter((r) => !m.facts.includes(r))].slice(-120) });
+  }
+
+  // ---------- what goes in the calls ----------
+
+  private actionText(mode: string, plays: Msg[], checks: CheckAsk[], fought: Fought[]): string {
+    if (mode === "opening") {
+      return `Apri la storia: ${this.director.openingText()}. Presenta il luogo e la situazione, e fai entrare in scena ogni allenatore con i suoi Pokémon, senza farli parlare né decidere.`;
+    }
+    return lastLines([
+      ...plays.map((m) => ((JSON.parse(m.meta_json ?? "{}") as { pass?: boolean }).pass ? `${m.display_name} questa volta non fa e non dice niente: resta dov'è, non inventargli gesti né parole.` : `${m.display_name}: ${m.content}`)),
+      ...(checks.length ? ["Tiri fatti:"] : []),
+      ...checks.map((c) => `- ${c.who} ${c.purpose || c.label}: ${c.done ? `${OUTCOME[c.done.outcome]}${c.done.outcome === "disastro" ? " (succede qualcosa di peggio che non riuscire)" : c.done.outcome === "critico" ? " (ottiene qualcosa in più)" : ""}` : "non ha tirato: va come va, senza danni"}`),
+      ...(fought.length ? ["Lotte appena finite:"] : []),
+      ...fought.map((f) => `- ${f.text}`),
+    ], LIMITS.action);
+  }
+
+  private sceneText(players: Party[]): string {
+    const s = this.get("scene");
+    const open = this.get("encounters").filter((e) => e.status === "aperto");
+    return [
+      s.luogo ? `Luogo: ${s.luogo}${s.momento ? `, ${s.momento}` : ""}${s.meteo ? `, ${s.meteo}` : ""}.` : "",
+      s.presenti.length ? `Presenti: ${s.presenti.join(", ")}.` : "",
+      s.centro ? "Qui c'è un Centro Pokémon." : "", s.negozio ? "Qui c'è un negozio aperto." : "",
+      ...open.map((e) => `Incontro aperto: ${this.nameOf(players, e.trainer)} ha davanti ${e.opponent ? `${e.opponent}, che vuole lottare` : `un ${e.names[0]} selvatico`}.`),
+    ].filter(Boolean).join("\n");
+  }
+
+  /** A trainer in few lines: `full` for who decides, a glance for who tells. */
+  private card(p: Party, dex: Dex, settings: PokeroleSettings, full: boolean, background = 500): string {
+    const t = p.trainer;
+    const mons = p.team.map(({ pokemon: m }) => {
+      const s = dex.species[m.species];
+      const name = m.nickname && s ? `${m.nickname}, un ${s.full_name}` : (s?.full_name ?? m.species);
+      const state = [m.hp <= 0 ? "esausto" : m.hp <= 1 ? "allo stremo" : "", ...m.status.map((x) => STATUS_WORDS[x] ?? x)].filter(Boolean);
+      const mood = `Natura ${m.nature}, Felicità ${m.happiness}, Lealtà ${m.loyalty}`;
+      return full ? `  - ${name} (${s?.types.join("/") ?? "?"}, rango ${m.rank}; ${mood}; PS ${m.hp}${state.length ? `; ${state.join(", ")}` : ""})` : `${name} (${[mood, ...state].join("; ")})`;
+    });
+    if (!full) return `${t.name}, ${t.idea}. Con: ${mons.join("; ")}.`;
+    const st = trainerStats(t, settings);
+    const best = Object.entries(st.skills).filter(([, n]) => n > 0).map(([k, n]) => `${label(k)} ${n}`).join(", ");
+    return [
+      `${t.name}: ${t.idea}. ${t.age}, Natura ${t.nature}, rango ${t.rank}. ${t.money} ₽.`,
+      t.background ? `  Storia: ${t.background.replace(/\s+/g, " ").slice(0, background)}` : "",
+      `  Attributi: ${Object.entries({ ...st.attributes, ...st.social }).map(([k, n]) => `${label(k)} ${n}`).join(", ")}. Abilità: ${best || "nessuna"}.`,
+      t.goals.length ? `  Traguardi: ${t.goals.map((g, i) => `${i + 1}) ${g}${t.goals_done.includes(i) ? " (raggiunto)" : ""}`).join("; ")}` : "",
+      p.bag.length + p.big.length ? `  Borsa: ${[...p.bag, ...p.big].map((b) => `${dex.items[b.id]?.name ?? b.id} ×${b.qty}`).join(", ")}` : "",
+      ...mons,
+    ].filter(Boolean).join("\n");
+  }
+
+  /** The chat as the Master rereads it; system lines only when they say something of the story. */
+  private recent(skip: Set<number>): string[] {
+    const rows = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE hidden = 0 AND closed = 0 AND role IN ('player','master','system') ORDER BY id DESC LIMIT 80").toArray().reverse();
+    return rows.filter((m) => !skip.has(m.id)).flatMap((m) => {
+      const meta = JSON.parse(m.meta_json ?? "{}") as { event?: string; asks?: unknown; check?: unknown; pass?: boolean };
+      if (m.role === "master") return meta.asks ? [] : [`[Master] ${m.content}`];
+      if (m.role === "player") return meta.pass ? [] : [`[${m.display_name}] ${m.content}`];
+      return meta.event ? [`[Gioco] ${m.content}`] : [];
+    });
+  }
+
+  // ---------- memory ----------
+
+  /** The last turn already in the summary. */
+  private summarized(): number {
+    return Number(this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'pk_summarized'").toArray()[0]?.value ?? 0);
+  }
+
+  async summarize(): Promise<void> {
+    const upTo = this.lastTurn();
+    if (!upTo || upTo.status !== "done") return;
+    const m = this.get("memory");
+    const v = await askJson(this.h.llm, null, "pk_summary", SUMMARY, render([
+      block("riassunto", m.summary),
+      block("fatti", m.facts.map((f) => `- ${f}`).join("\n")),
+      block("messaggi", lastLines(this.recent(new Set()), LIMITS.recentPlanner)),
+    ]), SummarySchema, { maxTokens: OUT.summary, temperature: 0.4 });
+    this.h.tx(() => {
+      // A turn undone or played meanwhile: what it added stays, on top of the new memory.
+      if (this.lastTurn()!.id < upTo.id) return;
+      const cur = this.get("memory");
+      const fresh = cur.facts.filter((f) => !m.facts.includes(f));
+      this.set("memory", { ...cur, summary: v.riassunto, episodes: [...cur.episodes, ...(v.episodio ? [v.episodio] : [])], facts: [...v.fatti, ...fresh] });
+      this.sql.exec("INSERT INTO meta (key, value) VALUES ('pk_summarized', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", String(upTo.id));
+    });
+  }
+
+  async answer(messageId: number): Promise<void> {
+    const q = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE id = ? AND role = 'oog_question'", messageId).toArray()[0];
+    if (!q) return;
+    const text = await this.h.llm("pk_oog", OOG.version, OOG.text, render([block("scena", this.sceneText(this.players())), block("recenti", lastLines(this.recent(new Set()), 1_200)), block("domanda", q.content)]), { maxTokens: OUT.oog, temperature: 0.4 });
+    this.message("oog_answer", text.trim() || "Non riesco a rispondere ora: riprova.", { who: q.character_id, name: "Master (fuori gioco)", meta: { reply_to: messageId } });
+  }
+
+  // ---------- battles ----------
+
+  private encounter(trainerId: string): Encounter | undefined {
+    return this.get("encounters").find((e) => e.trainer === trainerId);
+  }
+
+  /** While a battle is on, the team and the bag are in there. */
+  inBattle(trainerId: string): boolean {
+    return this.encounter(trainerId)?.status === "lotta";
+  }
+  private free(trainerId: string) {
+    if (this.inBattle(trainerId)) throw bad("durante una lotta squadra e borsa non si toccano");
+  }
+
+  async fight(trainerId: string, setup: { team: string[]; reactions: Order }): Promise<void> {
+    const settings = await this.h.settings();
+    const e = this.encounter(trainerId);
+    if (!e) throw bad("non c'è nessuno da affrontare");
+    if (e.status === "lotta") throw new Error("stale: la lotta è già cominciata");
+    this.mustTell();
+    const { trainer, team, bag } = this.h.table.fighters(trainerId);
+    // The chosen one goes first; all the others follow, in the order of the team.
+    const order = [...new Set([...setup.team.filter((id) => team.some((x) => x.id === id)), ...team.map((x) => x.id)])];
+    const foes = await this.build(e);
+    const { species } = await this.h.data({ species: [...team.map((x) => x.pokemon.species), ...e.species] });
+    const dex = await this.h.data(this.h.fights.needs(team, species, e.species, e.rank, bag));
+    const s = this.get("scene");
+    const dark = (s.ambiente === "grotta" ? 4 : 0) + (isNight(s.momento) ? 5 : 0);
+    this.h.tx(() => {
+      if (this.encounter(trainerId)?.status !== "aperto" || this.h.running()) throw new Error("stale: la storia è andata avanti: ecco com'è adesso");
+      this.h.fights.start(trainerId, trainer, team, bag, e.species, { kind: e.kind, rank: e.rank, size: e.species.length, species: null, team: order.map((id) => ({ id, ability: null })), reactions: setup.reactions }, { ...dex, species }, settings, {
+        foes, opponent: e.opponent, dark, meta: { encounter: e.id, carried: bag.map((i) => i.id) },
+      });
+      this.set("encounters", this.get("encounters").map((x) => (x.id === e.id ? { ...x, status: "lotta" as const } : x)));
+      this.h.table.seen(e.species.slice(0, 1));
+    });
+    this.tellLater(trainerId);
+  }
+
+  choose(trainerId: string, seq: number, choice: Choice) {
+    this.h.fights.choose(trainerId, seq, choice);
+    this.tellLater(trainerId);
+  }
+  ballAfter(trainerId: string, seq: number, item: string) {
+    this.h.fights.ballAfter(trainerId, seq, item);
+  }
+  react(trainerId: string, reactions: Order) {
+    this.h.fights.react(trainerId, reactions);
+    this.tellLater(trainerId);
+  }
+
+  /** A round just finished is told in the background: the battle never waits for it. */
+  private tellLater(trainerId: string) {
+    const f = this.h.fights.open(trainerId);
+    if (f && this.untold(f.id, f.engine).length) this.h.enqueue("pk_battle_tell", { trainer: trainerId, battle: f.id });
+  }
+  private untold(battleId: string, e: Engine): (Event & { step: number })[] {
+    const last = this.h.fights.tells(battleId).at(-1);
+    return this.h.fights.eventsSince(battleId, (last?.seq ?? 1) - 1).filter((x) => x.round > (last?.round ?? 0) && (x.round < e.b.round || e.b.over));
+  }
+
+  async tellRounds(trainerId: string, battleId: string): Promise<void> {
+    // The rounds finished while the model was writing go in the next pass, together.
+    for (let i = 0; i < 4; i++) {
+      const f = this.h.fights.open(trainerId);
+      if (!f || f.id !== battleId) return;
+      const events = this.untold(battleId, f.engine);
+      if (!events.length) return;
+      const { round, step } = events.at(-1)!;
+      const text = await this.tellRound(f.engine, battleId, events);
+      const after = this.h.fights.open(trainerId);
+      // Taken back in the meantime: that round never happened.
+      if (!after || after.id !== battleId || after.seq < step) continue;
+      this.h.fights.tell(battleId, round, step, text);
+    }
+  }
+
+  /** The smallest of the calls: the round's facts, who is in the field, a line on the place. */
+  private async tellRound(e: Engine, battleId: string, events: Event[]): Promise<string> {
+    const bar = (m: Mon) => (m.hp <= 0 ? "a terra" : m.hp >= m.max ? "fresco" : m.hp > m.max / 2 ? "un po' provato" : m.hp > 1 ? "ferito" : "allo stremo");
+    const seen = Object.values(e.b.mons).filter((m) => events.some((x) => x.mon === m.id) || e.active(m.side)?.id === m.id);
+    const owner = (m: Mon) => (m.side === 0 ? `di ${e.b.sides[0].name}` : e.b.kind === "wild" ? "selvatico" : `di ${e.b.sides[1].name}`);
+    const s = this.get("scene");
+    const before = this.h.fights.tells(battleId).at(-1)?.text ?? "";
+    const facts = events.filter((x) => x.kind !== "round" && x.only === undefined && !/^Iniziativa/.test(x.text)).map((x) => `- ${inWords(x.text)}`);
+    const fallen = seen.filter((m) => m.hp <= 0).map((m) => m.name);
+    const user = render([
+      block("campo", [`${s.luogo || "All'aperto"}${s.momento ? `, ${s.momento}` : ""}.`, ...seen.map((m) => `${m.name}${m.name === m.species ? "" : `, un ${m.species}`} ${owner(m)}: ${m.types.join("/")}, Natura ${m.nature}, ${bar(m)}`)].join("\n")),
+      block("prima", before.split(/(?<=[.!?…])\s/)[0] ?? ""),
+      block("fatti", lastLines([...facts, ...fallen.map((n) => `- Alla fine ${n} è a terra e non si rialza.`)], LIMITS.battleFacts)),
+    ]);
+    const text = await this.h.llm("pk_battle", BATTLE.version, BATTLE.text, user, { maxTokens: OUT.battle, temperature: 0.9 });
+    return staysDown(onlyFacts(text.replace(/\*\*/g, "").trim(), Object.values(e.b.mons).filter((m) => m.hp > 0).map((m) => m.name), !!e.b.caught), fallen);
+  }
+
+  /** The battle is over and the player has seen how it went: the team is as it came out of it. */
+  async close(trainerId: string, seq: number): Promise<void> {
+    const settings = await this.h.settings();
+    const f = this.h.fights.open(trainerId);
+    const enc = this.encounter(trainerId);
+    if (!f || !enc) throw new Error("stale: questa lotta è già chiusa");
+    if (f.seq !== seq) throw new Error("stale: la lotta è andata avanti: ecco com'è adesso");
+    const { b, book } = f.engine;
+    if (!b.over) throw bad("la lotta non è finita");
+    const foes = f.meta.foes as Foe[];
+    const { species } = await this.h.data({ species: foes.map((x) => x.species) });
+    this.h.tx(() => {
+      if (this.h.fights.open(trainerId)?.seq !== seq) throw new Error("stale: la lotta è andata avanti: ecco com'è adesso");
+      const mine = Object.values(b.mons).filter((m) => m.side === 0);
+      const theirs = Object.values(b.mons).filter((m) => m.side === 1);
+      const won = b.over!.winner === 0;
+      const lost = b.over!.winner === 1;
+      const strongest = RANKS[Math.max(...theirs.map((m) => rankIndex(m.rank)))]!;
+      const team = b.sides[0];
+      const money = won && enc.kind === "trainer" ? prizeMoney(strongest, theirs.length) : 0;
+      const status = (m: Mon) => LASTING.filter((k) => m.status[k as keyof Mon["status"]]);
+      const points = new Map(mine.filter((m) => m.since > 0).map((m) => [m.id, trainingPoints({ mine: m.rank, strongest, foes: theirs.length, won, lost, standing: team.active === m.id && m.hp > 0 })]));
+      const bag = team.bag.map((x) => ({ ...x }));
+      for (const id of team.thrown ?? []) {
+        const at = bag.find((x) => x.id === id);
+        if (at) at.qty++;
+        else bag.push({ id, qty: 1, doses: null });
+      }
+      this.h.table.afterBattle(trainerId, {
+        mons: mine.map((m) => ({ id: m.id, hp: m.hp, will: Math.max(m.will, Math.min(m.stats.will, m.will + (won && m.since > 0 ? 1 : 0))), status: status(m), held: m.held, training: points.get(m.id) ?? 0 })),
+        bag, carried: f.meta.carried as string[], won, money,
+      }, settings);
+      const lines: string[] = [];
+      if (b.caught) {
+        const m = b.mons[b.caught.mon]!;
+        const foe = foes[Number(m.id.slice(3))]!;
+        const happy = book.items[b.caught.item]?.seal?.happy ? 1 : 0;
+        const down = b.caught.fainted;
+        lines.push(this.h.table.welcome(trainerId, foe.draft, species[foe.species]!, foe.rank, { origin: `catturato: ${this.get("scene").luogo}`, happiness: (down ? 0 : 2) + happy, loyalty: down ? 0 : 1, hp: m.hp, will: m.will, status: status(m) }, settings));
+      }
+      const opponent = enc.opponent ?? `${enc.names[0]} selvatico`;
+      const tells = this.h.fights.tells(f.id).map(({ round, text }) => ({ round, text }));
+      const result = b.caught ? "catturato" : RESULT[won ? "won" : lost ? "lost" : "fled"];
+      const trained = mine.filter((m) => points.get(m.id)).map((m) => ({ name: m.name, points: points.get(m.id)! }));
+      this.message("system", [`Lotta di ${team.name} contro ${opponent}: ${b.over!.why}.`, ...(money ? [`Vince ${money} ₽.`] : []), ...lines].join(" "), {
+        who: trainerId, meta: { event: "battle", battle: { opponent, result, rounds: b.round, tells, trained, money } }, turn: this.lastTurn()?.id ?? null,
+      });
+      const down = mine.filter((m) => m.hp <= 0 && m.since > 0).map((m) => m.name);
+      const hurt = mine.filter((m) => m.hp > 0 && m.since > 0 && m.hp <= m.max / 2).map((m) => m.name);
+      this.set("fought", [...this.get("fought"), {
+        trainer: trainerId,
+        text: [
+          `${team.name} contro ${opponent}: ${b.caught ? `${b.mons[b.caught.mon]!.name} è catturato e ora è con ${team.name}` : won ? `ha vinto ${team.name}` : lost ? `${team.name} ha perso` : `nessun vincitore, ${b.over!.why}`}, dopo ${b.round} round.`,
+          down.length ? `Esausti: ${down.join(", ")}.` : "", hurt.length ? `Feriti: ${hurt.join(", ")}.` : "", mine.every((m) => m.hp <= 0) ? "Tutta la squadra è esausta." : "",
+          tells.length ? `Com'è finita: ${tells.at(-1)!.text}` : "",
+        ].filter(Boolean).join(" "),
+      }]);
+      this.set("encounters", this.get("encounters").filter((x) => x.id !== enc.id));
+      this.h.fights.remove(trainerId);
+      this.go();
+    });
+  }
+
+  // ---------- Center and shop ----------
+
+  async center(trainerId: string): Promise<void> {
+    const settings = await this.h.settings();
+    const dex = await this.h.data({ species: this.h.table.wanted(trainerId).species });
+    this.free(trainerId);
+    this.mustTell();
+    if (!this.get("scene").centro) throw bad("qui non c'è un Centro Pokémon: chiedi al Master di raggiungerne uno");
+    this.message("system", this.h.table.center(trainerId, dex, settings), { who: trainerId, meta: { event: "center" } });
+  }
+
+  async shop(): Promise<string> {
+    const text = await this.h.shop();
+    if (!this.get("scene").negozio) throw bad("qui non c'è un negozio aperto: chiedi al Master di raggiungerne uno");
+    return text;
+  }
+
+  /** A medicine from the bag, between one scene and the next. */
+  async treat(trainerId: string, item: string, pokemon: string): Promise<void> {
+    const settings = await this.h.settings();
+    const dex = await this.h.data({ species: this.h.table.wanted(trainerId).species, items: [item] });
+    this.free(trainerId);
+    this.mustTell();
+    this.message("system", this.h.table.treat(trainerId, item, pokemon, dex, settings), { who: trainerId, meta: { event: "treat" } });
+  }
+  async trade(trainerId: string, o: { action: "buy" | "sell"; item: string; qty: number; pocket?: Pocket }): Promise<void> {
+    const dex = await this.h.data({ items: [o.item] });
+    this.free(trainerId);
+    this.mustTell();
+    if (!this.get("scene").negozio) throw bad("qui non c'è un negozio aperto: chiedi al Master di raggiungerne uno");
+    const text = o.action === "buy" ? this.h.table.buy(trainerId, o.item, o.qty, dex) : this.h.table.sell(trainerId, o.item, o.pocket ?? "piccola", o.qty, dex);
+    this.message("system", text, { who: trainerId, meta: { event: "shop" } });
+  }
+
+  // ---------- what the page sees ----------
+
+  /** The page's poll: new messages, and how things stand. Nothing secret: no outline, no plans, no foes' values. */
+  view(trainerId: string | null, after: number, admin: boolean) {
+    const rows = this.sql.exec<Msg & { created_at: string }>("SELECT id, role, character_id, display_name, content, created_at, meta_json, turn_id FROM messages WHERE id > ? AND hidden = 0 AND closed = 0 ORDER BY id DESC LIMIT 200", after).toArray().reverse();
+    const hidden = this.sql.exec<{ id: number }>("SELECT id FROM messages WHERE hidden = 1 OR closed = 1 ORDER BY id DESC LIMIT 200").toArray().map((r) => r.id);
+    const names = new Map(this.players().map((p) => [p.id, p.trainer.name]));
+    const s = this.get("scene");
+    const r = this.told() ? this.round() : null;
+    const fight = trainerId ? this.encounter(trainerId) : undefined;
+    const t = this.lastTurn();
+    return {
+      begun: this.begun(), told: this.told(), turn: this.h.turnInfo(), step: t?.status === "running" ? t.step : null,
+      messages: rows.map(({ meta_json, turn_id: _turn, ...m }) => ({ ...m, mine: m.character_id !== null && m.character_id === trainerId, meta: meta_json ? (JSON.parse(meta_json) as unknown) : null })),
+      hidden,
+      scene: { place: s.luogo, moment: s.momento, weather: s.meteo, center: s.centro, shop: s.negozio, day: Math.floor(s.hours / 24) + 1 },
+      checks: this.get("checks").map(({ id, trainer, who, label: l, dice, minus, need, purpose, done }) => ({ id, mine: trainer === trainerId, who, label: l, dice, minus, need, purpose, done })),
+      encounters: this.get("encounters").map((e) => ({ id: e.id, mine: e.trainer === trainerId, trainer_id: e.trainer, trainer: names.get(e.trainer) ?? "", kind: e.kind, name: e.opponent ?? e.names[0]!, species: e.kind === "wild" ? e.species[0]! : null, count: e.species.length, forced: e.forced, fighting: e.status === "lotta" })),
+      round: r && { phase: r.phase, waiting: r.waiting.map((id) => names.get(id) ?? ""), declared: r.declared.map((id) => names.get(id) ?? ""), me: !!trainerId && r.waiting.includes(trainerId), spoken: !!trainerId && r.declared.includes(trainerId) },
+      fight: fight?.status === "lotta" ? fight.id : null,
+      can_undo: !!t && t.status !== "running" && (admin || (t.actor_character_id === trainerId && t.mode !== "opening")),
+      ...(admin ? { direction: this.get("direction") } : {}),
+    };
+  }
+
+  /** Someone else's battle, watched: the same picture without the choices. */
+  battle(trainerId: string, viewer: string | null) {
+    const v = this.inBattle(trainerId) ? this.h.fights.view(trainerId) : null;
+    if (!v || viewer === trainerId) return v;
+    return { ...v, ask: null, can_undo: false, log: v.log.filter((x) => x.only === undefined) };
+  }
+
+  fronts = () => this.get("fronts");
+
+  /** For the admin: the secret scenario and the memory. */
+  secrets() {
+    const { scenario, notes, memory, direction } = { scenario: this.director.scenario(), notes: this.get("notes"), memory: this.get("memory"), direction: this.get("direction") };
+    const usage = this.sql.exec("SELECT role, count(*) AS calls, sum(prompt_tokens) AS input, sum(completion_tokens) AS output, sum(cost_usd) AS cost FROM usage_log GROUP BY role ORDER BY role").toArray();
+    return { scenario, script: this.director.script().length, notes, memory, direction, usage, plan_error: this.director.planError() };
+  }
+}
+
+interface Effects {
+  encounters: Encounter[];
+  /** What the wild one looks like, for the telling. */
+  looks: Map<string, string>;
+  awards: { trainer: string; text: string; money?: number; item?: { id: string; qty: number } }[];
+  /** Medicines used in the story, and who had the team treated at the Center. */
+  treats: { trainer: string; pokemon: string; item: string }[];
+  healed: string[];
+  joins: { encounter: Encounter; foe: Foe; species: SpeciesEntry }[];
+  items: Dex["items"];
+  hours: number;
+  rename: (text: string) => string;
+}
+
+export type StoryAct =
+  | { do: "start"; notes: string; script: string } | { do: "say"; text: string } | { do: "pass" } | { do: "ask"; text: string } | { do: "roll"; check: string; will: boolean }
+  | { do: "proceed" } | { do: "direct"; text: string } | { do: "undo" } | { do: "again" } | { do: "retry" }
+  | { do: "fight"; team: string[]; reactions: Order } | { do: "center" } | { do: "treat"; item: string; pokemon: string } | { do: "trade"; action: "buy" | "sell"; item: string; qty: number; pocket?: Pocket };
+export type BattleAct =
+  | { do: "choose"; seq: number; choice: Choice } | { do: "undo"; seq: number } | { do: "react"; reactions: Order } | { do: "ball"; seq: number; item: string } | { do: "close"; seq: number };

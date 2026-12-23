@@ -1311,3 +1311,55 @@ Dalle ultime due serate di «Genius Loci»: le stesse frasi e la stessa scena de
   - le situazioni degli esempi del manuale sono nei test con dadi fissi e creature inventate;
   - due lotte in un browser, su un server locale vuoto, a larghezza di telefono (390) fino alla fine, con strumenti, cambi, annullamento e reazioni; la pagina vista anche a larghezza di computer (1280). Non provato su un telefono vero.
 - **Test**: 37 nuovi sul server (261 verdi) e 1 file nel sito, tutti con creature inventate.
+
+## Pokérole, fase 5: storia, incontri e cattura (23/12/2026)
+
+**Stato:** completa in locale; distribuzione dei token approvata da Riccardo il 23/12/2026. In produzione non è stato pubblicato né caricato niente.
+
+- **Storia** (scheda «Storia» della partita, la prima): l'admin scrive poche righe e avvia. Il Master prepara scenario, master plan e prime scene, poi apre la storia. Poi si scrive liberamente; quando tutti hanno scritto o passato, il Master risponde.
+- **Tre livelli sopra il turno, come in Call of Cthulhu** (`games/pokerole/direction.ts`; richiesta di Riccardo, 23/12/2026):
+  - **Scenario**: tutta l'avventura a capitoli, con verità, luoghi, persone, gruppi, palestre e finale. Il Master lo scrive una volta, oppure mette in ordine un testo dell'admin (fino a 200.000 caratteri), che poi rilegge intero a ogni piano e preparazione.
+  - **Master plan**, lungo termine: legge tutto lo scenario e tutto ciò che è stato giocato. Contiene agende, orologi, colpi di scena, semi, fili degli allenatori e indicazioni. Si rifà ogni 30 turni, a fine capitolo, quando un orologio finisce, se la storia ha lasciato il piano, o a mano. Le voci bloccate dall'admin restano.
+  - **Preparazione della sessione**, medio termine: da 3 a 7 scene con indizi, persone, incontri e uscite. Si rifà quando le scene finiscono, dopo 2 turni fuori dal piano, dopo 6 ore di pausa, quando avanza un orologio, ogni 10 turni, dopo un nuovo master plan, o a mano con note. Le prime quattro e la scadenza dei 10 turni aspettano almeno 6 turni dall'ultima.
+  - **Turno**: riceve il capitolo in corso, la direzione, gli orologi e la scena in corso con quelle dopo. La giocata viene prima del piano: nessuno la ferma o la rimanda.
+  - Gli orologi avanzano al massimo di un passo ogni 4 turni, salvo quando passano ore. Scene e orologi tornano indietro con «Annulla».
+  - Mentre il Master scrive piano, scene o riassunto, i turni vanno avanti: nessuno aspetta (`JobQueue.alongside`).
+  - Una preparazione non riuscita non blocca il gioco: l'admin vede l'errore e può rifarla.
+- **Turno in due passi** (`games/pokerole/story.ts`, `plan.ts`, `prompts.ts`): prima un piano, che il server controlla, poi il racconto. Chi racconta non vede scenario, master plan e scene preparate. Il tiro viene sempre prima del racconto. Se una giocata non cambia niente, il piano viene rifatto una volta. Le frasi già lette e le parole scritte dai giocatori vengono tolte dal racconto.
+- **Tiri**: Attributo + Abilità dell'allenatore o di un suo Pokémon, con la probabilità scritta prima di tirare e 1 punto Volontà da spendere, se si vuole.
+- **Incontri**: selvatici o sfide di altri allenatori, scelti dal server per luogo, ora, regione e rango della squadra. Si può lottare o fare altro. Leggendari e misteriosi compaiono solo in un incontro «estremo».
+- **Lotta nella storia**: con la squadra vera. PS, stati, Volontà, strumenti, Ball, soldi e Punti Allenamento restano. Il racconto arriva round per round; i compagni possono guardare. Finita la lotta, la storia riparte da lì.
+- **Cattura** (`capture.ts`): lancio, schivata, Sigillo con gli aiuti per chi è indebolito. La percentuale si vede prima di lanciare. A lotta vinta si può ancora tentare con chi è svenuto.
+- **Centro Pokémon, negozio, cure**: i pulsanti compaiono solo dove ci sono. Le medicine si usano dalla borsa o scrivendolo nella storia; il server le consuma davvero.
+- **Annulla, rigenera, riprova**: annullare torna a prima dell'ultima giocata, con i suoi tiri, la lotta e gli acquisti, fino a 12 turni. Migrazione v13 della partita.
+- **Admin**: indicazioni di regia e «Fai rispondere il Master» nella storia; nella scheda «Regia» sessione, master plan, scenario, memoria e spesa, con gli stessi pannelli di Call of Cthulhu.
+- **Token per chiamata** (misurati il 23/12/2026 in una sessione vera con il modello vero; «fuori gioco» in quella precedente di 19 turni):
+
+  | Chiamata | Quando | Entrata, valore centrale | Entrata, massimo visto | Uscita, limite | Costo medio |
+  | --- | --- | --- | --- | --- | --- |
+  | Scenario | una volta | 1.270 | 1.270 | 20.000 | 0,41 centesimi di $ |
+  | Master plan | inizio, poi di rado | 10.650 | 16.250 | 12.000 | 0,54 |
+  | Preparazione della sessione | inizio, poi ogni 6-10 turni circa | 14.600 | 18.100 | 16.000 | 0,82 |
+  | Piano del turno | ogni turno | 10.200 | 13.050 | 1.500 | 0,16 |
+  | Racconto | ogni turno, dopo i dadi | 3.200 | 5.000 | 750 | 0,08 |
+  | Round di lotta | ogni round | 450 | 450 | 220 | 0,02 |
+  | Riassunto | ogni 12 turni | 4.900 | 4.900 | 2.200 | 0,21 |
+  | Fuori gioco | a ogni domanda | 1.300 | 1.300 | 250 | 0,02 |
+
+  Limiti dei blocchi del turno: ultimi messaggi 6.000, scena in corso e seguenti 4.000, allenatori 2.600, azione 2.500, capitolo dello scenario 1.800, fatti 1.400, persone 1.400, direzione 1.200, riassunto 1.100, orologi 900. Il racconto riceve al massimo 3.000 token di messaggi. Un round di lotta riceve al massimo 650 token di fatti, mai la storia né i piani.
+
+  Limiti di master plan e preparazione: testo dello scenario dell'admin 60.000, episodi giocati 30.000, ultimi messaggi 12.000, scenario 9.000, fatti 6.000, piano precedente o lungo termine 6.000, persone 5.000, allenatori 5.000, preparazione precedente 5.000. Con uno scenario lungo e una campagna avanzata possono arrivare a circa 140.000 token in entrata.
+- **Scelte da confermare**, dove il manuale lascia spazio:
+  - vincita contro un allenatore: 150 ₽ per ogni Pokémon e per ogni grado di rango; un selvatico non dà soldi;
+  - il negozio ricompra a metà prezzo;
+  - Sigillo per i ranghi Maestro e Campione: 12 successi;
+  - «riuscito alla grande» con 2 successi oltre il necessario, «disastro» con 3 sotto;
+  - chi vince una lotta recupera 1 punto Volontà;
+  - fuori dalla lotta le medicine non chiedono la prova di Medicina e non hanno il limite di PS per round;
+  - un selvatico può schivare una Ball, ma non contrastarla né proteggersi;
+  - il rango degli avversari segue la squadra, secondo la difficoltà decisa dal Master;
+  - un incontro lasciato lì finisce dopo 2 turni;
+  - il gruppo resta insieme: niente scene separate.
+- **Difetti trovati giocando e corretti**: pozione raccontata ma non consumata; vincita pagata due volte; un Pokémon misterioso al secondo incontro; battute messe in bocca a chi aveva passato; numeri nella cronaca; pagina Borsa bloccata dopo «Usa»; scenario tagliato a metà dal limite di uscita; il Master che rimandava una giocata per seguire la scena preparata; orologi troppo veloci; turni fermi durante una preparazione; un Pokémon a terra che nel racconto si rialzava.
+- **Prove**: una sessione vera con il modello vero su un server locale vuoto: esplorazione, tiri, due catture, una sfida vinta, Centro, negozio, un secondo giocatore entrato a storia iniziata, rigenera e regia. In tutto 44 chiamate, circa 3 centesimi di dollaro. Una seconda sessione per i tre livelli, con uscita voluta dal piano e una lotta: 40 chiamate, circa 8 centesimi. Lo scenario incollato dall'admin è provato solo nei test automatici. Pagine viste a larghezza di telefono (390) e di computer (1280). Non provato su un telefono vero.
+- **Test**: 24 nuovi sul server (285 verdi) e 1 file nel sito, con creature e persone inventate.
