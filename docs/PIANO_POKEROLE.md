@@ -1,0 +1,316 @@
+# Pokérole: piano per il secondo gioco dell'app
+
+Stato: **proposta, da approvare**. Nessun codice scritto. Data: 23/12/2026.
+
+Richiesta di Riccardo: una sezione dell'app per giocare a Pokérole, un combattimento molto più elaborato di quello di Cthulhu, e poter vedere i Pokémon che si hanno e quelli in campo, soprattutto durante le lotte.
+
+Fonte: manuale Pokérole v3.0 in italiano (657 pagine), in `~/gdr-materiale/pokerole/`. Valgono le regole di `PIANO_IMPLEMENTAZIONE.md`, sezione 0. In questo documento le regole sono riassunte a parole nostre: testi, tabelle e immagini del manuale non entrano nel repository.
+
+---
+
+## 1. In breve
+
+1. **Pokérole è una sezione a parte.** Chi crea un gioco sceglie Cthulhu o Pokérole. Le partite di Cthulhu restano come sono.
+2. **La lotta la gestisce il server, non l'IA.** Turni, dadi, danni, stati ed effetti li calcola il codice. L'IA racconta ciò che è già successo.
+3. **Una schermata di lotta** mostra i Pokémon in campo con immagine, PS, stati e azioni usate, e le mosse come pulsanti.
+4. **Una pagina «La mia squadra»** mostra i Pokémon posseduti: squadra, Box, schede complete.
+5. **I dati si importano dal manuale** in un archivio privato: circa 1.240 schede di Pokémon e 840 mosse, più abilità e strumenti.
+6. **Si procede in 9 fasi.** Dopo la fase 4 si può provare una lotta vera in un'arena di prova. Dopo la fase 5 si gioca una storia.
+
+---
+
+## 2. Cosa cambia rispetto a Cthulhu
+
+| | Cthulhu | Pokérole |
+| --- | --- | --- |
+| Dadi | 1d100 sotto un valore | Tanti d6 quanti Attributo + Abilità; ogni 4, 5 o 6 è un successo |
+| Difficoltà | Livelli di successo | Numero di successi richiesti |
+| Personaggi per giocatore | 1 | 1 allenatore e fino a 6 Pokémon in squadra, più il Box |
+| Azioni per round | Di solito 1 | Fino a 5; ogni azione in più richiede un successo in più |
+| Difesa | Schivare o reagire | Schivata, contrasto, mosse di reazione, protezioni, ripari |
+| Effetti | Pochi | Stati, aumenti e riduzioni, meteo, terreni, trappole, campi di forza, abilità, strumenti |
+| Crescita | Tra le sessioni | Continua: allenamento, mosse nuove, evoluzione, ranghi |
+| Chi controlla | Il giocatore il suo PG | Il giocatore l'allenatore, e i Pokémon **in lotta**; fuori dalla lotta il Pokémon lo interpreta il Master, secondo la sua Natura |
+
+**Si riusa**: accessi e inviti, chat e giri di dichiarazioni, memoria, tre livelli di pianificazione, notifiche e promemoria, god mode e annulla, archivio delle immagini, coda dei lavori, regole del tavolo (niente spoiler, prima il tiro poi il racconto).
+
+**Non si riusa**: tiri d100, ferite, Sanità, Fortuna, armi da fuoco, inseguimenti, combattimento attuale, creazione dell'investigatore, parti dei prompt sul mestiere del Custode.
+
+---
+
+## 3. Funzionalità
+
+### 3.1 Sezione e creazione del gioco
+
+- Nella pagina iniziale i giochi sono divisi per sezione. Creando un gioco si sceglie il sistema.
+- Impostazioni di Pokérole, scelte alla creazione:
+  - Difesa Speciale basata su Vitalità o su Percezione (il manuale ammette entrambe);
+  - danno letale sì o no;
+  - regione e rango di partenza.
+- **Storia libera.** Oggi ogni partita parte da uno scenario caricato. Il manuale di Pokérole non ne contiene uno. Serve quindi una partenza nuova: Riccardo scrive poche righe (regione, tono, obiettivo) e la pianificazione a lungo termine crea il canovaccio: luoghi, palestre, rivale, squadra criminale, fronti. Resta possibile caricare uno scenario proprio.
+
+### 3.2 Allenatore
+
+- Creazione guidata: idea, età, Natura, punti secondo età e rango, abilità, soldi, primi acquisti, Pokémon iniziale. I limiti li controlla il server.
+- Scheda: PS, Volontà, rango, attributi, abilità, traguardi, medaglie, soldi, borsa.
+- Borsa con tasca grande (non usabile in lotta), tasca piccola (usabile in lotta) e pozioni con le dosi rimaste.
+
+### 3.3 «La mia squadra»: vedere i propri Pokémon
+
+- **Squadra**: sei caselle con immagine, nome, tipo, rango, PS, Volontà, stato e strumento tenuto. Un Pokémon esausto è in grigio.
+- **Box**: tutti gli altri, con ricerca e filtro per tipo. Si sposta un Pokémon tra Box e squadra nei luoghi che lo permettono.
+- **Scheda del Pokémon**: immagine grande, attributi con il limite della specie, abilità, mosse con i dadi già calcolati («Precisione 6 dadi, Danno 7 dadi»), debolezze e resistenze, Natura, Felicità, Lealtà, Punti Allenamento, linea evolutiva.
+- **Pokédex della partita**: Pokémon visti e catturati. Di quelli mai visti non si mostra nulla (regola «Mai spoilerare»).
+- Ogni giocatore vede in dettaglio i propri. Dei compagni vede ciò che si vede al tavolo: specie, PS, stato.
+
+### 3.4 Lotta
+
+È la parte più grande: sezioni 4 e 5.
+
+### 3.5 Cattura
+
+- Lanciare la Ball costa un'azione all'allenatore: un tiro per colpire, poi il tiro del sigillo.
+- Il server somma da solo i bonus per PS bassi e stati. Prima del lancio mostra quanti successi servono.
+- Il selvatico può tentare di evitare la Ball. Un fallimento grave la rompe.
+- Un Pokémon catturato entra in squadra, oppure nel Box se la squadra è piena. Felicità e Lealtà iniziali dipendono da come è stato trattato.
+- Altre strade raccontate dal Master, ma registrate dal server: adozione, acquisto, scambio, amicizia, rilascio.
+
+### 3.6 Crescita
+
+- **Punti Allenamento** assegnati dal server a fine lotta e con le sessioni di allenamento (una al giorno di gioco).
+- Si spendono per salire di rango (mai sopra l'allenatore), imparare mosse, evolversi, superare i limiti, riallenarsi. Il server mostra solo le spese possibili, con il costo.
+- **Evoluzione**: a punti, con pietra, scambio, Felicità o altra condizione. La decide il giocatore, la racconta il Master, l'immagine cambia davanti a tutti.
+- **Mosse**: al massimo Percezione + 3; quando se ne impara una in più si sceglie quale dimenticare.
+- **Felicità e Lealtà**: le propone l'archivista in base a ciò che si ruola, al massimo di un punto per volta e sempre con un motivo visibile.
+- **Disobbedienza**: un Pokémon di rango più alto dell'allenatore obbedisce poco o per niente.
+- **Rango dell'allenatore**: sale con i traguardi. Li propone il Master, li conferma il giocatore.
+
+### 3.7 Mondo
+
+- Centro Pokémon, negozio con prezzi e soldi veri, pensione, uova.
+- **Incontri selvatici** scelti per ambiente e con un livello di sfida calcolato: rango, vantaggio di tipo, numero di avversari. Il Master chiede «un incontro impegnativo nella foresta», il server compone la squadra avversaria.
+- **Mosse usate fuori dalla lotta** (illuminare una grotta, volare, seguire una traccia): il giocatore lo scrive e il Master chiede il tiro adatto.
+
+---
+
+## 4. Motore di lotta
+
+### 4.1 Principi
+
+- Codice puro e separato: riceve lo stato e una scelta, restituisce lo stato nuovo e l'elenco di ciò che è successo. Si prova senza IA e senza rete.
+- I dadi li tira il server e sono sempre visibili.
+- Ogni passo si può annullare. God mode e «annulla» riportano indietro anche la lotta, i Pokémon e gli strumenti usati.
+- L'IA non può cambiare PS, stati o esiti.
+
+### 4.2 Svolgimento
+
+1. **Inizio**: formato (selvatico, allenatore, orda, ufficiale), chi entra, abilità scelta, iniziativa.
+2. **Turno**: il primo in ordine fa un'azione: mossa, manovra, attesa, cambio, strumento, cattura, fuga.
+3. **Precisione**: dadi, successi richiesti (1 per la prima azione, 2 per la seconda e così via), penalità di dolore e di stato.
+4. **Reazione** di chi è bersaglio: subire, schivare, contrastare, usare una mossa di reazione o una protezione.
+5. **Danno**: attributo + potenza + bonus di tipo proprio + extra − difesa; poi efficacia, resistenze, immunità, brutto colpo.
+6. **Effetti aggiuntivi**, poi reazioni tardive.
+7. Si torna al punto 2 finché tutti hanno finito le azioni o nessuno vuole più agire.
+8. **Fine round**: danni da stato e meteo, cure, durate che scadono, cambi.
+9. **Fine lotta**: Punti Allenamento, soldi, cosa resta (ferite, stati), racconto.
+
+### 4.3 Cosa deve gestire
+
+| Area | Contenuto |
+| --- | --- |
+| Azioni | Fino a 5 per round, ogni mossa una volta per round, azioni doppie, triple e successive, mosse caricate, ricarica, frenesia, azione trattenuta |
+| Difese | Schivata, contrasto con danno a entrambi, scudi con penalità se ripetuti, riparo, sostituto, difendere un alleato |
+| Reazioni | Priorità da 1 a 6, reazioni tardive, una per turno, reazione a una reazione solo se più alta |
+| Bersagli | Singolo, casuale, tutti gli avversari, area, campo, lato, alleato, sé stesso; numero massimo secondo il rango |
+| Tipi | I 18 tipi, doppie debolezze, immunità |
+| Stati | Bruciatura in tre gradi, congelamento, paralisi, veleno e intossicazione, sonno, confusione, tentennamento, infatuazione, inibizione, blocco |
+| Aumenti e riduzioni | Vale il più alto; mosse e strumenti non si sommano tra loro, ma si sommano a un'abilità |
+| Campo | Meteo, terreni, campi di forza, trappole all'entrata, sfide ambientali |
+| Volontà | Ignorare il dolore, ritentare i dadi falliti, successo automatico, attivare le cure |
+| Allenatore | Ordini, strumenti, mandare in campo o richiamare (due volte gratis per round, poi costa un'azione), ripararsi, entrare in campo, fuggire |
+| Più combattenti | 2 contro 2, gruppo contro orda, alleati del party |
+
+### 4.4 Mosse e abilità come dati
+
+Scrivere a mano il codice di 840 mosse sarebbe lungo e fragile. Ogni mossa diventa una scheda di **effetti elementari** (circa 40), per esempio «3 dadi opportunità: tentennamento» oppure «Destrezza del bersaglio −1». Il manuale segna gli stessi effetti con delle icone ripetute, quindi gran parte del lavoro è meccanica.
+
+Ogni mossa e ogni abilità ha uno stato:
+
+- **automatica**: il server fa tutto;
+- **parziale**: precisione e danno automatici, un effetto speciale ancora da applicare a mano;
+- **manuale**: l'effetto lo decide il Master e l'admin può correggere.
+
+Lo stato si vede nella scheda, così nessuno scopre a metà lotta che un effetto manca. Si parte dalle mosse più comuni e si misura la copertura a ogni fase.
+
+### 4.5 Avversari
+
+Le azioni dei nemici le sceglie il **server**, non l'IA: elenca le mosse legali, stima l'esito e sceglie secondo rango e Natura. Un selvatico inesperto sbaglia spesso, un capopalestra segue una strategia. Così la scelta è immediata, sempre valida e non costa nulla. Il Master decide prima della lotta **chi** è l'avversario e **cosa vuole** (difendere il nido, scappare, umiliare un PG).
+
+I nemici non sfruttano informazioni che non potrebbero avere: le mosse e le abilità non ancora mostrate dai giocatori non entrano nel calcolo.
+
+### 4.6 Giocare a distanza
+
+È il punto più delicato. Al tavolo una reazione si dichiara in un secondo. Qui i giocatori rispondono quando possono, e un round può avere molte reazioni. Soluzioni:
+
+- **Ordini di reazione**: ogni giocatore imposta come si comporta il suo Pokémon: «chiedimi sempre», «schiva se conviene», «contrasta se conviene», «incassa», «proteggiti sotto metà PS». Si cambiano in qualsiasi momento.
+- **Notifica** solo a chi deve decidere, con un pulsante che apre la scelta. Vale il promemoria ogni 24 ore già esistente.
+- **«Ho finito il round»** chiude le azioni rimaste, senza dover rispondere a ogni giro.
+- **Lotte in parallelo**: se due giocatori lottano ognuno contro il proprio avversario, non si aspettano a vicenda.
+- Nessun timer: resta la regola del piano principale.
+
+### 4.7 Racconto
+
+- Ogni passo compare subito come riga tecnica, scritta dal server («Precisione: 4 successi su 2. Schivata: 3. Colpito, 4 danni»).
+- L'IA racconta **una volta per round**, e in più nei momenti forti: un K.O., un brutto colpo, una cattura, un'evoluzione, la fine.
+- Il racconto riceve solo fatti già avvenuti. Il server controlla che un Pokémon non sia dato per sconfitto se non lo è.
+- Se l'IA non risponde la lotta va avanti lo stesso.
+
+---
+
+## 5. Schermata di lotta
+
+Pensata prima per il telefono.
+
+```
+┌──────────────────────────────────────────┐
+│ Round 2   ☔ Pioggia (3)   Lato nemico: ▲ │  campo, meteo, trappole
+├──────────────────────────────────────────┤
+│  [immagine]   NEMICO A     Fuoco         │
+│               PS ██████░░░░  Paralizzato │
+│               Azioni ●●○○○               │
+│                                          │
+│        [immagine]   IL TUO POKÉMON       │
+│                     PS ████████░░ 6/8    │
+│                     Volontà ◆◆◆◇◇        │
+│                     Azioni ●○○○○         │
+├──────────────────────────────────────────┤
+│ Ordine:  Tu → Nemico A → Bruno           │
+├──────────────────────────────────────────┤
+│ [Mossa 1  Acqua ] [Mossa 2  Normale]     │  tipo, dadi, successi
+│ [ 6d ≥2 · danno 7d · super efficace ]    │  richiesti, efficacia
+│ [Manovre] [Strumenti] [Cambia] [Ball]    │
+│ [Aspetta]            [Ho finito il round]│
+├──────────────────────────────────────────┤
+│ Diario della lotta                       │
+└──────────────────────────────────────────┘
+```
+
+- **Immagini** di tutti i Pokémon in campo, i propri in primo piano. Un effetto breve quando uno viene colpito, cade o entra in campo; si può spegnere.
+- **PS dei nemici**: solo la barra, senza numeri. Tipo e debolezze si vedono se la specie è nota al giocatore.
+- **Pulsanti delle mosse** con tipo, dadi, successi richiesti in quel momento e avviso se la mossa non è utilizzabile, con il motivo.
+- **Scelta del bersaglio** toccando il Pokémon.
+- **Riquadro di reazione** quando si viene attaccati: chi attacca, con cosa, quanti successi ha fatto, quanti dadi si hanno per schivare o contrastare.
+- **Panchina**: le icone della squadra con i PS, per i cambi.
+- Con molti combattenti le schede si rimpiccioliscono; quella di chi agisce resta grande.
+- Colori accompagnati sempre da testo o simbolo; utilizzabile con lettore di schermo e tastiera.
+
+Fuori dalla lotta, nella partita, una striscia mostra la propria squadra con le immagini. Un tocco apre la scheda.
+
+---
+
+## 6. Dati dal manuale
+
+### 6.1 Prova già fatta
+
+Ho provato l'estrazione su alcune pagine, prima di scrivere il piano:
+
+| Dato | Esito |
+| --- | --- |
+| Testi delle regole | Si leggono bene |
+| Attributi dei Pokémon (pallini base e limite) | Sono disegni, non testo, ma si contano in modo esatto. Letti 26 riquadri su 28, in 7 pagine di regioni diverse; quelli confrontati a occhio con la pagina erano giusti. I 2 mancanti sono nella stessa pagina: causa da capire nella fase 2 |
+| Immagini dei Pokémon | Ogni Pokémon è un'immagine a sé, con sfondo trasparente. Lato di circa 150–250 punti: adatta al telefono, un po' piccola a tutto schermo |
+| Rango delle mosse | È un'icona colorata, disegnata come i pallini. Lettura da realizzare |
+| Mosse | Testo ordinato. Gli effetti sono scritti anche a parole, le icone servono da controllo |
+| Testo del Pokédex | Le colonne si mescolano: va letto per posizione, non in ordine |
+
+### 6.2 Importazione
+
+- Uno strumento locale in `tools/ingest/` legge il PDF e produce file in `~/gdr-materiale/`, mai nel repository.
+- Controlli automatici: base non superiore al limite, 5 attributi, tipi validi, ogni mossa elencata da un Pokémon presente tra le mosse, ogni abilità esistente, linee evolutive complete.
+- La traduzione contiene refusi e nomi non uniformi (alcuni rimasti in inglese). Una tabella di corrispondenze li corregge, e un elenco mostra a Riccardo i casi dubbi.
+- Verifica a campione: 5 Pokémon per regione e 5 mosse per tipo, confrontati con la pagina.
+- Il caricamento avviene a lotti e si può riprendere, per restare nei limiti gratuiti di scrittura.
+
+### 6.3 Immagini e diritti
+
+Pokémon è un marchio di altri, e Pokérole è un progetto di fan senza scopo di lucro. Quindi:
+
+- le immagini restano nell'archivio privato e le vede solo chi è entrato con un invito;
+- nel repository e nel sito pubblico non c'è nessuna immagine, nome di specie o testo del manuale: i test usano creature inventate;
+- la sezione è per giocare tra amici, non per essere pubblicata.
+
+Se un'immagine manca, la scheda mostra una sagoma con il colore del tipo.
+
+---
+
+## 7. Il Master di Pokérole
+
+- **Prompt separato**: avventura, meraviglia, amicizia, umorismo, rivalità. Niente orrore né Sanità. Restano in cima le regole del tavolo.
+- **I Pokémon sono personaggi**: fuori dalla lotta reagiscono secondo Natura, Felicità e Lealtà. Una battuta o un gesto a testa, come per i PNG del party.
+- **Contesto**: schede sintetiche della squadra di chi è in scena, non di tutto il Box. Le regole della lotta restano fuori dai turni narrativi, come già deciso per Cthulhu.
+- **Il pianificatore** può chiedere: un tiro, un incontro, una lotta con un allenatore, una visita al negozio, un premio, un traguardo. Il server controlla e applica.
+- **Lungo termine**: palestre, rivale, squadra criminale e leggende come fronti.
+- **God mode**: può anche correggere una lotta, un Pokémon o la borsa, e tornare indietro.
+- **Spesa**: la lotta costa circa una chiamata breve per round. Va misurata nella fase 5, prima di aprire il gioco a tutti.
+
+---
+
+## 8. Struttura tecnica
+
+- `campaigns.game`: `coc7` per i giochi esistenti, `pokerole3` per i nuovi.
+- **Moduli per gioco**: `apps/api/src/games/pokerole/` con dadi, tipi, motore, effetti, avversari, cattura, crescita, creazione, incontri, prompt. Il codice di Cthulhu **non viene spostato**: `match.ts` riceve pochi punti di aggancio (inizio turno, tiro, effetti, stato della partita, annulla).
+- **Nel gioco** (CampaignDO): `pk_species`, `pk_moves`, `pk_abilities`, `pk_items`, immagini. I dati si caricano una volta per gioco.
+- **Nella partita** (MatchDO): `pk_trainers`, `pk_pokemon`, `pk_bag`, `pk_dex`, `pk_battles`, `pk_battle_events`, e lo storico per l'annulla. Gli allenatori usano gli stessi posti (`seats`) dei personaggi.
+- **Aggiornamenti in tempo reale** con il WebSocket esistente: arriva solo ciò che ogni giocatore può vedere. PS esatti, mosse e strumenti dei nemici non lasciano il server.
+- **Doppio tocco**: ogni scelta porta il numero del passo a cui risponde. Se il passo è superato viene rifiutata senza effetti.
+- **Pagine nuove**: `pages/pokerole/` con lotta, squadra, scheda, Pokédex, creazione, negozio. Si caricano solo quando servono.
+
+---
+
+## 9. Fasi
+
+Alla fine di ogni fase: test, `docs/AVANZAMENTO.md`, commit, e attesa dell'ok di Riccardo.
+
+| Fase | Contenuto | Finita quando |
+| --- | --- | --- |
+| **1. Due giochi** | Campo `game`, sezioni nella pagina iniziale, punti di aggancio | Tutti i test attuali passano senza modifiche e una partita di Cthulhu si comporta come prima |
+| **2. Dati** | Importazione di Pokémon, mosse, abilità, strumenti e immagini, con controlli; pagina di verifica per l'admin | Nessun errore nei controlli automatici, casi dubbi risolti, campione confrontato con le pagine |
+| **3. Allenatore e squadra** | Creazione guidata, Pokémon iniziale, pagina squadra, Box, schede con immagini | Dal telefono si crea un allenatore con il suo Pokémon e si vedono entrambe le schede |
+| **4. Lotta 1 contro 1** | Motore, avversari, schermata, reazioni, ordini, cambi, strumenti; **arena di prova** senza IA | Una lotta intera si gioca dal telefono; gli esempi del manuale danno lo stesso risultato; 1.000 lotte simulate finiscono senza errori |
+| **5. Storia** | Prompt, storia libera, incontri, cattura, racconto della lotta, Centro Pokémon, negozio | Una sessione vera: esplorare, incontrare, lottare, catturare. Spesa misurata |
+| **6. Crescita** | Allenamento, rango, mosse, evoluzione, Felicità e Lealtà, disobbedienza | Un Pokémon sale di rango, impara una mossa e si evolve in una partita di prova |
+| **7. Lotte di gruppo** | 2 contro 2, orde, lotte in parallelo, allenatore in campo, ripari, sfide ambientali | Due giocatori vincono insieme contro un'orda, rispondendo in momenti diversi |
+| **8. Copertura** | Mosse, abilità e strumenti rimasti parziali o manuali | Almeno 95% delle mosse automatiche; le altre in un elenco visibile |
+| **9. Avanzate** | Morfosintonia, Megaevoluzione, Mosse Z, Dynamax, Teracristal; palestre, Lega, rivale, leggendari | Una alla volta, secondo ciò che serve alla storia |
+
+La fase 4 è la più lunga. Nella fase 4 si coprono le mosse disponibili ai primi tre ranghi, che bastano per iniziare a giocare.
+
+**Test.** Oltre a quelli del motore: annulla a metà lotta, due scelte inviate insieme, un giocatore che esce, reazione ricevuta in ritardo, squadra tutta esausta, dati nascosti che non arrivano al browser.
+
+---
+
+## 10. Rischi
+
+| Rischio | Risposta |
+| --- | --- |
+| La lotta a distanza è lenta | Ordini di reazione, «ho finito il round», lotte in parallelo. Si prova nella fase 4 prima di costruire il resto |
+| Combinazioni impreviste tra effetti | Effetti elementari, simulazioni con migliaia di lotte, correzione dell'admin durante la partita |
+| Regole ambigue o tradotte male | Un elenco «interpretazioni», una riga per caso, approvato da Riccardo |
+| Dati letti male dal PDF | Controlli, campione, e correzione dalla pagina admin senza rifare l'importazione |
+| Cthulhu smette di funzionare | Codice separato e test esistenti invariati a ogni fase |
+| Limiti gratuiti di Cloudflare | Caricamento a lotti, motore leggero, tempo di calcolo misurato nella fase 4 |
+| L'IA racconta un esito sbagliato | Riceve solo fatti avvenuti; controllo sul server; la riga tecnica resta quella valida |
+
+---
+
+## 11. Decisioni per Riccardo
+
+| # | Domanda | Consiglio |
+| --- | --- | --- |
+| 1 | Quando un nemico attacca, il gioco aspetta sempre la reazione del giocatore? | Sì, ma ognuno può impostare ordini automatici per il proprio Pokémon |
+| 2 | Chi sceglie le mosse dei nemici? | Il server. L'IA decide chi sono e cosa vogliono |
+| 3 | Da dove partono le storie? | Storia libera da poche righe tue, con la possibilità di caricare uno scenario |
+| 4 | Quali Pokémon importare? | Tutti: il lavoro è quasi lo stesso che per una sola regione. La regione della storia decide quali si incontrano |
+| 5 | Danno letale? | Spento, attivabile alla creazione del gioco |
+| 6 | Difesa Speciale? | Percezione: più strategia e Pokémon più diversi tra loro. In cambio i propri Pokémon sono un po' più fragili |
+| 7 | Immagini del manuale nell'archivio privato? | Sì, visibili solo a chi ha un invito |
