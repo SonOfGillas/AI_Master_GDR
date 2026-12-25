@@ -73,13 +73,16 @@ export const PlanSchema = z.object({
 });
 export type Plan = z.infer<typeof PlanSchema>;
 
+/** A long campaign of the admin's has a chapter for each of its sessions. */
+export const CHAPTERS_MAX = 16;
+
 /** The whole adventure (direction.ts): the Master's own, or the admin's text put in order. */
 export const ScenarioSchema = z.object({
   titolo: S(120).default(""), premessa: S(900).default(""), verita: S(1_200).default(""),
   inizio: z.object({ luogo: S(160).default(""), momento: S(80).default(""), situazione: S(700).default(""), gancio: S(500).default("") }),
   capitoli: List(z.object({
     titolo: Text(120), luogo: S(160).default(""), cosa_succede: S(1_200).default(""), situazioni: List(Text(300), 6), indizi: List(Text(300), 6), incontri: List(Text(240), 6), passaggio: S(400).default(""),
-  }), 10),
+  }), CHAPTERS_MAX),
   luoghi: List(z.object({ nome: Text(80), tipo: S(80).default(""), cosa_c_e: S(400).default(""), segreto: S(300).default("") }), 14),
   persone: List(z.object({ nome: Text(80), ruolo: S(160).default(""), vuole: S(300).default(""), nasconde: S(300).default(""), voce: S(160).default("") }), 16),
   gruppi: List(z.object({ nome: Text(80), vuole: S(300).default(""), come: S(300).default("") }), 4),

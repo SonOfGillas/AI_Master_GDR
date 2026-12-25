@@ -20,7 +20,7 @@ import { MASTER_PLAN, SCENARIO, SESSION_PREP } from "./prompts";
 export const WIDE = {
   /** The admin's own text, whole. */
   script: 60_000,
-  scenario: 9_000, episodes: 30_000, summary: 1_100, facts: 6_000, people: 5_000, trainers: 5_000, recent: 12_000, previousPlan: 6_000, longTerm: 6_000, prep: 5_000,
+  scenario: 13_000, episodes: 30_000, summary: 1_100, facts: 6_000, people: 5_000, trainers: 5_000, recent: 12_000, previousPlan: 6_000, longTerm: 6_000, prep: 5_000,
 } as const;
 /** What a turn gets of all this. */
 export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, prep: 4_000 } as const;

@@ -19,7 +19,7 @@ GLI ANIMALI COMUNI NON ESISTONO: ogni creatura è un Pokémon, anche sullo sfond
 
 /** The whole adventure, once: written by the Master, or the admin's own text put in order (direction.ts). */
 export const SCENARIO: Prompt = {
-  version: "PK_SCENARIO_V3",
+  version: "PK_SCENARIO_V4",
   text: `${TONE}
 
 COMPITO: prepara lo scenario segreto di tutta l'avventura, dall'inizio al finale, a capitoli. È solo per te: i giocatori non lo leggeranno.
@@ -41,7 +41,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
  "palestre":[{"luogo":"","capo":"","tipo":"","medaglia":"il nome della medaglia","prova":"il tema del posto, che cosa chiede oltre alla lotta e la strategia del capo da scoprire"}],
  "sorprese":["2-5 cose che possono ribaltare la situazione"],
  "finale":"la situazione finale e che cosa la può cambiare"}
-Da 4 a 7 capitoli (con <testo_scenario>, quelli del testo, al massimo 10), fino a 10 luoghi, 12 persone, 3 gruppi. Frasi brevi e concrete.`,
+Da 4 a 7 capitoli (con <testo_scenario>, quelli del testo, uno per ogni sua sessione o atto, senza saltarne né unirne, al massimo 16), fino a 10 luoghi, 12 persone, 3 gruppi. Frasi brevi e concrete.`,
 };
 
 const LEVELS_OF_PLAN = `Ci sono tre livelli. Il master plan (lungo termine) decide dove va la storia e che cosa fa il mondo. La preparazione della sessione (medio termine) sceglie le prossime scene. Il turno (breve termine) decide che cosa succede adesso.`;

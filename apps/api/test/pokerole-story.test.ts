@@ -7,7 +7,7 @@ import { Engine, makeBook, type Dice, type Option } from "../src/games/pokerole/
 import { seal, sealBonus, sealDice } from "../src/games/pokerole/capture";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
 import { foeCount, foeRank, outcomeOf, trainerCheck, trainingPoints, typesOf } from "../src/games/pokerole/encounters";
-import { animalIn, calledBalls, wantsContest, withoutAnimals, inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong } from "../src/games/pokerole/plan";
+import { animalIn, calledBalls, wantsContest, withoutAnimals, inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong, ScenarioSchema } from "../src/games/pokerole/plan";
 import type { PokemonDraft, TrainerDraft } from "../src/games/pokerole/rules";
 import { PokeroleSettingsSchema } from "../src/games/pokerole/settings";
 import { told } from "../src/match/repeats";
@@ -705,6 +705,11 @@ describe("the story in a match", () => {
     expect((await w.prep())).toMatchObject({ prep: { current_scene: "s1", trigger: "inizio" }, off_plan: 0 });
     for (const p of ["master-plan", "session-prep"]) expect((await call("GET", `/admin/matches/${s.m}/${p}`, undefined, s.a)).status).toBe(401);
     expect(JSON.stringify(await s.view())).not.toContain("SEGRETO");
+  });
+
+  it("a long campaign keeps a chapter for each of its sessions", () => {
+    const capitoli = Array.from({ length: 14 }, (_, i) => ({ ...SCENARIO.capitoli[0]!, titolo: `Sessione ${i + 1}` }));
+    expect(ScenarioSchema.parse({ ...SCENARIO, capitoli }).capitoli.map((c) => c.titolo).at(-1)).toBe("Sessione 14");
   });
 
   it("the admin's own scenario is read whole, and kept", async () => {

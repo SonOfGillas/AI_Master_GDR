@@ -1674,3 +1674,22 @@ Prima l'API, poi il push della pagina, poi le tessere: `python -m pokerole mappa
 
 - API: 431 test. Pagina: due test nuovi. Strumenti: due test nuovi.
 - Dal vivo in locale, in due: avventura caricata da cartella, personaggi scelti, concorso vinto, tiri con la Volontà, prova di palestra, capo battuto, medaglia; a schermo a 1280 e 390.
+
+## Pokérole: campagne lunghe intere (25/12/2026)
+
+**Stato:** finito in locale, da pubblicare con l'API.
+
+Lo scenario era tagliato a 10 capitoli: una campagna di 12 o 14 sessioni perdeva le ultime. Ora ne tiene 16, uno per sessione o atto del testo.
+
+Limiti cambiati: capitoli da 10 a 16 (istruzioni V3 → V4, una frase in più); spazio per lo scenario nel master plan e nella preparazione da 9.000 a 13.000 token. Uscite massime invariate.
+
+| Chiamata, all'inizio dell'avventura | Avventure da 5 a 10 capitoli | Campagne da 12 e 14, con la modifica |
+|---|---|---|
+| Scenario, ingresso | 7.938–9.043 | 12.069 e 13.037 |
+| Scenario, uscita | 4.356–5.664 | 8.029 e 9.677 |
+| Master plan, ingresso | 12.222–13.811 | 18.785 e 21.273 |
+| Preparazione, ingresso | 15.183–17.470 | circa 22.650 e 23.980 |
+
+Piano del turno, narratore, lotte e tutte le altre: invariate.
+
+Le avventure fino a 10 capitoli non cambiano. API: 432 test.
