@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { diceText } from "./battle.js";
+import { Dice } from "./dice.jsx";
 import { bestDifficulty, bestPair, expected, trainLine, tryChance } from "./growth.js";
 import { HINTS, label } from "./labels.js";
 import { PkImage } from "./parts.jsx";
@@ -122,8 +123,8 @@ export default function Training({ table, campaignId, busy, onGo, onClose }) {
 }
 
 /** What came of it, in the story: the dice of each, and how much the trainer's help was worth. */
-export function TrainResult({ t }) {
-  const dice = (xs) => <span className="pk-rolled" role="img" aria-label={`dadi: ${xs.join(", ")}`}>{xs.map((n, i) => <i key={i} className={n >= 4 ? "ok" : ""}>{n}</i>)}</span>;
+export function TrainResult({ t, fresh = false }) {
+  const dice = (xs) => <Dice rolled={xs} fresh={fresh} />;
   return (
     <div className="pk-battle-card pk-train-card">
       <p><strong>Allenamento</strong> · {t.label}, difficoltà {t.difficulty}{t.meal ? ` · con ${t.meal}` : ""}</p>

@@ -40,7 +40,7 @@ function useDraft(matchId, rank) {
 }
 
 /** Guided creation of a trainer and their first Pokémon (docs/PIANO_POKEROLE.md, 3.2). */
-export default function TrainerCreate({ matchId, campaignId, settings, table, fail, onCreated, onLeave }) {
+export default function TrainerCreate({ matchId, campaignId, settings, table, fail, onCreated, onLeave, premade = false }) {
   const rank = settings.starting_rank;
   const [draft, setDraft, forget] = useDraft(matchId, rank);
   const [data, setData] = useState(null);
@@ -87,8 +87,8 @@ export default function TrainerCreate({ matchId, campaignId, settings, table, fa
   const create = async () => {
     setSaving(true);
     try {
-      let view = await table.create(toRequest(draft));
-      if (draft.face) view = await table.setFace(draft.face).catch(() => view);
+      let view = await table.create(toRequest(draft), draft.face);
+      if (draft.face && !premade) view = await table.setFace(draft.face).catch(() => view);
       forget();
       onCreated(view);
     } catch (err) {
@@ -100,7 +100,7 @@ export default function TrainerCreate({ matchId, campaignId, settings, table, fa
   return (
     <div className="pk-create">
       <div className="row-actions">
-        <button onClick={onLeave}>← Partita</button>
+        <button onClick={onLeave}>{premade ? "← Avventure" : "← Partita"}</button>
         <span className="muted">Rango {rankLabel(rank)}</span>
       </div>
       <ol className="pk-steps">

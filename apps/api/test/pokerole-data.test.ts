@@ -152,7 +152,7 @@ describe("Pokérole data", () => {
   it("goes along when the campaign is copied to another server", async () => {
     const g = await loaded();
     const manifest = (await call("GET", `/admin/campaigns/${g.c}/copy`)).data;
-    expect(manifest.tables.filter((t: { name: string }) => t.name.startsWith("pk_")).map((t: { name: string; rows: number }) => [t.name, t.rows])).toEqual([["pk_entries", 5], ["pk_images", 2], ["pk_doubts", 0], ["pk_people", 0], ["pk_sprites", 0]]);
+    expect(manifest.tables.filter((t: { name: string }) => t.name.startsWith("pk_")).map((t: { name: string; rows: number }) => [t.name, t.rows])).toEqual([["pk_entries", 5], ["pk_images", 2], ["pk_doubts", 0], ["pk_people", 0], ["pk_sprites", 0], ["pk_adventures", 0], ["pk_premades", 0]]);
     // A game that already has its data is not empty.
     expect((await call("POST", `/admin/campaigns/${g.c}/copy/begin`, { schema_version: manifest.schema_version, game: manifest.game })).status).toBe(409);
   });

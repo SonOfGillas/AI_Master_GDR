@@ -24,9 +24,6 @@
 .pk-line.ours { border-color: #6d5bd0; }
 .pk-line.theirs { border-color: #b0563f; }
 .pk-line.faint, .pk-line.over { font-weight: 600; }
-.pk-rolled { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; flex-wrap: wrap; }
-.pk-rolled i { font-style: normal; font-size: 11px; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 4px; background: #2c2c3a; color: #b9b9c9; }
-.pk-rolled i.ok { background: #2f7a48; color: #fff; }
 
 .pk-choices { display: flex; flex-direction: column; gap: 10px; }
 .pk-incoming { background: #33201d; border: 1px solid #7a4636; border-radius: 10px; padding: 10px 12px; }
@@ -93,3 +90,12 @@
 .pk-tools .pk-power { border-color: #9a7be0 !important; background: #2f2747 !important; }
 .pk-choice.move.power { border-color: #9a7be0; box-shadow: inset 3px 0 0 #9a7be0; }
 .pk-aim.pk-tera button { border-left: 4px solid var(--type) !important; }
+
+/* Who is in the field and who is in the Ball. */
+.pk-roster { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pk-roster li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: #1d1d28; border: 1px solid var(--line); font-size: 13px; }
+.pk-roster li.in { border-color: #37704a; background: #1c3324; }
+.pk-roster li.down { opacity: .65; }
+.pk-roster small { margin: 0; }
+.pk-soft { padding: 0 12px 8px; }
+.pk-soft .check { padding: 4px 0; }

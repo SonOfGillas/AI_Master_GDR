@@ -62,7 +62,9 @@ export interface Place { challenges: Challenge[]; /** Cover for whoever takes it
   /** Where it is (PLACES, encounters.ts): some moves draw on it. */
   habitat?: string;
   /** A stadium, or a place of the League: here a Pokémon can grow out of all measure. */
-  arena?: boolean }
+  arena?: boolean;
+  /** A medal or the League is at stake: nobody touches the bag. */
+  official?: boolean }
 /** What the surroundings lend to a move: their types, and the problem they cause (rulebook p. 546). */
 const AROUND: Record<string, { types: PkType[]; status: Status | "forza" }> = {
   citta: { types: ["acciaio", "elettro"], status: "paralisi" }, pianura: { types: ["erba"], status: "sonno" }, foresta: { types: ["coleottero", "veleno"], status: "veleno" }, acqua: { types: ["acqua"], status: "forza" },
@@ -313,9 +315,14 @@ export interface Play {
   back?: boolean;
   /** Danced after someone else. */
   borrowed?: boolean;
+  /** The blow is held back (rulebook p. 77). */
+  soft?: Soft[];
   /** Made while asleep. */
   dreamt?: boolean;
 }
+/** Holding a blow back: half the damage, no added effects on who is hit, no dice for a critical hit. */
+export const SOFT = ["half", "clean", "plain"] as const;
+export type Soft = (typeof SOFT)[number];
 /** One a move may be aimed at, and what it would do to them. */
 export interface Aim { id: string; damage: number | null; eff: number | null; ally?: boolean }
 
@@ -339,7 +346,7 @@ export type Option =
       power?: boolean }
   | { type: "hold" } | { type: "finish" }
   | { type: "switch"; to: string; when: "now" | "end"; costs?: boolean; why?: string }
-  | { type: "item"; item: string; targets: string[]; max: number }
+  | { type: "item"; item: string; targets: string[]; max: number; /** The trainer's Medicine, and the successes it takes. */ dice?: number; need?: number; why?: string }
   | { type: "flames"; dice: number; need: number } | { type: "ice"; move: string; dice: number }
   | { type: "flee"; why?: string } | { type: "leave" }
   | { type: "ball"; item: string; dice: number; need: number; seal: number | null; wants: number; bonus: number;
@@ -374,6 +381,7 @@ export interface Choice {
   at?: string[];
   way?: "in" | "out";
   mode?: string;
+  soft?: Soft[];
 }
 
 export interface Event {
@@ -1192,7 +1200,7 @@ export class Engine {
     const a = this.b.ask;
     if (!a || a.team !== team) throw new Error("bad_request: non tocca a te scegliere");
     const o = a.options.find((x) =>
-      x.type === c.type && (!("move" in x) || x.move === c.move) && (!("to" in x) || (x.to === c.to && x.when === (c.when ?? "now"))) && (x.type !== "step" || x.way === (c.way ?? x.way)) && (!("item" in x) || (x.item === c.item && (!("targets" in x) || x.targets.includes(c.target ?? "")))) && (x.type !== "will" || x.use === c.use));
+      x.type === c.type && (!("move" in x) || x.move === c.move) && (!("to" in x) || (x.to === c.to && x.when === (c.when ?? "now"))) && (x.type !== "step" || x.way === (c.way ?? x.way)) && (!("item" in x) || (x.item === c.item && (!("targets" in x) || ("why" in x && !!x.why) || x.targets.includes(c.target ?? "")))) && (x.type !== "will" || x.use === c.use));
     if (!o) throw new Error("bad_request: questa scelta non è possibile adesso");
     if ((o.type === "help" || o.type === "guard" || o.type === "grab") && !o.targets.includes(c.target ?? "")) throw new Error("bad_request: scegli su chi");
     if (o.type === "ball" && c.target !== undefined && !(o.foes ?? []).some((f) => f.id === c.target) && this.active(1)?.id !== c.target) throw new Error("bad_request: questo bersaglio non è possibile");
@@ -1222,7 +1230,9 @@ export class Engine {
     else if (a.kind === "late") {
       if (o.type === "move") {
         m!.reacted = this.b.turn;
-        this.push({ t: "roll", play: this.play(m!, o.move, { level: this.lateLevel(m!, this.book.moves[o.move]!), late: true, to: a.play!.by, ...(c.mode ? { mode: c.mode } : {}), at: this.aimed(m!, this.book.moves[o.move]!, c.at ?? [a.play!.by]) }) });
+        const play = this.play(m!, o.move, { level: this.lateLevel(m!, this.book.moves[o.move]!), late: true, to: a.play!.by, ...(c.mode ? { mode: c.mode } : {}), at: this.aimed(m!, this.book.moves[o.move]!, c.at ?? [a.play!.by]) });
+        this.holdBack(m!, play, c);
+        this.push({ t: "roll", play });
       }
     } else if (o.type === "switch") this.sent(team, o.to);
     this.run();
@@ -1414,6 +1424,8 @@ export class Engine {
     if (!this.active(0) || !this.active(1)) return this.push({ t: "end" });
     const order = this.order();
     const free = order.filter((m) => !this.out(m));
+    // Who held back was waiting for this: somebody has done something, so it may act now (rulebook p. 76).
+    if (b.last !== null && !this.mon(b.last).hold) for (const m of free) if (m.id !== b.last) m.hold = false;
     // Everyone has finished, or is waiting for the other: the round is over.
     if (!free.length || free.every((m) => m.hold)) return this.push({ t: "end" });
     // The one after who played last, who may have fallen since.
@@ -1776,7 +1788,8 @@ export class Engine {
   /** The remedies of the bag, and who they would help. */
   private items(m: Mon): Option[] {
     const team = this.team(m);
-    if (this.b.field?.magica) return [];
+    // In an official battle nobody touches the bag (rulebook p. 16).
+    if (this.b.field?.magica || this.b.place?.official) return [];
     const near = m.human ? this.friends(m).concat(m) : [m];
     return team.bag.flatMap((i): Option[] => {
       const r = this.book.items[i.id]?.remedy;
@@ -1784,7 +1797,12 @@ export class Engine {
       const needs = (x: Mon) => (r.hp !== 0 && x.hp < x.max && !x.marks.no_heal && (r.free || x.healed < HEAL_CAP)) || r.cures.some((s) => x.status[s]);
       const targets = r.revives ? Object.values(this.b.mons).filter((x) => x.team === m.team && !x.human && x.hp <= 0 && !x.gone) : near.filter((x) => needs(x) && !x.marks["!no_items"]);
       const most = (x: Mon) => Math.min(i.doses ?? 0, HEAL_CAP - x.healed, x.max - x.hp);
-      return targets.length ? [{ type: "item", item: i.id, targets: targets.map((x) => x.id), max: r.hp === "doses" ? Math.max(...targets.map(most)) : 1 }] : [];
+      const roll = { dice: Math.max(1, team.trainer?.medicine ?? 0), need: this.spent(m.team) + 1 };
+      if (targets.length) return [{ type: "item", item: i.id, targets: targets.map((x) => x.id), max: r.hp === "doses" ? Math.max(...targets.map(most)) : 1, ...roll }];
+      // It would help, but not now: said, instead of a medicine that vanishes from the list.
+      const hurt = r.revives || !r.hp ? [] : near.filter((x) => x.hp < x.max);
+      if (!hurt.length) return [];
+      return [{ type: "item", item: i.id, targets: [], max: 1, ...roll, why: hurt.some((x) => x.healed >= HEAL_CAP) ? `in questo round ha già recuperato ${HEAL_CAP} PS, il massimo` : "adesso non può essere curato" }];
     });
   }
 
@@ -1808,6 +1826,12 @@ export class Engine {
     return out;
   }
 
+  private holdBack(m: Mon, play: Play, c: Choice) {
+    if (!c.soft?.length || this.book.moves[play.move]!.category === "supporto") return;
+    play.soft = [...new Set(c.soft)];
+    this.say("info", `${this.who(m)} si trattiene.`, { side: m.side, mon: m.id });
+  }
+
   private act(m: Mon, o: Option, c: Choice, own = false) {
     const team = this.team(m);
     m.hold = false;
@@ -1820,6 +1844,7 @@ export class Engine {
     if (o.type === "move") {
       const play = this.play(m, o.move, { at: this.aimed(m, this.book.moves[o.move]!, c.at), hits: Math.max(1, Math.min(c.hits ?? (this.book.moves[o.move]!.fx.repeat === 5 ? 1 : o.hits), o.hits)) });
       if (c.mode) play.mode = c.mode;
+      this.holdBack(m, play, c);
       this.push({ t: "roll", play });
     } else if (o.type === "hold") {
       m.hold = true;
@@ -2316,7 +2341,9 @@ export class Engine {
     this.letGo(m);
     if (o.type === "move") {
       const level = this.reactionLevel(m, this.book.moves[o.move]!);
-      this.push({ t: "roll", play: this.play(m, o.move, { level, to: p.by, hits: 1, ...(p.level > 0 ? { over: true } : {}), ...(c.mode ? { mode: c.mode } : {}), at: this.aimed(m, this.book.moves[o.move]!, c.at ?? [p.by]) }) });
+      const play = this.play(m, o.move, { level, to: p.by, hits: 1, ...(p.level > 0 ? { over: true } : {}), ...(c.mode ? { mode: c.mode } : {}), at: this.aimed(m, this.book.moves[o.move]!, c.at ?? [p.by]) });
+      this.holdBack(m, play, c);
+      this.push({ t: "roll", play });
       return;
     }
     if (o.type !== "dodge" && o.type !== "clash") return;
@@ -2591,6 +2618,7 @@ export class Engine {
       }
       for (const t of struck.length ? struck : fx.target === "foe" ? [null] : this.foes(m).slice(0, 1)) {
         if (this.b.over) return;
+        if (t && p.soft?.includes("clean")) continue;
         if (t && (!away || behind.has(t.id)) && shielded.has(t.id)) continue;
         if (t && e.if && ((e.if === "poisoned" && !t.status.veleno && !t.status.intossicazione) || (e.if === "raised" && !Object.values(t.up).some((n) => n > 0)) || (e.if === "hit_by" && m.hurt_by !== t.id))) continue;
         this.apply(e, m, t, move, t ? (dealt.get(t.id) ?? 0) : 0);
@@ -2643,7 +2671,7 @@ export class Engine {
       t.up = {};
       this.say("status", `${this.who(m)} ruba gli aumenti di ${this.who(t)}.`, { side: m.side, mon: m.id });
     }
-    const d = this.damageDice(m, t, move, crit, { hit: p.hit, power: p.power, bare: !!m.marks.poised && (p.margin ?? 0) >= 5, last: p.hits >= Math.max(3, fx.repeat) && p.hit === p.hits && p.landed >= p.hits });
+    const d = this.damageDice(m, t, move, crit && !p.soft?.includes("plain"), { hit: p.hit, power: p.power, bare: !!m.marks.poised && (p.margin ?? 0) >= 5, last: p.hits >= Math.max(3, fx.repeat) && p.hit === p.hits && p.landed >= p.hits });
     if (!d) return null;
     let n: number;
     let rolled: number[] = [];
@@ -2688,6 +2716,7 @@ export class Engine {
     }
     const shield = !over ? t.shield : null;
     if (shield?.reduce) n -= shield.reduce;
+    if (p.soft?.includes("half")) n = Math.floor(n / 2);
     n = Math.max(0, n);
     if (n > 0 && this.trait(t, "phantom") && !t.once.includes("phantom")) {
       t.once.push("phantom");

@@ -41,6 +41,12 @@ export function chance(n, k) {
   return Math.max(0, 1 - below);
 }
 
+/** The same, when one failed die is rolled again: one success short is made up half of the times. */
+export function luckyChance(n, k) {
+  const exact = chance(n, k - 1) - chance(n, k);
+  return k <= 0 ? 1 : Math.min(1, chance(n, k) + (k - 1 < n ? exact / 2 : 0));
+}
+
 /** «Sigillo: 4 dadi, +2 perché è indebolito, servono 6 successi · circa 11%» */
 export function sealText(o) {
   if (o.seal === null) return "Sigillo: non fallisce mai";

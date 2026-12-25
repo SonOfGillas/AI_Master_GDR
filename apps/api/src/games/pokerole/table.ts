@@ -155,7 +155,7 @@ export class PokeroleTable {
     const { rank } = this.trainer(r.trainer_id);
     // What its points are already enough for: the page shows it on the card. How it evolves in other ways, its own page says.
     const grows = { rank: rankStep(p, rank)?.why === null, evolution: !!p.evo_ready || (s.stage !== "finale" && !!s.evolution_time && !s.evolution_how && p.training >= EVOLUTION_COST[s.evolution_time]), retrain: !!p.free_retrain };
-    return { ...seen, will: { now: p.will, max: stats.will }, held: p.held && (dex.items[p.held]?.name ?? p.held), points: p.training, grows, gap: gapOf(rank, p.rank) };
+    return { ...seen, ...(p.ribbons?.length ? { ribbons: p.ribbons } : {}), will: { now: p.will, max: stats.will }, held: p.held && (dex.items[p.held]?.name ?? p.held), points: p.training, grows, gap: gapOf(rank, p.rank) };
   }
 
   private bag(trainerId: string, dex: Dex) {
@@ -336,14 +336,20 @@ export class PokeroleTable {
     };
   }
 
+  /** The ready-made characters somebody already plays here. */
+  takenPremades(): string[] {
+    return this.trainerIds().flatMap((id) => this.trainer(id).premade ?? []);
+  }
+
   /** A trainer of another match sits down here: a copy, rested. The one left behind stays as it was. */
-  bring(keyHash: string, player: string, from: string, x: Pack, dex: Dex, settings: PokeroleSettings): { id: string; message: string } {
+  bring(keyHash: string, player: string, from: string, x: Pack, dex: Dex, settings: PokeroleSettings, premade?: string): { id: string; message: string } {
     const id = newId();
     const at = now();
     const st = trainerStats(x.trainer, settings);
     this.tx(() => {
       if (this.sql.exec("SELECT 1 FROM seats WHERE player_key_hash = ?", keyHash).toArray().length) throw new Error("already_seated: hai già un allenatore in questa partita");
-      this.sql.exec("INSERT INTO pk_trainers (id, data_json, created_at, updated_at) VALUES (?, ?, ?, ?)", id, JSON.stringify({ ...x.trainer, hp: st.hp, will: st.will } satisfies Trainer), at, at);
+      if (premade && this.takenPremades().includes(premade)) throw new Error("stale: questo personaggio l'ha appena scelto qualcun altro");
+      this.sql.exec("INSERT INTO pk_trainers (id, data_json, created_at, updated_at) VALUES (?, ?, ?, ?)", id, JSON.stringify({ ...x.trainer, premade, hp: st.hp, will: st.will } satisfies Trainer), at, at);
       this.sql.exec("INSERT INTO seats (character_id, player_key_hash, display_name, claimed_at, last_seen_at) VALUES (?, ?, ?, ?, ?)", id, keyHash, player, at, at);
       for (const { place, ord, pokemon: p } of x.pokemon) {
         const s = dex.species[p.species];
@@ -353,6 +359,7 @@ export class PokeroleTable {
       }
       for (const i of x.bag) this.sql.exec("INSERT INTO pk_bag (trainer_id, item_id, pocket, qty, doses) VALUES (?, ?, ?, ?, ?)", id, i.item, i.pocket, i.qty, i.doses);
     });
+    if (premade) return { id, message: `${player} gioca ${x.trainer.name}.` };
     return { id, message: `${player} gioca ${x.trainer.name}, che arriva da «${from}» con la sua squadra.` };
   }
 
@@ -676,6 +683,25 @@ export class PokeroleTable {
       this.saveTrainer(trainerId, { ...t, money: t.money + got });
     });
     return `${t.name} vende ${i.name}${qty > 1 ? ` ×${qty}` : ""} per ${got} ₽.`;
+  }
+
+  /** What is left to spend, of the trainer or of one of the team. */
+  willOf(trainerId: string, pokemonId: string | null): number {
+    return pokemonId ? (JSON.parse(this.own(pokemonId, trainerId).data_json) as Pokemon).will : this.trainer(trainerId).will;
+  }
+  /** A point back: a goal reached, a contest (p. 28). */
+  regain(trainerId: string, settings: PokeroleSettings) {
+    const t = this.trainer(trainerId);
+    this.saveTrainer(trainerId, { ...t, will: Math.max(t.will, Math.min(trainerStats(t, settings).will, t.will + 1)) });
+  }
+  /** A contest over: the purse, a point of will for both, and the ribbon for who came first. */
+  afterContest(trainerId: string, pokemonId: string, o: { money: number; ribbon: string | null }, dex: Dex, settings: PokeroleSettings) {
+    this.saveTrainer(trainerId, { ...this.trainer(trainerId), money: this.trainer(trainerId).money + o.money });
+    this.regain(trainerId, settings);
+    const r = this.own(pokemonId, trainerId);
+    const p = JSON.parse(r.data_json) as Pokemon;
+    const s = dex.species[p.species];
+    this.savePokemon(r.id, { ...p, will: s ? Math.max(p.will, Math.min(pokemonStats(p, s, settings).will, p.will + 1)) : p.will, ...(o.ribbon ? { ribbons: [...(p.ribbons ?? []), o.ribbon] } : {}) });
   }
 
   /** Will spent on a check, by the trainer or one of the team. */

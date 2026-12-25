@@ -6,6 +6,8 @@ import { CAMPAIGN_MIGRATIONS } from "../db/migrations";
 import { embedderFor, llmConfig, type Env } from "../env";
 import { asGame, DEFAULT_GAME, type GameId } from "../games";
 import { PokeroleData, type Doubt, type Kind, type PkImage } from "../games/pokerole/data";
+import { PokeroleAdventures, type Adventure, type PremadeInput } from "../games/pokerole/adventures";
+import type { PokeroleSettings, Rank } from "../games/pokerole/settings";
 import { around, PokerolePeople, type Around, type Face, type Known, type Person, type Sprite } from "../games/pokerole/people";
 import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, type ChatMessage, type UsageRecord } from "../llm/client";
@@ -218,12 +220,14 @@ export class CampaignDO extends DurableObject<Env> {
   private jobs: JobQueue;
   private pk: PokeroleData;
   private people: PokerolePeople;
+  private adventures: PokeroleAdventures;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.pk = new PokeroleData(this.sql, (f) => ctx.storage.transactionSync(f));
     this.people = new PokerolePeople(this.sql, (f) => ctx.storage.transactionSync(f));
+    this.adventures = new PokeroleAdventures(this.sql, this.pk, (key) => this.people.face(key));
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, CAMPAIGN_MIGRATIONS);
     });
@@ -2585,6 +2589,45 @@ export class CampaignDO extends DurableObject<Env> {
   }
   pkSprite(key: string) {
     return this.people.sprite(key);
+  }
+  // Adventures and ready-made characters (games/pokerole/adventures.ts).
+  private pkConfig() {
+    return this.info().game_settings as unknown as PokeroleSettings;
+  }
+  pkAdventures() {
+    return this.adventures.list();
+  }
+  pkAdventure(id: string): Adventure | null {
+    return this.adventures.adventure(id);
+  }
+  pkPutAdventure(id: string | null, a: Omit<Adventure, "id">): string | null {
+    return this.adventures.putAdventure(id, a);
+  }
+  pkDropAdventure(id: string): boolean {
+    return this.adventures.dropAdventure(id);
+  }
+  pkPremades(adventure: string | null): string {
+    return JSON.stringify(this.adventures.cards(adventure, true));
+  }
+  pkPremade(id: string): string | null {
+    const p = this.adventures.premade(id);
+    return p && JSON.stringify(p);
+  }
+  pkPutPremade(id: string | null, x: PremadeInput) {
+    return this.adventures.putPremade(id, x, this.pkConfig().starting_rank);
+  }
+  pkGrowPremade(id: string, species: string, rank: Rank) {
+    return this.adventures.addPokemon(id, species, rank, Math.random);
+  }
+  pkDropPremade(id: string): boolean {
+    return this.adventures.dropPremade(id);
+  }
+  pkPremadePack(id: string): string | null {
+    const p = this.adventures.pack(id, this.pkConfig());
+    return p && JSON.stringify(p);
+  }
+  pkAnyStarter(species: string, rank: Rank): string | null {
+    return this.adventures.starter(species, rank, Math.random);
   }
   async pkAround(q: Around): Promise<{ here: (Person & { mons: string[] })[]; near: Person[] }> {
     const { here, near } = around(this.people.all(), q);

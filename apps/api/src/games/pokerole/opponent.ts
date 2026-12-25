@@ -27,11 +27,14 @@ const BOLD = new Set(["ardita", "audace", "decisa", "birbona", "vivace", "lesta"
 const CAREFUL = new Set(["cauta", "timida", "schiva", "calma", "placida", "mite", "ritrosa"]);
 
 /** HP a move takes away on average when it hits. */
-function expected(o: { damage: number | null; eff: number | null }, move: BookMove): number {
+export function expected(o: { damage: number | null; eff: number | null }, move: Pick<BookMove, "fx">): number {
   if (o.damage === null || o.eff === null) return 0;
   if (move.fx.finishes) return o.damage;
   if (move.fx.fixed !== null) return o.damage;
-  return Math.max(0, Math.max(1, o.damage / 2) + o.eff);
+  // Dice by dice: a blow that is not very effective hurts only when the roll is good, but it does hurt.
+  let sum = 0;
+  for (let k = 1; k <= Math.max(1, o.damage) + Math.max(0, o.eff); k++) sum += k === 1 && o.eff >= 0 ? 1 : atLeast(o.damage, Math.max(1, k - o.eff));
+  return sum;
 }
 
 const hits = (o: { dice: number; need: number; minus: number }) => atLeast(o.dice, o.need + o.minus);
@@ -188,7 +191,8 @@ export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
   if (ice?.type === "ice") return { type: "ice", move: ice.move };
   if (!foe) return { type: "finish" };
 
-  const wild = noise(me);
+  // Who defends a medal has a plan and keeps to it.
+  const wild = noise(me) * (b.place?.official ? 0.4 : 1);
   const care = CAREFUL.has(me.nature) ? 0.25 : BOLD.has(me.nature) ? -0.15 : 0;
   const rated = usable.flatMap((o) => (o.type === "move" ? [{ o, ...aimed(engine, me, foe, o) }] : []))
     .map((x) => ({ ...x, value: x.value * (1 + (rng() * 2 - 1) * wild) })).sort((x, y) => y.value - x.value);

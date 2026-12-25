@@ -1,0 +1,42 @@
+/* Dice (dice.jsx): small and flat in the lines of a battle, big and solid when the roll is what matters. */
+.pk-dice { --size: 20px; --body: #2c2c3a; --pip: #a9a9bd; display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.pk-dice.big { --size: 38px; gap: 10px; margin: 4px 0; perspective: 500px; }
+.pk-dice i { position: relative; display: block; width: var(--size); height: var(--size); font-style: normal; }
+.pk-dice i.ok { --body: #2f7a48; --pip: #fff; }
+.pk-dice i.again { outline: 2px dashed #f0b429; outline-offset: 2px; border-radius: 6px; }
+.pk-dice [class^="pk-face-"] { display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); width: 100%; height: 100%; box-sizing: border-box; padding: 14%; place-items: center; border-radius: 20%; background: var(--body); }
+.pk-dice b { width: 72%; aspect-ratio: 1; border-radius: 50%; background: var(--pip); }
+.pk-dice .cube { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateX(var(--rx)) rotateY(var(--ry)); }
+.pk-dice .cube > span { position: absolute; inset: 0; border: 1px solid #ffffff26; backface-visibility: hidden; }
+.pk-dice .pk-face-1 { --to: rotateY(0deg); }
+.pk-dice .pk-face-2 { --to: rotateY(90deg); }
+.pk-dice .pk-face-3 { --to: rotateX(90deg); }
+.pk-dice .pk-face-4 { --to: rotateX(-90deg); }
+.pk-dice .pk-face-5 { --to: rotateY(-90deg); }
+.pk-dice .pk-face-6 { --to: rotateY(180deg); }
+.pk-dice .cube > span { transform: var(--to) translateZ(calc(var(--size) / 2)); }
+
+.pk-throw { display: flex; flex-direction: column; gap: 6px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pk-dice.fresh i { animation: pk-drop .85s cubic-bezier(.3, .7, .4, 1) var(--late) both; }
+  .pk-dice.fresh .cube { animation: pk-tumble .85s cubic-bezier(.15, .7, .3, 1) var(--late) both; }
+  .pk-dice.fresh:not(.big) i > span { animation: pk-roll .85s cubic-bezier(.15, .7, .3, 1) var(--late) both; }
+  /* Green, or grey, only once they are still: before that nobody knows. */
+  .pk-dice.fresh i.ok [class^="pk-face-"] { animation: pk-body .25s linear calc(var(--late) + .75s) both; }
+  .pk-dice.fresh:not(.big) i.ok > span { animation: pk-roll .85s cubic-bezier(.15, .7, .3, 1) var(--late) both, pk-body .25s linear calc(var(--late) + .75s) both; }
+  .pk-reveal { animation: pk-show .3s ease-out var(--after, 0ms) both; }
+}
+@keyframes pk-drop {
+  0% { opacity: 0; transform: translate(-28px, -46px) scale(1.25); }
+  25% { opacity: 1; }
+  55% { transform: translate(0, 0) scale(1); }
+  70% { transform: translate(0, -9px); }
+  85% { transform: translate(0, 0); }
+  93% { transform: translate(0, -2px); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes pk-tumble { from { transform: rotateX(calc(var(--rx) + 720deg)) rotateY(calc(var(--ry) + var(--spin))); } to { transform: rotateX(var(--rx)) rotateY(var(--ry)); } }
+@keyframes pk-roll { from { transform: rotate(var(--spin)); } to { transform: none; } }
+@keyframes pk-body { from { background: #2c2c3a; } }
+@keyframes pk-show { from { opacity: 0; transform: translateY(4px); } }

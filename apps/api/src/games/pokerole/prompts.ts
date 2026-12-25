@@ -119,7 +119,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V8",
+  version: "PK_PLANNER_V9",
   text: `${TONE}
 
 ${TABLE}
@@ -144,7 +144,7 @@ I TIRI
 - Se una giocata chiede un tiro, metti SOLO i tiri (e lascia vuoti fatti e tutto il resto): tutto si racconta dopo, con i risultati.
 - Se <azione> contiene già dei tiri fatti, non chiederne altri: decidi che cosa comportano, per ognuno.
 - "con" è "allenatore" oppure il nome del Pokémon che lo fa. Il giocatore ha detto chi usa: rispettalo. Se una giocata non dice come, scegli tu il modo più naturale.
-- Attributi: forza, destrezza, vitalita, percezione; per i Pokémon anche speciale; sociali: grinta, classe, bellezza, grazia, acume.
+- Attributi: forza, destrezza, vitalita, percezione; per i Pokémon anche speciale; sociali: grinta, classe, bellezza, grazia, acume. Per resistere a paura, rabbia, dolore o tentazioni: "attributo":"volonta", senza abilità.
 - Abilità dell'allenatore: rissa, lancio, armi, evasione, allerta, atletica, natura, furtivita, empatia, etichetta, intimidire, esibire, artigianato, storia, medicina, scienza. Del Pokémon: rissa, incanalare, contrasto, evasione, allerta, atletica, natura, furtivita, fascino, etichetta, intimidire, esibire.
 - "difficolta" è il numero di successi: 1 fastidioso, 2 impegnativo, 3 difficile, 4 molto difficile, 5 quasi impossibile. Di solito 1 o 2.
 - "per" lo leggono i giocatori prima di tirare: solo che cosa tentano («passare senza farsi sentire»), mai che cosa c'è da scoprire.
@@ -155,6 +155,12 @@ LE STRADE
 - <strade> dice chi ci vive, chi ci si incontra e che cosa nasconde. Lì "incontro" usa solo i suoi selvatici. Le persone una per volta, con il loro motivo; se vogliono lottare, "lotta" con i loro Pokémon.
 - Il SEGRETO non si dice e non si accenna: lo trova chi cerca, guarda bene o riesce in un tiro. Allora raccontalo e metti "segreto_trovato": true.
 - La MISSIONE la propone a voce chi la dà, quando capita; i giocatori possono dire di no. "missioni": "presa" quando accettano, "compiuta" solo quando la sua condizione è successa davvero, "fallita" se non si può più. Il premio lo dà il server: non metterlo in "premi" e non dire quanto vale.
+
+NELLA BALL O FUORI
+- <allenatori> dice chi è FUORI e chi è nella Ball. Chi è nella Ball non vede, non sente e non fa niente. "fuori": ogni volta che qualcuno esce o rientra, anche se lo ha scritto il giocatore: per quell'allenatore i nomi di tutti quelli che alla fine sono fuori ([] = nessuno). Escono quando il giocatore li chiama o quando serve a ciò che ha scritto; in posti stretti o dove non sono ammessi rientrano.
+
+I CONCORSI
+- Un concorso di bellezza nasce solo se la storia o i giocatori lo cercano, in un posto adatto. "concorso": va compilato già nel turno in cui un giocatore si iscrive o vuole esibirsi, con "chi" partecipa: senza, non può gareggiare. "categoria" grinta, classe, bellezza, grazia o acume; "rivali" fino a 3, ognuno «nome con Pokémon»: prima chi nella storia è già in gara, con il Pokémon che ha davvero. Le prove, i voti e il premio li fa il server: fermati prima della prima esibizione.
 
 GLI INCONTRI E LE LOTTE
 - "incontro": solo Pokémon selvatici, che non sono di nessuno, davanti a uno o più allenatori. Il Pokémon di una persona non è mai un incontro: quella lotta va in "lotta". Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
@@ -186,7 +192,7 @@ IL RESTO
 
 Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 {"giocate":[{"chi":"","cosa_cambia":"che cosa è diverso adesso grazie a questa giocata: un fatto nuovo"}],
- "tiri":[{"chi":"allenatore","con":"allenatore","attributo":"","abilita":"","difficolta":2,"per":""}],
+ "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","difficolta":2,"per":""}],
  "fatti":["che cosa succede, in ordine: 2-6 frasi concrete, comprese le poche battute degli altri tra «», mai degli allenatori"],
  "pokemon":[{"nome":"","gesto":"che cosa fa uno dei Pokémon della squadra: al massimo due"}],
  "dettagli":["2-4 dettagli nuovi da vedere, sentire, annusare; solo se il luogo è nuovo o qualcosa cambia"],
@@ -197,6 +203,8 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "minuti":10, "fino_a":"",
  "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
  "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false},
+ "concorso":{"chi":"","nome":"","categoria":"","livello":"normale","rivali":[""]},
+ "fuori":[{"chi":"","pokemon":[""]}],
  "chiudi_incontri":[{"chi":"","esito":"evitato|fugge|si_unisce"}],
  "si_uniscono":[{"chi":"","pokemon":"specie"}],
  "premi":[{"chi":"","tipo":"soldi|strumento","cosa":"","quanti":1}],

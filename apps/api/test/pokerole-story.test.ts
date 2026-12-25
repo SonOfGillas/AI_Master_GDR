@@ -6,8 +6,8 @@ import type { MatchDO } from "../src/do/match";
 import { Engine, makeBook, type Dice, type Option } from "../src/games/pokerole/battle";
 import { seal, sealBonus, sealDice } from "../src/games/pokerole/capture";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
-import { foeCount, foeRank, outcomeOf, trainingPoints, typesOf } from "../src/games/pokerole/encounters";
-import { animalIn, withoutAnimals, inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong } from "../src/games/pokerole/plan";
+import { foeCount, foeRank, outcomeOf, trainerCheck, trainingPoints, typesOf } from "../src/games/pokerole/encounters";
+import { animalIn, calledBalls, wantsContest, withoutAnimals, inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong } from "../src/games/pokerole/plan";
 import type { PokemonDraft, TrainerDraft } from "../src/games/pokerole/rules";
 import { PokeroleSettingsSchema } from "../src/games/pokerole/settings";
 import { told } from "../src/match/repeats";
@@ -523,7 +523,9 @@ describe("the story in a match", () => {
   it("a gym: the medal comes from the server, once, and the leader comes back with the same team", async () => {
     let step = 0;
     const lotta = { chi: "Ada", avversario: "Orsola, capopalestra", presentazione: "Orsola aspetta al centro della vasca.", battuta: "Avanti!", specie: ["Granchione"], livello: "facile", gara: "palestra", medaglia: "Scoglio", tipo: "acqua" };
-    const s = await story({ planner: () => (++step === 2 || step === 4 ? plan({ lotta }) : plan()) });
+    const trial = { chi: "Ada", con: "allenatore", attributo: "destrezza", abilita: "atletica", difficolta: 1, per: "attraversare la vasca" };
+    // Asked at once for the leader, the server sends the plan back: first the trial.
+    const s = await story({ planner: ({ user }) => (++step === 1 ? plan() : user.includes("non accetta ancora la sfida") ? { ...plan(), tiri: [trial] } : step <= 4 ? plan({ lotta }) : plan()) });
     const beat = async () => {
       await s.act({ do: "fight", team: [], reactions: "incassa" });
       const see = async () => (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
@@ -536,7 +538,11 @@ describe("the story in a match", () => {
       await s.drain();
       return b.over.result as string;
     };
-    const v = await s.turn("Entro in palestra");
+    let v = await s.turn("Entro in palestra");
+    expect(v.encounters).toEqual([]);
+    await s.act({ do: "roll", check: v.checks[0].id, will: false });
+    await s.drain();
+    v = await s.view();
     expect(v.encounters[0]).toMatchObject({ name: "Orsola", official: "Sfida in palestra: in palio Medaglia Scoglio", double: false });
     const result = await beat();
     const me = await s.table();
@@ -1121,5 +1127,153 @@ describe("growing in a match", () => {
     expect((await call("GET", `${s.base}/growth`, undefined, s.a)).data.ideas).toEqual(["Riaccendere il faro"]);
     await call("POST", `${s.base}/goals`, { text: "Riaccendere il faro" }, s.a);
     expect((await call("GET", `${s.base}/growth`, undefined, s.a)).data.ideas).toEqual([]);
+  });
+});
+
+describe("Will, Balls, contests, adventures", () => {
+  const TIRO = { chi: "Ada Ferri", con: "allenatore", attributo: "percezione", abilita: "allerta", difficolta: 1, per: "guardare lontano" };
+  const asks = (tiri: object[]) => ({ planner: ({ user }: Asked) => (user.includes("Tiri fatti") ? plan() : plan({ tiri, fatti: [] })) });
+
+  it("tempting fate rolls a failed die again for the whole scene, and shuts out defying destiny", async () => {
+    const s = await story(asks([TIRO]));
+    let v = await s.turn("Guardo lontano.");
+    expect(v.checks[0]).toMatchObject({ luck: false, eased: 0 });
+    const before = (await s.table()).will.now;
+    expect((await s.act({ do: "will", check: v.checks[0].id, use: "pain" })).data.message).toContain("dolore");
+    v = (await s.act({ do: "will", check: v.checks[0].id, use: "luck" })).data;
+    expect(v.checks[0].luck).toBe(true);
+    expect((await s.table()).will.now).toBe(before - 1);
+    expect((await s.act({ do: "roll", check: v.checks[0].id, will: true })).data.message).toContain("destino");
+    await runInDurableObject(s.stub, (i: MatchDO) => { let k = 0; i.pkRng = () => (k++ < v.checks[0].dice ? 0 : 0.99); });
+    v = (await s.act({ do: "roll", check: v.checks[0].id, will: false })).data;
+    const told = v.messages.find((m: any) => m.meta?.check).meta.check;
+    expect(told.done.rolled).toHaveLength(told.dice + 1);
+    expect(told.done.net).toBe(1);
+    await s.drain();
+    // Same place, a little later: it still holds, and costs nothing more.
+    expect((await s.turn("Guardo ancora.")).checks[0].luck).toBe(true);
+    expect((await s.table()).will.now).toBe(before - 1);
+  });
+
+  it("pain weighs on people too, not on Vitality nor on Will; the last point spent is said", async () => {
+    const s = await story(asks([{ ...TIRO, abilita: "allerta" }]));
+    await call("PATCH", `/admin/matches/${s.m}/pokerole/trainers/${s.ta.id}`, { hp: 1, will: 1 });
+    let v = await s.turn("Guardo lontano.");
+    expect(v.checks[0].minus).toBe(3);
+    v = (await s.act({ do: "will", check: v.checks[0].id, use: "pain" })).data;
+    expect(v.checks[0]).toMatchObject({ minus: 2, eased: 1 });
+    expect(last(v, "system").content).toContain("ultimo punto Volontà");
+    expect((await s.act({ do: "will", check: v.checks[0].id, use: "pain" })).data.message).toContain("Volontà");
+    await s.act({ do: "roll", check: v.checks[0].id, will: false });
+    await s.drain();
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("senza più Volontà");
+    const t = { ...ada(), rank: "principiante" as const, money: 0, hp: 1, will: 1, badges: [], goals_done: [] };
+    expect(trainerCheck(t, "vitalita", "atletica", settings())!.minus).toBe(0);
+    expect(trainerCheck(t, "volonta", "", settings())).toMatchObject({ minus: 0, label: "Volontà" });
+  });
+
+  it("who is out of the Ball: called by the player, by the story, by a roll; the Ball is quiet", async () => {
+    let out: string[] | null = null;
+    const s = await story({ planner: () => plan(out ? { fuori: [{ chi: "Ada Ferri", pokemon: out }], pokemon: [{ nome: "Fumo", gesto: "annusa il vento" }] } : {}) });
+    const id = s.ta.team[0].id;
+    expect((await s.view()).out[s.ta.id]).toEqual([id]);
+    expect((await s.act({ do: "ball", pokemon: id, out: false })).data.out[s.ta.id]).toEqual([]);
+    await s.turn("Cammino da sola.");
+    const asked = (role: Role) => s.asked.filter((a) => a.role === role).at(-1)!.user;
+    expect(asked("planner")).toContain("nella Ball");
+    expect(asked("narrator")).toContain("Nessun Pokémon fuori");
+    out = ["Fumo"];
+    expect((await s.turn("Chiamo Fumo.")).out[s.ta.id]).toEqual([id]);
+    expect(asked("narrator")).toContain("annusa il vento");
+    await call("PATCH", `/admin/matches/${s.m}/pokerole/pokemon/${id}`, { hp: 0 });
+    expect((await s.view()).out[s.ta.id]).toEqual([]);
+    expect((await s.act({ do: "ball", pokemon: id, out: true })).status).toBe(400);
+  });
+
+  it("a contest: three phases, the others' marks one at a time, the prize, then the Master tells it", async () => {
+    const s = await story({ planner: ({ user }) => (user.includes("Concorso appena finito") ? plan() : plan({ concorso: { chi: "Ada", nome: "Gala del molo", categoria: "bellezza", rivali: ["Mirta, postina"] } })) });
+    let v = await s.turn("Salgo sul palco.");
+    expect(v.contest).toMatchObject({ name: "Gala del molo", invited: true, mine: null });
+    expect(v.contest.board.every((r: any) => !r.me && r.scores.length === 0)).toBe(true);
+    const id = s.ta.team[0].id;
+    const show = (b: object) => s.act({ do: "contest", ...b });
+    expect((await show({ act: "show", phase: 0, skill: "esibire", fate: false })).status).toBe(400);
+    v = (await show({ act: "enter", pokemon: id })).data;
+    expect(v.round.phase).toBe("concorso");
+    expect((await s.act({ do: "say", text: "Intanto parlo." })).data.message).toContain("in gara");
+    const options = async () => (await call("GET", `${s.base}/story/contest`, undefined, s.a)).data;
+    expect((await options()).options.map((o: any) => o.skill)).toEqual(["esibire", "fascino", "etichetta"]);
+    v = (await show({ act: "show", phase: 0, skill: "esibire", fate: false })).data;
+    expect(v.contest.board.map((r: any) => r.scores.length)).toEqual(v.contest.board.map(() => 1));
+    expect((await show({ act: "show", phase: 0, skill: "esibire", fate: false })).status).toBe(409);
+    const wing = (await options()).options.find((o: any) => o.move === "colpo-d-ala");
+    expect(wing.liked).toBe(true);
+    const money = (await s.table()).money;
+    await show({ act: "show", phase: 1, move: "colpo-d-ala", daring: true, fate: true });
+    v = (await show({ act: "show", phase: 2, skill: "esibire", fate: false })).data;
+    expect(v.contest).toBeNull();
+    const board = v.messages.find((m: any) => m.meta?.contest).meta.contest.board;
+    expect(board.map((r: any) => r.place)).toEqual(board.map((_: unknown, i: number) => i + 1));
+    const mine = board.find((r: any) => r.player);
+    expect((await s.table()).money - money).toBe(mine.place === 1 ? 600 : mine.place === 2 ? 200 : 0);
+    await s.drain();
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("Gala del molo");
+    expect((await s.view()).round.phase).toBe("giocate");
+  });
+
+  it("a roll the plan forgot to name goes to who acted, never lost", async () => {
+    const roll = { chi: "allenatore", con: "allenatore", attributo: "percezione", abilita: "allerta", difficolta: 2, per: "vedere" };
+    const s = await story({ planner: ({ user }) => (user.includes("Interrogo") ? { ...plan(), tiri: [roll, { ...roll, attributo: "acume", abilita: "empatia" }] } : plan()) }, true);
+    await s.act({ do: "say", text: "Cerco le tracce." });
+    const v = await s.turn("Interrogo la custode.", s.b);
+    expect(v.checks.map((c: any) => c.label.split(" ")[0])).toEqual(["Percezione", "Acume"]);
+    expect(new Set(v.checks.map((c: any) => c.who)).size).toBe(2);
+  });
+
+  it("the Balls follow the player's own words", () => {
+    const team = ["Brumotto", "Granchione", "Fumo"];
+    const read = (text: string) => Object.fromEntries(calledBalls(text, team));
+    expect(read("Faccio uscire Granchione dalla Ball e richiamo Brumotto, poi parlo con Orsola.")).toEqual({ Granchione: true, Brumotto: false });
+    expect(read("Lancio la Ball: Fumo, esci!")).toEqual({ Fumo: true });
+    expect(read("Brumotto rientra nella Ball. Chiamo Granchione.")).toEqual({ Brumotto: false, Granchione: true });
+    expect(read("Mando fuori Fumo e Granchione")).toEqual({ Fumo: true, Granchione: true });
+    expect(read("Non richiamo Brumotto, lo accarezzo. Chiamo la signora Orsola che sta dietro il banco mentre Brumotto guarda.")).toEqual({});
+    expect(read("Dico a Brumotto di cercare l'uscita")).toEqual({});
+    expect(["Iscrivo Brumotto al Gala", "Voglio partecipare al concorso con Fumo", "Salgo sul palco per esibirmi"].map(wantsContest)).toEqual([true, true, true]);
+    expect(["Non mi iscrivo al concorso", "Partecipo alla ricerca", "Guardo il palco"].map(wantsContest)).toEqual([false, false, false]);
+  });
+
+  it("an adventure with its characters: by name, checked, chosen by one player only, and its text starts the story", async () => {
+    const g = await game();
+    const base = `/admin/campaigns/${g.c}/pokerole`;
+    const adv = (await call("POST", `${base}/adventures`, { title: "Il faro spento", intro: "Un molo nella nebbia.", notes: "Tono lieve.", script: "SEGRETO-COPIONE" })).data.id;
+    const mon = { ...brumotto({ species: "Brumotto", moves: ["graffio-caldo", "soffio"] }), held: "ciondolo" };
+    const bad = await call("POST", `${base}/premades`, { adventure: adv, trainer: ada(), team: [{ ...mon, species: "Inesistente" }] });
+    expect(bad.data.message).toContain("Inesistente");
+    const made = (await call("POST", `${base}/premades`, { adventure: adv, blurb: "Conosce il mare.", trainer: { ...ada({ name: "Orsola Vento" }), money: 500 }, team: [mon], bag: [{ item: "spruzzo", qty: 2 }] })).data;
+    expect(made.warnings.join()).toContain("Mosse");
+    expect((await call("POST", `${base}/premades/${made.id}/pokemon`, { species: "Granchione", rank: "iniziale" })).status).toBe(200);
+    // Nothing of it before the match plays that adventure; the script is never for the players.
+    expect((await call("GET", `${g.base}/trainer/ready`, undefined, g.a)).data.characters).toEqual([]);
+    expect((await call("PUT", `/admin${g.base}/adventure`, { adventure: adv })).status).toBe(200);
+    const view = (await call("GET", g.base, undefined, g.a)).data;
+    expect(view.adventure).toEqual({ title: "Il faro spento", intro: "Un molo nella nebbia." });
+    const ready = (await call("GET", `${g.base}/trainer/ready`, undefined, g.a)).data.characters;
+    expect(ready[0]).toMatchObject({ name: "Orsola Vento", blurb: "Conosce il mare.", taken: false, warnings: [] });
+    expect(JSON.stringify([view, ready])).not.toContain("SEGRETO");
+    const t = (await call("POST", `${g.base}/trainer/ready`, { character: made.id }, g.a)).data.trainers[0];
+    expect(t).toMatchObject({ name: "Orsola Vento", money: 500 });
+    expect(t.team).toHaveLength(2);
+    expect(t.team[0].hp.now).toBe(t.team[0].hp.max);
+    expect(t.bag[0]).toMatchObject({ qty: 2, doses: 8 });
+    expect((await call("POST", `${g.base}/trainer/ready`, { character: made.id }, g.b)).status).toBe(409);
+    const asked = model();
+    expect((await call("POST", `/admin${g.base}/story`, { do: "start" })).status).toBe(200);
+    await drainJobs(env.MATCH.get(env.MATCH.idFromName(g.m)));
+    expect(asked[0]!.user).toContain("SEGRETO-COPIONE");
+    expect(asked[0]!.user).toContain("Tono lieve.");
+    expect((await call("PUT", `/admin${g.base}/adventure`, { adventure: null })).status).toBe(400);
+    expect((await call("DELETE", `${base}/adventures/${adv}`)).status).toBe(200);
+    expect((await call("GET", `${base}/adventures`)).data.premades[0].adventure).toBeNull();
   });
 });

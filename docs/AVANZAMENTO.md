@@ -1639,3 +1639,42 @@ Nessuna chiamata in più.
 ### Per pubblicare
 
 Prima l'API, poi il push della pagina, poi le tessere: `python -m pokerole mappa --campaign <id> --api <indirizzo>`.
+
+## Pokérole: sette verifiche, concorsi, avventure pronte (25/12/2026)
+
+**Stato:** finito in locale, da pubblicare. Regole e scelte nei capitoli 17 e 18 di `PIANO_POKEROLE.md`.
+
+- **Volontà** nei tiri della storia: i tre usi del manuale, i punti che restano, l'avviso sull'ultimo.
+- **Trattenere l'azione**: corretto, prima andava persa. Nuovo «Trattieni il colpo».
+- **Dadi animati** nei tiri, nella lotta, nell'allenamento e nei concorsi.
+- **Ball**: si vede e si decide chi è fuori, nella storia, in Squadra e in lotta.
+- **Concorsi di bellezza**: tre prove, rivali, fiocchi e premi.
+- **Cure in lotta**: probabilità e motivi scritti.
+- **Palestre**: la prova prima del capo, borsa chiusa, medaglie in vista.
+- **Avventure e personaggi pronti**: pagina per l'admin, scelta del personaggio per i giocatori, caricamento da cartella.
+
+### Difetti trovati provando
+
+- Con più giocatori il Master a volte chiedeva un tiro senza dire a chi, e il server lo scartava in silenzio: la giocata riusciva senza dadi. Ora va a chi ha agito.
+- L'avversario stimava zero danni con le mosse poco efficaci e restava fermo per interi round. Ora fa il conto esatto.
+
+### Token
+
+| Chiamata | Prima | Adesso |
+|---|---|---|
+| Piano, istruzioni | 15.154 caratteri (V8), circa 4.330 token | 16.346 (V9), circa 4.670 token |
+| Piano, totale in ingresso | 21.070–22.010 a storia lunga | circa 340 in più; 12.255–17.480 misurati a storia breve |
+| Narratore, istruzioni | 4.174 caratteri (V4) | invariate |
+| Narratore, blocco `squadre` | tutta la squadra | solo chi è fuori; degli altri il nome |
+| Narratore, totale in ingresso | – | 2.338–5.546 misurati |
+| Concorsi, cure, prove | – | nessuna chiamata |
+| Tutte le altre, lotte comprese | invariate | invariate |
+
+### Prove
+
+- API: 431 test. Pagina: due test nuovi. Strumenti: due test nuovi.
+- Dal vivo in locale, in due: avventura caricata da cartella, personaggi scelti, concorso vinto, tiri con la Volontà, prova di palestra, capo battuto, medaglia; a schermo a 1280 e 390.
+
+### Per pubblicare
+
+Prima l'API, poi il push della pagina.

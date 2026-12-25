@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chance, sealText } from "../src/pages/pokerole/battle.js";
+import { chance, luckyChance, sealText } from "../src/pages/pokerole/battle.js";
 import { canBuy, merge, statusText } from "../src/pages/pokerole/story.js";
 
 test("messages: the new ones are added, those taken back go away", () => {
@@ -27,4 +27,18 @@ test("the odds of a Ball are told before throwing it", () => {
   assert.equal(sealText({ seal: 4, wants: 8, bonus: 0 }), "Sigillo: 4 dadi, servono 8 successi · impossibile così");
   assert.equal(sealText({ seal: null }), "Sigillo: non fallisce mai");
   assert.deepEqual([canBuy(200, 500), canBuy(700, 500), canBuy(0, 500)], [2, 0, 0]);
+});
+
+test("tempting fate: a failed die rolled again, once", () => {
+  assert.equal(luckyChance(2, 2), 0.5);
+  assert.equal(luckyChance(1, 1), 0.75);
+  // There is no failed die to roll again when more successes than dice are needed.
+  assert.equal(luckyChance(2, 3), 0);
+  assert.equal(luckyChance(3, 0), 1);
+});
+
+test("a contest holds the story, and says who is missing", () => {
+  const round = { phase: "concorso", waiting: ["Ada"], declared: [], me: false };
+  assert.match(statusText({ round }), /concorso: manca Ada/);
+  assert.equal(statusText({ round: { ...round, me: true } }), "");
 });

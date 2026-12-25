@@ -77,20 +77,27 @@ export const keyOf = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\
 
 export interface Check { dice: number; minus: number; label: string }
 
+/** What pain takes away from a roll (p. 66): nothing from those made with Vitality or Will. */
+const painOf = (hp: number, max: number, attribute: string) => (attribute === "vitalita" ? 0 : hp <= 1 && max > 1 ? 3 : hp <= Math.floor(max / 2) ? 1 : 0);
+/** A roll of Will alone (p. 28): to hold out against fear, anger, sorrow, temptation. */
+const willCheck = (will: number): Check => ({ dice: will, minus: 0, label: "Volontà" });
+
 export function trainerCheck(t: Trainer, attribute: string, skill: string, settings: PokeroleSettings): Check | null {
   const st = trainerStats(t, settings);
+  if (attribute === "volonta") return willCheck(st.will);
   const a = (TRAINER_ATTRIBUTES as readonly string[]).includes(attribute) ? st.attributes[attribute]! : (SOCIAL as readonly string[]).includes(attribute) ? st.social[attribute]! : null;
   if (a === null || !(skill in st.skills)) return null;
-  return { dice: a + st.skills[skill]! + dices(t.rank), minus: 0, label: `${label(attribute)} + ${label(skill)}` };
+  return { dice: a + st.skills[skill]! + dices(t.rank), minus: painOf(t.hp, st.hp, attribute), label: `${label(attribute)} + ${label(skill)}` };
 }
 
 /** A hurt Pokémon does worse outside a battle too. */
 export function pokemonCheck(p: Pokemon, s: SpeciesEntry, attribute: string, skill: string, settings: PokeroleSettings): Check | null {
   if (p.hp <= 0) return null;
   const st = pokemonStats(p, s, settings);
+  if (attribute === "volonta") return willCheck(st.will);
   const a = st.attributes[attribute] ?? st.social[attribute];
   if (a === undefined || !(skill in st.skills)) return null;
-  return { dice: a + st.skills[skill]! + dices(p.rank), minus: p.hp <= 1 ? 3 : p.hp <= Math.floor(st.hp / 2) ? 1 : 0, label: `${label(attribute)} + ${label(skill)}` };
+  return { dice: a + st.skills[skill]! + dices(p.rank), minus: painOf(p.hp, st.hp, attribute), label: `${label(attribute)} + ${label(skill)}` };
 }
 
 export type Outcome = "critico" | "riuscito" | "fallito" | "disastro";

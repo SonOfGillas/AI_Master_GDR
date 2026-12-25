@@ -7,7 +7,7 @@ import {
 } from "../games/pokerole/rules";
 import { HARDEST } from "../games/pokerole/growth";
 import { MOST_SLOTS } from "../games/pokerole/arena";
-import { CHALLENGE_IDS } from "../games/pokerole/battle";
+import { CHALLENGE_IDS, SOFT } from "../games/pokerole/battle";
 import type { Pack } from "../games/pokerole/table";
 import { ORDERS } from "../games/pokerole/opponent";
 import { RANKS } from "../games/pokerole/settings";
@@ -79,7 +79,7 @@ const Choice = z.object({
     type: z.enum(["ball", "move", "hold", "finish", "switch", "item", "flames", "ice", "flee", "leave", "take", "dodge", "clash", "will", "help", "guard", "grab", "search", "hide", "spring", "step", "form"]),
     move: z.string().max(80).optional(), hits: z.number().int().min(1).max(5).optional(), to: z.string().max(80).optional(), when: z.enum(["now", "end"]).optional(),
     item: z.string().max(80).optional(), target: z.string().max(80).optional(), qty: z.number().int().min(1).max(20).optional(), use: z.enum(["pain", "luck", "fate"]).optional(),
-    at: z.array(z.string().max(80)).max(12).optional(), way: z.enum(["in", "out"]).optional(), mode: z.string().max(80).optional(),
+    at: z.array(z.string().max(80)).max(12).optional(), way: z.enum(["in", "out"]).optional(), mode: z.string().max(80).optional(), soft: z.array(z.enum(SOFT)).max(3).optional(),
   }).strict();
 /** "let": for one that does not listen, let it do as it likes. */
 const Chosen = z.union([z.object({ type: z.literal("let") }).strict(), Choice]);
@@ -107,9 +107,11 @@ const TrainBody = z.object({
 });
 const Order = z.enum(ORDERS);
 const TurnActs = [z.object({ do: z.literal("undo") }), z.object({ do: z.literal("again") }), z.object({ do: z.literal("retry") })] as const;
-const StoryBody = z.discriminatedUnion("do", [
+const StoryBody = z.union([
   z.object({ do: z.literal("say"), text: Said }), z.object({ do: z.literal("pass") }), z.object({ do: z.literal("ask"), text: Said }),
-  z.object({ do: z.literal("roll"), check: Id, will: z.boolean().default(false) }), ...TurnActs, TrainBody,
+  z.object({ do: z.literal("roll"), check: Id, will: z.boolean().default(false) }), z.object({ do: z.literal("will"), check: Id, use: z.enum(["luck", "pain"]) }),
+  z.object({ do: z.literal("ball"), pokemon: Id, out: z.boolean() }), z.object({ do: z.literal("contest"), act: z.literal("enter"), pokemon: Id }), z.object({ do: z.literal("contest"), act: z.literal("leave") }), z.object({ do: z.literal("contest"), act: z.literal("close") }),
+  z.object({ do: z.literal("contest"), act: z.literal("show"), phase: z.number().int().min(0).max(2), skill: z.string().max(20).optional(), move: Id.optional(), daring: z.boolean().optional(), fate: z.boolean().default(false) }), ...TurnActs, TrainBody,
   z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi"), slots: z.number().int().min(1).max(MOST_SLOTS).default(1), inside: z.boolean().default(false), ambush: z.boolean().optional(), now: z.boolean().default(false) }),
   z.object({ do: z.literal("join"), encounter: Id }),
   z.object({ do: z.literal("center") }),
@@ -127,7 +129,7 @@ const BattleBody = z.discriminatedUnion("do", [
 const after = (request: Request) => Math.max(0, Number(new URL(request.url).searchParams.get("after")) || 0);
 
 /** The tables of creation: the page does its sums with these, and the server checks them again. */
-const RULES = {
+export const RULES = {
   natures: NATURES, ages: AGES, ranks: RANK_POINTS, human: HUMAN, money: START_MONEY, team_size: TEAM_SIZE,
   trainer_attributes: TRAINER_ATTRIBUTES, social: SOCIAL, trainer_skills: TRAINER_SKILLS, pokemon_skills: POKEMON_SKILLS,
 };
@@ -187,6 +189,19 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
       return text(await stub.pkBring(key, name ?? "Giocatore", from.title, pack), 201);
     },
   ],
+  // The ready-made characters of this match's adventure (adventures.ts).
+  ["GET", "/matches/:id/pokerole/trainer/ready", async ({ stub }) => text(await stub.pkReady())],
+  [
+    "POST",
+    "/matches/:id/pokerole/trainer/ready",
+    async ({ request, env, stub, keyHash, campaignId }) => {
+      const key = player(keyHash);
+      const { character } = await parseBody(request, z.object({ character: Id }).strict());
+      const name = (await directory(env).myNames(key)).find((x) => x.campaign_id === campaignId)?.display_name;
+      return text(await stub.pkTake(key, name ?? "Giocatore", character), 201);
+    },
+  ],
+  ["PUT", "/admin/matches/:id/pokerole/adventure", async ({ request, stub }) => text(await stub.pkSetAdventure((await parseBody(request, z.object({ adventure: Id.nullable() }).strict())).adventure))],
   ["DELETE", "/matches/:id/pokerole/trainer", async ({ stub, keyHash }) => text(await stub.pkRemove(player(keyHash), null))],
   // The face of one's own trainer: null takes it away.
   ["PUT", "/matches/:id/pokerole/face", async ({ request, stub, keyHash }) => text(await stub.pkSetFace(player(keyHash), (await parseBody(request, z.object({ key: z.string().max(60).nullable() }))).key))],
@@ -237,6 +252,8 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
   ["PUT", "/matches/:id/pokerole/arena/reactions", async ({ request, stub, keyHash }) => text(await stub.pkArenaReact(player(keyHash), (await parseBody(request, z.object({ reactions: z.enum(ORDERS) }))).reactions))],
   ["GET", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStory(keyHash, after(request), keyHash === null))],
   ["POST", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStoryDo(player(keyHash), await parseBody(request, StoryBody), after(request), false))],
+  // What one may show in the contest under way, with its dice.
+  ["GET", "/matches/:id/pokerole/story/contest", async ({ stub, keyHash }) => text(await stub.pkContest(player(keyHash)))],
   ["GET", "/matches/:id/pokerole/story/shop", async ({ stub }) => text(await stub.pkStoryShop())],
   ["GET", "/matches/:id/pokerole/story/map", async ({ stub }) => text(await stub.pkStoryMap())],
   ["GET", "/matches/:id/pokerole/story/battle", async ({ stub, keyHash }) => text(await stub.pkStoryBattle(keyHash, null))],

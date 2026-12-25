@@ -1,9 +1,12 @@
 import { z } from "zod";
 
 import type { Env } from "../env";
+import { AdventureBody, PremadeBody } from "../games/pokerole/adventures";
 import { ENTRY, KINDS, TYPES, type Kind } from "../games/pokerole/data";
 import { PersonSchema, SpriteSchema } from "../games/pokerole/people";
+import { RANKS } from "../games/pokerole/settings";
 import { badRequest, json, notFound, parseBody } from "../http";
+import { RULES } from "./pokerole-match";
 import { campaignFor, fromBase64, type ContentHandler } from "./content";
 
 // Admin routes for the Pokérole data (docs/API.md). The router has already checked the admin key and the game.
@@ -37,6 +40,17 @@ const kindOf = (value: string | undefined): Kind => {
   const k = KINDS.find((x) => x === value);
   if (!k) throw notFound("Elenco sconosciuto");
   return k;
+};
+
+const RankName = z.enum(RANKS).catch("principiante");
+const found = <T>(x: T | null | false): T => {
+  if (!x) throw notFound("Non c'è più");
+  return x;
+};
+const made = (x: { id: string; warnings: string[] } | { error: string } | null) => {
+  const r = found(x);
+  if ("error" in r) throw badRequest(r.error);
+  return r;
 };
 
 export const pokeroleRoutes: [string, string, ContentHandler][] = [
@@ -96,6 +110,35 @@ export const pokeroleRoutes: [string, string, ContentHandler][] = [
       const { settled } = await parseBody(r, SettleBody);
       if (!(await (await campaignFor(env, c!)).pkSettle(Number(n), settled))) throw notFound("Dubbio non trovato");
       return json({ settled });
+    },
+  ],
+  // Adventures and ready-made characters (adventures.ts).
+  ["GET", "pokerole/adventures", async (_r, env, [c]) => json(await (await campaignFor(env, c!)).pkAdventures())],
+  ["POST", "pokerole/adventures", async (r, env, [c]) => json({ id: await (await campaignFor(env, c!)).pkPutAdventure(null, await parseBody(r, AdventureBody)) }, 201)],
+  ["GET", "pokerole/adventures/:id", async (_r, env, [c, id]) => json(found(await (await campaignFor(env, c!)).pkAdventure(id!)))],
+  ["PUT", "pokerole/adventures/:id", async (r, env, [c, id]) => json({ id: found(await (await campaignFor(env, c!)).pkPutAdventure(id!, await parseBody(r, AdventureBody))) })],
+  ["DELETE", "pokerole/adventures/:id", async (_r, env, [c, id]) => json({ ok: found(await (await campaignFor(env, c!)).pkDropAdventure(id!)) })],
+  ["POST", "pokerole/premades", async (r, env, [c]) => json(made(await (await campaignFor(env, c!)).pkPutPremade(null, await parseBody(r, PremadeBody))), 201)],
+  // What the creation page needs, for a character that nobody plays yet: every species, not only those to begin with.
+  [
+    "GET",
+    "pokerole/premades/creation",
+    async (_r, env, [c]) => {
+      const campaign = await campaignFor(env, c!);
+      const [species, shop] = await Promise.all([campaign.pkList("species"), campaign.pkShop()]);
+      return jsonText(`{"rules":${JSON.stringify(RULES)},"starters":${species},"shop":${shop}}`);
+    },
+  ],
+  ["GET", "pokerole/premades/creation/:id", async (r, env, [c, species]) => jsonText(found(await (await campaignFor(env, c!)).pkAnyStarter(species!, RankName.parse(new URL(r.url).searchParams.get("rank")))))],
+  ["GET", "pokerole/premades/:id", async (_r, env, [c, id]) => jsonText(found(await (await campaignFor(env, c!)).pkPremade(id!)))],
+  ["PUT", "pokerole/premades/:id", async (r, env, [c, id]) => json(made(await (await campaignFor(env, c!)).pkPutPremade(id!, await parseBody(r, PremadeBody))))],
+  ["DELETE", "pokerole/premades/:id", async (_r, env, [c, id]) => json({ ok: found(await (await campaignFor(env, c!)).pkDropPremade(id!)) })],
+  [
+    "POST",
+    "pokerole/premades/:id/pokemon",
+    async (r, env, [c, id]) => {
+      const { species, rank } = await parseBody(r, z.object({ species: z.string().trim().min(1).max(80), rank: z.enum(RANKS) }).strict());
+      return json(made(await (await campaignFor(env, c!)).pkGrowPremade(id!, species, rank)));
     },
   ],
   [

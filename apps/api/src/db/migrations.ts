@@ -180,6 +180,11 @@ export const CAMPAIGN_MIGRATIONS: readonly Migration[] = [
   CREATE TABLE pk_people (id TEXT PRIMARY KEY, hash TEXT NOT NULL, data_json TEXT NOT NULL);
   CREATE TABLE pk_sprites (key TEXT PRIMARY KEY, hash TEXT NOT NULL, sha256 TEXT NOT NULL, data_json TEXT NOT NULL);
   `,
+  // v10 — Pokérole's adventures and ready-made characters (games/pokerole/adventures.ts).
+  `
+  CREATE TABLE pk_adventures (id TEXT PRIMARY KEY, data_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE pk_premades (id TEXT PRIMARY KEY, data_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  `,
 ];
 
 export const MATCH_MIGRATIONS: readonly Migration[] = [

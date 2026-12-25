@@ -20,6 +20,7 @@ export function statusText(v) {
   if (!r || !r.waiting.length) return "";
   const names = list(r.waiting);
   if (r.phase === "tiri") return r.me ? "" : `Si aspetta il tiro di ${names}.`;
+  if (r.phase === "concorso") return r.me ? "" : `La storia aspetta il concorso: manca ${names}.`;
   if (r.phase === "lotta") return r.me ? "" : `La storia aspetta la lotta di ${names}.`;
   if (r.me) return r.waiting.length > 1 && r.declared.length ? `Tocca a te. Hanno già scritto: ${list(r.declared)}.` : "Tocca a te: che cosa fai?";
   return `Hai già scritto. Si aspetta ${names}.`;

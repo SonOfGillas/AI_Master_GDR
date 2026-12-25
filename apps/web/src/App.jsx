@@ -12,6 +12,7 @@ import { byGame } from "./games.js";
 import { go, useRoute } from "./router.js";
 
 // Pages of one game only: whoever plays the other never downloads them.
+const Adventures = lazy(() => import("./pages/pokerole/Adventures.jsx"));
 const PokedexAdmin = lazy(() => import("./pages/pokerole/PokedexAdmin.jsx"));
 
 export default function App() {
@@ -77,6 +78,7 @@ export default function App() {
   else if (route.name === "match") page = <MatchPage matchId={route.params[0]} {...ctx} />;
   else if (route.name === "create") page = <CreateCharacterPage campaignId={route.params[0]} matchId={route.params[1] ?? null} {...ctx} />;
   else if (route.name === "content") page = <ContentPage campaignId={route.params[0]} {...ctx} />;
+  else if (route.name === "avventure") page = <Suspense fallback={<div className="panel"><p className="muted">Carico…</p></div>}><Adventures key={route.params[0]} campaignId={route.params[0]} {...ctx} /></Suspense>;
   else if (route.name === "pokedex") page = <Suspense fallback={<div className="panel"><p className="muted">Carico…</p></div>}><PokedexAdmin key={route.params[0]} campaignId={route.params[0]} {...ctx} /></Suspense>;
   else page = <HomePage {...ctx} />;
 

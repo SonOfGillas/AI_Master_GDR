@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { Engine, makeBook, MAX_ROUNDS, randomDice, type Book, type Choice, type Dice, type MonInput, type Option } from "../src/games/pokerole/battle";
 import type { MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
 import { abilityFx, coverage, moveFx, remedy } from "../src/games/pokerole/effects";
-import { atLeast, decide, ordered, ORDERS, type Order } from "../src/games/pokerole/opponent";
+import { atLeast, decide, expected, ordered, ORDERS, type Order } from "../src/games/pokerole/opponent";
 import { buildPokemon } from "../src/games/pokerole/rules";
 import { PokeroleSettingsSchema } from "../src/games/pokerole/settings";
 
@@ -423,7 +423,33 @@ describe("the bench, the bag, the end", () => {
     expect(f.mon("a")).toMatchObject({ hp: 5, acts: 1 });
     expect(f.e.b.teams[0]!.bag).toEqual([{ id: "ampolla", qty: 1, doses: 1 }]);
     f.do({ type: "finish" });
-    expect(f.option("item")).toBeUndefined();
+    // Still hurt, but past what a round allows: it stays in the list with the reason.
+    expect(f.option("item")).toMatchObject({ targets: [], why: "in questo round ha già recuperato 3 PS, il massimo", dice: 3 });
+    expect(() => f.do({ type: "item", item: "ampolla", target: "a", qty: 1 })).toThrow("il massimo");
+  });
+
+  it("an action held back is still there after the other has used up its own", () => {
+    const f = fight([A(["spallata", "scintille"])], [B(["spallata"])]);
+    f.do({ type: "hold" });
+    expect(f.ask.side).toBe(1);
+    f.do({ type: "finish" });
+    // The other has nothing more to do: the round is not over, whoever waited acts now.
+    expect(f.e.b.round).toBe(1);
+    expect(f.ask).toMatchObject({ side: 0, kind: "act", mon: "a" });
+    f.do({ type: "hold" });
+    expect(f.e.b.round).toBe(2);
+  });
+
+  it("a blow held back: half the damage, no added effects, no dice for a critical hit", () => {
+    const hit = (soft?: ("half" | "clean" | "plain")[]) => {
+      const f = fight([A(["scintille"])], [B([])]);
+      f.do({ type: "move", move: "scintille", ...(soft ? { soft } : {}) }, ones(1, 5));
+      return f;
+    };
+    // 2 + 2 + 1 − 2 = 3 dice; then three of chance, only when the effect is not held back.
+    expect(hit().do({ type: "take" }, ones(3, 3), [1, 1, 1]).b.mons.b!.hp).toBe(4);
+    expect(hit(["half", "clean"]).do({ type: "take" }, ones(3, 3)).b.mons.b!.hp).toBe(6);
+    expect(hit(["clean"]).text()).toContain("si trattiene");
   });
 
   it("a berry is eaten by itself, a last breath saves once", () => {
@@ -480,6 +506,15 @@ describe("who answers for them", () => {
     expect(atLeast(2, 1)).toBeCloseTo(0.75);
     expect(atLeast(4, 3)).toBeCloseTo(5 / 16);
     expect(atLeast(1, 2)).toBe(0);
+  });
+
+  it("a blow the target resists is still worth trying, one it is immune to is not", () => {
+    const move = { fx: { finishes: false, fixed: null } } as unknown as Parameters<typeof expected>[1];
+    // 2 dice: 1 success or none = 1 damage, 2 = 2. Resisted, only the last one hurts, by 1.
+    expect(expected({ damage: 2, eff: 0 }, move)).toBe(1.25);
+    expect(expected({ damage: 2, eff: -1 }, move)).toBe(0.25);
+    expect(expected({ damage: 2, eff: 1 }, move)).toBe(2);
+    expect(expected({ damage: 4, eff: -9 }, move)).toBe(0);
   });
 
   it("standing orders answer in the player's place", () => {

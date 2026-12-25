@@ -95,7 +95,23 @@ export function reward(o: Official, opponent: string, badges: string[], c: Climb
 export const officialText = (o: Official) => ({ palestra: `Sfida in palestra${o.medal ? `: in palio ${o.medal}` : ""}`, torneo: "Torneo della Lega", superquattro: "Superquattro", campione: "Sfida al Campione" })[o.cup];
 export const climbText = (c?: Climb): string | null => (!c ? null : c.campione ? "Campione della Lega" : c.superquattro ? `Superquattro battuti: ${c.superquattro} su 4` : c.torneo === ROUNDS.length ? "Torneo della Lega vinto" : c.torneo ? `Torneo della Lega: turni vinti ${c.torneo} su ${ROUNDS.length}` : null);
 
-interface Road { gyms: { luogo: string; capo: string; tipo: string; medaglia: string; prova: string }[]; trainers: { name: string; badges: string[]; climb: Climb }[]; faced: Record<string, Faced>; gifts: string[]; /** A gym or the League is being talked about, whatever the scenario says. */ near?: boolean }
+/**
+ * The trial of a gym, by its leader (rulebook p. 630): a roll that succeeds, or a student beaten, before the leader
+ * accepts. After two attempts the leader accepts all the same: nobody is stuck at the door.
+ */
+export type Trials = Record<string, { tries: number; ok: boolean }>;
+interface Gym { luogo: string; capo: string; medaglia: string }
+export const gymKey = (leader: string | undefined) => (leader ? fold(leader) : "?");
+export const passed = (t: Trials, key: string) => !!t[key] && (t[key].ok || t[key].tries >= 2);
+export const tried = (t: Trials, key: string, ok: boolean): Trials => ({ ...t, [key]: { tries: (t[key]?.tries ?? 0) + 1, ok: ok || !!t[key]?.ok } });
+/** The gym this text is about: one of the scenario, or "?" for one it did not foresee; null = none. */
+export function gymOf(text: string, gyms: Gym[]): string | null {
+  const t = fold(text);
+  const hit = gyms.find((g) => [g.capo, g.capo.split(" ")[0]!, g.luogo, g.medaglia].some((n) => n && n.length > 3 && t.includes(fold(n))));
+  return hit ? gymKey(hit.capo) : /palestr/.test(t) ? "?" : null;
+}
+
+interface Road { trials?: Trials; gyms: { luogo: string; capo: string; tipo: string; medaglia: string; prova: string }[]; trainers: { name: string; badges: string[]; climb: Climb }[]; faced: Record<string, Faced>; gifts: string[]; /** A gym or the League is being talked about, whatever the scenario says. */ near?: boolean }
 /** What the Master needs of all this, only when there is any of it; null = nothing. */
 export function roadText(r: Road): string[] {
   const out: string[] = [];
@@ -105,8 +121,8 @@ export function roadText(r: Road): string[] {
     const all = new Set(r.trainers.flatMap((t) => t.badges.map(fold)));
     const left = r.gyms.filter((g) => !g.medaglia || !all.has(fold(g.medaglia)));
     // Two at a time: the others are far away.
-    out.push(...left.slice(0, 2).map((g) => `Palestra: ${g.luogo}, ${g.capo}, tipo ${g.tipo}${g.medaglia ? `, ${g.medaglia}` : ""}. ${g.prova}`));
-    out.push("In palestra: prima la prova del posto o un allievo (lotta facile, senza \"gara\"), poi il capo, con \"gara\":\"palestra\", \"medaglia\" e \"tipo\". Il capo ha una strategia che si può capire guardando e chiedendo; se vince non chiede niente e dà un consiglio. La medaglia la dà il server a chi vince: non darla tu.");
+    out.push(...left.slice(0, 2).map((g) => `Palestra: ${g.luogo}, ${g.capo}, tipo ${g.tipo}${g.medaglia ? `, ${g.medaglia}` : ""}. ${g.prova}${/[.!?]$/.test(g.prova) || !g.prova ? "" : "."} ${passed(r.trials ?? {}, gymKey(g.capo)) ? "Prova superata: il capo accetta la sfida." : "Prova non ancora superata: il capo non accetta ancora."}`));
+    out.push("In palestra: prima la prova del posto (in \"tiri\") o un allievo da battere (in \"lotta\", facile, senza \"gara\"), subito, nel turno in cui chiedono la sfida; poi il capo, con \"gara\":\"palestra\", \"medaglia\" e \"tipo\". Il capo ha una strategia che si può capire guardando e chiedendo; se vince non chiede niente e dà un consiglio. La medaglia la dà il server a chi vince: non darla tu.");
     if (r.trainers.some((t) => t.badges.length >= MEDALS)) out.push("Con 8 medaglie: Torneo della Lega (\"gara\":\"torneo\", 5 turni: 3 Pokémon, poi 4 in doppio, 3, 6 in doppio, 6), poi la Via Vittoria (giorni di grotte, niente Centri né negozi, selvatici fortissimi), i Superquattro uno per volta (\"gara\":\"superquattro\") e il Campione (\"gara\":\"campione\").");
   }
   const met = Object.entries(r.faced).slice(-5);

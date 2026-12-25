@@ -5,6 +5,7 @@ Every creature, move and item here is invented: nothing of the rulebook enters t
 import unittest
 
 from pokerole.__main__ import grouped
+from pokerole.campaign import character
 from pokerole.build import Builder, kilos, number, pool, slug, split_stage
 from pokerole.tables import read_items
 from pokerole.dex import is_starter
@@ -31,6 +32,24 @@ def build(species, moves=None, fixes=None):
     ms = b.moves(moves or [raw_move()])
     ab = b.abilities([{"page": 9, "name": "Passofelpato", "description": "Cammina senza rumore.", "effect": "Tira un dado in più per nascondersi."}])
     return b, b.species(species, ms, ab, REGIONS)
+
+
+class CampaignTest(unittest.TestCase):
+    SPECIES = {"brumotto": {"id": "brumotto", "full_name": "Brumotto", "attributes": {"forza": [2, 4], "vitalita": [1, 3]}}}
+
+    def test_printed_values_become_points(self):
+        raw = {"trainer": {"name": "Ada Ferri", "valori": True, "attributes": {"Forza": 2, "Vitalità": 1}, "skills": {"Rissa": 2, "Lancio": 0}},
+               "team": [{"species": "Brumotto", "valori": True, "attributes": {"forza": 3, "vitalita": 1}, "moves": ["Soffio Caldo"]}]}
+        c = character(raw, self.SPECIES)
+        self.assertEqual((c["trainer"]["attributes"], c["trainer"]["skills"]), ({"forza": 1}, {"rissa": 2}))
+        self.assertEqual((c["team"][0]["species"], c["team"][0]["attributes"], c["box"]), ("brumotto", {"forza": 1}, []))
+        self.assertNotIn("valori", c["trainer"])
+
+    def test_a_value_below_the_start_and_an_unknown_species_are_refused(self):
+        with self.assertRaises(ValueError):
+            character({"trainer": {"name": "Ada"}, "team": [{"species": "Brumotto", "valori": True, "attributes": {"forza": 1}}]}, self.SPECIES)
+        with self.assertRaises(ValueError):
+            character({"trainer": {"name": "Ada"}, "team": [{"species": "Nessuno"}]}, self.SPECIES)
 
 
 class HelpersTest(unittest.TestCase):

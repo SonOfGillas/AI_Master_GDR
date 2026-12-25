@@ -66,6 +66,10 @@ Legge il manuale di Pokérole e carica i dati in un gioco (docs/PIANO_POKEROLE.m
 .venv/bin/python -m pokerole carica --campaign ID --prova
 .venv/bin/python -m pokerole carica --campaign ID
 
+# Un'avventura con i suoi personaggi pronti, da ~/gdr-materiale/pokerole/campagne/CARTELLA (formato in pokerole/campaign.py)
+.venv/bin/python -m pokerole campagna CARTELLA --campaign ID --prova
+.venv/bin/python -m pokerole campagna CARTELLA --campaign ID
+
 # Test
 .venv/bin/python -m unittest test_pokerole test_pdftext
 ```

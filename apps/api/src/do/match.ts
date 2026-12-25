@@ -5716,7 +5716,8 @@ export class MatchDO extends DurableObject<Env> {
     // A player without a trainer sees the others like any companion.
     const viewer = keyHash === null ? null : (this.pk.trainerOf(keyHash) ?? "");
     const view = this.pk.view(viewer, await this.pkData(this.pk.wanted(viewer)), settings);
-    return JSON.stringify({ ...view, settings, started: this.story.begun() });
+    const a = this.pkAdventure();
+    return JSON.stringify({ ...view, settings, started: this.story.begun(), out: this.story.outside(), adventure: a && { title: a.title, intro: a.intro, ...(keyHash === null ? { id: a.id } : {}) } });
   }
 
   /** A species for the creation page: its data, the moves it can already know, its abilities, and one ready-made. */
@@ -5734,6 +5735,39 @@ export class MatchDO extends DurableObject<Env> {
     const settings = await this.pkSettings();
     const dex = await this.pkData({ species: [pokemon.species], items: purchases.map((x) => x.item) });
     const { id, message } = this.pk.create(keyHash, player, settings.starting_rank, trainer, pokemon, purchases, dex, settings);
+    this.systemMessage(message, id);
+    return this.pkView(keyHash);
+  }
+
+  // An adventure of the game (adventures.ts), and its ready-made characters.
+  private pkAdventure(): { id: string; title: string; intro: string } | null {
+    const v = getMeta(this.sql, "pk_adventure");
+    return v ? (JSON.parse(v) as { id: string; title: string; intro: string }) : null;
+  }
+  /** Admin: which adventure this match plays. Its texts are read when the story begins. */
+  async pkSetAdventure(id: string | null): Promise<string> {
+    await this.pkSettings();
+    if (this.story.begun()) throw new Error("bad_request: la storia è già cominciata");
+    const a = id === null ? null : await this.campaign().pkAdventure(id);
+    if (id !== null && !a) throw new Error("not_found: questa avventura non c'è più");
+    setMeta(this.sql, "pk_adventure", a ? JSON.stringify({ id: a.id, title: a.title, intro: a.intro }) : "");
+    return this.pkView(null);
+  }
+  /** The characters still free. */
+  async pkReady(): Promise<string> {
+    await this.pkSettings();
+    const all = JSON.parse(await this.campaign().pkPremades(this.pkAdventure()?.id ?? null)) as { id: string }[];
+    const taken = this.pk.takenPremades();
+    return JSON.stringify({ characters: all.map((c) => ({ ...c, taken: taken.includes(c.id) })) });
+  }
+  async pkTake(keyHash: string, player: string, premade: string): Promise<string> {
+    const settings = await this.pkSettings();
+    const all = JSON.parse(await this.campaign().pkPremades(this.pkAdventure()?.id ?? null)) as { id: string }[];
+    const pack = all.some((c) => c.id === premade) ? await this.campaign().pkPremadePack(premade) : null;
+    if (!pack) throw new Error("not_found: questo personaggio non c'è più");
+    const x = JSON.parse(pack) as Pack;
+    const dex = await this.pkData({ species: [...new Set(x.pokemon.map((p) => p.pokemon.species))] });
+    const { id, message } = this.pk.bring(keyHash, player, "", x, dex, settings, premade);
     this.systemMessage(message, id);
     return this.pkView(keyHash);
   }
@@ -5983,11 +6017,20 @@ export class MatchDO extends DurableObject<Env> {
     // The admin acts on any turn; a player on their own.
     const who = () => (admin ? null : mine());
     switch (act.do) {
-      case "start": this.story.start(act.notes, act.script); break;
+      case "start": {
+        const chosen = this.pkAdventure();
+        const a = chosen && (await this.campaign().pkAdventure(chosen.id));
+        if (chosen && !a) throw new Error("not_found: l'avventura scelta non c'è più: scegline un'altra o nessuna");
+        this.story.start([a?.notes, act.notes].filter(Boolean).join("\n"), act.script || a?.script || "");
+        break;
+      }
       case "say": this.story.say(mine(), act.text, false); break;
       case "pass": this.story.say(mine(), "", true); break;
       case "ask": this.story.ask(mine(), act.text); break;
       case "roll": this.story.roll(mine(), act.check, act.will); break;
+      case "will": this.story.will(mine(), act.check, act.use); break;
+      case "ball": this.story.ball(mine(), act.pokemon, act.out); break;
+      case "contest": await this.story.contest(mine(), act); break;
       case "proceed": this.story.proceed(); break;
       case "stop": await this.story.stop(act.trainer); break;
       case "direct": this.story.direct(act.text); break;
@@ -6003,6 +6046,11 @@ export class MatchDO extends DurableObject<Env> {
       case "trade": await this.story.trade(mine(), act); break;
     }
     return this.pkStory(keyHash, after, admin);
+  }
+
+  async pkContest(keyHash: string): Promise<string> {
+    await this.pkSettings();
+    return JSON.stringify(await this.story.contestOptions(this.pkMine(keyHash)!));
   }
 
   async pkStoryShop(): Promise<string> {

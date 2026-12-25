@@ -374,3 +374,25 @@ Richieste di Riccardo del 23/12/2026: strade come i percorsi dei giochi, che col
 - **Niente anticipazioni.** Segreti, persone e missioni non arrivano alla pagina finché non si scoprono. Si vede solo quante specie mancano.
 - **Missioni.** Si prendono accettando a voce e si chiudono quando la loro condizione è successa. Paga il server, una volta sola: 200 ₽ per rango a ogni allenatore (Principiante 200) e un oggetto da negozio al primo.
 - **Annulla** riporta indietro anche segreti, missioni e premi.
+
+## 17. Volontà, Ball, concorsi, palestre
+
+Verifica chiesta da Riccardo su sette punti (25/12/2026), con le regole del manuale accanto.
+
+- **Punti Volontà** (pp. 28, 72). Massimo = Percezione + 3, per gli allenatori e per i Pokémon. Tre usi, uno per volta: *stringere i denti* (il dolore toglie un successo in meno), *tentare la sorte* (a ogni tiro si ritira un dado fallito), *sfidare il destino* (un successo sicuro). Fuori dalla lotta i primi due valgono per tutta la scena: finché il posto non cambia, o per sei ore. Sorte e destino non si sommano. Chi spende l'ultimo punto crolla a fine scena, e lo si legge prima di spenderlo. Tornano con il riposo, vincendo, con un traguardo raggiunto, allenandosi. Il Master può chiedere un tiro di Volontà: tanti dadi quanti i punti massimi, e il dolore non conta. Il dolore non conta nemmeno sui tiri di Vitalità.
+- **Trattenere l'azione** (p. 76). Si passa la mano e si agisce appena un altro ha fatto la sua mossa. Se trattengono tutti, il round finisce. Prima l'azione trattenuta andava persa.
+- **Trattenere il colpo** (p. 77). Metà danni, nessun effetto aggiunto su chi è colpito, niente dadi in più con un critico: anche insieme.
+- **Dadi.** Rotolano e si fermano uno dopo l'altro; l'esito compare quando sono fermi. Chi ha chiesto al dispositivo meno movimento li vede già fermi.
+- **Dentro o fuori dalla Ball.** Il server lo sa per ogni Pokémon. Si cambia con «Richiama» e «Fai uscire», o scrivendolo: le parole del giocatore valgono più del piano. Chi è nella Ball non vede, non sente e non agisce; il narratore ne riceve solo il nome. Chi finisce una lotta in campo resta fuori; un esausto non esce.
+- **Concorsi di bellezza.** Il manuale li nomina e non dà regole: queste sono nostre, sui suoi dadi. Cinque categorie, una per Attributo sociale. Tre prove: il Pokémon si presenta, mostra una mossa (due dadi in più se il tipo piace alla giuria), poi chiude con l'allenatore (più sono legati, più dadi). Ogni successo è un punto. Un numero rischioso vale due punti in più con almeno tre successi, zero con meno. Da uno a tre rivali, forti quanto il rango; chi la storia ha già mostrato tiene il suo Pokémon. Il primo vince un fiocco e 300 ₽ per rango, il secondo 100. Gioca tutto il server, senza chiamate; il Master racconta l'esito.
+- **Cure in lotta** (pp. 69, 77, 82). Un'azione dell'allenatore e un tiro di Acume + Medicina; servono tanti successi quante azioni ha già speso, più uno. Il Pokémon curato perde un'azione. Al massimo 3 PS per round, tranne le cure complete. La pagina dice dadi, probabilità e motivo quando non si può.
+- **Palestre** (pp. 15–16, 630–631). Prima la prova del posto o un allievo da battere, poi il capo: lo garantisce il server. Conta una prova riuscita; dopo due tentativi il capo accetta comunque, così nessuno resta alla porta. Niente strumenti dalla borsa, capo più attento, medaglia e premio dal server. Chi perde non paga e può riprovare. Una macchina per una mossa ogni due medaglie.
+
+## 18. Avventure e personaggi pronti
+
+- **Che cos'è un'avventura.** Titolo e presentazione per i giocatori; indicazioni e copione per il Master. Sta nel gioco, non nella partita: la stessa si può giocare più volte.
+- **Personaggi pronti.** Allenatore, squadra, borsa, soldi, una riga di presentazione. Legati a un'avventura o liberi per ogni partita. Ognuno lo prende un giocatore solo per partita. Chi esce dalle regole di creazione è ammesso, con un avviso.
+- **Pokémon in breve.** Basta scrivere specie e rango: punti e mosse li mette il server.
+- **Da dove.** Dalla pagina «Avventure e personaggi» del gioco, o da una cartella privata con `python -m pokerole campagna CARTELLA --campaign ID`. Ricaricare aggiorna ciò che ha lo stesso titolo o nome.
+- **In partita.** L'admin sceglie l'avventura prima di cominciare. I giocatori vedono titolo, presentazione e personaggi; copione e indicazioni non arrivano mai alla loro pagina.
+- **Dove sta il materiale.** Solo in `~/gdr-materiale/pokerole/campagne/` e nel gioco. Mai nel repository.

@@ -4,6 +4,7 @@ import { coverage, isRepeat, repeatedIn, samePerson, type Told } from "../../mat
 import { clip } from "../../match/prep";
 import { CHALLENGE_IDS } from "./battle";
 import { LEVELS, PLACES } from "./encounters";
+import { CATEGORIES } from "./contest";
 import { CUPS } from "./league";
 
 // What the planner answers (prompts.ts), read with patience: too long is shortened, unknown fields are ignored, a
@@ -23,7 +24,7 @@ const Bond = z.coerce.number().catch(0).transform((n) => Math.sign(Math.round(n)
 
 export const PlanSchema = z.object({
   giocate: List(z.object({ chi: Text(60), cosa_cambia: S(400).default("") }), 8),
-  tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: Text(30), abilita: Text(30), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default("") }), 6),
+  tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: Text(30), abilita: S(30).default(""), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default("") }), 6),
   fatti: List(Text(500), 8),
   pokemon: List(z.object({ nome: Text(60), gesto: Text(240) }), 2),
   dettagli: List(Text(240), 5),
@@ -47,6 +48,10 @@ export const PlanSchema = z.object({
   lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge,
     /** An official challenge (league.ts). */
     gara: z.enum(CUPS).nullable().catch(null).default(null), medaglia: S(80).catch("").default(""), tipo: S(40).catch("").default(""), doppia: Bool })),
+  /** A beauty contest (contest.ts) opens for these. */
+  concorso: maybe(z.object({ chi: Text(160), nome: S(80).catch("").default(""), categoria: z.enum(CATEGORIES), livello: Level, rivali: List(Text(60), 3) })),
+  /** Who is out of the Ball at the end of the turn, for the trainers for whom it has changed. */
+  fuori: List(z.object({ chi: Text(60), pokemon: List(Text(60), 6) }), 6),
   chiudi_incontri: List(z.object({ chi: Text(60), esito: z.enum(["evitato", "fugge", "si_unisce"]).catch("evitato") }), 4),
   /** Wild ones who go along with a trainer by their own choice, whether or not their encounter is still open. */
   si_uniscono: List(z.object({ chi: Text(60), pokemon: Text(60) }), 2),
@@ -139,6 +144,33 @@ export function freshen(plan: Plan, past: Told) {
 
 const HITS = ["un colpo leggero", "un colpo netto", "un colpo duro"];
 /** A line of the battle without its numbers, for who tells it: what came of it stays. */
+/** A player who wants to be judged: the plan must open the contest, or nobody can compete. */
+export const wantsContest = (text: string) =>
+  text.split(/[.!?\n]+/).some((s) => !/\bnon\s/iu.test(s) && /\b(iscriv|partecip|gareggi|concorr|esibi)/iu.test(s) && /\b(concors|gala\b|bellezza|palco|giuria|esibi(?:rmi|rci|amo|sco))/iu.test(s));
+const BALL_OUT = /(?:(?:fa\p{L}*|lasci\p{L}*|mand\p{L}*|tir\p{L}*)\s+(?:uscire|fuori)|(?:chiam|lanci)(?:o|a|iamo)\b|\besc(?:e|i|ono)\b|\bfuori\b(?=\s+dalla\s+(?:sua\s+)?(?:pok[eé]\s*)?ball))/giu;
+const BALL_IN = /(?:richiam(?:o|a|iamo)\b|(?:fa\p{L}*\s+)?rientr(?:a|are|o|i|ano)\b|rimett(?:o|e)\b|(?:torn(?:a|i|ano)|dentro|resta|sta|rest[ai]|di\s+nuovo)\s+(?:nella|alla)\s+(?:sua\s+)?(?:pok[eé]\s*)?ball)/giu;
+/**
+ * Who a player calls out of the Ball or back in, read in the player's own words: «Faccio uscire Brumotto e richiamo
+ * Fumo». In each sentence a name goes with the last verb before it, else with the first after it; verbs that are
+ * said of other things too («chiamo», «esce») must be right beside it.
+ */
+export function calledBalls(text: string, names: string[]): Map<string, boolean> {
+  const found = new Map<string, boolean>();
+  for (const sentence of text.split(/[.!?;\n]+/)) {
+    if (/\bnon\s+(?:\p{L}+\s+)?(?:fa|esc|chiam|richiam|rientr)/iu.test(sentence)) continue;
+    const back = [...sentence.matchAll(BALL_IN)].map((m) => ({ at: m.index, end: m.index + m[0].length, out: false }));
+    const verbs = [...[...sentence.matchAll(BALL_OUT)].map((m) => ({ at: m.index, end: m.index + m[0].length, out: true })).filter((v) => !back.some((b) => v.at < b.end && b.at < v.end)), ...back].sort((a, b) => a.at - b.at);
+    if (!verbs.length) continue;
+    for (const name of names) {
+      const hit = new RegExp(`(?<!\\p{L})${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "iu").exec(sentence);
+      if (!hit) continue;
+      const near = verbs.filter((v) => (v.at < hit.index ? hit.index - v.end : v.at - hit.index - hit[0].length) <= (/^(chiam|lanci|esc)/i.test(sentence.slice(v.at, v.end)) ? 20 : 60));
+      const verb = near.filter((v) => v.at < hit.index).at(-1) ?? near[0];
+      if (verb) found.set(name, verb.out);
+    }
+  }
+  return found;
+}
 export const inWords = (text: string) => text
   .replace(/ Sigillo: [^.!]*[.!]/g, "")
   .replace(/ (?:Precisione|Lancio|Medicina|Percezione): \d+ success[oi](?: su \d+)?(?:, in tutto \d+ su \d+)?(?:, \d+ (?:perché è indebolito|tolt[oi]))?(?:: ([^.]+))?\./g, (_, tail?: string) => (tail ? ` ${tail[0]!.toUpperCase()}${tail.slice(1)}.` : " Ci riesce."))

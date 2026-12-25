@@ -466,7 +466,7 @@ export function battleView(e: Engine, team = 0) {
   const against = e.field(1);
   const facing = against.find((m) => m.id === b.ask?.play?.by || m.id === b.ask?.mon) ?? against[0];
   return {
-    kind: b.kind, round: b.round, team,
+    kind: b.kind, round: b.round, team, official: !!b.place?.official,
     weather: b.weather && { kind: b.weather.kind, name: WEATHER_NAME[b.weather.kind], left: b.weather.left < SCENE ? b.weather.left : null },
     terrain: b.terrain && { kind: b.terrain.kind, name: TERRAIN_NAME[b.terrain.kind], left: b.terrain.left < SCENE ? b.terrain.left : null },
     everywhere: (Object.entries(b.field ?? {}) as [FieldKind, number][]).map(([k, n]) => `${FIELD_SHORT[k]}${n < SCENE ? ` (${n})` : ""}`),

@@ -112,3 +112,27 @@ button.chip.chosen { background: #3a2f6b !important; border-color: #a78bfa !impo
 .pk-old { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; width: 100%; max-width: 480px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 .pk-old .pk-field { width: 100%; }
 .pk-welcome button:not(.primary) { min-height: 44px; padding: 8px 16px; border-radius: 10px; background: #232330; color: inherit; border: 1px solid var(--field-border); }
+/* Ready-made characters and adventures (Adventures.jsx). */
+.pk-premades { width: 100%; list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); }
+.pk-premade { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #1d1d28; min-width: 0; }
+.pk-premade p { margin: 0; }
+.pk-premade > .primary { margin-top: auto; min-height: 44px; }
+.pk-premade .pk-who small { display: block; margin: 0; }
+.pk-premade-team { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
+.pk-premade-team li { width: 72px; text-align: center; min-width: 0; }
+.pk-premade-team small { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-adventures, .pk-adventure { display: flex; flex-direction: column; gap: 12px; }
+.pk-adventure { padding: 14px; }
+.pk-adventure h3, .pk-adventure p { margin: 0; }
+.pk-medals { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; }
+@media (max-width: 640px) { .pk-medals { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pk-medals li { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; font-size: 13px; color: var(--muted); }
+.pk-medals li.won { border-style: solid; border-color: #8a6416; color: inherit; }
+.pk-medals i { flex: none; width: 22px; height: 22px; transform: rotate(45deg); border-radius: 5px; background: #2a2a38; }
+.pk-medals .won i { background: linear-gradient(135deg, #ffe08a, #c98a1b); }
+/* A Ball: closed, open, or with somebody worn out in it. */
+.pk-dot { flex: none; display: inline-block; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #14141d; box-shadow: 0 0 0 1px #6b6b80; background: radial-gradient(circle, #fff 0 14%, #14141d 15% 24%, transparent 25%), linear-gradient(#a78bfa 0 44%, #14141d 44% 56%, #f4f4fa 56%); }
+.pk-dot.open { background: linear-gradient(#a78bfa 0 30%, #14141d 30% 40%, transparent 40% 60%, #14141d 60% 70%, #f4f4fa 70%); }
+.pk-dot.down { filter: grayscale(1); }
+.pk-inout { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; font-size: 13px; }
+.good-text { color: #7fce94; }

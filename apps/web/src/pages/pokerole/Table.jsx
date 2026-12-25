@@ -19,6 +19,7 @@ export function PokemonCard({ p, campaignId, onOpen, children }) {
       <span className="pk-types">{p.types.map((t) => <TypeTag key={t} type={t} />)}</span>
       <HpBar hp={p.hp} />
       {p.will && <small className="muted">Volontà {p.will.now}/{p.will.max}</small>}
+      {p.ribbons?.length > 0 && <small className="good-text">Fiocchi: {p.ribbons.join(", ")}</small>}
       {p.status.length > 0 && <small className="warn-text">{p.status.map(capital).join(", ")}</small>}
       {p.held && <small className="muted">Tiene: {p.held}</small>}
       {(growBadges(p).length > 0 || p.gap > 0) && <span className="pk-news-tags">{growBadges(p).map((x) => <span key={x}>{x}</span>)}{p.gap > 0 && <span className="warn">{GAPS[p.gap]}</span>}</span>}
@@ -32,7 +33,7 @@ export function PokemonCard({ p, campaignId, onOpen, children }) {
   );
 }
 
-export function Team({ me, campaignId, open, run }) {
+export function Team({ me, campaignId, open, run, out }) {
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
   const found = useMemo(() => search(me.box, query, { types: type }), [me.box, query, type]);
@@ -44,6 +45,7 @@ export function Team({ me, campaignId, open, run }) {
       <div className="pk-grid team">
         {me.team.map((p, i) => (
           <PokemonCard key={p.id} p={p} campaignId={campaignId} onOpen={open}>
+            {out && <p className="pk-inout"><i className={`pk-dot ${out.includes(p.id) ? "open" : p.hp.now <= 0 ? "down" : ""}`} aria-hidden="true" />{out.includes(p.id) ? "Fuori dalla Ball" : "Nella Ball"}</p>}
             {me.team.length > 1 && (
               <div className="pk-slot-actions">
                 <button onClick={() => place(p.id, { place: "team", index: i - 1 })} disabled={i === 0} aria-label={`Sposta ${p.name} prima`}>←</button>
@@ -55,6 +57,7 @@ export function Team({ me, campaignId, open, run }) {
         ))}
         {Array.from({ length: Math.max(0, TEAM_SIZE - me.team.length) }, (_, i) => <div key={i} className="pk-slot empty"><span className="muted">Posto libero</span></div>)}
       </div>
+      {out && <p className="muted">Per farli uscire o richiamarli usa i pulsanti nella Storia, sotto il racconto.</p>}
       <h3>Box ({me.box.length})</h3>
       {me.box.length === 0 && <p className="muted">Vuoto. Qui vanno i Pokémon che non entrano in squadra.</p>}
       {me.box.length > 6 && (
@@ -78,6 +81,9 @@ export function Team({ me, campaignId, open, run }) {
     </>
   );
 }
+
+/** As many as the League asks for (league.ts). */
+const MEDALS = 8;
 
 export function TrainerSheet({ me, table, run, refresh, started, campaignId }) {
   const [picking, setPicking] = useState(false);
@@ -120,7 +126,8 @@ export function TrainerSheet({ me, table, run, refresh, started, campaignId }) {
       </section>
       <section>
         <h3>Medaglie</h3>
-        <p className={me.badges.length ? "" : "muted"}>{me.badges.length ? me.badges.join(", ") : "Ancora nessuna."}</p>
+        <ul className="pk-medals">{Array.from({ length: Math.max(MEDALS, me.badges.length) }, (_, i) => <li key={i} className={me.badges[i] ? "won" : ""}><i aria-hidden="true" />{me.badges[i] ?? "Da vincere"}</li>)}</ul>
+        <p className="muted">Una medaglia si vince battendo un capopalestra. Prima di sfidarlo si passa la prova del posto, o un suo allievo. Con {MEDALS} medaglie si entra al Torneo della Lega.</p>
         {me.gear?.length > 0 && <p>Addosso, per oggi: {me.gear.join(" · ")}.</p>}
       </section>
       {!started && <button className="danger-text" onClick={again}>Ricomincia la creazione da capo</button>}

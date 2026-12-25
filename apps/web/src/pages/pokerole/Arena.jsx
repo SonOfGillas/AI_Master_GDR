@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { aimOf, choiceOf, powerGroups, byRound, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
+import { aimOf, choiceOf, powerGroups, byRound, chance, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
 import { capital, TYPE_COLORS } from "./data.js";
+import { Dice } from "./dice.jsx";
 import { Face } from "./faces.jsx";
 import { Keywords, HpBar, PkImage, TypeTag } from "./parts.jsx";
 import { battleWeather, blows, placeClass } from "./scene.js";
@@ -238,10 +239,12 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
           </div>
         </div>
       </div>
+      {b.official && <p className="pk-note official">Lotta ufficiale: niente strumenti dalla borsa. Valgono solo quelli che i Pokémon tengono e le mosse che curano.</p>}
+      <Roster b={b} />
       {b.place?.map((p) => <p key={p.id} className="pk-note">{p.text}.</p>)}
       {story && <Tale key={b.tells.at(-1)?.round ?? 0} t={b.tells.at(-1)} over={!!b.over} />}
       <section className="pk-news" aria-live="polite" aria-label="Cosa è successo">
-        {news.length ? news.map((x, i) => <Line key={i} x={x} />) : <p className="muted">La lotta comincia.</p>}
+        {news.length ? news.map((x, i) => <Line key={`${b.seq}/${i}`} x={x} fresh={effects} wait={news.slice(0, i).filter((y) => y.dice?.length).length * 350} />) : <p className="muted">La lotta comincia.</p>}
       </section>
       {b.over ? (
         <div className={`pk-over ${b.over.result}`}>
@@ -293,12 +296,24 @@ function Tale({ t, over }) {
   );
 }
 
-function Line({ x }) {
+function Line({ x, fresh = false, wait = 0 }) {
   return (
     <p className={`pk-line ${x.kind} ${x.side === 0 ? "ours" : x.side === 1 ? "theirs" : ""}`}>
       {x.text}
-      {x.dice?.length > 0 && <span className="pk-rolled" role="img" aria-label={`dadi: ${x.dice.join(", ")}`}>{x.dice.map((n, i) => <i key={i} className={n >= 4 ? "ok" : ""}>{n}</i>)}</span>}
+      <Dice rolled={x.dice} fresh={fresh} wait={wait} plain={/^Iniziativa/.test(x.text)} />
     </p>
+  );
+}
+
+/** One's own team: who fights, who waits in the Ball, who can no longer fight. */
+function Roster({ b }) {
+  if (b.me.mons.length < 2) return null;
+  const state = (m) => (m.hp.now <= 0 ? ["down", "esausto, nella Ball"] : b.me.actives.includes(m.id) ? ["in", "in campo"] : ["", "nella Ball"]);
+  const rank = { in: 0, "": 1, down: 2 };
+  return (
+    <ul className="pk-roster" aria-label="La tua squadra">
+      {[...b.me.mons].sort((x, y) => rank[state(x)[0]] - rank[state(y)[0]]).map((m) => { const [k, text] = state(m); return <li key={m.id} className={k}><i className={`pk-dot ${k === "in" ? "open" : k}`} aria-hidden="true" /><strong>{m.name}</strong><small>{text}{k === "" ? ` · PS ${m.hp.now}/${m.hp.max}` : ""}</small></li>; })}
+    </ul>
   );
 }
 
@@ -405,7 +420,7 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
           )}
           <div className="pk-moves">{g.moves.map((o) => <MoveButton key={`${o.type}-${o.move}`} o={o} busy={busy} send={send} aim={aim} nameOf={nameOf} campaignId={campaignId} />)}</div>
           <div className="row-actions pk-tools">
-            {g.pace.map((o) => <button key={o.type} disabled={busy} onClick={() => send(choiceOf(o))}>{o.type === "hold" ? "Aspetta" : "Finisci il round"}</button>)}
+            {g.pace.map((o) => <button key={o.type} disabled={busy} onClick={() => send(choiceOf(o))}>{o.type === "hold" ? "Trattieni l'azione" : "Finisci il round"}</button>)}
             {tool("bench", "Cambia", g.switches)}
             {tool("balls", "Lancia una Ball", g.balls)}
             {tool("bag", "Strumenti", g.items)}
@@ -415,7 +430,7 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
             {powers.length > 0 && <button className="pk-power" aria-expanded={panel === "power"} onClick={() => setPanel(panel === "power" ? null : "power")}>Poteri</button>}
             {tool("exit", "Fuga o resa", g.exits)}
           </div>
-          {g.pace.some((o) => o.type === "hold") && <p className="muted">Aspetta: passa la mano, e se l&apos;altro agisce tocca di nuovo a te. Finisci il round: non attacca più, ma può ancora difendersi.</p>}
+          {g.pace.some((o) => o.type === "hold") && <p className="muted"><strong>Trattieni l&apos;azione:</strong> passi la mano e la usi dopo, appena l&apos;altro ha fatto la sua mossa. Se la trattenete tutti, il round finisce. Se stavi difendendo qualcuno, continui. <strong>Finisci il round:</strong> non attacca più fino al prossimo, ma può ancora difendersi.</p>}
         </>
       )}
       {panel === "bench" && <Bench list={g.switches} b={b} busy={busy} send={send} />}
@@ -425,6 +440,7 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
           <div className="pk-moves">{g.balls.map((o) => { const f = o.foes?.find((x) => x.id === aim); return <BallButton key={o.item} o={{ ...o, ...f }} on={f && foes.length > 1 ? nameOf(f.id) : null} busy={busy} send={() => send(choiceOf(o, f ? { target: f.id } : {}))} />; })}</div>
         </>
       )}
+      {panel === "bag" && <p className="muted">Curare costa un&apos;azione tua: tiri Acume + Medicina. Se ci riesci, il Pokémon che curi perde una sua azione. In un round si recuperano al massimo 3 PS, tranne con le cure complete.</p>}
       {panel === "bag" && g.items.map((o) => <ItemRow key={o.item} o={o} nameOf={nameOf} busy={busy} send={send} />)}
       {panel === "extras" && (
         <div className="pk-moves">
@@ -480,12 +496,16 @@ function BallButton({ o, on = null, busy, send }) {
   );
 }
 
+/** Holding back (rulebook p. 77): useful to weaken somebody one wants to catch. */
+const SOFT = [["half", "Metà danni"], ["clean", "Nessun effetto aggiunto su chi colpisce"], ["plain", "Niente dadi in più con un colpo critico"]];
+
 function MoveButton({ o, busy, send, aim, nameOf, campaignId }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState(o.modes?.[0]?.id);
   const [hits, setHits] = useState(1);
   const way = aimOf(o, aim);
   const [own, setOwn] = useState(null);
+  const [soft, setSoft] = useState([]);
   const at = own ?? way.at;
   // What is shown is for the one it goes at.
   const seen = way.targets.find((t) => t.id === at?.[0]) ?? o;
@@ -494,7 +514,7 @@ function MoveButton({ o, busy, send, aim, nameOf, campaignId }) {
   const name = o.type === "clash" ? `Contrasta con ${o.name}` : o.type === "ice" ? `Rompi il ghiaccio con ${o.name}` : o.name;
   return (
     <div className={`pk-choice move ${o.why ? "off" : ""} ${o.power ? "power" : ""}`}>
-      <button disabled={busy || !!o.why || at?.length === 0} onClick={() => send(choiceOf(o, { ...(o.hits > 1 ? { hits } : {}), ...(at ? { at } : {}), ...(o.modes ? { mode } : {}) }))}>
+      <button disabled={busy || !!o.why || at?.length === 0} onClick={() => send(choiceOf(o, { ...(o.hits > 1 ? { hits } : {}), ...(at ? { at } : {}), ...(o.modes ? { mode } : {}), ...(soft.length ? { soft } : {}) }))}>
         <span className="pk-choice-head"><strong>{name}</strong><TypeTag type={o.move_type} /></span>
         <small>{o.type === "ice" ? `${diceText(o.dice)} di danno al ghiaccio` : rollText(o)}{seen.damage ? ` · danno circa ${diceText(seen.damage)}` : ""}{o.level ? ` · reazione ${o.level}` : ""}</small>
         {o.random && <small>Colpisce uno a caso</small>}
@@ -526,6 +546,12 @@ function MoveButton({ o, busy, send, aim, nameOf, campaignId }) {
         <label className="pk-hits">Colpi
           <select value={hits} onChange={(ev) => setHits(Number(ev.target.value))} aria-label={`Quanti colpi con ${o.name}`}>{Array.from({ length: o.hits }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select>
         </label>
+      )}
+      {o.type === "move" && o.category !== "supporto" && !o.why && (
+        <details className="pk-soft">
+          <summary>Trattieni il colpo{soft.length ? ` (${soft.length})` : ""}</summary>
+          {SOFT.map(([k, text]) => <label key={k} className="check"><input type="checkbox" checked={soft.includes(k)} onChange={() => setSoft(soft.includes(k) ? soft.filter((x) => x !== k) : [...soft, k])} /> {text}</label>)}
+        </details>
       )}
       <details onToggle={(ev) => setOpen(ev.currentTarget.open)}><summary>Cosa fa</summary><p>{o.effect}</p>{open && <Keywords list={o.keywords} campaignId={campaignId} />}</details>
     </div>
@@ -561,10 +587,12 @@ function Bench({ list, b, busy, send }) {
 function ItemRow({ o, nameOf, busy, send }) {
   const [target, setTarget] = useState(o.targets[0]);
   const [qty, setQty] = useState(o.max);
+  if (o.why) return <div className="pk-choice item off"><strong>{o.name}</strong><small>{o.effect}</small><small className="pk-why">{capital(o.why)}</small></div>;
   return (
     <div className="pk-choice item">
       <strong>{o.name}</strong>
       <small>{o.effect} · {o.doses === null ? `ne hai ${o.qty}` : `${o.doses} ${o.doses === 1 ? "dose" : "dosi"} in tutto`}</small>
+      {o.dice && <small>Prova: {diceText(o.dice)}, {o.need === 1 ? "serve" : "servono"} {needText(o.need)} · ci riesci {Math.round(chance(o.dice, o.need) * 100)}%</small>}
       <div className="row-actions">
         {o.targets.length > 1
           ? <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="A chi">{o.targets.map((t) => <option key={t} value={t}>{nameOf(t)}</option>)}</select>

@@ -7,6 +7,7 @@ import PokemonSheet from "./PokemonSheet.jsx";
 import SettingsSummary from "./SettingsSummary.jsx";
 import { capital } from "./data.js";
 import { Bag, Companions, Dex, Team, TrainerSheet } from "./Table.jsx";
+import { Premade } from "./Adventures.jsx";
 import TrainerCreate from "./TrainerCreate.jsx";
 import "./pokedex.css";
 import "./team.css";
@@ -20,18 +21,31 @@ const WorldMap = lazy(() => import("./WorldMap.jsx"));
 const REFRESH_MS = 20_000;
 
 /** One who has no trainer here yet: a new one, or one of theirs from another match of this game. */
-function Welcome({ table, onNew, onBring }) {
+function Welcome({ table, campaignId, adventure, onNew, onBring, onTake }) {
   const [old, setOld] = useState([]);
+  const [ready, setReady] = useState([]);
   const [picked, setPicked] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     // A server of before does not know the question: then one can only create.
     table.oldTrainers().then((d) => setOld(d.trainers), () => {});
-  }, [table]);
+    table.ready().then((d) => setReady(d.characters), () => {});
+  }, [table, adventure?.title]);
   const t = old.find((x) => x.match === picked);
   return (
     <div className="pk-welcome">
+      {adventure && <><h2>{adventure.title}</h2>{adventure.intro && <p>{adventure.intro}</p>}</>}
       <h2>Chi porti al tavolo?</h2>
+      {ready.length > 0 && (
+        <>
+          <h3>Personaggi pronti</h3>
+          <ul className="pk-premades">{ready.map((c) => (
+            <Premade key={c.id} c={c} campaignId={campaignId}>
+              <button className="primary" disabled={busy || c.taken} onClick={async () => { setBusy(true); await onTake(c.id); setBusy(false); }}>{c.taken ? "Già scelto" : `Gioca ${c.name}`}</button>
+            </Premade>
+          ))}</ul>
+        </>
+      )}
       {old.length > 0 && (
         <div className="pk-old">
           <label className="pk-field"><span>Un allenatore che hai già</span>
@@ -44,7 +58,7 @@ function Welcome({ table, onNew, onBring }) {
           <button className="primary" disabled={!t || busy} onClick={async () => { setBusy(true); await onBring(t.match); setBusy(false); }}>{busy ? "Arriva…" : `Gioca con ${t?.name ?? "questo allenatore"}`}</button>
         </div>
       )}
-      <p>{old.length > 0 ? "Oppure creane uno nuovo: scegli" : "Crea il tuo allenatore: scegli"} chi sei e con quale Pokémon parti. Bastano pochi minuti, e puoi interrompere quando vuoi: le scelte restano su questo dispositivo.</p>
+      <p>{old.length > 0 || ready.length > 0 ? "Oppure creane uno nuovo: scegli" : "Crea il tuo allenatore: scegli"} chi sei e con quale Pokémon parti. Bastano pochi minuti, e puoi interrompere quando vuoi: le scelte restano su questo dispositivo.</p>
       <button className={old.length > 0 ? "" : "primary"} onClick={onNew}>Crea un nuovo allenatore</button>
     </div>
   );
@@ -136,7 +150,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
         </div>
       </div>
       {!me && !asAdmin && (
-        <Welcome table={table} onNew={() => go(`${base}/crea`)} onBring={(match) => run((t) => t.bring(match))} />
+        <Welcome table={table} campaignId={campaignId} adventure={view.adventure} onTake={(id) => run((t) => t.take(id))} onNew={() => go(`${base}/crea`)} onBring={(match) => run((t) => t.bring(match))} />
       )}
       {asAdmin && <p className="pk-note">Guardi la partita come admin: per giocare entra con un link d'invito.</p>}
       <div className="tabs pk-tabs" role="tablist" ref={bar}>
@@ -151,9 +165,9 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
           <AdminGifts matchId={matchId} campaignId={campaignId} trainers={everything?.trainers ?? []} fail={fail} onDone={load} />
         ) : (
           <>
-            {tab === "storia" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Story {...ctx} trainers={view.trainers} isAdmin={isAdmin} onChange={load} /></Suspense>}
+            {tab === "storia" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Story {...ctx} trainers={view.trainers} adventure={view.adventure} isAdmin={isAdmin} onChange={load} /></Suspense>}
             {tab === "mappa" && <Suspense fallback={<p className="muted">Caricamento…</p>}><WorldMap table={table} campaignId={campaignId} trainers={view.trainers} fail={fail} /></Suspense>}
-            {tab === "squadra" && <Team {...ctx} />}
+            {tab === "squadra" && <Team {...ctx} out={view.started ? view.out?.[me.id] : undefined} />}
             {tab === "arena" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Arena table={table} campaignId={campaignId} dex={view.dex} fail={fail} /></Suspense>}
             {tab === "allenatore" && <TrainerSheet {...ctx} started={view.started} />}
             {tab === "borsa" && <Bag {...ctx} />}

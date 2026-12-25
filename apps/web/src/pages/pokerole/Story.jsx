@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { api } from "../../api.js";
 import { Battle, ReactionSelect, SlotsFields } from "./Arena.jsx";
-import { chance, diceText, needText } from "./battle.js";
+import { chance, diceText, luckyChance, needText } from "./battle.js";
+import Contest, { ContestCard } from "./Contest.jsx";
 import { capital, money, search } from "./data.js";
+import { Dice, landing } from "./dice.jsx";
 import { Face } from "./faces.jsx";
 import { EvolutionScene } from "./Growth.jsx";
 import { HpBar, PkImage, TypeTag } from "./parts.jsx";
@@ -22,7 +25,7 @@ const SHARED_MS = 2_500;
  * The story (docs/PIANO_POKEROLE.md, phase 5): what the Master tells, what the players do, the dice, who is met.
  * A battle takes the place of the writing box; Center and shop appear only where there are some.
  */
-export default function Story({ table, campaignId, me, trainers, isAdmin, fail, open, openDex, onChange }) {
+export default function Story({ table, campaignId, me, trainers, isAdmin, fail, open, openDex, onChange, adventure = null }) {
   const [v, setV] = useState(null);
   const [messages, setMessages] = useState([]);
   const [battle, setBattle] = useState(null);
@@ -93,7 +96,7 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
   const admin = (body) => act(() => table.storyAdmin(body));
 
   if (!v) return <p className="muted">Caricamento…</p>;
-  if (!v.begun) return <Begin trainers={trainers} me={me} isAdmin={isAdmin} busy={busy} notice={notice} onStart={(notes, script) => admin({ do: "start", notes, script })} />;
+  if (!v.begun) return <Begin trainers={trainers} me={me} isAdmin={isAdmin} busy={busy} notice={notice} onStart={(notes, script) => admin({ do: "start", notes, script })} {...{ table, campaignId, adventure, onChange }} />;
 
   const fighting = {
     arenaChoose: async (seq, choice) => setBattle((await table.storyBattleDo({ do: "choose", seq, choice })).battle),
@@ -115,7 +118,7 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
   return (
     <div className="pk-story">
       <Messages list={messages} running={running} campaignId={campaignId} trainers={trainers} />
-      {!v.fight && <SceneBar scene={v.scene} climb={v.climb} me={me} campaignId={campaignId} open={open} />}
+      {!v.fight && <SceneBar scene={v.scene} climb={v.climb} me={me} out={me && v.out?.[me.id]} others={trainers.filter((t) => !t.mine && v.out?.[t.id]?.length).map((t) => ({ name: t.name, out: t.team.filter((p) => v.out[t.id].includes(p.id)).map((p) => p.name) }))} campaignId={campaignId} open={open} busy={busy || !canPlay} onBall={(pokemon, isOut) => send({ do: "ball", pokemon, out: isOut })} />}
       {notice && <p className="pk-alert" role="alert">{notice}</p>}
       {others.map((e) => (
         <button key={e.id} className="pk-watch" onClick={() => setWatched(watched === e.trainer_id ? null : e.trainer_id)}>
@@ -130,8 +133,9 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
           <div className="row-actions"><button className="primary" disabled={busy} onClick={() => (me ? send({ do: "retry" }) : admin({ do: "retry" }))}>Riprova</button></div>
         </div>
       )}
-      {canPlay && checks.map((c) => <Check key={c.id} c={c} me={me} busy={busy} onRoll={(will) => send({ do: "roll", check: c.id, will })} />)}
-      {canPlay && mine && !checks.length && <Meeting e={mine} scene={v.scene} me={me} campaignId={campaignId} busy={busy} openDex={openDex} onFight={(setup) => send({ do: "fight", ...setup }).then((ok) => ok && onChange())} />}
+      {canPlay && checks.map((c) => <Check key={c.id} c={c} me={me} busy={busy} onRoll={(will) => send({ do: "roll", check: c.id, will }).then((ok) => ok && will && onChange())} onSpend={(use) => send({ do: "will", check: c.id, use }).then((ok) => ok && onChange())} />)}
+      {v.told && v.contest && !v.fight && !checks.length && <Contest key={v.contest.id} c={v.contest} me={me} table={table} busy={busy || running} send={send} />}
+      {canPlay && mine && !checks.length && <Meeting out={v.out?.[me.id]} e={mine} scene={v.scene} me={me} campaignId={campaignId} busy={busy} openDex={openDex} onFight={(setup) => send({ do: "fight", ...setup }).then((ok) => ok && onChange())} />}
       {canPlay && !mine && v.encounters.filter((e) => e.can_join).map((e) => (
         <section key={e.id} className="pk-ask" aria-label={`Incontro di ${e.trainer}`}>
           <p>{e.trainer} ha davanti {e.count > 1 ? `${e.count} Pokémon selvatici` : `${e.name} selvatico`}.</p>
@@ -140,7 +144,7 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
       ))}
       {canPlay && (v.scene.center || v.scene.shop) && <Services scene={v.scene} me={me} table={table} busy={busy} send={(b) => send(b).then((ok) => ok && onChange())} fail={fail} />}
       {status && <p className={`pk-status ${running ? "thinking" : ""}`} role="status">{status}</p>}
-      {canPlay && !checks.length && (training
+      {canPlay && !checks.length && !(v.contest?.mine && !v.contest.mine.out) && (training
         ? <Training table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setTraining(false))} onClose={() => setTraining(false)} />
         : <Composer busy={busy} send={send} canPass={trainers.length > 1 && !v.round?.spoken} onTrain={mine ? null : () => (v.no_training ? setNotice(`Allenarsi: ${v.no_training}.`) : setTraining(true))} />)}
       <Tools v={v} busy={busy} me={me} isAdmin={isAdmin} send={send} admin={admin} onChange={onChange} />
@@ -148,7 +152,13 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
   );
 }
 
-function Begin({ trainers, me, isAdmin, busy, notice, onStart }) {
+function Begin({ trainers, me, isAdmin, busy, notice, onStart, table, campaignId, adventure, onChange }) {
+  const [adventures, setAdventures] = useState([]);
+  useEffect(() => {
+    // A server of before has none.
+    if (isAdmin) api.pokerole(campaignId).adventures().then((d) => setAdventures(d.adventures), () => {});
+  }, [isAdmin, campaignId]);
+  const chosen = adventures.find((a) => a.title === adventure?.title);
   const [notes, setNotes] = useState("");
   const [script, setScript] = useState("");
   return (
@@ -158,11 +168,17 @@ function Begin({ trainers, me, isAdmin, busy, notice, onStart }) {
       {notice && <p className="pk-alert" role="alert">{notice}</p>}
       {isAdmin ? (
         <form onSubmit={(e) => { e.preventDefault(); onStart(notes, script); }}>
-          <label className="pk-field"><span>Che storia vuoi?</span>
+          {adventures.length > 0 && (
+            <label className="pk-field"><span>Avventura preparata</span>
+              <select value={chosen?.id ?? ""} disabled={busy} onChange={(e) => table.setAdventure(e.target.value || null).then(onChange, onChange)}><option value="">Nessuna: la scrivo qui sotto, o ci pensa il Master</option>{adventures.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}</select>
+              <small>{chosen ? "Il Master userà il suo copione e le sue indicazioni. I giocatori vedono la presentazione e i suoi personaggi pronti." : "Le avventure si preparano dalla pagina del gioco, in «Avventure e personaggi»."}</small>
+            </label>
+          )}
+          <label className="pk-field"><span>{chosen ? "Altre indicazioni per questa partita" : "Che storia vuoi?"}</span>
             <textarea rows={6} maxLength={3000} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Bastano poche righe: da dove si parte, che tono, che cosa cercano. Vuoto: ci pensa il Master." />
             <small>Il Master scrive tutto lo scenario a capitoli, poi il piano a lungo termine e le prime scene. Servono alcuni minuti. I giocatori non vedono niente.</small>
           </label>
-          <details className="pk-log">
+          <details className="pk-log" hidden={!!chosen}>
             <summary>Ho già uno scenario</summary>
             <label className="pk-field"><span>Testo dello scenario</span>
               <textarea rows={8} maxLength={200000} value={script} onChange={(e) => setScript(e.target.value)} placeholder="Incolla qui il testo. Il Master lo segue, con i suoi nomi e i suoi segreti." />
@@ -178,7 +194,7 @@ function Begin({ trainers, me, isAdmin, busy, notice, onStart }) {
 
 const Weather = ({ text }) => (weatherOf(text) ? <i className={`pk-weather ${weatherOf(text)}`} aria-hidden="true" /> : null);
 
-function SceneBar({ scene, climb, me, campaignId, open }) {
+function SceneBar({ scene, climb, me, campaignId, open, out, others, busy, onBall }) {
   return (
     <div className="pk-scene">
       {scene.place && (
@@ -193,16 +209,24 @@ function SceneBar({ scene, climb, me, campaignId, open }) {
         </ul>
       )}
       {me && (
-        <div className="pk-strip" role="list" aria-label="La tua squadra">
-          {me.team.map((p) => (
-            <button key={p.id} role="listitem" onClick={() => open(p.id)} aria-label={`${p.name}: PS ${p.hp.now} su ${p.hp.max}${p.status.length ? `, ${p.status.join(", ")}` : ""}`}>
-              <PkImage campaignId={campaignId} sha={p.portrait} alt="" type={p.types[0]} />
-              <span className="name">{p.name}</span>
-              <HpBar hp={p.hp} />
-            </button>
-          ))}
-        </div>
+        <ul className="pk-strip" aria-label="La tua squadra">
+          {me.team.map((p) => {
+            // A server of before does not say who is out.
+            const isOut = out?.includes(p.id);
+            return (
+              <li key={p.id} className={!out ? "" : isOut ? "out" : "in"}>
+                <button onClick={() => open(p.id)} aria-label={`${p.name}: PS ${p.hp.now} su ${p.hp.max}${p.status.length ? `, ${p.status.join(", ")}` : ""}${out ? (isOut ? ", fuori dalla Ball" : ", nella Ball") : ""}`}>
+                  <span className="pk-where"><PkImage campaignId={campaignId} sha={p.portrait} alt="" type={p.types[0]} />{out && !isOut && <i className="pk-dot" aria-hidden="true" />}</span>
+                  <span className="name">{p.name}</span>
+                  <HpBar hp={p.hp} />
+                </button>
+                {out && <button className="pk-call" disabled={busy || (!isOut && p.hp.now <= 0)} onClick={() => onBall(p.id, !isOut)}><i className={`pk-dot ${isOut ? "open" : ""}`} aria-hidden="true" />{isOut ? "Richiama" : p.hp.now <= 0 ? "Esausto" : "Fai uscire"}</button>}
+              </li>
+            );
+          })}
+        </ul>
       )}
+      {others?.length > 0 && <p className="muted pk-beside">Fuori dalla Ball anche {others.map((t) => `${t.out.join(", ")} (${t.name})`).join("; ")}.</p>}
     </div>
   );
 }
@@ -230,7 +254,8 @@ function Messages({ list, running, campaignId, trainers }) {
 
 function Message({ m, campaignId, face, fresh }) {
   if (m.role === "system") {
-    if (m.meta?.check) return <CheckResult text={m.content} c={m.meta.check} />;
+    if (m.meta?.check) return <CheckResult text={m.content} c={m.meta.check} fresh={fresh} />;
+    if (m.meta?.contest) return <ContestCard text={m.content} c={m.meta.contest} fresh={fresh} />;
     if (m.meta?.battle) return <BattleCard text={m.content} b={m.meta.battle} />;
     if (m.meta?.evolution) return <div className="pk-battle-card pk-evolution"><p><strong>{m.content}</strong></p><EvolutionScene e={m.meta.evolution} campaignId={campaignId} live={fresh} /></div>;
     return <p className={`pk-event ${m.meta?.event ?? ""}`}>{m.content}</p>;
@@ -241,18 +266,26 @@ function Message({ m, campaignId, face, fresh }) {
       {m.meta?.clock && <div className="story-clock"><strong>{m.meta.clock.text}</strong>{m.meta.clock.passed && <span>{m.meta.clock.passed}</span>}</div>}
       <div className="message-head">{face && m.role === "player" && <Face campaignId={campaignId} face={face} name={m.display_name} className="small" />}<strong>{m.role === "master" ? "Master" : m.display_name}</strong>{m.role === "oog_question" && <small>domanda fuori gioco</small>}</div>
       <div className="message-body">{m.content}</div>
-      {m.meta?.train && <TrainResult t={m.meta.train} />}
+      {m.meta?.train && <TrainResult t={m.meta.train} fresh={fresh} />}
     </article>
   );
 }
 
-function CheckResult({ text, c }) {
+function CheckResult({ text, c, fresh }) {
+  const box = useRef(null);
+  // The eyes go where the dice fall.
+  useEffect(() => {
+    if (fresh) box.current?.scrollIntoView({ block: "center" });
+  }, [fresh]);
+  const again = c.done.rolled.length - c.dice;
+  const after = { "--after": `${landing(c.done.rolled.length) + (again > 0 ? 500 : 0)}ms` };
   const [word, kind] = outcomeText(c.done.outcome);
   return (
-    <div className={`pk-check-done ${kind}`}>
-      <span><strong>{word}</strong> · {c.who}{c.purpose ? `, ${c.purpose}` : ""}</span>
-      <span className="pk-rolled" role="img" aria-label={text}>{c.done.rolled.map((n, i) => <i key={i} className={n >= 4 ? "ok" : ""}>{n}</i>)}</span>
-      <small className="muted">{c.label}: {needText(c.done.net)} su {c.need}{c.minus ? `, ${c.minus} in meno per il dolore` : ""}{c.done.will ? ", 1 dalla Volontà" : ""}</small>
+    <div ref={box} className={`pk-check-done ${kind} ${fresh ? "fresh" : ""}`} style={after}>
+      <span>{c.who}{c.purpose ? `, ${c.purpose}` : ""}</span>
+      <Dice rolled={c.done.rolled} big fresh={fresh} again={Math.max(0, again)} text={text} />
+      <strong className={`verdict ${fresh ? "pk-reveal" : ""}`} style={after}>{word}</strong>
+      <small className={`muted ${fresh ? "pk-reveal" : ""}`} style={after}>{c.label}: {needText(c.done.net)} su {c.need}{c.minus ? `, ${c.minus} in meno per il dolore` : ""}{c.done.will ? ", 1 dalla Volontà" : ""}{again > 0 ? ", un dado ritirato tentando la sorte" : ""}</small>
     </div>
   );
 }
@@ -267,21 +300,45 @@ function BattleCard({ text, b }) {
   );
 }
 
-function Check({ c, me, busy, onRoll }) {
-  const [will, setWill] = useState(false);
-  const p = Math.round(chance(c.dice, c.need + c.minus - (will ? 1 : 0)) * 100);
+/**
+ * A roll the Master asked for. The three ways to spend Will (rulebook p. 28): tempting fate and standing the pain
+ * hold for the whole scene and are bought before; defying destiny is for this roll alone.
+ */
+function Check({ c, me, busy, onRoll, onSpend }) {
+  const [fate, setFate] = useState(false);
+  const own = c.pokemon ? me?.team.find((p) => p.id === c.pokemon) : me;
+  const will = own?.will ?? { now: 0, max: 0 };
+  const left = will.now - (fate ? 1 : 0);
+  const short = c.need + c.minus - (fate ? 1 : 0);
+  const p = Math.round((c.luck ? luckyChance(c.dice, short) : chance(c.dice, short)) * 100);
+  const name = c.pokemon ? (own?.name ?? c.who) : "tu";
   return (
     <section className="pk-ask" aria-label={`Tiro di ${c.who}`}>
       <h3>{c.who}{c.purpose ? `, ${c.purpose}` : ""}</h3>
       <p>{c.label}: {diceText(c.dice)}, {c.need === 1 ? "serve" : "servono"} {needText(c.need)}{c.minus ? ` (${c.minus} in meno per il dolore)` : ""}. Probabilità circa {p}%.</p>
-      <label className="check"><input type="checkbox" checked={will} onChange={(e) => setWill(e.target.checked)} /> Spendi 1 punto Volontà per un successo sicuro</label>
-      <div className="row-actions"><button className="primary" disabled={busy || !me} onClick={() => onRoll(will)}>Tira i dadi</button></div>
+      {c.luck && <p className="pk-note">Stai tentando la sorte: per tutta la scena ritiri un dado fallito a ogni tiro.</p>}
+      {c.eased > 0 && <p className="pk-note">Stringi i denti: per tutta la scena il dolore toglie {c.eased === 1 ? "1 successo" : `${c.eased} successi`} in meno.</p>}
+      <fieldset className="pk-will">
+        <legend>Punti Volontà {c.pokemon ? `di ${name}` : "tuoi"}: <span className="pk-pips" role="img" aria-label={`${left} su ${will.max}`}>{Array.from({ length: will.max }, (_, i) => <i key={i} className={i < left ? "on" : i < will.now ? "going" : ""} />)}</span> {left} su {will.max}</legend>
+        {will.now > 0 ? (
+          <>
+            {!c.luck && <label className="check"><input type="checkbox" checked={fate} disabled={busy} onChange={(e) => setFate(e.target.checked)} /><span><strong>Sfida il destino:</strong> un successo sicuro in questo tiro. 1 punto.</span></label>}
+            <div className="row-actions">
+              {!c.luck && !fate && <button disabled={busy} onClick={() => onSpend("luck")}><strong>Tenta la sorte</strong><small>1 punto: ritiri un dado fallito a ogni tiro, per tutta la scena</small></button>}
+              {c.minus > 0 && <button disabled={busy || left < 1} onClick={() => onSpend("pain")}><strong>Stringi i denti</strong><small>1 punto: il dolore toglie 1 successo in meno, per tutta la scena</small></button>}
+            </div>
+            {will.now === 1 && <p className="pk-why">È l&apos;ultimo punto: chi lo spende crolla dalla stanchezza quando la scena finisce.</p>}
+          </>
+        ) : <p className="muted">Finiti. Tornano con il riposo (uno al giorno), vincendo una lotta, raggiungendo un traguardo o allenandosi.</p>}
+      </fieldset>
+      <div className="row-actions"><button className="primary" disabled={busy || !me} onClick={() => onRoll(fate)}>{fate ? "Tira con 1 punto Volontà" : "Tira i dadi"}</button></div>
     </section>
   );
 }
 
-function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
-  const able = me.team.filter((p) => p.hp.now > 0);
+function Meeting({ out = [], e, scene, me, campaignId, busy, openDex, onFight }) {
+  // Who already walks beside goes first.
+  const able = me.team.filter((p) => p.hp.now > 0).sort((a, b) => Number(out.includes(b.id)) - Number(out.includes(a.id)));
   const [first, setFirst] = useState([]);
   const [slots, setSlots] = useState(1);
   const [inside, setInside] = useState(false);
@@ -309,7 +366,7 @@ function Meeting({ e, scene, me, campaignId, busy, openDex, onFight }) {
       </div>
       <p>{e.forced ? (e.count > 1 && e.kind === "wild" ? "Non c'è modo di evitarli." : "Non c'è modo di evitarlo.") : e.kind === "wild" ? e.count > 1 ? "Potete lottare, per batterli o catturarli. Oppure scrivi che cosa fai: avvicinarti piano, offrire da mangiare, andartene." : "Puoi lottare, per batterlo o catturarlo. Oppure scrivi che cosa fai: avvicinarti piano, offrirgli da mangiare, andartene." : "Puoi accettare la sfida, oppure scrivere che cosa fai."}{e.kind === "trainer" ? ` Ha ${e.count} Pokémon.` : ""}</p>
       {e.intro && <blockquote className="pk-tell"><span>{e.intro}</span></blockquote>}
-      {e.official && <p className="pk-note official"><strong>{e.official}.</strong>{e.double && " Si lotta in doppio: due Pokémon per parte."}</p>}
+      {e.official && <p className="pk-note official"><strong>{e.official}.</strong>{e.double && " Si lotta in doppio: due Pokémon per parte."} Durante la lotta non si usano strumenti dalla borsa. Se perdi non paghi niente e puoi riprovare.</p>}
       {e.challenge && <p className="pk-note">{e.challenge}.</p>}
       {together && <p>Siete insieme: {party.map((p) => p.name).join(", ")}. {ready ? `Sei pronto. ${missing.length ? `Si aspetta ${missing.join(", ")}.` : ""}` : "La lotta comincia quando ognuno ha detto chi manda."}</p>}
       {able.length ? (

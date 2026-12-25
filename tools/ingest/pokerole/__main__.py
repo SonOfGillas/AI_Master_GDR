@@ -5,6 +5,7 @@
   .venv/bin/python -m pokerole carica --campaign ID --prova # what would be sent, sending nothing
   .venv/bin/python -m pokerole personaggi --campaign ID     # the people of the setting and the sprites (people.py)
   .venv/bin/python -m pokerole mappa --campaign ID          # the tiles the map is drawn with (mappa/tessere.png)
+  .venv/bin/python -m pokerole campagna CARTELLA --campaign ID  # an adventure with its ready-made characters (campaign.py)
 
 Everything read stays in the private folder, never in the repository. Loading again sends only what changed,
 so an interrupted load goes on by running the same command.
@@ -25,6 +26,7 @@ from pathlib import Path
 from client import Client, admin_key
 
 from .build import Builder
+from .campaign import load_campaign
 from .dex import read_species
 from .icons import cut
 from .images import extract
@@ -163,6 +165,11 @@ def people(args: argparse.Namespace) -> None:
     load_people(Client(args.api, admin_key()), args.campaign, args.home / "personaggi", {s["id"] for s in json.loads((args.home / "dati.json").read_text("utf-8"))["species"]}, args.prova, size_of)
 
 
+def campaign(args: argparse.Namespace) -> None:
+    folder = args.cartella if args.cartella.exists() else args.home / "campagne" / args.cartella
+    load_campaign(Client(args.api, admin_key()), args.campaign, folder, json.loads((args.home / "dati.json").read_text("utf-8"))["species"], args.prova)
+
+
 def map_tiles(args: argparse.Namespace) -> None:
     """One sheet of tiles, laid out as apps/web/src/pages/pokerole/mapart.js says."""
     path = args.home / "mappa" / "tessere.png"
@@ -200,6 +207,12 @@ def main() -> None:
     m.add_argument("--api", default="http://localhost:8787")
     m.add_argument("--prova", action="store_true", help="dice cosa invierebbe, senza inviare")
     m.set_defaults(run=map_tiles)
+    a = sub.add_parser("campagna", help="invia un'avventura e i suoi personaggi pronti a un gioco di Pokérole")
+    a.add_argument("cartella", type=Path, help="la cartella, o il suo nome dentro campagne/ della cartella privata")
+    a.add_argument("--campaign", required=True, help="ID del gioco")
+    a.add_argument("--api", default="http://localhost:8787")
+    a.add_argument("--prova", action="store_true", help="dice cosa invierebbe, senza inviare")
+    a.set_defaults(run=campaign)
     args = p.parse_args()
     args.run(args)
 

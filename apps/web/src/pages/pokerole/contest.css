@@ -1,0 +1,14 @@
+/* Contests (Contest.jsx). */
+.pk-contest h4 { margin: 0; font-size: 15px; }
+.pk-contest p { margin: 0; }
+.pk-board { overflow-x: auto; }
+.pk-board table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pk-board th, .pk-board td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+.pk-board th:first-child, .pk-board td:first-child { text-align: left; }
+.pk-board th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.pk-board td small { display: block; margin: 0; }
+.pk-board .me { background: #2b2547; }
+.pk-board abbr { text-decoration: none; }
+.pk-choice.liked { border-color: #37704a; }
+.pk-contest-card ol { margin: 6px 0 0; padding-left: 22px; }
+.pk-contest-card .me { color: var(--accent-text); }

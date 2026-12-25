@@ -109,6 +109,8 @@ export interface Trainer extends TrainerDraft {
   spent?: { mega?: number; zeta?: number };
   /** The sprite its player chose, with who drew it. */
   face?: import("./people").Face | null;
+  /** The ready-made character it was (adventures.ts). */
+  premade?: string;
 }
 export interface Pokemon extends PokemonDraft {
   rank: Rank;
@@ -132,6 +134,8 @@ export interface Pokemon extends PokemonDraft {
   evo_ready?: boolean;
   /** The species it has been, first to last. */
   past?: string[];
+  /** Contests won (contest.ts). */
+  ribbons?: string[];
 }
 
 /** The ability it fights with: the chosen one, or the first of its species. */
