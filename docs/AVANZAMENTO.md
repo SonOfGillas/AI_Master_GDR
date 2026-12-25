@@ -1642,7 +1642,7 @@ Prima l'API, poi il push della pagina, poi le tessere: `python -m pokerole mappa
 
 ## Pokérole: sette verifiche, concorsi, avventure pronte (25/12/2026)
 
-**Stato:** finito in locale, da pubblicare. Regole e scelte nei capitoli 17 e 18 di `PIANO_POKEROLE.md`.
+**Stato:** API pubblicata il 25/12/2026; la pagina si pubblica con il push. Regole e scelte nei capitoli 17 e 18 di `PIANO_POKEROLE.md`.
 
 - **Volontà** nei tiri della storia: i tre usi del manuale, i punti che restano, l'avviso sull'ultimo.
 - **Trattenere l'azione**: corretto, prima andava persa. Nuovo «Trattieni il colpo».
@@ -1674,7 +1674,3 @@ Prima l'API, poi il push della pagina, poi le tessere: `python -m pokerole mappa
 
 - API: 431 test. Pagina: due test nuovi. Strumenti: due test nuovi.
 - Dal vivo in locale, in due: avventura caricata da cartella, personaggi scelti, concorso vinto, tiri con la Volontà, prova di palestra, capo battuto, medaglia; a schermo a 1280 e 390.
-
-### Per pubblicare
-
-Prima l'API, poi il push della pagina.
