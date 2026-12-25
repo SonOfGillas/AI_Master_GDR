@@ -1677,7 +1677,7 @@ Prima l'API, poi il push della pagina, poi le tessere: `python -m pokerole mappa
 
 ## Pokérole: campagne lunghe intere (25/12/2026)
 
-**Stato:** finito in locale, da pubblicare con l'API.
+**Stato:** API pubblicata il 25/12/2026. La pagina non cambia.
 
 Lo scenario era tagliato a 10 capitoli: una campagna di 12 o 14 sessioni perdeva le ultime. Ora ne tiene 16, uno per sessione o atto del testo.
 
