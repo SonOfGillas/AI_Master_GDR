@@ -1696,7 +1696,7 @@ Le avventure fino a 10 capitoli non cambiano. API: 432 test.
 
 ## Pokérole: God mode (26/12/2026)
 
-**Stato:** fatta e provata in locale. Da pubblicare: prima l'API (schema v15), poi la pagina.
+**Stato:** API pubblicata il 26/12/2026 (schema v15). La pagina va online con il push.
 
 L'admin corregge la partita a parole, come in Call of Cthulhu. Che cosa può cambiare è nel capitolo 19 di `docs/PIANO_POKEROLE.md`.
 
