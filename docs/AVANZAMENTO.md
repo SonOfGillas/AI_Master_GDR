@@ -1725,7 +1725,7 @@ Provata in Chrome su Windows con 136 grandezze di finestra: prima sfarfallava in
 
 ## Pokérole: traguardi proposti dal Master (26/12/2026)
 
-**Stato:** fatti e provati in locale. Da pubblicare: prima l'API, poi la pagina. Regole nel capitolo 20 di `docs/PIANO_POKEROLE.md`.
+**Stato:** API pubblicata il 26/12/2026. La pagina va online con il push. Regole nel capitolo 20 di `docs/PIANO_POKEROLE.md`.
 
 | Chiamata | Ingresso | Uscita |
 |---|---|---|
