@@ -41,3 +41,10 @@ test("the same area is always the same; what was found there is seen", () => {
   assert.ok(pieces(area(4, 0, 0, "foresta", { center: true })).includes("center"));
   assert.ok(!pieces(area(4, 0, 0, "citta")).includes("center"));
 });
+
+test("the sea fills the window and never goes past it: one tile more would call for scrollbars", () => {
+  const one = [{ id: "a", name: "Porto Brezza", x: 0, y: 0, habitat: "pianura", seen: true }];
+  for (let n = 60; n < 90; n++) assert.deepEqual([layout(one, [n, n + 1]).w, layout(one, [n, n + 1]).h], [n, n + 1]);
+  // A map larger than the window keeps its size: that one is scrolled.
+  assert.equal(layout(one, [1, 1]).w, layout(one).w);
+});

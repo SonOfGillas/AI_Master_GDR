@@ -88,15 +88,16 @@ function clear(list, x, y, w, h) {
 
 const isle = (a) => /\bisol[ae]\b/i.test(a.name ?? "");
 
-/** The size of the map in tiles, and where each area begins. `room`: how many tiles the window shows, all sea around. */
+/** The size of the map in tiles, and where each area begins. `room`: how many tiles the window shows, all sea around,
+ * and never one more than that: it would call for scrollbars. */
 export function layout(areas, room = [0, 0]) {
   const xs = areas.map((a) => a.x);
   const ys = areas.map((a) => a.y);
   const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
   const [w, h] = [(Math.max(...xs) - x0 + 1) * WIDE, (Math.max(...ys) - y0 + 1) * HIGH];
-  const [mx, my] = [Math.max(MARGIN, Math.ceil((room[0] - w) / 2)), Math.max(MARGIN, Math.ceil((room[1] - h) / 2))];
+  const [mx, my] = [Math.max(MARGIN, Math.floor((room[0] - w) / 2)), Math.max(MARGIN, Math.floor((room[1] - h) / 2))];
   const at = (a) => ({ x: (a.x - x0) * WIDE + mx, y: (a.y - y0) * HIGH + my });
-  return { w: w + mx * 2, h: h + my * 2, at };
+  return { w: Math.max(w + MARGIN * 2, room[0]), h: Math.max(h + MARGIN * 2, room[1]), at };
 }
 
 /** Everything to draw, back to front: pieces of the sheet as [sx, sy, sw, sh, dx, dy] in pixels. */

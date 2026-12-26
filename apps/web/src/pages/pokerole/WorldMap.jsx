@@ -47,17 +47,24 @@ export default function WorldMap({ table, campaignId, trainers, fail }) {
   }, [campaignId]);
 
   const drawn = map?.areas.length > 0 && sheet !== undefined;
-  // How much of the sea is in view.
+  // How much of the sea is in view. Measured with the scrollbars included: without them, a bar that comes and goes
+  // changed the size of the map, which made the bar come and go, without end (flicker at full screen).
   const [view, setView] = useState([0, 0]);
   useLayoutEffect(() => {
     if (!drawn) return undefined;
-    const see = new ResizeObserver(() => frame.current && setView([frame.current.clientWidth, frame.current.clientHeight]));
+    const see = new ResizeObserver(() => {
+      const f = frame.current;
+      if (!f) return;
+      const now = [f.offsetWidth - 2 * f.clientLeft, f.offsetHeight - 2 * f.clientTop];
+      setView((old) => (old[0] === now[0] && old[1] === now[1] ? old : now));
+    });
     see.observe(frame.current);
     return () => see.disconnect();
   }, [drawn]);
   const scale = ZOOMS[zoom];
   const [roomX, roomY] = view.map((px) => Math.floor(px / TILE / scale));
-  useEffect(() => {
+  // Before the browser shows the page: a canvas that changes size is empty until it is drawn again.
+  useLayoutEffect(() => {
     if (drawn) paint(canvas.current, map, sheet, [roomX, roomY]);
   }, [drawn, map, sheet, roomX, roomY]);
 

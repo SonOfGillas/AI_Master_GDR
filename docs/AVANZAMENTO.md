@@ -1714,3 +1714,11 @@ L'admin corregge la partita a parole, come in Call of Cthulhu. Che cosa può cam
 - API: 437 test, cinque nuovi. Pagina: test invariati, tutti verdi.
 - Dal vivo in locale: valori e scena corretti insieme, tiro tolto, sfida aperta, avversario corretto in lotta, ritorno a una giocata a lotta in corso, indicazioni di regia e di piano, annulla. Riquadro visto a 1100 e 500 di larghezza.
 - Errore trovato dal vivo e corretto: la quantità di uno strumento era letta come differenza; ora è quella finale.
+
+## Pokérole: la mappa non sfarfalla più (26/12/2026)
+
+**Stato:** corretta. Va online con il push; l'API non cambia.
+
+La mappa si misurava al netto delle barre di scorrimento e poteva essere più larga della finestra di una tessera: comparivano le barre, la mappa si rimpiccioliva, le barre sparivano, e da capo. Ora la misura comprende le barre e la mappa riempie la finestra senza superarla. A ogni ridisegno, inoltre, non resta più vuota per un istante.
+
+Provata in Chrome su Windows con 136 grandezze di finestra: prima sfarfallava in 45, ora in nessuna.
