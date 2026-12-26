@@ -282,18 +282,34 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 - Usa i Pokémon di <pokemon>. Niente cose ovvie, niente frasi vaghe.`,
 };
 
+/** What a player could aim at next, from what they have done. It knows only what the players know: it cannot give anything away. */
+export const GOALS: Prompt = {
+  version: "PK_GOALS_V1",
+  text: `Proponi traguardi agli allenatori di una partita di ruolo nel mondo dei Pokémon. Un traguardo è una cosa che il personaggio vuole riuscire a fare; il giocatore può accettarlo o rifiutarlo.
+In <allenatori> c'è chi sono, che cosa hanno già fatto e che cosa ti si chiede per ciascuno; in <misura> che cosa vale un traguardo al loro rango; in <riassunto> e <recenti> la storia.
+Rispondi SOLO con un oggetto JSON, in italiano:
+{"proposte":[{"chi":"allenatore","giocata":"la cosa che ha fatto o detto da cui parti","tiene_a":"che cosa mostra di lui: a che cosa tiene","traguardo":"che cosa vuole riuscire a fare, all'infinito, al massimo 15 parole","perche":"da quale sua giocata nasce: una frase al giocatore, con il tu, che ricorda ciò che ha fatto lui","genere":"cattura|lotta|medaglia|torneo|evoluzione|legame|esplorazione|persone|concorso|altro","specie":"il Pokémon da catturare, se è una cattura precisa","medaglie":0,"specie_viste":0,"rango":"il rango per cui sarebbe una vera impresa, giudicato con onestà su <misura>"}]}
+Come si pensa un traguardo: la giocata mostra a che cosa tiene; il traguardo è un'impresa del suo rango che mette alla prova proprio quello. Chi si è fermato a curare un Pokémon ferito tiene ai deboli: da principiante «Conquistare la fiducia piena del Pokémon ferito», da avanzato «Liberare tutti i Pokémon prigionieri dei bracconieri del delta».
+- NASCE DALLE SUE GIOCATE: ciò che quel giocatore ha scelto, cercato, promesso, sbagliato o preso a cuore in <recenti> e <riassunto>. Mai un traguardo che andrebbe bene per chiunque. Se le sue giocate non dicono ancora niente, non proporre nulla per lui.
+- È ALL'ALTEZZA DEL RANGO: la misura è la riga del suo rango in <misura>; le altre servono per confronto. "rango" deve venire uguale al suo: se viene più basso, pensa a un'impresa più grande. Richiede più scene e un rischio vero; quello che è scritto dopo «troppo poco» non va mai proposto. Guarda anche squadra e medaglie: deve essere difficile per lui, non impossibile.
+- "perche" è calda e breve: dà valore a ciò che ha fatto. Mai un rimprovero, una mancanza o un consiglio.
+- È concreto e UNO SOLO: niente «e poi», niente due imprese unite da «e». Si capisce senza dubbi quando è raggiunto. Niente «diventare più forte», niente «continuare a…». Dipende da lui, non dalla fortuna o dagli altri.
+- È suo: non copia i traguardi che ha, quelli passati o quelli rifiutati, nemmeno con altre parole, e non è la prossima mossa ovvia o la faccenda che sta già sbrigando. Due allenatori non ricevono la stessa cosa. Chi sta per salire di rango ha già chiuso ciò che aveva in mano: i suoi tre guardano più lontano, a cose che non ha ancora cominciato, e ne riceve sempre tre.
+- Usa solo ciò che è in <riassunto> e <recenti>: niente misteri risolti, niente ipotesi su chi è colpevole, niente nomi nuovi.
+- Le medaglie le vince l'allenatore, una per palestra, battendo il capopalestra: non si scommettono e non sono dei Pokémon.
+- "medaglie" e "specie_viste": quante deve averne in tutto alla fine, solo se il traguardo è quello. Altrimenti 0.`,
+};
+
 /** Every few turns: the old part of the story becomes a summary; what has just been played, an episode kept for the wide calls. */
 export const SUMMARY: Prompt = {
-  version: "PK_SUMMARY_V3",
+  version: "PK_SUMMARY_V4",
   text: `Tieni la memoria di una partita di ruolo nel mondo dei Pokémon. Ricevi il riassunto fin qui, i fatti, le squadre e gli ultimi messaggi.
 Rispondi SOLO con un oggetto JSON, in italiano:
 {"riassunto":"tutta la storia fin qui, al massimo 350 parole: che cosa è successo, a chi, che cosa resta aperto. Solo ciò che i giocatori sanno",
  "episodio":"solo gli ultimi messaggi, 100-200 parole: scelte dei giocatori, promesse, catture, lotte, come hanno trattato le persone. Serve a chi prepara il seguito",
  "fatti":["al massimo 40 fatti che servono ancora, uno per riga; unisci i doppioni, togli quelli superati"],
- "legami":[{"pokemon":"nome","felicita":0,"lealta":0,"motivo":"che cosa è successo, in una frase breve"}],
- "traguardi":[{"chi":"allenatore","proposte":["un nuovo traguardo"]}]}
+ "legami":[{"pokemon":"nome","felicita":0,"lealta":0,"motivo":"che cosa è successo, in una frase breve"}]}
 - "legami": solo per i Pokémon di <squadre> a cui negli ultimi messaggi è successo qualcosa che conta, con 1, 0 o -1. "felicita": è stato bene o male (cure, cibo, gioco, abbandono, paura). "lealta": il suo allenatore ha meritato o tradito la sua fiducia (lo protegge, mantiene una promessa, lo manda allo sbaraglio). Una lotta normale non basta. Di solito la lista è vuota o ha una voce.
-- "traguardi": solo per chi ha raggiunto quasi tutti i suoi. 1-3 proposte nate da ciò che è successo: concrete, si capisce quando sono raggiunte, senza svelare niente che i giocatori non sappiano. Altrimenti lista vuota.
 Non inventare niente.`,
 };
 

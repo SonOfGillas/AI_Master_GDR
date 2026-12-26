@@ -266,6 +266,21 @@ function Retrain({ g, p, busy, grow }) {
 const GOALS_MAX = 8;
 const NEEDED = 3;
 
+/** A goal the Master proposes from what this player has done: theirs to take or leave. */
+export function GoalOffer({ offer, full, busy, onAnswer }) {
+  return (
+    <section className="pk-ask pk-goal-offer" aria-label="Un nuovo traguardo">
+      <p><small className="muted">Il Master ti propone un traguardo</small><strong>{offer.text}</strong></p>
+      {offer.why && <p className="muted">{offer.why}</p>}
+      <div className="row-actions">
+        <button className="primary" disabled={busy || full} onClick={() => onAnswer(true)}>Accetto</button>
+        <button disabled={busy} onClick={() => onAnswer(false)}>No, grazie</button>
+      </div>
+      <small className="muted">{full ? `Hai già ${GOALS_MAX} traguardi: per accettarlo devi prima raggiungerli e salire di rango.` : "Conta per salire di rango, al posto di uno qualunque dei tuoi: accettarlo non allunga la strada."}</small>
+    </section>
+  );
+}
+
 /** Below the trainer's goals: a new one, those the story suggests, and the new rank once all are reached. */
 export function TrainerGrowth({ me, table, run, refresh }) {
   const [t, setT] = useState(null);
@@ -277,9 +292,10 @@ export function TrainerGrowth({ me, table, run, refresh }) {
   }, [table, state]);
   const add = (goal) => run((x) => x.addGoal(goal)).then((ok) => ok && setText(""));
   const ideas = (t?.ideas ?? []).filter((i) => !me.goals.includes(i));
-  const missing = me.goals.length - me.goals_done.length;
+  const missing = me.goals.length > me.goals_done.length;
   return (
     <div className="pk-growth">
+      {me.goal_offer && <GoalOffer offer={me.goal_offer} full={me.goals.length >= GOALS_MAX} onAnswer={(yes) => run((x) => x.answerGoal(me.goal_offer.text, yes))} />}
       {me.goals.length < GOALS_MAX && (
         <form className="pk-goal-add" onSubmit={(e) => { e.preventDefault(); if (text.trim()) add(text.trim()); }}>
           <input value={text} onChange={(e) => setText(e.target.value)} maxLength={160} placeholder="Un nuovo traguardo" aria-label="Un nuovo traguardo" />
@@ -293,7 +309,7 @@ export function TrainerGrowth({ me, table, run, refresh }) {
         </>
       )}
       {t?.step && (t.step.why
-        ? <p className="muted">Per salire al rango {rankLabel(t.step.to)}: {t.step.why}.{missing > 0 ? " Spunta un traguardo quando l'hai raggiunto." : ""}</p>
+        ? <p className="muted">Per salire al rango {rankLabel(t.step.to)}: {t.step.why}.{missing ? " Spunta un traguardo quando l'hai raggiunto." : ""}</p>
         : (
           <div className="pk-grow-card shine">
             <h4>Puoi salire al rango {rankLabel(t.step.to)}</h4>
@@ -309,7 +325,9 @@ function Promotion({ me, t, table, onClose, onDone }) {
   const kinds = fresh(t.step, t.spent);
   const [more, setMore] = useState(none);
   const [goals, setGoals] = useState(() => {
-    const list = [...new Set([...(t.ideas ?? []), ...(GOALS[t.step.to] ?? [])])].slice(0, NEEDED);
+    // Those left behind come first: one may still care about them, or cross them out.
+    const kept = t.unreached ?? [];
+    const list = [...new Set([...kept, ...(t.ideas ?? []), ...(GOALS[t.step.to] ?? [])])].slice(0, Math.max(NEEDED, kept.length));
     return [...list, ...Array.from({ length: NEEDED - list.length }, () => "")];
   });
   const [busy, setBusy] = useState(false);
@@ -334,7 +352,7 @@ function Promotion({ me, t, table, onClose, onDone }) {
       <Spread kinds={kinds} spent={more} start={me.stats} onChange={setMore} open />
       <fieldset className="pk-points">
         <legend>Nuovi traguardi</legend>
-        <p className="muted">Almeno {NEEDED}. Quando li raggiungi tutti, sali ancora.</p>
+        <p className="muted">Almeno {NEEDED}, adatti al nuovo rango: puoi cambiarli. Quando li raggiungi tutti, sali ancora.</p>
         {goals.map((g, i) => <input key={i} value={g} maxLength={160} aria-label={`Traguardo ${i + 1}`} onChange={(e) => setGoals(goals.map((x, j) => (j === i ? e.target.value : x)))} />)}
         {goals.length < GOALS_MAX && <button type="button" onClick={() => setGoals([...goals, ""])}>Aggiungi un traguardo</button>}
       </fieldset>

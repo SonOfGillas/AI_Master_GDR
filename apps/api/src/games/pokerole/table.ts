@@ -1,3 +1,4 @@
+import { refuse } from "./goals";
 import type { Gear } from "./battle";
 import { gearOf, gearText } from "./powers";
 import type { Face } from "./people";
@@ -481,7 +482,8 @@ export class PokeroleTable {
   goal(trainerId: string, index: number, done: boolean) {
     const t = this.trainer(trainerId);
     if (index >= t.goals.length) throw bad("traguardo sconosciuto");
-    this.saveTrainer(trainerId, { ...t, goals_done: [...new Set([...t.goals_done.filter((i) => i !== index), ...(done ? [index] : [])])].sort((a, b) => a - b) });
+    // Room for something new: the Master need not wait to propose it.
+    this.saveTrainer(trainerId, { ...t, ...(done ? { goal_at: -99 } : {}), goals_done: [...new Set([...t.goals_done.filter((i) => i !== index), ...(done ? [index] : [])])].sort((a, b) => a - b) });
   }
 
   addGoal(trainerId: string, text: string) {
@@ -789,8 +791,27 @@ export class PokeroleTable {
     return said.join("; ");
   }
 
-  goalIdeas(trainerId: string, ideas: string[]) {
-    this.saveTrainer(trainerId, { ...this.trainer(trainerId), goal_ideas: ideas.slice(0, 3) });
+  /** What the Master thought of at this turn, even if nothing: one goal to answer, or some for the next rank. */
+  offerGoals(trainerId: string, turn: number, o: { offer?: { text: string; why: string }; ideas?: string[]; rank?: Rank }) {
+    const t = this.trainer(trainerId);
+    this.saveTrainer(trainerId, {
+      ...t, goal_at: turn, ...(o.offer ? { goal_offer: { ...o.offer, at: turn } } : {}), ...(o.ideas?.length ? { goal_ideas: o.ideas.slice(0, 3), ideas_for: o.rank } : {}),
+    });
+  }
+  /** `text`: what the player has read, so that a newer proposal is not answered by mistake. */
+  answerGoal(trainerId: string, text: string, accept: boolean) {
+    const t = this.trainer(trainerId);
+    if (t.goal_offer?.text !== text) throw bad("questa proposta non c'è più");
+    if (accept) this.addGoal(trainerId, text);
+    const now = this.trainer(trainerId);
+    this.saveTrainer(trainerId, { ...now, goal_offer: null, ...(accept ? { story_goals: [...(t.story_goals ?? []), text] } : { goals_refused: refuse(t, text) }) });
+  }
+  goalOffer(trainerId: string) {
+    const o = this.trainer(trainerId).goal_offer;
+    return o ? { text: o.text, why: o.why } : null;
+  }
+  seenCount(): number {
+    return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM pk_dex").one().n;
   }
 
   seen(species: string[]) {

@@ -19,9 +19,10 @@ import { parseGod, respend, type GodOp, type GodResult } from "./god";
 import { crystalOf, GEAR, MEGA_STONE, TERA_CRYSTAL, WORN } from "./powers";
 import { chart, findArea, firstMap, mapText, NO_MAP, type WorldMap } from "./map";
 import { ends, missions, roadSecrets, RoadSchema, roadsText, roadView, settle, unwritten, type Mission } from "./roads";
-import { evolutionNote, gapOf, HARDEST, SESSION_HOURS, trainTogether, type Machine } from "./growth";
+import { evolutionNote, gapOf, HARDEST, SESSION_HOURS, trainTogether, trainerStep, type Machine } from "./growth";
+import { alike, goalDue, GoalsSchema, measureText, wrongGoal } from "./goals";
 import { calledBalls, freshen, inWords, onlyFacts, PlanSchema, staysDown, SummarySchema, wantsContest, whole, withoutAnimals, wrong, type Plan } from "./plan";
-import { BATTLE, EVOLUTION, GOD, NARRATOR, OOG, PLANNER, ROAD, SUMMARY } from "./prompts";
+import { BATTLE, EVOLUTION, GOALS, GOD, NARRATOR, OOG, PLANNER, ROAD, SUMMARY } from "./prompts";
 import { abilityOf, knownMoves, label, pokemonStats, rankIndex, trainerStats, type Pokemon, type Spread, type Trainer } from "./rules";
 import { fullSheet, shortSheet, voiceOf, type Around, type Face, type Known, type Person } from "./people";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
@@ -41,8 +42,8 @@ export const LIMITS = {
   summary: 1_100, facts: 1_400, people: 1_400, trainers: 2_600,
   /** The well-known people of the setting: who is here, and a few who could turn up. */
   world: 900,
-  /** The summary call: teams and goals, for the bonds and the goals it proposes. */
-  teams: 900,
+  /** The summary call: the teams, for the bonds. The goals call: who they are and what they have done. */
+  teams: 900, goalTeams: 2_000,
   recentPlanner: 6_000, recentNarrator: 3_000, action: 2_500,
   /** Gyms, and those already fought. */
   road: 700,
@@ -57,7 +58,7 @@ export const LIMITS = {
   /** What the admin has asked for at every turn. */
   rules: 900,
 } as const;
-export const OUT = { planner: 1_500, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, evolution: 260, road: 700, god: 3_000 } as const;
+export const OUT = { planner: 1_500, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
 /** What a leader gives with some medals: a machine for one use, then one for ever. */
 const GYM_PRIZES = ["dt-mossa-base", "mt-mossa-base"] as const;
 /** Turns between two summaries; when a day ends, fewer are enough. */
@@ -1405,6 +1406,7 @@ export class PokeroleStory {
     this.h.notify(cut, [], effects.encounters.flatMap((e) => partyOf(e).map((id) => ({ e, id }))).map(({ e, id }) => ({ id, attacker: e.opponent ?? `${e.names[0]} selvatico` })));
     const done = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", this.summarized()).one().n;
     if (done >= (nights > 0 ? SUMMARY_AT_NIGHT : SUMMARY_EVERY)) this.h.enqueue("pk_summary", {});
+    if (this.players().some((p) => goalDue(p.trainer, turn.id))) this.h.enqueue("pk_goals", {});
   }
 
   /** What the choice of the well-known people looks at. */
@@ -1992,10 +1994,9 @@ export class PokeroleStory {
     return this.get("summarized") || Number(this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'pk_summarized'").toArray()[0]?.value ?? 0);
   }
 
-  /** Teams and goals in few lines: who could have grown fond of whom, and what is left to reach. */
+  /** The teams in few lines: who could have grown fond of whom. */
   private bondsText(players: Party[], dex: Dex): string {
     return lastLines(players.flatMap((p) => [
-      `${p.trainer.name}. Traguardi: ${p.trainer.goals.map((g, i) => `${g}${p.trainer.goals_done.includes(i) ? " (raggiunto)" : ""}`).join("; ") || "nessuno"}.`,
       ...p.team.map(({ pokemon: m }) => `- ${m.nickname || dex.species[m.species]?.full_name || m.species} (di ${p.trainer.name}): Natura ${m.nature}, Felicità ${m.happiness} su 5, Lealtà ${m.loyalty} su 5`),
     ]), LIMITS.teams);
   }
@@ -2024,10 +2025,67 @@ export class PokeroleStory {
         const text = p && this.h.table.bond(this.monOf(p, b.pokemon, dex)!.id, b.felicita, b.lealta);
         if (text) this.message("system", `${b.pokemon}: ${text}. ${b.motivo}`, { who: p.id, meta: { event: "bond" } });
       }
-      for (const g of v.traguardi) {
-        const p = players.find((x) => samePerson(x.trainer.name, g.chi));
-        if (p && g.proposte.length) this.h.table.goalIdeas(p.id, g.proposte.filter((x) => !p.trainer.goals.includes(x)));
+    });
+  }
+
+  /** A goal for who has room for one, from what they have done; for who can go up, some for the next rank (goals.ts). */
+  async proposeGoals(): Promise<void> {
+    const upTo = this.lastTurn();
+    if (!upTo || upTo.status !== "done") return;
+    let left = this.players().flatMap((p) => { const want = goalDue(p.trainer, upTo.id); return want ? [{ p, want, rank: want === "rango" ? trainerStep(p.trainer)!.to : p.trainer.rank }] : []; });
+    if (!left.length) return;
+    const dex = await this.dexOf(left.map((x) => x.p));
+    const seen = this.h.table.seenCount();
+    const climb = this.get("climb");
+    const about = ({ p: { id, trainer: t, team }, want, rank }: (typeof left)[number]) => [
+      `${t.name}: ${t.idea}. ${t.age}, rango ${t.rank}. ${want === "rango" ? `SERVONO 3 traguardi diversi, per il rango ${rank} a cui sta per salire` : `SERVE 1 traguardo, per il rango ${rank}`}.`,
+      t.background ? `  Storia: ${t.background.replace(/\s+/g, " ").slice(0, 300)}` : "",
+      `  Medaglie: ${t.badges.length}${climbText(climb[id]) ? `. Lega: ${climbText(climb[id])}` : ""}. Specie incontrate: ${seen}.`,
+      `  Squadra: ${team.map(({ pokemon: m }) => { const s = dex.species[m.species]; return `${m.nickname ? `${m.nickname}, ` : ""}${s?.full_name ?? m.species} (rango ${m.rank}${s?.stage ? `, stadio ${s.stage}` : ""}, Lealtà ${m.loyalty} su 5)`; }).join("; ")}.`,
+      `  Traguardi che ha: ${t.goals.map((g, i) => `${g}${t.goals_done.includes(i) ? " (raggiunto: storia chiusa, non proporre lo stesso argomento)" : ""}`).join("; ") || "nessuno"}.`,
+      t.past_goals?.length ? `  Raggiunti in passato: ${t.past_goals.slice(-8).join("; ")}.` : "",
+      t.goals_refused?.length ? `  Rifiutati: ${t.goals_refused.join("; ")}.` : "",
+    ].filter(Boolean).join("\n");
+    const found = new Map<string, { text: string; why: string }[]>();
+    let wrong: string[] = [];
+    for (let i = 0; i < 2 && left.length; i++) {
+      const v = await askJson(this.h.llm, null, "pk_goals", GOALS, render([
+        block("riassunto", firstLines(this.get("memory").summary.split("\n"), LIMITS.summary)),
+        block("recenti", lastLines(this.recent(new Set()), LIMITS.recentNarrator)),
+        block("misura", measureText(left.map((x) => x.rank))),
+        block("allenatori", firstLines(left.flatMap((x) => about(x).split("\n")), LIMITS.goalTeams)),
+        block("da_rifare", wrong.map((w) => `- ${w}`).join("\n")),
+      ]), GoalsSchema, { maxTokens: OUT.goals, temperature: 0.5 });
+      const names = [...new Set(v.proposte.map((x) => x.specie).filter(Boolean))];
+      const ids = names.length ? await this.h.named("species", names) : [];
+      const { species } = await this.h.data({ species: ids.flatMap((x) => x ?? []) });
+      wrong = [];
+      for (const { p, want, rank } of left) for (const g of v.proposte.filter((x) => samePerson(x.chi, p.trainer.name))) {
+        const have = found.get(p.id) ?? [];
+        const no = wrongGoal(g, p.trainer, rank, { seen, species: species[ids[names.indexOf(g.specie)] ?? ""]?.rank ?? null });
+        if (no) wrong.push(no);
+        else if (have.length < (want === "rango" ? 3 : 1) && !have.some((h) => alike(h.text, g.traguardo))) found.set(p.id, [...have, { text: g.traguardo, why: g.perche }]);
       }
+      // Again only for those who got nothing but wrong ones: who has done nothing telling yet waits.
+      left = wrong.length ? left.filter((x) => !found.has(x.p.id)) : [];
+    }
+    this.h.tx(() => {
+      // A turn undone or played meanwhile: undone, there is nothing to propose; played, it still holds.
+      if (this.lastTurn()!.id < upTo.id) return;
+      for (const p of this.players()) {
+        const want = goalDue(p.trainer, upTo.id);
+        const got = (found.get(p.id) ?? []).filter((g) => !p.trainer.goals.some((x) => alike(x, g.text)));
+        if (want === "rango") this.h.table.offerGoals(p.id, upTo.id, { ideas: got.map((g) => g.text), rank: trainerStep(p.trainer)!.to });
+        else if (want) this.h.table.offerGoals(p.id, upTo.id, { offer: got[0] });
+      }
+    });
+  }
+  /** The player's answer. The table hears of a goal accepted, and so does the Master. */
+  answerGoal(trainerId: string, text: string, accept: boolean) {
+    this.h.tx(() => {
+      this.h.table.answerGoal(trainerId, text, accept);
+      const name = this.players().find((p) => p.id === trainerId)!.trainer.name;
+      if (accept && this.told()) this.message("system", `${name} ha un nuovo traguardo: ${text}`, { who: trainerId, meta: { event: "goal" } });
     });
   }
 
@@ -2378,6 +2436,7 @@ export class PokeroleStory {
       round: r && { phase: r.phase, waiting: r.waiting.map((id) => names.get(id) ?? ""), declared: r.declared.map((id) => names.get(id) ?? ""), me: !!trainerId && r.waiting.includes(trainerId), spoken: !!trainerId && r.declared.includes(trainerId) },
       fight: fight?.status === "lotta" ? fight.id : null,
       climb: trainerId ? climbText(this.get("climb")[trainerId]) : null,
+      goal: trainerId ? this.h.table.goalOffer(trainerId) : null,
       can_undo: !!t && t.status !== "running" && (admin || (t.actor_character_id === trainerId && t.mode !== "opening")),
       ...(admin ? { direction: this.get("direction") } : {}),
     };

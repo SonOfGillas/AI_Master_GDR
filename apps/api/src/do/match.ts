@@ -1635,6 +1635,7 @@ export class MatchDO extends DurableObject<Env> {
         pk_plan: (_p, _job, slice) => this.jobs.alongside(this.story.director.runPlan(), PK_LIVE, slice),
         pk_prep: (p, _job, slice) => this.jobs.alongside(this.story.director.runPrep(p.trigger as PrepTrigger), PK_LIVE, slice),
         pk_summary: (_p, _job, slice) => this.jobs.alongside(this.story.summarize(), PK_LIVE, slice),
+        pk_goals: (_p, _job, slice) => this.jobs.alongside(this.story.proposeGoals(), PK_LIVE, slice),
         pk_road: (p, _job, slice) => this.jobs.alongside(this.story.writeRoad(String(p.road)), PK_LIVE, slice),
         pk_oog: (p) => this.story.answer(Number(p.message_id)),
       },
@@ -5856,6 +5857,12 @@ export class MatchDO extends DurableObject<Env> {
   async pkAddGoal(keyHash: string, text: string): Promise<string> {
     await this.pkSettings();
     this.pk.addGoal(this.pkMine(keyHash)!, text);
+    return this.pkView(keyHash);
+  }
+
+  async pkAnswerGoal(keyHash: string, text: string, accept: boolean): Promise<string> {
+    await this.pkSettings();
+    this.story.answerGoal(this.pkMine(keyHash)!, text, accept);
     return this.pkView(keyHash);
   }
 

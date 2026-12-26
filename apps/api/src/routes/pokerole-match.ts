@@ -214,6 +214,7 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
       return text(await stub.pkGoal(player(keyHash), index, (await parseBody(request, GoalBody)).done));
     },
   ],
+  ["POST", "/matches/:id/pokerole/goals/offer", async ({ request, stub, keyHash }) => { const b = await parseBody(request, z.object({ text: Goal, accept: z.boolean() }).strict()); return text(await stub.pkAnswerGoal(player(keyHash), b.text, b.accept)); }],
   ["POST", "/matches/:id/pokerole/goals", async ({ request, stub, keyHash }) => text(await stub.pkAddGoal(player(keyHash), (await parseBody(request, z.object({ text: Goal }))).text))],
   ["GET", "/matches/:id/pokerole/growth", async ({ stub, keyHash }) => text(await stub.pkTrainerGrowth(player(keyHash)))],
   [

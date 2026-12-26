@@ -98,7 +98,7 @@ export function TrainerSheet({ me, table, run, refresh, started, campaignId }) {
         <div>
         <h2>{me.name}</h2>
         <p className="muted">{me.idea} · {AGES[me.age]} · Rango {rankLabel(me.rank)} · {money(me.money)}</p>
-        {me.goals.length >= 3 && me.goals_done.length === me.goals.length && me.rank !== "campione" && <span className="pk-news-tags"><span>Hai raggiunto tutti i traguardi: puoi salire di rango, qui sotto</span></span>}
+        {me.goals_done.length >= Math.max(3, me.goals.filter((g) => !(me.story_goals ?? []).includes(g)).length) && me.rank !== "campione" && <span className="pk-news-tags"><span>Hai raggiunto i traguardi che servono: puoi salire di rango, qui sotto</span></span>}
         </div>
       </div>
       {picking && <FacePicker campaignId={campaignId} value={me.face?.key ?? null} name={me.name} onChange={(key) => run((t) => t.setFace(key))} />}
@@ -119,7 +119,7 @@ export function TrainerSheet({ me, table, run, refresh, started, campaignId }) {
         {me.goals.map((g, i) => (
           <label key={i} className="pk-check goal">
             <input type="checkbox" checked={me.goals_done.includes(i)} onChange={(e) => run((t) => t.goal(i, e.target.checked))} />
-            <span>{g}</span>
+            <span>{g}{me.story_goals?.includes(g) && <small className="muted"> · dalla storia</small>}</span>
           </label>
         ))}
         <TrainerGrowth me={me} table={table} run={run} refresh={refresh} />

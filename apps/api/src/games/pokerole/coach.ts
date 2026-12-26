@@ -169,7 +169,7 @@ export class PokeroleCoach {
     const over = step?.to === "campione" ? 2 : 0;
     const room = (keys: readonly string[], n: number) => Object.fromEntries(keys.map((k) => [k, n]));
     return {
-      rank: t.rank, special_defense: settings.special_defense, ideas: t.goal_ideas ?? [], past_goals: t.past_goals ?? [], spent: { attributes: t.attributes, social: t.social, skills: t.skills },
+      rank: t.rank, special_defense: settings.special_defense, ideas: t.goal_ideas ?? [], unreached: t.goals.filter((_, i) => !t.goals_done.includes(i)), past_goals: t.past_goals ?? [], spent: { attributes: t.attributes, social: t.social, skills: t.skills },
       step: step && {
         ...step, ...trainerSpread(t, step.to),
         room: { attributes: room(TRAINER_ATTRIBUTES, HUMAN.limit - HUMAN.start + over), social: room(SOCIAL, HUMAN.limit - HUMAN.start), skills: room(Object.values(TRAINER_SKILLS).flat(), trainerSpread(t, step.to).points.skill_limit) },

@@ -167,6 +167,7 @@ export const api = {
       storyBattleDo: (body) => request("POST", `${base}/story/battle`, { body, asPlayer: true }),
       moveItem: (body) => request("POST", `${base}/bag`, { body, asPlayer: true }),
       goal: (index, done) => request("PUT", `${base}/goals/${index}`, { body: { done }, asPlayer: true }),
+      answerGoal: (text, accept) => request("POST", `${base}/goals/offer`, { body: { text, accept }, asPlayer: true }),
       addGoal: (text) => request("POST", `${base}/goals`, { body: { text }, asPlayer: true }),
       // Growing (phase 6). `machine`: only what a machine of the bag teaches.
       growth: (id, machine = null) => request("GET", `${base}/pokemon/${id}/growth${machine ? `?machine=${encodeURIComponent(machine)}` : ""}`, as),

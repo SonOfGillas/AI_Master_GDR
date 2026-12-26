@@ -105,6 +105,16 @@ export interface Trainer extends TrainerDraft {
   past_goals?: string[];
   /** What the Master would suggest as the next ones. */
   goal_ideas?: string[];
+  // Goals proposed from the story (goals.ts).
+  /** Waiting for an answer: why it comes from what they did, and the turn it was made at. */
+  goal_offer?: { text: string; why: string; at: number } | null;
+  /** The last turn at which the Master thought of one. */
+  goal_at?: number;
+  /** Among `goals`, those accepted: they count like the others, and never make the climb longer. */
+  story_goals?: string[];
+  goals_refused?: string[];
+  /** The rank `goal_ideas` were thought for. */
+  ideas_for?: Rank;
   /** Gone today of what it wears (powers.ts): charges of the key stone, Z-Moves. A new day gives them back. */
   spent?: { mega?: number; zeta?: number };
   /** The sprite its player chose, with who drew it. */

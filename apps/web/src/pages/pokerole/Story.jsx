@@ -7,7 +7,7 @@ import Contest, { ContestCard } from "./Contest.jsx";
 import { capital, money, search } from "./data.js";
 import { Dice, landing } from "./dice.jsx";
 import { Face } from "./faces.jsx";
-import { EvolutionScene } from "./Growth.jsx";
+import { EvolutionScene, GoalOffer } from "./Growth.jsx";
 import { HpBar, PkImage, TypeTag } from "./parts.jsx";
 import { placeClass, weatherOf } from "./scene.js";
 import God from "./God.jsx";
@@ -145,6 +145,7 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
         </section>
       ))}
       {canPlay && (v.scene.center || v.scene.shop) && <Services scene={v.scene} me={me} table={table} busy={busy} send={(b) => send(b).then((ok) => ok && onChange())} fail={fail} />}
+      {me && v.told && !v.fight && v.goal && <GoalOffer offer={v.goal} full={me.goals.length >= 8} busy={busy || running} onAnswer={(yes) => act(() => table.answerGoal(v.goal.text, yes)).then(onChange)} />}
       {status && <p className={`pk-status ${running ? "thinking" : ""}`} role="status">{status}</p>}
       {canPlay && !god && !checks.length && !(v.contest?.mine && !v.contest.mine.out) && (training
         ? <Training table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setTraining(false))} onClose={() => setTraining(false)} />

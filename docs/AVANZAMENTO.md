@@ -1722,3 +1722,19 @@ L'admin corregge la partita a parole, come in Call of Cthulhu. Che cosa può cam
 La mappa si misurava al netto delle barre di scorrimento e poteva essere più larga della finestra di una tessera: comparivano le barre, la mappa si rimpiccioliva, le barre sparivano, e da capo. Ora la misura comprende le barre e la mappa riempie la finestra senza superarla. A ogni ridisegno, inoltre, non resta più vuota per un istante.
 
 Provata in Chrome su Windows con 136 grandezze di finestra: prima sfarfallava in 45, ora in nessuna.
+
+## Pokérole: traguardi proposti dal Master (26/12/2026)
+
+**Stato:** fatti e provati in locale. Da pubblicare: prima l'API, poi la pagina. Regole nel capitolo 20 di `docs/PIANO_POKEROLE.md`.
+
+| Chiamata | Ingresso | Uscita |
+|---|---|---|
+| Nuova, `pk_goals`, in sottofondo: al più una ogni sei turni per allenatore, o dopo un traguardo raggiunto | 3.500–4.700 misurati, al massimo circa 8.000 | 130–630, massimo 900 |
+| La stessa, rifatta una volta se il server scarta tutto | come sopra | come sopra |
+| Riassunto (V3 → V4): non propone più i traguardi | circa 150 in meno | un po' meno |
+| Piano del turno, narratore, lotte e tutte le altre | invariate | invariate |
+
+### Prove
+
+- API: 440 test. Pagina: test invariati, tutti verdi.
+- Dal vivo in locale con tre personaggi: a un'allenatrice di rango Avanzato che inseguiva uno starter il Master ha proposto altro, adatto al rango. Proposta, accettazione e scheda viste nella pagina a 500 e 1100 di larghezza.

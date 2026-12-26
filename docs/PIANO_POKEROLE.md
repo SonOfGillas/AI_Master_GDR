@@ -408,3 +408,15 @@ Richiesta di Riccardo del 26/12/2026: la stessa God mode di Call of Cthulhu, ada
 - **Il Master riprende.** Dopo ogni correzione racconta la situazione nuova, senza nominarla. Non lo fa se sono cambiati solo regia o piano: non c'è niente di diverso da raccontare. Se si aspettano dadi, una lotta o un concorso, ne tiene conto nel turno dopo.
 - **Niente anticipazioni.** I giocatori leggono solo ciò che cambia sul tavolo. L'istruzione, i fatti segreti, la regia e il piano li vede solo l'admin.
 - **Annulla** toglie la correzione e il suo racconto, anche a lotta in corso.
+
+## 20. Traguardi proposti dal Master
+
+Richiesta di Riccardo del 26/12/2026: il Master propone traguardi nati dalle giocate, all'altezza del rango; il giocatore accetta o rifiuta.
+
+- **Quando.** Al più uno ogni sei turni per allenatore, o al turno dopo un traguardo raggiunto. Mai due proposte insieme, né più di due traguardi della storia ancora aperti. Se le giocate non dicono niente, nessuna proposta.
+- **Da dove nasce.** Una chiamata piccola in sottofondo (`PK_GOALS_V1`): nessuno aspetta. Vede solo ciò che i giocatori sanno, quindi non può anticipare niente.
+- **Misura.** Per ogni rango è scritto che cosa vale un traguardo e che cosa è troppo poco, seguendo quelli suggeriti dal manuale (pp. 30-31). Il modello deve dire per quale rango sarebbe un'impresa.
+- **Controlli del server.** Scarta e fa rifare: imprese di un altro rango, catture di Pokémon troppo deboli o troppo forti, medaglie già vinte o fuori portata, troppe poche specie, traguardi già avuti, raggiunti o rifiutati.
+- **Risposta.** «Accetto» o «No, grazie» nella storia o nella scheda. La vede solo il suo giocatore; il tavolo legge solo i traguardi accettati.
+- **Salire di rango.** Ne servono tre, e almeno tanti quanti se ne è dati il giocatore. Quelli accettati dalla storia contano come gli altri ma non aumentano il numero: accettare non allunga la strada.
+- **Rango nuovo.** Quando un allenatore può salire, il Master prepara fino a tre traguardi per il rango che lo aspetta. Quelli non raggiunti restano scritti nel modulo: si tengono o si tolgono.

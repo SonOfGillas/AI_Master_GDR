@@ -75,7 +75,7 @@ async function game(more: Record<string, { id: string }[]> = {}) {
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
-type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god";
+type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals";
 interface Asked { role: Role; system: string; user: string }
 const SCENARIO = {
   titolo: "La nebbia di Punta Nera", premessa: "Qualcuno spegne i fari.", verita: "SEGRETO-VERITA", inizio: { luogo: "Molo di Punta Nera", momento: "mattina", situazione: "Il faro è spento.", gancio: "Ada ne è la guardiana." },
@@ -106,12 +106,12 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const [system, user] = (JSON.parse(String(init?.body)).messages as { content: string }[]).map((m) => m.content) as [string, string];
-    const role: Role = system.includes("strumento di correzione") ? "god" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
+    const role: Role = system.includes("strumento di correzione") ? "god" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
     const a = { role, system, user };
     asked.push(a);
     const def: Record<Role, () => unknown> = {
       scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.", evolution: () => "Una luce avvolge Fumo.",
-      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD,
+      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD, goals: () => ({ proposte: [] }),
     };
     const out = await (answers[role] ?? def[role])(a);
     if (out instanceof Response) return out;
@@ -1105,11 +1105,11 @@ describe("growing in a match", () => {
     expect((await choose({ type: "let" })).data.message).toContain("dagli un ordine");
   });
 
-  it("what an evolution waits for happens in the story, bonds move with a reason, new goals are proposed", async () => {
+  it("what an evolution waits for happens in the story, bonds move with a reason", async () => {
     let next: object = {};
     const s = await story({
       planner: () => plan(next),
-      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "", fatti: [], legami: [{ pokemon: "Fumo", felicita: 3, lealta: 0, motivo: "Ada lo ha asciugato dopo la pioggia." }, { pokemon: "Nessuno", felicita: 1, lealta: 1, motivo: "x" }], traguardi: [{ chi: "Ada", proposte: ["Riaccendere il faro"] }] }),
+      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "", fatti: [], legami: [{ pokemon: "Fumo", felicita: 3, lealta: 0, motivo: "Ada lo ha asciugato dopo la pioggia." }, { pokemon: "Nessuno", felicita: 1, lealta: 1, motivo: "x" }] }),
     }, false, { more: { ...EXTRA, species: LINE.species.map((x) => (x.id === "brumotto" ? { ...x, evolution_time: null, evolution_how: "Scambio" } : x)) } });
     const g = grow(s);
     expect(s.asked.find((a) => a.role === "planner")!.user).toContain("si evolve con: scambio");
@@ -1129,9 +1129,79 @@ describe("growing in a match", () => {
     expect(asked[0]!.user).toContain("Fumo (di Ada Ferri): Natura allegra, Felicità 2 su 5, Lealtà 2 su 5");
     expect(last(await s.view(), "system")).toMatchObject({ content: "Fumo: Felicità +1, ora 3. Ada lo ha asciugato dopo la pioggia.", meta: { event: "bond" } });
     expect((await call("GET", `${s.base}/pokemon/${s.ta.team[0].id}`, undefined, s.a)).data).toMatchObject({ happiness: 3, loyalty: 2 });
-    expect((await call("GET", `${s.base}/growth`, undefined, s.a)).data.ideas).toEqual(["Riaccendere il faro"]);
-    await call("POST", `${s.base}/goals`, { text: "Riaccendere il faro" }, s.a);
-    expect((await call("GET", `${s.base}/growth`, undefined, s.a)).data.ideas).toEqual([]);
+  });
+});
+
+describe("Goals from the story", () => {
+  const goal = (traguardo: string, over = {}) => ({ chi: "Ada Ferri", traguardo, perche: "Hai promesso a Orsola di pensarci tu.", ...over });
+
+  it("the Master proposes one from what the player does; accepted, it counts; refused, it does not come back", async () => {
+    let next: object[] = [goal("Riaccendere il faro di Punta Nera")];
+    const s = await story({ goals: () => ({ proposte: next }) });
+    const asked = () => s.asked.filter((a) => a.role === "goals");
+    for (let i = 0; i < 4; i++) await s.turn(`Passo ${i}`);
+    expect(asked()).toHaveLength(0);
+    let v = await s.turn("Prometto a Orsola che penserò io al faro");
+    expect(asked()).toHaveLength(1);
+    const { system, user } = asked()[0]!;
+    expect(user).toContain("Prometto a Orsola");
+    expect(user).toContain("SERVE 1 traguardo, per il rango principiante");
+    expect(user).toContain("Troppo poco: comprare qualcosa");
+    // It cannot give away what it does not know.
+    expect(system + user).not.toContain("SEGRETO");
+    v = await s.view();
+    expect(v.goal).toEqual({ text: "Riaccendere il faro di Punta Nera", why: "Hai promesso a Orsola di pensarci tu." });
+    expect((await s.view(s.b)).goal).toBeNull();
+    expect(v.messages.some((m: any) => m.content.includes("Riaccendere"))).toBe(false);
+
+    const answer = (text: string, accept: boolean, key = s.a) => call("POST", `${s.base}/goals/offer`, { text, accept }, key);
+    expect((await answer("Un altro", true)).status).toBe(400);
+    const t = (await answer("Riaccendere il faro di Punta Nera", true)).data.trainers[0];
+    expect([t.goals.at(-1), t.story_goals, t.goal_offer]).toEqual(["Riaccendere il faro di Punta Nera", ["Riaccendere il faro di Punta Nera"], null]);
+    expect(last(await s.view(), "system").content).toBe("Ada Ferri ha un nuovo traguardo: Riaccendere il faro di Punta Nera");
+    expect((await answer("Riaccendere il faro di Punta Nera", true)).status).toBe(400);
+    await s.turn("Vado al faro");
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("Riaccendere il faro di Punta Nera");
+
+    // The next one, refused: said again in other words, it is not offered.
+    next = [goal("Battere Orsola in una gara di barche")];
+    for (let i = 0; i < 5; i++) await s.turn(`Remo ${i}`);
+    expect((await s.view()).goal.text).toBe("Battere Orsola in una gara di barche");
+    const n = (await s.table()).goals.length;
+    await answer("Battere Orsola in una gara di barche", false);
+    expect([(await s.view()).goal, (await s.table()).goals.length]).toEqual([null, n]);
+    next = [goal("Battere Orsola nella gara delle barche")];
+    const before = asked().length;
+    for (let i = 0; i < 6; i++) await s.turn(`Onda ${i}`);
+    expect(asked().length).toBe(before + 2);
+    expect(asked().at(-1)!.user).toContain("che Ada Ferri ha già o ha rifiutato");
+    expect((await s.view()).goal).toBeNull();
+  });
+
+  it("too easy or too hard for the rank is asked again; who can go up gets three for the next one", async () => {
+    let next: object[][] = [];
+    const s = await story({ goals: () => ({ proposte: next.shift() ?? [] }) }, false, { trainer: { goals: ["uno", "due", "tre"] } });
+    await runInDurableObject(s.stub, (i: MatchDO) => {
+      const sql = (i as unknown as { ctx: DurableObjectState }).ctx.storage.sql;
+      for (const r of sql.exec<{ id: string; data_json: string }>("SELECT id, data_json FROM pk_trainers").toArray()) sql.exec("UPDATE pk_trainers SET data_json = ? WHERE id = ?", JSON.stringify({ ...JSON.parse(r.data_json), rank: "avanzato" }), r.id);
+    });
+    next = [[goal("Catturare un Brumotto tutto mio", { genere: "cattura", specie: "Brumotto" })], [goal("Scoprire chi comanda la banda delle lampade")]];
+    for (let i = 0; i < 5; i++) await s.turn(`Passo ${i}`);
+    const asked = s.asked.filter((a) => a.role === "goals");
+    expect(asked).toHaveLength(2);
+    expect(asked[1]!.user).toContain("catturare Brumotto è troppo facile per il rango avanzato");
+    expect((await s.view()).goal.text).toBe("Scoprire chi comanda la banda delle lampade");
+    await call("POST", `${s.base}/goals/offer`, { text: "Scoprire chi comanda la banda delle lampade", accept: true }, s.a);
+
+    // Any three of the four are enough, and the goals of the next rank are thought for it.
+    const growth = async () => (await call("GET", `${s.base}/growth`, undefined, s.a)).data;
+    expect((await growth()).step.why).toBe("mancano ancora 3 traguardi");
+    for (const i of [0, 1, 3]) await call("PUT", `${s.base}/goals/${i}`, { done: true }, s.a);
+    next = [["Vincere il torneo d'inverno", "Trovare la balena di nebbia", "Sfidare il guardiano del nord", "Uno di troppo"].map((x) => goal(x))];
+    await s.turn("Guardo il mare");
+    expect(s.asked.filter((a) => a.role === "goals").at(-1)!.user).toContain("SERVONO 3 traguardi diversi, per il rango esperto");
+    expect(await growth()).toMatchObject({ step: { to: "esperto", why: null }, unreached: ["tre"], ideas: ["Vincere il torneo d'inverno", "Trovare la balena di nebbia", "Sfidare il guardiano del nord"] });
+    expect((await s.view()).goal).toBeNull();
   });
 });
 

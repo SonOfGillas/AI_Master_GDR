@@ -368,13 +368,15 @@ export function trainTogether(drills: Drill[], coach: number, difficulty: number
 
 // ---------- the trainer ----------
 
-/** Goals one must have, all of them reached, to go up a rank. */
+/** Goals to reach to go up a rank: these at least, and as many as one has set oneself. */
 export const GOALS_NEEDED = 3;
 
 export function trainerStep(t: Trainer): Omit<Step, "cost"> | null {
   const to = nextRank(t.rank);
   if (!to) return null;
-  const left = t.goals.length - t.goals_done.length;
+  // One accepted from the story is another way up, not another step: any of them will do.
+  const own = t.goals.filter((g) => !(t.story_goals ?? []).includes(g)).length;
+  const left = Math.max(GOALS_NEEDED, own) - t.goals_done.length;
   const why = t.goals.length < GOALS_NEEDED ? `servono almeno ${GOALS_NEEDED} traguardi: ne ha ${t.goals.length}` : left > 0 ? (left === 1 ? "manca ancora un traguardo" : `mancano ancora ${left} traguardi`) : null;
   return { to, why };
 }
@@ -388,7 +390,7 @@ export function raiseTrainer(t: Trainer, spread: Spread, goals: string[], settin
   for (const k of ["attributes", "social", "skills"] as const) for (const [name, n] of Object.entries(t[k])) if (n > (spread[k][name] ?? 0)) problems.push(`${label(name)} non può scendere`);
   if (goals.length < GOALS_NEEDED) problems.push(`Scegli almeno ${GOALS_NEEDED} traguardi nuovi`);
   if (problems.length) throw bad(problems.join("; "));
-  const next: Trainer = { ...t, ...spread, rank: step.to, goals, goals_done: [], past_goals: [...(t.past_goals ?? []), ...t.goals] };
+  const next: Trainer = { ...t, ...spread, rank: step.to, goals, goals_done: [], past_goals: [...(t.past_goals ?? []), ...t.goals.filter((_, i) => t.goals_done.includes(i))], goal_ideas: [], goal_offer: null, story_goals: [] };
   const [a, z] = [trainerStats(t, settings), trainerStats(next, settings)];
   return { ...next, hp: Math.max(1, t.hp + z.hp - a.hp), will: Math.max(0, t.will + z.will - a.will) };
 }

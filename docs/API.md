@@ -162,6 +162,7 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | `DELETE /matches/:id/pokerole/trainer` | giocatore | Cancella il proprio allenatore, solo prima della storia |
 | `PUT /matches/:id/pokerole/goals/:n` | giocatore | `{ done }` |
 | `POST /matches/:id/pokerole/goals` | giocatore | `{ text }`: aggiunge un traguardo |
+| `POST /matches/:id/pokerole/goals/offer` | giocatore | `{ text, accept }`: risponde al traguardo proposto dal Master (`goal` nella storia: `text`, `why`) |
 | `GET /matches/:id/pokerole/growth` | giocatore | Rango dell'allenatore: che cosa manca, punti da distribuire, traguardi proposti dal Master |
 | `POST /matches/:id/pokerole/growth` | giocatore | `{ spread: { attributes, social, skills }, goals }`: sale di rango, con i traguardi nuovi |
 | `GET /matches/:id/pokerole/training` | giocatore | Chi può allenarsi, in che cosa, con quale probabilità, e il cibo che aiuta |

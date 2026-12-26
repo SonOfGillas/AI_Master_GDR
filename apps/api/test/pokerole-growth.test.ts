@@ -1,3 +1,4 @@
+import { wrongGoal } from "../src/games/pokerole/goals";
 import { describe, expect, it } from "vitest";
 
 import type { MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
@@ -205,6 +206,25 @@ describe("the trainer", () => {
     name: "Ada Ferri", idea: "Guardiana del faro", background: "", age: "adolescente", nature: "calma", attributes: { vitalita: 2, destrezza: 2 }, social: { classe: 2, acume: 2 },
     skills: { rissa: 2, lancio: 2, evasione: 2, natura: 2, empatia: 2 }, goals: ["uno", "due", "tre"], rank: "principiante", money: 0, hp: 5, will: 3, badges: [], goals_done: [0, 1, 2], ...over,
   });
+  it("a goal from the story is another way up, and has the measure of the rank", () => {
+    const t = ada({ goals: ["uno", "due", "tre", "Domare la tempesta"], story_goals: ["Domare la tempesta"], goals_done: [0, 1, 3] });
+    expect(trainerStep(t)!.why).toBeNull();
+    expect(trainerStep({ ...t, story_goals: [] })!.why).toBe("manca ancora un traguardo");
+    const ask = (over: object, rank: "principiante" | "avanzato" = "avanzato", species: "principiante" | "avanzato" | "maestro" | null = null) =>
+      wrongGoal({ chi: "Ada", traguardo: "Liberare il delta dai bracconieri", perche: "", genere: "", specie: "", rango: null, medaglie: 0, specie_viste: 0, ...over }, ada({ badges: ["a", "b", "c", "d", "e"], goals_refused: ["Vincere quattro medaglie"] }), rank, { seen: 12, species });
+    expect(ask({})).toBeNull();
+    expect(ask({ rango: "principiante" })).toContain("troppo poco");
+    expect(ask({ rango: "maestro" })).toContain("troppo per");
+    expect(ask({ genere: "cattura", specie: "Brumotto" }, "avanzato", "principiante")).toContain("troppo facile");
+    expect(ask({ genere: "cattura", specie: "Brumotto" }, "principiante", "principiante")).toBeNull();
+    expect(ask({ genere: "cattura", specie: "Brumotto" }, "avanzato", "maestro")).toContain("è troppo per");
+    expect(ask({ medaglie: 5 })).toContain("ha già 5 medaglie");
+    expect(ask({ medaglie: 8, traguardo: "Vincere otto medaglie" })).toBeNull();
+    expect(ask({ medaglie: 8 }, "principiante")).toContain("non sono un traguardo");
+    expect(ask({ specie_viste: 20 })).toContain("sono poche");
+    expect(ask({ traguardo: "Vincere quattro medaglie vere" })).toContain("ha rifiutato");
+  });
+
   it("goes up when every goal is reached, with new points and new goals", () => {
     expect(trainerStep(ada({ goals_done: [0] }))!.why).toBe("mancano ancora 2 traguardi");
     expect(trainerStep(ada({ goals: ["uno"], goals_done: [0] }))!.why).toContain("almeno 3");

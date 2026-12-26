@@ -98,8 +98,6 @@ export const SummarySchema = z.object({
   fatti: List(Text(300), 40),
   /** How the bonds have moved, one step at most, each with its reason. */
   legami: List(z.object({ pokemon: Text(60), felicita: Bond, lealta: Bond, motivo: Text(160) }), 6),
-  /** New goals the story suggests: the player decides. */
-  traguardi: List(z.object({ chi: Text(60), proposte: List(Text(160), 3) }), 6),
 });
 
 export function parse<T extends z.ZodTypeAny>(schema: T, raw: unknown): { ok: true; value: z.infer<T> } | { ok: false; error: string } {
