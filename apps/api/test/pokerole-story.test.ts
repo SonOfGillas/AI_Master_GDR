@@ -75,7 +75,7 @@ async function game(more: Record<string, { id: string }[]> = {}) {
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
-type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals";
+type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals" | "research";
 interface Asked { role: Role; system: string; user: string }
 const SCENARIO = {
   titolo: "La nebbia di Punta Nera", premessa: "Qualcuno spegne i fari.", verita: "SEGRETO-VERITA", inizio: { luogo: "Molo di Punta Nera", momento: "mattina", situazione: "Il faro è spento.", gancio: "Ada ne è la guardiana." },
@@ -106,12 +106,12 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const [system, user] = (JSON.parse(String(init?.body)).messages as { content: string }[]).map((m) => m.content) as [string, string];
-    const role: Role = system.includes("strumento di correzione") ? "god" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
+    const role: Role = system.includes("strumento di correzione") ? "god" : system.includes("Sei l'archivista del Master") ? "research" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
     const a = { role, system, user };
     asked.push(a);
     const def: Record<Role, () => unknown> = {
       scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.", evolution: () => "Una luce avvolge Fumo.",
-      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD, goals: () => ({ proposte: [] }),
+      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD, goals: () => ({ proposte: [] }), research: () => ({ sezioni: [], cerca: [] }),
     };
     const out = await (answers[role] ?? def[role])(a);
     if (out instanceof Response) return out;
@@ -720,7 +720,48 @@ describe("the story in a match", () => {
     expect((await call("POST", `/admin/matches/${g.m}/pokerole/story`, { do: "start", script: "Il guardiano dorme.\nTESTO-IN-FONDO" })).status).toBe(200);
     await drainJobs(stub);
     for (const i of [0, 1, 2]) expect(asked[i]!.user).toContain("TESTO-IN-FONDO");
-    expect(asked[3]!.user).not.toContain("TESTO-IN-FONDO");
+    // A turn reads the pages about what is happening.
+    expect(asked[3]!.user.split("<archivio>")[1]!.split("</archivio>")[0]).toContain("TESTO-IN-FONDO");
+    expect(asked[4]!.user).not.toContain("TESTO-IN-FONDO");
+  });
+
+  it("a very long script is never cut: who writes the plan reads it whole, the others find their pages in it", async () => {
+    const g = await game();
+    await call("POST", `${g.base}/trainer`, body(), g.a);
+    const filler = Array.from({ length: 260 }, (_, i) => `## Cronaca ${i}\n\n${"Il vento gira tra le case e nessuno parla. ".repeat(24)}`).join("\n\n");
+    const script = `# La campagna\n\n## Punta Nera\n\nPAGINA-LUOGO Il molo è vuoto.\n\n${filler}\n\n# Le persone\n\n## Orsola Vento, la guardiana\n\nPAGINA-ORSOLA Parla piano.\n\n- **Nasconde:** ha rubato lei le lampade del faro.\n\n## Mirta Sole, la postina\n\nPAGINA-MIRTA Ha gli stivali infangati.\n\n# Pokémon selvatici per zona\n\n## Bosco Fioco\n\nPAGINA-SELVATICI Nebulone, Brumotto.\n\n# Le vie\n\nPAGINA-VIE Da Punta Nera al Bosco Fioco un giorno, verso est.\n\n# Il finale\n\nPAGINA-FINALE`;
+    expect(script.length).toBeGreaterThan(260_000);
+    const asked = model({
+      plan: ({ user }) => (user.includes("## Cronaca 200") ? new Response("too long", { status: 400 }) : LONG),
+      research: ({ user }) => ({ sezioni: [Number(/(\d+)\. Mirta Sole/.exec(user)![1]), "1. La campagna", "900"], cerca: ["selvatici Bosco Fioco"] }),
+      prep: ({ user }) => ({ ...PREP, scene: PREP.scene.map((s) => ({ ...s, sezioni: [`[${/(\d+)\. Mirta Sole/.exec(user)![1]}]`] })) }),
+      planner: () => plan({ scena: { luogo: "Molo di Punta Nera", area: "Punta Nera", ambiente: "acqua", presenti: ["Orsola, la guardiana"] } }),
+    });
+    const stub = env.MATCH.get(env.MATCH.idFromName(g.m));
+    expect((await call("POST", `/admin/matches/${g.m}/pokerole/story`, { do: "start", script })).status).toBe(200);
+    await drainJobs(stub);
+    const of = (role: Role) => asked.filter((a) => a.role === role).map((a) => a.user);
+    expect(of("scenario")[0]).toContain("PAGINA-FINALE");
+    // Refused by a provider with a smaller window: once more, with the chosen sections.
+    for (const x of ["## Cronaca 200", "PAGINA-FINALE"]) expect(of("plan")[0]).toContain(x);
+    expect(of("plan").at(-1)).not.toContain("## Cronaca 200");
+    expect(of("plan").at(-1)).toContain("PAGINA-MIRTA");
+    const prep = of("prep")[0]!;
+    for (const x of ["PAGINA-MIRTA", "PAGINA-SELVATICI", "PAGINA-LUOGO", "Il finale"]) expect(prep).toContain(x);
+    expect(prep).not.toContain("## Cronaca 200");
+    for (const x of ["PAGINA-FINALE", "Il vento gira tra le case"]) expect(of("research")[0]).not.toContain(x);
+    // The next turn: who is here, where, who the scene is about; on the way, the roads and who lives there.
+    await call("POST", `${g.base}/story`, { do: "say", text: "Vado nel Bosco Fioco con lei" }, g.a);
+    await drainJobs(stub);
+    const turn = of("planner").at(-1)!.split("<archivio>")[1]!.split("</archivio>")[0]!;
+    for (const x of ["PAGINA-ORSOLA", "PAGINA-LUOGO", "PAGINA-MIRTA", "PAGINA-SELVATICI", "PAGINA-VIE"]) expect(turn).toContain(x);
+    expect(turn.length / 3.5).toBeLessThan(6_300);
+    expect(of("narrator").join()).not.toContain("PAGINA-");
+    const secret = (await call("GET", `/admin/matches/${g.m}/pokerole/story`)).data;
+    expect(secret.archive).toMatchObject({ read: expect.arrayContaining(["Le persone > Orsola Vento, la guardiana"]) });
+    expect(JSON.stringify((await call("GET", `${g.base}/story`, undefined, g.a)).data)).not.toContain("PAGINA-");
+    // Every card has its meaning too, for the search.
+    await runInDurableObject(stub, (_i, s) => expect(s.storage.sql.exec("SELECT count(*) AS n FROM pk_cards WHERE quiet = 0 AND emb IS NULL").one().n).toBe(0));
   });
 
   it("scenes and clocks move with the turns, and go back with them", async () => {

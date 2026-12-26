@@ -1738,3 +1738,25 @@ Provata in Chrome su Windows con 136 grandezze di finestra: prima sfarfallava in
 
 - API: 440 test. Pagina: test invariati, tutti verdi.
 - Dal vivo in locale con tre personaggi: a un'allenatrice di rango Avanzato che inseguiva uno starter il Master ha proposto altro, adatto al rango. Proposta, accettazione e scheda viste nella pagina a 500 e 1100 di larghezza.
+
+## Pokérole: l'archivio del copione (26/12/2026)
+
+**Stato:** fatto e provato in locale. Da pubblicare: prima l'API (schema v16, si aggiorna da solo), poi la pagina. Regole nel capitolo 21 di `docs/PIANO_POKEROLE.md`.
+
+Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede).
+
+| Chiamata | Ingresso | Uscita |
+|---|---|---|
+| Scenario (V4 → V5), una volta: copione intero | 163.000 misurati, massimo circa 325.000 (prima 60.000 di copione) | 9.200, massimo 20.000 |
+| Master plan, all'inizio, ogni 30 turni o a una svolta: copione intero | 173.000 misurati, massimo circa 410.000 (prima circa 145.000) | 4.300, massimo 12.000 |
+| Nuova, `pk_research`: sceglie le sezioni, prima di ogni preparazione, solo per copioni oltre 60.000 token | 8.200, massimo circa 22.000 | 600, massimo 700 |
+| Preparazione (V2 → V3): sezioni scelte, fino a 45.000, più l'indice | 41.000 misurati, massimo come prima, circa 145.000 | 6.400, massimo 16.000 |
+| Piano del turno (V9 → V10): fino a 6.000 di schede in più, per ogni avventura con copione | 20.500 in media, 23.100 il più alto | invariata |
+| Narratore, lotte, riassunti, traguardi, strade e tutte le altre | invariate | invariate |
+
+### Prove
+
+- API: 444 test. Pagina: test invariati, tutti verdi.
+- Dal vivo in locale: apertura e cinque turni, anche fuori dalla strada prevista. Trovati da soli i capitoli, le otto palestre, le persone, i luoghi, le distanze e i legami personali.
+- La ricerca per significato in locale non c'è: provata solo nei test, con un modello finto. In produzione usa lo stesso modello già in uso per i manuali.
+- Aggiunti i buoi agli animali comuni che non esistono.

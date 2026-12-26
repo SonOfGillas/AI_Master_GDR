@@ -420,3 +420,18 @@ Richiesta di Riccardo del 26/12/2026: il Master propone traguardi nati dalle gio
 - **Risposta.** «Accetto» o «No, grazie» nella storia o nella scheda. La vede solo il suo giocatore; il tavolo legge solo i traguardi accettati.
 - **Salire di rango.** Ne servono tre, e almeno tanti quanti se ne è dati il giocatore. Quelli accettati dalla storia contano come gli altri ma non aumentano il numero: accettare non allunga la strada.
 - **Rango nuovo.** Quando un allenatore può salire, il Master prepara fino a tre traguardi per il rango che lo aspetta. Quelli non raggiunti restano scritti nel modulo: si tengono o si tolgono.
+
+## 21. L'archivio del copione
+
+Richiesta di Riccardo del 26/12/2026: una campagna lunga, con informazioni sparse tra trama, personaggi, luoghi e Pokémon di zona, non si taglia. Il Master deve trovare da solo ciò che gli serve; chi scrive il master plan vede tutto il testo.
+
+- **Il testo resta intero.** Fino a 1.000.000 di caratteri. Oltre, la pagina lo dice e non salva: non taglia mai. All'avvio della storia il copione viene diviso ai suoi titoli in sezioni, e le sezioni lunghe in schede di circa 900 token. Ogni riga sta in una scheda; una tabella spezzata ripete l'intestazione. Senza titoli si usano le righe come «Atto II» o i paragrafi.
+- **Ricerca.** Per parole (FTS5, il titolo pesa di più) e per significato (bge-m3, calcolato in sottofondo), fuse insieme. Se il significato non è disponibile bastano le parole.
+- **Scenario e master plan** leggono il copione intero. Se un fornitore rifiuta un testo così lungo, il piano si rifà con le sezioni scelte dall'archivio.
+- **Preparazione delle scene.** Fino a 60.000 token legge tutto. Oltre, una chiamata piccola (`PK_RESEARCH_V1`) sceglie dall'indice dei titoli le sezioni che servono; il server aggiunge il capitolo in corso, il successivo e le persone della scena. Ogni scena preparata annota le sue sezioni.
+- **Turno.** Riceve fino a 6.000 token di schede: ciò che dicono i giocatori, chi è presente, il posto, la scena preparata, i selvatici dei luoghi nominati, le strade se qualcuno si mette in viaggio. Vale per ogni copione, anche corto.
+- **Pokémon.** Le specie scritte nelle schede pescate sono ammesse come se la storia le avesse nominate.
+- **Niente spoiler.** Le schede le legge solo chi pianifica il turno, mai il narratore. Le righe «Nasconde», «Segreto», «Verità» entrano fra le cose che un invito o una presentazione non può rivelare.
+- **Le immagini** non si leggono: il loro contenuto va scritto nel copione, in una sezione sua.
+- **Per l'admin.** «Avventure e personaggi» dice in quante sezioni è diviso il copione; «Regia», alla voce Scenario, quali pagine ha riletto l'ultimo turno.
+- **Storie già cominciate.** L'archivio nasce al primo turno dopo l'aggiornamento.

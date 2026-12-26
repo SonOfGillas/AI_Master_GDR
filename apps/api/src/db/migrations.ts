@@ -408,4 +408,12 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   ALTER TABLE pk_snapshots ADD COLUMN after_json TEXT;
   ALTER TABLE pk_snapshots ADD COLUMN battles_json TEXT;
   `,
+  // v16 — Pokérole's archive (games/pokerole/archive.ts): the admin's script, whole, in cards to be searched.
+  `
+  CREATE TABLE pk_cards (
+    id INTEGER PRIMARY KEY, sec INTEGER NOT NULL, part INTEGER NOT NULL, depth INTEGER NOT NULL, title TEXT NOT NULL, path TEXT NOT NULL,
+    text TEXT NOT NULL, tokens INTEGER NOT NULL, quiet INTEGER NOT NULL DEFAULT 0, emb BLOB, emb_model TEXT);
+  CREATE INDEX pk_cards_by_section ON pk_cards (sec, part);
+  CREATE VIRTUAL TABLE pk_cards_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');
+  `,
 ];

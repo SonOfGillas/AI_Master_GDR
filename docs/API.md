@@ -188,7 +188,7 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | `GET /matches/:id/pokerole/trainer/ready` | giocatore | I personaggi pronti di questa partita: `{ characters: [{ id, name, idea, blurb, background, rank, team, taken }] }` |
 | `POST /matches/:id/pokerole/trainer/ready` | giocatore | `{ character }`: lo gioca. 409 se lo ha già preso un altro |
 | `PUT /admin/matches/:id/pokerole/adventure` | admin | `{ adventure }`, `null` per toglierla. Solo prima che la storia cominci |
-| `GET`, `POST /admin/campaigns/:c/pokerole/adventures` | admin | Avventure e personaggi pronti; `{ title, intro, notes, script }` per crearne una |
+| `GET`, `POST /admin/campaigns/:c/pokerole/adventures` | admin | Avventure e personaggi pronti, con lunghezza (`script`) e sezioni (`sections`) del copione; `{ title, intro, notes, script }` per crearne una, copione fino a 1.000.000 di caratteri |
 | `GET`, `PUT`, `DELETE /admin/campaigns/:c/pokerole/adventures/:id` | admin | Una avventura intera, con copione. Cancellata, i suoi personaggi restano liberi |
 | `POST /admin/campaigns/:c/pokerole/premades`, `GET`, `PUT`, `DELETE …/premades/:id` | admin | `{ adventure, blurb, face, trainer, team, box, bag }`, con nomi o id. La risposta elenca in `warnings` ciò che esce dalle regole di creazione. Di un Pokémon bastano `species` e `rank` |
 | `POST /admin/campaigns/:c/pokerole/premades/:id/pokemon` | admin | `{ species, rank }`: aggiunge un Pokémon già pronto |
@@ -210,6 +210,6 @@ Solo per le partite `pokerole3`: nelle altre rispondono `wrong_game`. Ogni modif
 | `POST /matches/:id/pokerole/story/battle` | giocatore | `{ do: "choose", seq, choice }`, `{ do: "undo" \| "close", seq }`, `{ do: "react", reactions }`, `{ do: "ball", seq, item, target? }` a lotta vinta, `{ do: "auto", on }` (il server sceglie per chi è assente) |
 | `GET /matches/:id/pokerole/story/battle/:trainerId` | chi è nel gioco | La lotta di un compagno, senza scelte |
 | `GET /admin/matches/:id/pokerole/story` | admin | Scenario, memoria, spesa, errore dell'ultimo master plan. `god`: `last` (ultime cinque correzioni: `instruction`, `answer`, `done`, `failed`), `rules` e `course` (indicazioni di regia e di piano) |
-| `POST /admin/matches/:id/pokerole/story` | admin | `{ do: "start", notes, script? }` (`script`: uno scenario proprio, fino a 200.000 caratteri), `{ do: "direct", text }`, `{ do: "god", text }` (God mode: corregge ciò che `text` dice; il turno ha `mode: "god"`, poi `"resume"`), `{ do: "proceed" \| "undo" \| "again" \| "retry" }`, `{ do: "stop", trainer }` (interrompe la lotta di quell'allenatore, senza vincitori), `{ do: "auto", trainer, on }` |
+| `POST /admin/matches/:id/pokerole/story` | admin | `{ do: "start", notes, script? }` (`script`: uno scenario proprio, fino a 1.000.000 di caratteri), `{ do: "direct", text }`, `{ do: "god", text }` (God mode: corregge ciò che `text` dice; il turno ha `mode: "god"`, poi `"resume"`), `{ do: "proceed" \| "undo" \| "again" \| "retry" }`, `{ do: "stop", trainer }` (interrompe la lotta di quell'allenatore, senza vincitori), `{ do: "auto", trainer, on }` |
 
 Master plan e preparazione usano le stesse rotte di Call of Cthulhu: `/admin/matches/:id/master-plan`, `/master-plan/update`, `/session-prep`. Prima dell'avvio della storia le richieste di rifarli rispondono `400`.

@@ -1635,6 +1635,7 @@ export class MatchDO extends DurableObject<Env> {
         pk_plan: (_p, _job, slice) => this.jobs.alongside(this.story.director.runPlan(), PK_LIVE, slice),
         pk_prep: (p, _job, slice) => this.jobs.alongside(this.story.director.runPrep(p.trigger as PrepTrigger), PK_LIVE, slice),
         pk_summary: (_p, _job, slice) => this.jobs.alongside(this.story.summarize(), PK_LIVE, slice),
+        pk_embed: (_p, _job, slice) => this.jobs.alongside(this.story.director.embed(), PK_LIVE, slice),
         pk_goals: (_p, _job, slice) => this.jobs.alongside(this.story.proposeGoals(), PK_LIVE, slice),
         pk_road: (p, _job, slice) => this.jobs.alongside(this.story.writeRoad(String(p.road)), PK_LIVE, slice),
         pk_oog: (p) => this.story.answer(Number(p.message_id)),
@@ -5999,6 +6000,7 @@ export class MatchDO extends DurableObject<Env> {
       family: async (id) => JSON.parse(await this.campaign().pkLine(id)) as SpeciesEntry[], teachable: (types, power) => this.campaign().pkTeachable(types, power), shop: async () => this.campaign().pkShop(),
       running: () => this.runningTurn(), fail: (id, error) => this.failTurn(id, error), turnInfo: () => this.turnStatus(),
       notify: (text, checks, challenged) => this.pushAfterMaster(text, checks, challenged), turnOf: (id, round) => this.pushBattleTurn(id, round), remind: () => void this.armReminder(false),
+      embedder: embedderFor(this.env),
     };
   }
   /** Tests replace the dice. */

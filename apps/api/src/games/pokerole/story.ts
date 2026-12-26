@@ -11,6 +11,7 @@ import type { ItemEntry, Kind, SpeciesEntry } from "./data";
 import { foeCount, foeRank, groupRank, hordeCount, keyOf, type Habitat, outcomeOf, OUTCOME, pokemonCheck, prizeMoney, trainerCheck, trainingPoints, typesOf, type Level, type Outcome } from "./encounters";
 import { contestOver, contestView, finished, liked, openContest, perform, PHASES, purse, ranking, showDice, SHOWS, type Contest, type Showing } from "./contest";
 import type { Order } from "./opponent";
+import type { Embed } from "./archive";
 import { askJson, firstLines, lastLines, type Llm } from "./calls";
 import { PokeroleCoach, type GrowAct } from "./coach";
 import { Director, type Fronts, type Where } from "./direction";
@@ -98,6 +99,7 @@ export interface Host {
   turnOf(trainerId: string, round: number): void;
   /** The daily reminder starts to count when someone has spoken. */
   remind(): void;
+  embedder: Embed | null;
 }
 
 interface Scene { luogo: string; momento: string; meteo: string; presenti: string[]; ambiente: string | null; centro: boolean; negozio: boolean; hours: number }
@@ -222,6 +224,7 @@ export class PokeroleStory {
       memory: () => this.get("memory"), recent: () => this.recent(new Set()), place: () => this.sceneText(this.players()),
       fronts: (next) => (next && this.set("fronts", next), next ?? this.get("fronts")),
       where: (next) => (next !== undefined && this.set("where", next), next === undefined ? this.get("where") : next),
+      embedder: h.embedder,
     });
   }
   private get sql() {
@@ -1001,7 +1004,7 @@ export class PokeroleStory {
           const dex = await this.dexOf(players);
           const asking = this.asking(players, settings, 0);
           const cast = await this.casting(plan, players, dex, asking);
-          const fx = await this.resolve(plan, players, dex, settings, this.clock(), `${instruction} ${op.tipo === "concorso" ? "" : op.specie.join(" ")}`, cast, []);
+          const fx = await this.resolve(plan, players, dex, settings, this.clock(), `${instruction} ${op.tipo === "concorso" ? "" : op.specie.join(" ")}`, cast, [], "");
           if (fx.contest) {
             this.set("contest", { ...fx.contest, age: 0 });
             return did(`Si apre il concorso «${fx.contest.name}» per ${chi.map((p) => p.trainer.name).join(" e ")}`);
@@ -1285,8 +1288,18 @@ export class PokeroleStory {
     // The well-known people of this world: who is here or spoken of, and a few this place could bring.
     const asking = this.asking(players, settings, turn.id);
     const world = await this.h.around({ ...asking, text: `${action}\n${direction.join("\n")}\n${recent.slice(-3).join("\n")}`, most: turn.mode === "opening" || this.get("encounters").length ? 0 : NEAR });
+    // The pages of the admin's script about what is happening: who, where, what the players are after.
+    const { luogo, presenti } = this.get("scene");
+    const area = this.get("map").areas.find((a) => a.id === this.get("map").here)?.name ?? "";
+    const opening = turn.mode === "opening" ? this.director.openingText() : "";
+    const lastTold = recent.filter((l) => l.startsWith("[Master]")).at(-1) ?? "";
+    const archive = await this.director.cards({
+      names: presenti.map(shortName), places: [...new Set([area, luogo.split(/[,(]/)[0]!, opening.split(". ")[0]!].filter(Boolean))],
+      action: opening || plays.map((m) => m.content).join("\n") || action, around: `${luogo} ${area}\n${direction.join("\n")}\n${lastTold.slice(-900)}`,
+    });
     const blocks: Block[] = [
       ...this.director.forTurn([...this.get("scene").presenti, ...names]),
+      block("archivio", archive.text),
       block("allenatori", firstLines(cards.split("\n"), LIMITS.trainers)),
       block("riassunto", firstLines(memory.summary.split("\n"), LIMITS.summary)),
       block("fatti", lastLines(memory.facts.map((f) => `- ${f}`), LIMITS.facts)),
@@ -1326,7 +1339,7 @@ export class PokeroleStory {
       if (problem || p.lotta || !/\b(accett\p{L}* la (sua )?sfida|pront[oaie] a(lla)? lott\p{L}*)/iu.test(p.invito) || this.get("encounters").some((e) => e.kind === "trainer")) return problem;
       return "qualcuno sfida un allenatore ma \"lotta\" è vuota: compilala, con \"presentazione\" e \"battuta\"";
     });
-    this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })) }), turn.id);
+    this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })), archive: [...new Set(archive.cards.map((c) => c.path))] }), turn.id);
 
     // The dice first: nothing is told until they are on the table.
     const asked = rolled || turn.mode === "opening" || (resuming && !plays.length) ? [] : this.checksOf(plan, players, dex, settings, `${recent.join("\n")}\n${action}`, acting);
@@ -1350,7 +1363,7 @@ export class PokeroleStory {
     const time = { from: begins, to: from === null ? begins : Math.max(advance(begins, plan), trained.length ? begins + SESSION_HOURS * 60 : 0) };
     plan.ore = Math.floor((time.to - time.from) / 60);
     const cast = await this.casting(plan, players, dex, { ...asking, shown: [...world.here, ...world.near].map((p) => p.id) });
-    const secrets = [...this.director.hidden(), ...(plan.segreto_trovato ? [] : roadSecrets(this.get("map"))), ...[...world.here, ...cast.flatMap((c) => c.person ?? [])].flatMap((p) => p.secret ?? [])];
+    const secrets = [...this.director.hidden(), ...this.director.hiddenIn(archive.cards), ...(plan.segreto_trovato ? [] : roadSecrets(this.get("map"))), ...[...world.here, ...cast.flatMap((c) => c.person ?? [])].flatMap((p) => p.secret ?? [])];
     // What a player wrote about the Balls holds, whatever the plan says.
     for (const p of players) {
       const mine = plays.filter((m) => m.character_id === p.id).map((m) => m.content).join("\n");
@@ -1370,7 +1383,7 @@ export class PokeroleStory {
       return p.team.filter((m) => !out.includes(m.id)).map((m) => m.pokemon.nickname || (dex.species[m.pokemon.species]?.full_name ?? ""));
     });
     plan.pokemon = plan.pokemon.filter((x) => !inside.some((n) => n && samePerson(n, x.nome)));
-    const effects = await this.resolve(plan, players, dex, settings, time.to, [...recent, action, scene].join("\n"), cast, secrets);
+    const effects = await this.resolve(plan, players, dex, settings, time.to, [...recent, action, scene].join("\n"), cast, secrets, archive.text);
     freshen(plan, past);
     plan.invito = effects.rename(safeInvite(plan.invito, secrets, [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n"), names));
     this.step(turn.id, "narrate");
@@ -1644,7 +1657,7 @@ export class PokeroleStory {
   }
 
   /** What the plan asks for, turned into real things of the game. Nothing is written yet. */
-  private async resolve(plan: Plan, players: Party[], dex: Dex, settings: PokeroleSettings, clock: number, known: string, cast: Cast, secrets: string[]): Promise<Effects> {
+  private async resolve(plan: Plan, players: Party[], dex: Dex, settings: PokeroleSettings, clock: number, known: string, cast: Cast, secrets: string[], script: string): Promise<Effects> {
     const encounters: Encounter[] = [];
     const rename = (t: string) => swaps.reduce((s, [a, z]) => s.replace(new RegExp(`(?<![\\p{L}])${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "giu"), z), t);
     const looks = new Map<string, string>();
@@ -1663,7 +1676,7 @@ export class PokeroleStory {
       if (e) kept.add(e.id);
       return !!e;
     };
-    const mentioned = (name: string) => new RegExp(`(?<![\\p{L}])${name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "iu").test(known);
+    const mentioned = (name: string) => new RegExp(`(?<![\\p{L}])${name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "iu").test(`${known}\n${script}`);
     const add = async (o: { chi: string; specie: string[]; livello: Level; obbligata: boolean; campo?: Challenge | null; presentazione?: string; battuta?: string; gara?: Cup | null; medaglia?: string; tipo?: string; doppia?: boolean }, opponent: string | null, asked: number) => {
       const fit = (p: Party) => p.team.filter((x) => x.pokemon.hp > 0).length;
       // Nobody can fight: no battle is thrown at them.
@@ -2467,7 +2480,9 @@ export class PokeroleStory {
   secrets() {
     const { scenario, notes, memory, direction } = { scenario: this.director.scenario(), notes: this.get("notes"), memory: this.get("memory"), direction: this.get("direction") };
     const usage = this.sql.exec("SELECT role, count(*) AS calls, sum(prompt_tokens) AS input, sum(completion_tokens) AS output, sum(cost_usd) AS cost FROM usage_log GROUP BY role ORDER BY role").toArray();
-    return { scenario, script: this.director.script().length, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
+    const read = this.sql.exec<{ context_json: string | null }>("SELECT context_json FROM turns WHERE status = 'done' AND context_json IS NOT NULL ORDER BY id DESC LIMIT 1").toArray()[0]?.context_json;
+    const archive = { ...this.director.archive.size(), read: read ? ((JSON.parse(read) as { archive?: string[] }).archive ?? []) : [] };
+    return { scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
   }
 }
 

@@ -1,12 +1,14 @@
-import type { z } from "zod";
+import { z } from "zod";
 
 import { block, render } from "../../context/budget";
 import { currentScene, prepMarkdown, PrepSchema, renderPrepForTurn, type Prep, type PrepRow, type PrepTrigger, type Scene } from "../../match/prep";
+import { LlmError } from "../../llm/client";
 import { applyLocks, FRONT_PREFIX, frontsFromPlan, MasterPlanSchema, planMarkdown, renderFronts, renderLongTermForTurn, type Front, type LockedPlan, type PlanRow, type PlanTrigger } from "../../match/turn";
 import { estimateTokens } from "../../text/normalize";
+import { Archive, secretsIn, type Card, type Embed, type Wanted } from "./archive";
 import { askJson, firstLines, lastLines, type Llm } from "./calls";
-import { ScenarioSchema, type Plan, type Scenario } from "./plan";
-import { MASTER_PLAN, SCENARIO, SESSION_PREP } from "./prompts";
+import { ResearchSchema, ScenarioSchema, type Plan, type Scenario } from "./plan";
+import { MASTER_PLAN, RESEARCH, SCENARIO, SESSION_PREP } from "./prompts";
 
 // Where the story goes (Riccardo, 23/12/2026: "chiamate strutturate come per Call of Cthulhu, con la preparazione
 // della sessione e il master_plan su tutto lo scenario"). Three levels above the single turn:
@@ -18,15 +20,19 @@ import { MASTER_PLAN, SCENARIO, SESSION_PREP } from "./prompts";
 
 /** Tokens of each part (docs/AVANZAMENTO.md). The two wide calls are rare. */
 export const WIDE = {
-  /** The admin's own text, whole. */
-  script: 60_000,
+  /**
+   * The admin's own text. The scenario and the master plan read it whole, as in Call of Cthulhu (Riccardo,
+   * 26/12/2026: "in modo che veda gran parte dello scenario se non tutto"); the preparation does up to `script`,
+   * and of a longer one it reads the sections it chooses from the index.
+   */
+  whole: 320_000, script: 60_000, chosen: 45_000, index: 12_000,
   scenario: 13_000, episodes: 30_000, summary: 1_100, facts: 6_000, people: 5_000, trainers: 5_000, recent: 12_000, previousPlan: 6_000, longTerm: 6_000, prep: 5_000,
 } as const;
 /** What a turn gets of all this. */
-export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, prep: 4_000 } as const;
-export const WIDE_OUT = { scenario: 20_000, plan: 12_000, prep: 16_000 } as const;
-/** Characters of a scenario the admin brings along. */
-export const SCRIPT_MAX = 200_000;
+export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, prep: 4_000, archive: 6_000 } as const;
+export const WIDE_OUT = { scenario: 20_000, plan: 12_000, prep: 16_000, research: 700 } as const;
+/** Characters of a scenario the admin brings along: all of it fits in `WIDE.whole`. */
+export const SCRIPT_MAX = 1_000_000;
 
 /** Story turns between two plans, between two preparations, and the fewest before an unforced preparation. */
 const PLAN_EVERY = 30;
@@ -55,13 +61,25 @@ export interface Desk {
   place(): string;
   fronts(next?: Fronts): Fronts;
   where(next?: Where | null): Where | null;
+  /** To search the script by meaning too; null: by words alone. */
+  embedder: Embed | null;
 }
+
+/** The section numbers of a scene as the model writes them: "12", "[12]", "12. Il faro". */
+const PkPrepSchema = z.preprocess((v) => {
+  const p = v as { scene?: unknown } | null;
+  if (!p || !Array.isArray(p.scene)) return v;
+  return { ...p, scene: p.scene.map((s) => (s && typeof s === "object" ? { ...s, sezioni: [(s as { sezioni?: unknown }).sezioni ?? []].flat().flatMap((n) => /\d+/.exec(String(n))?.[0] ?? []).map(Number) } : s)) };
+}, PrepSchema);
 
 const now = () => new Date().toISOString();
 const list = (title: string, xs: string[]) => (xs.length ? `${title}: ${xs.join("; ")}` : "");
 
 export class Director {
-  constructor(private d: Desk) {}
+  readonly archive: Archive;
+  constructor(private d: Desk) {
+    this.archive = new Archive(d.sql, d.tx, d.embedder);
+  }
   private get sql() {
     return this.d.sql;
   }
@@ -113,6 +131,8 @@ export class Director {
   begin(script: string) {
     for (const k of ["pk_scenario", "plan_trigger", "plan_deviation", "prep_pending", "prep_error", "prep_notes", "prep_off_plan_runs", "plan_error"]) this.setMeta(k, null);
     this.setMeta("pk_script", script || null);
+    this.archive.forget();
+    this.filed();
     this.sql.exec("DELETE FROM master_plans");
     this.sql.exec("DELETE FROM session_preps");
   }
@@ -123,7 +143,7 @@ export class Director {
       step("scenario");
       const t = await this.d.trainers();
       const user = render([
-        block("testo_scenario", this.scriptText()),
+        block("testo_scenario", this.scriptText(WIDE.whole)),
         block("indicazioni", this.d.notes() || (this.script() ? "Nessuna: segui il testo." : "Nessuna: scegli tu.")),
         block("regione", t.region || "Scegli tu, e resta coerente."),
         block("allenatori", t.text),
@@ -154,15 +174,75 @@ export class Director {
 
   // ---------- the calls ----------
 
-  private scriptText = () => firstLines(this.script().split("\n"), WIDE.script);
+  private scriptText = (budget: number) => firstLines(this.script().split("\n"), budget);
+
+  /** The archive is there, also for a story begun before there was one. */
+  private filed(): boolean {
+    const script = this.script();
+    this.archive.file(script);
+    if (script && this.archive.waiting() && !this.meta("pk_embedding")) {
+      this.setMeta("pk_embedding", now());
+      this.d.enqueue("pk_embed", {});
+    }
+    return !!script;
+  }
+  /** One try for each telling at most: a search by words alone is enough meanwhile. */
+  async embed(): Promise<void> {
+    try {
+      await this.archive.embed();
+    } catch {
+      // The next turn asks again.
+    } finally {
+      this.setMeta("pk_embedding", null);
+    }
+  }
+
+  /**
+   * Of a script too long to be read at every preparation, the sections this one needs: the model chooses them from
+   * the index, as one would leaf through a book. The place, and the words it asks to look for, are added by the server.
+   */
+  private async chosen(turnId: number | null, why: string): Promise<string> {
+    const s = this.scenario()!;
+    const pn = this.prepNow();
+    const plan = this.planRow();
+    const at = pn?.scene.capitolo ?? 0;
+    const near = [s.capitoli[at], s.capitoli[at + 1]].flatMap((c) => (c ? [c.titolo, c.luogo] : []));
+    let v: z.infer<typeof ResearchSchema> = { sezioni: [], cerca: [] };
+    try {
+      v = await askJson(this.d.llm, turnId, "pk_research", RESEARCH, render([
+        block("indice_archivio", firstLines(this.archive.index(), WIDE.index)),
+        block("scenario", firstLines(renderChapter(s, at), TURN.scenario)),
+        block("lungo_termine", plan ? firstLines(planMarkdown(JSON.parse(plan.plan_json) as Record<string, unknown>, null, plan).split("\n"), 2_500) : ""),
+        block("dove_sono", this.d.place()),
+        block("recenti", lastLines(this.d.recent(), 2_500)),
+        block("note_admin", this.meta("prep_notes") ?? ""),
+        block("compito", why),
+      ]), ResearchSchema, { maxTokens: WIDE_OUT.research, temperature: 0.2 }, (x) => (x.sezioni.length < 3 ? "scegli almeno 3 sezioni, con i loro numeri" : null));
+    } catch {
+      // The titles of the chapters will do.
+    }
+    const own = [...near, ...(pn?.scene.png.map((p) => p.nome) ?? [])].filter(Boolean);
+    return this.archive.read([...v.sezioni, ...own.flatMap((n) => this.archive.titled(n, 2))], [...v.cerca, ...near.slice(0, 2)].filter(Boolean), WIDE.chosen);
+  }
+
+  /** The admin's text for a wide call: whole while it fits in `budget`, else what is chosen from the archive. */
+  private async text(budget: number, turnId: number | null, why: string) {
+    if (!this.filed()) return [];
+    const whole = estimateTokens(this.script()) + this.script().split("\n").length <= budget;
+    return [
+      block("testo_scenario", whole ? this.scriptText(budget) : ""),
+      block("indice_archivio", firstLines(this.archive.index(), WIDE.index)),
+      block("archivio", whole ? "" : await this.chosen(turnId, why)),
+    ];
+  }
 
   /** The whole adventure and all that was played: what both wide calls read. */
-  private async story() {
+  private async story(text: Awaited<ReturnType<Director["text"]>>) {
     const m = this.d.memory();
     const t = await this.d.trainers();
     return [
       block("scenario", firstLines(renderScenario(this.scenario()!), WIDE.scenario)),
-      block("testo_scenario", this.scriptText()),
+      ...text,
       block("indicazioni", this.d.notes()),
       block("episodi", lastLines(m.episodes.map((e, i) => `${i + 1}. ${e}`), WIDE.episodes)),
       block("riassunto", firstLines(m.summary.split("\n"), WIDE.summary)),
@@ -186,14 +266,19 @@ export class Director {
       : trigger === "chapter" ? "Il gruppo è passato a un altro capitolo dello scenario."
       : trigger === "god" ? "Chi conduce il tavolo ha cambiato le <indicazioni>, o la storia: il piano le rispetta alla lettera, e si adatta."
       : trigger === "admin" ? "Lo chiede chi conduce il tavolo." : "Aggiornamento periodico.";
-    const user = render([
-      ...(await this.story()),
+    const user = async (budget: number) => render([
+      ...(await this.story(await this.text(budget, turnId, why))),
       block("preparazione_attuale", pn ? firstLines(prepMarkdown(pn.prep, pn.row).split("\n"), WIDE.prep) : ""),
       block("master_plan_precedente", prev ? firstLines(planMarkdown(JSON.parse(prev.plan_json) as Record<string, unknown>, null, prev).split("\n"), WIDE.previousPlan) : ""),
       block("bloccate", locked.fields.length || locked.items.length ? JSON.stringify(locked) : ""),
       block("compito", why),
     ]);
-    const { valutazione, ...body } = await askJson(this.d.llm, turnId, "pk_master_plan", MASTER_PLAN, user, MasterPlanSchema, { maxTokens: WIDE_OUT.plan, temperature: 0.5, reasoning: "medium" });
+    const ask = async (budget: number) => askJson(this.d.llm, turnId, "pk_master_plan", MASTER_PLAN, await user(budget), MasterPlanSchema, { maxTokens: WIDE_OUT.plan, temperature: 0.5, reasoning: "medium" });
+    const { valutazione, ...body } = await ask(WIDE.whole).catch((err: unknown) => {
+      // A provider with a smaller window refuses the long text: once more, with the chosen sections.
+      if (err instanceof LlmError && (err.code === "provider_error" || err.code === "network") && estimateTokens(this.script()) > WIDE.script) return ask(WIDE.script);
+      throw err;
+    });
     this.d.tx(() => {
       if (!this.stillThere(basedOn, turnId)) return;
       // The admin may have changed it while the model was writing.
@@ -214,18 +299,19 @@ export class Director {
     const plan = this.planRow();
     const notes = this.meta("prep_notes");
     const off = this.offPlan();
+    const why = trigger === "inizio" ? "L'avventura non è ancora cominciata: la prima scena è l'inizio dello scenario." : `Motivo della preparazione: ${trigger.replace(/_/g, " ")}.`;
     const user = render([
-      ...(await this.story()),
+      ...(await this.story(await this.text(WIDE.script, turnId, why))),
       block("lungo_termine", plan ? firstLines(planMarkdown(JSON.parse(plan.plan_json) as Record<string, unknown>, null, plan).split("\n"), WIDE.longTerm) : ""),
       block("preparazione_precedente", prev ? firstLines([`Il gruppo è arrivato alla scena ${prev.scene.id}, «${prev.scene.titolo}»${off ? `, ed è fuori dalle scene preparate da ${off} turni` : ""}.`, ...prepMarkdown(prev.prep, prev.row).split("\n")], WIDE.prep) : ""),
       block("note_admin", notes ?? ""),
-      block("compito", trigger === "inizio" ? "L'avventura non è ancora cominciata: la prima scena è l'inizio dello scenario." : `Motivo della preparazione: ${trigger.replace(/_/g, " ")}.`),
+      block("compito", why),
     ]);
-    const prep = await askJson(this.d.llm, turnId, "pk_session_prep", SESSION_PREP, user, PrepSchema, { maxTokens: WIDE_OUT.prep, temperature: 0.6, reasoning: "medium" });
+    const prep = await askJson(this.d.llm, turnId, "pk_session_prep", SESSION_PREP, user, PkPrepSchema, { maxTokens: WIDE_OUT.prep, temperature: 0.6, reasoning: "medium" });
     // Chapters are counted from 1 in what the model reads and writes, from 0 in here, as in Cthulhu.
     const chapters = this.scenario()!.capitoli.length;
     for (const s of prep.scene) {
-      s.sezioni = [];
+      if (!this.script()) s.sezioni = [];
       s.capitolo = s.capitolo !== null && s.capitolo >= 1 && s.capitolo <= chapters ? s.capitolo - 1 : (prev?.scene.capitolo ?? 0);
     }
     if (prep.passaggio_capitolo?.verso_capitolo) prep.passaggio_capitolo.verso_capitolo -= 1;
@@ -363,6 +449,13 @@ export class Director {
       block("preparazione", pn ? firstLines(renderPrepForTurn(pn.prep, pn.scene, { wide: true }).split("\n"), TURN.prep) : ""),
     ];
   }
+
+  /** The cards of the script this moment is about. */
+  async cards(w: Omit<Wanted, "scene">): Promise<{ text: string; cards: Card[] }> {
+    if (!this.filed()) return { text: "", cards: [] };
+    return this.archive.forTurn({ ...w, scene: this.prepNow()?.scene.sezioni ?? [] }, TURN.archive);
+  }
+  hiddenIn = (cards: Card[]) => cards.flatMap((c) => secretsIn(c.text));
 
   /** What an answer must not give away: the truth of the adventure and what the scenes from here on still hide. */
   hidden(): string[] {

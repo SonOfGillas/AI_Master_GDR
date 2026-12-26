@@ -4,6 +4,7 @@ import { newId } from "../../auth";
 import type { Kind, PokeroleData } from "./data";
 import { SCRIPT_MAX } from "./direction";
 import type { Face } from "./people";
+import { sections } from "./archive";
 import { abilityOf, buildPokemon, knownMoves, PokemonDraft, pokemonProblems, pokemonStats, START_MONEY, TEAM_SIZE, TrainerDraft, trainerProblems, trainerStats, type Pokemon, type Trainer } from "./rules";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
 import { dosesOf, pocketOf, type Dex, type Pack } from "./table";
@@ -63,9 +64,9 @@ export class PokeroleAdventures {
     }
     return this.sql.exec(`UPDATE ${table} SET data_json = ?, updated_at = ? WHERE id = ? RETURNING id`, JSON.stringify(data), at, id).toArray().length ? id : null;
   }
-  /** For the admin: the script only as a length. */
+  /** For the admin: of the script, how long it is and how many sections the Master will find in it. */
   list() {
-    return { adventures: this.rows<Adventure>("pk_adventures").map(({ script, ...a }) => ({ ...a, script: script.length })), premades: this.cards(null) };
+    return { adventures: this.rows<Adventure>("pk_adventures").map(({ script, ...a }) => ({ ...a, script: script.length, sections: script ? sections(script).length : 0 })), premades: this.cards(null) };
   }
   adventure(id: string): Adventure | null {
     return this.rows<Adventure>("pk_adventures").find((a) => a.id === id) ?? null;

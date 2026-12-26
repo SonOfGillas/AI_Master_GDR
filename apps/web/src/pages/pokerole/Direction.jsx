@@ -32,18 +32,19 @@ export default function Direction({ matchId, table, fail }) {
       {view === "piano" && secrets.plan_error && <p className="danger-text">Ultimo aggiornamento non riuscito: {secrets.plan_error}</p>}
       {view === "sessione" && <SessionPrep mem={mem} fail={fail} />}
       {view === "piano" && <Plan mem={mem} fail={fail} />}
-      {view === "scenario" && <Scenario s={secrets.scenario} script={secrets.script} />}
+      {view === "scenario" && <Scenario s={secrets.scenario} script={secrets.script} archive={secrets.archive} />}
       {view === "memoria" && <Memory s={secrets} />}
     </section>
   );
 }
 
-function Scenario({ s, script }) {
+function Scenario({ s, script, archive }) {
   return (
     <div className="pk-secrets">
       <h3>{s.titolo}</h3>
       <p>{s.premessa}</p>
-      {script > 0 && <p className="muted">Viene dal testo che hai dato all&apos;avvio ({script.toLocaleString("it-IT")} caratteri): il Master lo rilegge ogni volta che prepara il piano e le scene.</p>}
+      {script > 0 && <p className="muted">Viene dal testo che hai dato all&apos;avvio ({script.toLocaleString("it-IT")} caratteri): il Master lo rilegge quando prepara il piano e le scene{archive?.cards > 0 ? `, e a ogni turno ne riprende le pagine che servono tra ${archive.cards}` : ""}.</p>}
+      {archive?.read.length > 0 && <details className="pk-log"><summary>Pagine rilette nell&apos;ultimo turno</summary><ul>{archive.read.map((x) => <li key={x}>{x}</li>)}</ul></details>}
       {s.verita && <p><strong>La verità.</strong> {s.verita}</p>}
       {s.capitoli.map((c, i) => (
         <details key={i} className="pk-log" open={i === 0}>

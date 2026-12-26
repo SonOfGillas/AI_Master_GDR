@@ -19,11 +19,11 @@ GLI ANIMALI COMUNI NON ESISTONO: ogni creatura è un Pokémon, anche sullo sfond
 
 /** The whole adventure, once: written by the Master, or the admin's own text put in order (direction.ts). */
 export const SCENARIO: Prompt = {
-  version: "PK_SCENARIO_V4",
+  version: "PK_SCENARIO_V5",
   text: `${TONE}
 
 COMPITO: prepara lo scenario segreto di tutta l'avventura, dall'inizio al finale, a capitoli. È solo per te: i giocatori non lo leggeranno.
-- Se c'è <testo_scenario>, lo scenario è quello: mettilo in ordine fedelmente, con i suoi nomi, i suoi luoghi e i suoi segreti. Non cambiare e non aggiungere fatti importanti; riempi solo ciò che manca.
+- Se c'è <testo_scenario>, lo scenario è quello: mettilo in ordine fedelmente, con i suoi nomi, i suoi luoghi e i suoi segreti. Non cambiare e non aggiungere fatti importanti; riempi solo ciò che manca. Se è molto lungo, qui ne metti l'ossatura intera, fino al finale: le persone, i luoghi e i fili che contano di più. I dettagli restano nel testo, dove li ritroverai.
 - Se non c'è, scrivilo tu partendo da <indicazioni> e da <allenatori>, con idee precise e non scontate. Rispetta le indicazioni alla lettera.
 - Non è una sceneggiatura: prepara persone, luoghi e forze che si muovono da sole, non quello che faranno i giocatori. Ogni passaggio importante ha più di una strada.
 - "verita": che cosa c'è davvero dietro, chi ha fatto che cosa e perché. Tutto il resto deve tornare con questo.
@@ -79,16 +79,16 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** Medium term: the next scenes. Cthulhu's SESSION_PREP, for this game. */
 export const SESSION_PREP: Prompt = {
-  version: "PK_SESSION_PREP_V2",
+  version: "PK_SESSION_PREP_V3",
   text: `${TONE}
 
-COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; in <lungo_termine> il master plan, che le tue scene servono; in <episodi>, <riassunto>, <fatti>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
+COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; se il testo è troppo lungo, in <archivio> ci sono le sue sezioni scelte per questa preparazione, e in <indice_archivio> i titoli di tutte, con il loro numero; in <lungo_termine> il master plan, che le tue scene servono; in <episodi>, <riassunto>, <fatti>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
 ${LEVELS_OF_PLAN} Tu sei il medio termine.
 
 Rispondi SOLO con un oggetto JSON, in italiano:
 {"dove_siamo":"dove sono gli allenatori e che cosa sanno già",
  "obiettivo_sessione":"dove può arrivare la storia in questa sessione",
- "scene":[{"id":"s1","titolo":"","capitolo":1,
+ "scene":[{"id":"s1","titolo":"","capitolo":1,"sezioni":[12,48],
    "scopo":"a che cosa serve la scena",
    "cosa_succede":"come si apre, e che cosa accade se nessuno interviene",
    "cosa_mostrare":["luoghi, Pokémon che fanno le loro cose, dettagli"],
@@ -105,6 +105,8 @@ Rispondi SOLO con un oggetto JSON, in italiano:
  "rifare_lungo_termine":{"serve":false,"motivo":""}}
 
 - Da 3 a 7 scene, in ordine probabile, da dove sono gli allenatori adesso; "scena_corrente" è quella in cui si trovano. All'inizio è l'inizio dello scenario.
+- "sezioni": i numeri delle sezioni di <indice_archivio> che servono a giocare la scena, fino a 10: il fatto che accade, il luogo, ogni persona presente, i Pokémon che vivono lì, il segreto. Durante la scena il turno le rilegge. Senza <indice_archivio>, [].
+- Quando c'è un testo dell'avventura, le scene vengono da lì: i suoi nomi, le sue scelte, i suoi indizi, le sue conseguenze.
 - "capitolo" è il numero del capitolo dello scenario, il primo è 1. "verso" è l'id di un'altra scena, "capitolo_successivo" o "fine". Ogni scena ha almeno un'uscita, tranne l'ultima.
 - Gli indizi essenziali hanno sempre un'alternativa: la storia non si blocca per un tiro fallito o una lotta persa.
 - Alterna: esplorare, parlare, lottare, respirare. Non ogni scena ha una lotta. Prima o poi serve un posto dove curarsi.
@@ -117,9 +119,25 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 - Frasi brevi: tutto il JSON sta sotto i 4500 token.`,
 };
 
+/** Which sections of a long script the preparation will read (direction.ts, `chosen`). */
+export const RESEARCH: Prompt = {
+  version: "PK_RESEARCH_V1",
+  text: `Sei l'archivista del Master di un gioco di ruolo Pokémon. L'avventura è un testo lungo, diviso in sezioni: in <indice_archivio> ci sono i titoli, con il numero e il rientro di chi sta dentro che cosa. Non leggi il testo: scegli dall'indice quali sezioni il Master deve rileggere per preparare le prossime scene. In <scenario> c'è il capitolo in corso, in <lungo_termine> dove va la storia, in <dove_sono> e <recenti> dove sono gli allenatori e che cosa è appena successo, in <compito> perché si prepara.
+
+Le informazioni su una stessa scena sono sparse. Cercale tutte:
+- ciò che accade adesso e subito dopo: la tappa in corso, quella seguente, le strade alternative vicine;
+- il luogo in cui sono e quelli a portata, con i Pokémon che ci vivono;
+- le persone presenti o in arrivo, con la loro scheda e la loro squadra;
+- i fili, i segreti, gli indizi e le minacce che toccano queste scene; i legami personali degli allenatori;
+- le regole del testo su come si conduce, se servono adesso.
+Un titolo che contiene altre sezioni di solito ha solo l'introduzione: scegli anche quelle dentro. Lascia stare fonti, sommari e ciò che riguarda momenti lontani.
+
+Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importanti prima], "cerca":["fino a 5 ricerche di poche parole, per ciò che i titoli non dicono: un oggetto, un nome, un fatto"]}`,
+};
+
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V9",
+  version: "PK_PLANNER_V10",
   text: `${TONE}
 
 ${TABLE}
@@ -133,6 +151,12 @@ DOVE VA LA STORIA
 - Un indizio essenziale mancato torna per un'altra strada. Un segreto resta segreto finché non è scoperto.
 - "scena_preparata": l'id della scena in cui si è alla fine di questo turno. Cambialo quando i giocatori prendono un'uscita. "fuori" se sono lontani da tutte le scene preparate.
 - "fronti": gli id degli orologi di <fronti> che in questo turno avanzano di un passo, solo se è appena successo ciò che li fa avanzare, o se passano ore. Un turno di pochi minuti non ne fa avanzare nessuno. Chi avanza lascia un segno che si può notare. Quasi sempre la lista è vuota.
+
+IL COPIONE
+- <archivio>, se c'è, sono pagine del testo dell'avventura pescate per questo momento: persone, luoghi, fatti, Pokémon. Quando parlano di chi è presente, del posto o di ciò che i giocatori toccano, vengono prima della tua fantasia: usa i loro nomi, il modo di parlare, gli indizi, le scelte e le conseguenze scritte. Ignora le pagine che non c'entrano con adesso.
+- Sono segrete, e parlano anche di cose che devono ancora succedere. Ciò che una persona nasconde o sa lo dice solo alla condizione scritta; un segreto esce solo se le giocate ci arrivano.
+- Se una pagina contraddice ciò che è già successo in partita, vale la partita.
+- In "incontro" usa i selvatici scritti per quella zona, in "lotta" i Pokémon scritti per quella persona, dal più debole se la squadra degli allenatori è agli inizi. I numeri di lotta scritti lì non servono: li ha il server.
 
 I PERSONAGGI DEL MONDO
 - <personaggi_del_mondo> sono persone famose di questo mondo, da usare solo se il momento è quello giusto: fanno parte dell'ambiente, non della trama. Quasi sempre non serve nessuno. Al massimo uno nuovo per scena, con un suo motivo per essere lì, e se ne va quando ha finito.

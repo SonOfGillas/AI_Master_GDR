@@ -99,7 +99,7 @@ export default function Adventures({ campaignId, isAdmin, fail }) {
           <section key={a.id} className="card pk-adventure">
             <h3>{a.title}</h3>
             {a.intro && <p>{a.intro}</p>}
-            <p className="muted">{a.script ? `Copione di ${a.script.toLocaleString("it")} caratteri` : "Senza copione: lo scenario lo scrive il Master"}{a.notes ? ", con indicazioni" : ""}. {people(group(a.id).length)}</p>
+            <p className="muted">{a.script ? `Copione di ${a.script.toLocaleString("it")} caratteri${a.sections > 1 ? `, in ${a.sections} sezioni` : ""}` : "Senza copione: lo scenario lo scrive il Master"}{a.notes ? ", con indicazioni" : ""}. {people(group(a.id).length)}</p>
             <div className="row-actions">
               <button disabled={busy} onClick={() => edit(a)}>Modifica</button>
               <button className="danger-text" disabled={busy} onClick={() => window.confirm(`Cancello «${a.title}» con il suo copione? Non si può annullare. I suoi personaggi restano, liberi per ogni partita.`) && act(() => pk.dropAdventure(a.id), "Avventura cancellata.")}>Cancella</button>
@@ -115,21 +115,24 @@ export default function Adventures({ campaignId, isAdmin, fail }) {
     </div>
   );
 }
+/** Characters of a script (adventures.ts, SCRIPT_MAX). */
+const SCRIPT_MAX = 1_000_000;
 const people = (n) => (n === 0 ? "Nessun personaggio pronto." : n === 1 ? "1 personaggio pronto." : `${n} personaggi pronti.`);
 
 function AdventureForm({ a, busy, onSave, onClose }) {
   const [x, setX] = useState({ title: a.title, intro: a.intro, notes: a.notes, script: a.script });
   const field = (k) => ({ value: x[k], onChange: (e) => setX({ ...x, [k]: e.target.value }) });
-  const read = async (file) => file && setX({ ...x, script: (await file.text()).slice(0, 200_000), title: x.title || file.name.replace(/\.[^.]+$/, "") });
+  const long = x.script.length > SCRIPT_MAX;
+  const read = async (file) => file && setX({ ...x, script: await file.text(), title: x.title || file.name.replace(/\.[^.]+$/, "") });
   return (
     <form className="pk-ask" onSubmit={(e) => { e.preventDefault(); onSave(x); }}>
       <h3>{a.id ? "Modifica l'avventura" : "Nuova avventura"}</h3>
       <label className="pk-field"><span>Titolo</span><input required maxLength={120} {...field("title")} /></label>
       <label className="pk-field"><span>Presentazione, per i giocatori</span><textarea rows={3} maxLength={2000} {...field("intro")} placeholder="Dove si va, che aria tira. Niente segreti: la leggono prima di scegliere il personaggio." /></label>
       <label className="pk-field"><span>Indicazioni per il Master</span><textarea rows={3} maxLength={3000} {...field("notes")} placeholder="Tono, ritmo, che cosa evitare." /></label>
-      <label className="pk-field"><span>Copione dell&apos;avventura</span><textarea rows={12} maxLength={200000} {...field("script")} placeholder="Incolla il testo, o scegli un file qui sotto. Il Master lo segue, con i suoi nomi e i suoi segreti." /><small>{x.script.length.toLocaleString("it")} caratteri su 200.000</small></label>
+      <label className="pk-field"><span>Copione dell&apos;avventura</span><textarea rows={12} {...field("script")} placeholder="Incolla il testo, o scegli un file qui sotto. Il Master lo segue, con i suoi nomi e i suoi segreti." /><small className={long ? "danger-text" : ""}>{x.script.length.toLocaleString("it")} caratteri su {SCRIPT_MAX.toLocaleString("it")}{long ? ". È troppo lungo: dividilo in due avventure, così non si perde niente." : ". Resta intero. Se ha titoli (# Capitolo), il Master ritrova più facilmente persone e luoghi."}</small></label>
       <label className="pk-field"><span>Oppure da un file di testo (.txt, .md)</span><input type="file" accept=".txt,.md,text/plain" onChange={(e) => read(e.target.files[0])} /></label>
-      <div className="row-actions"><button className="primary" disabled={busy || !x.title.trim()}>Salva</button><button type="button" onClick={onClose}>Annulla</button></div>
+      <div className="row-actions"><button className="primary" disabled={busy || long || !x.title.trim()}>Salva</button><button type="button" onClick={onClose}>Annulla</button></div>
     </form>
   );
 }

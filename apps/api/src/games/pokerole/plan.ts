@@ -90,6 +90,11 @@ export const ScenarioSchema = z.object({
   sorprese: List(Text(300), 6),
   finale: S(700).default(""),
 });
+/** What the preparation looks up in the archive: section numbers of its index, and words to search. */
+export const ResearchSchema = z.object({
+  sezioni: List(z.preprocess((v) => /\d+/.exec(String(v))?.[0], z.coerce.number().int().min(1)), 40),
+  cerca: List(Text(120), 6),
+});
 export type Scenario = z.infer<typeof ScenarioSchema>;
 
 export const SummarySchema = z.object({
@@ -129,7 +134,7 @@ export function wrong(plan: Plan, players: string[], past: Told, rolled: boolean
 
 // In this world there are only Pokémon (Riccardo, 23/12/2026). Not what is a way of saying ("come un gatto") nor the
 // kind of a Pokémon ("Pokémon Gatto"); fish as food is left to the prompt.
-const ANIMAL = /(?<![\p{L}])(?<!pokémon )(?<!come (?:un |una |un'|un’|il |la |i |le |gli |dei |delle )?)(gabbian[oi]|uccell(?:o|i|in[oi])|piccion[ei]|passer(?:o|i|otti)|corv[oi]|guf[oi]|gallin[ae]|gall[oi]|can[ei]|cagnolin[oi]|gatt(?:o|i|a|in[oi])|top(?:o|i|olin[oi])|ratt[oi]|caval(?:lo|li)|mucc(?:a|he)|pecor[ae]|capr[ae]|maial[ei]|conigli(?:o|)|scoiattol[oi]|lup[oi]|volp[ei]|cerv[oi]|ran(?:a|e|occhi[oe]?)|serpent[ei]|lucertol[ae]|farfall[ae]|ap[ei]|mosc(?:a|he)|zanzar[ae]|ragn[oi]|formic(?:a|he)|cical[ae]|grill[oi]|insett[oi]|delfin[oi]|balen[ae]|squal[oi])(?![\p{L}])/iu;
+const ANIMAL = /(?<![\p{L}])(?<!pokémon )(?<!come (?:un |una |un'|un’|il |la |i |le |gli |dei |delle )?)(gabbian[oi]|uccell(?:o|i|in[oi])|piccion[ei]|passer(?:o|i|otti)|corv[oi]|guf[oi]|gallin[ae]|gall[oi]|can[ei]|cagnolin[oi]|gatt(?:o|i|a|in[oi])|top(?:o|i|olin[oi])|ratt[oi]|caval(?:lo|li)|mucc(?:a|he)|bue|buoi|pecor[ae]|capr[ae]|maial[ei]|conigli(?:o|)|scoiattol[oi]|lup[oi]|volp[ei]|cerv[oi]|ran(?:a|e|occhi[oe]?)|serpent[ei]|lucertol[ae]|farfall[ae]|ap[ei]|mosc(?:a|he)|zanzar[ae]|ragn[oi]|formic(?:a|he)|cical[ae]|grill[oi]|insett[oi]|delfin[oi]|balen[ae]|squal[oi])(?![\p{L}])/iu;
 export const animalIn = (text: string): string | null => ANIMAL.exec(text)?.[1] ?? null;
 /** Takes the ordinary animals out of a telling: the sentences they are in, when nobody speaks there and enough is left. */
 export function withoutAnimals(text: string): string {
