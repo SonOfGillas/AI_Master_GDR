@@ -211,7 +211,11 @@ export const api = {
   storyLogUrl: (matchId) => requestBlobUrl(`/matches/${matchId}/story-log.md`),
   // Phase 5: party NPCs played by the Master, and Plan → Narrate per match.
   // A dead PC: choice is spectator | npc | new (Riccardo, 20/12/2026).
-  fallenChoice: (matchId, choice, characterId = null) => request("POST", `/matches/${matchId}/fallen/choice`, { body: { choice, character_id: characterId }, asPlayer: true }),
+  // `talk`: before a new character comes in, the player and the Master decide how.
+  fallenChoice: (matchId, choice, characterId = null) => request("POST", `/matches/${matchId}/fallen/choice`, { body: { choice, character_id: characterId, talk: true }, asPlayer: true }),
+  // The talk with the Master before playing: always the player's own.
+  intro: (matchId) => request("GET", `/matches/${matchId}/intro`, { asPlayer: true }),
+  introDo: (matchId, body) => request("POST", `/matches/${matchId}/intro`, { body, asPlayer: true }),
   markFallen: (matchId, characterId, cause) => request("PUT", `/admin/matches/${matchId}/fallen/${characterId}`, { body: { cause } }),
   revive: (matchId, characterId) => request("DELETE", `/admin/matches/${matchId}/fallen/${characterId}`),
   setPartyNpc: (matchId, characterId, inParty) => request(inParty ? "PUT" : "DELETE", `/admin/matches/${matchId}/party/${characterId}`),

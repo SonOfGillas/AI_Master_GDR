@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import { api } from "../../api.js";
 import { go, useRoute } from "../../router.js";
+import Intro from "../Intro.jsx";
 import AdminGifts from "./AdminGifts.jsx";
 import PokemonSheet from "./PokemonSheet.jsx";
 import SettingsSummary from "./SettingsSummary.jsx";
@@ -152,6 +153,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
       {!me && !asAdmin && (
         <Welcome table={table} campaignId={campaignId} adventure={view.adventure} onTake={(id) => run((t) => t.take(id))} onNew={() => go(`${base}/crea`)} onBring={(match) => run((t) => t.bring(match))} />
       )}
+      {me && <Intro matchId={matchId} who={me.id} name={me.name} stamp={`${view.started}/${view.adventure?.title ?? ""}`} onSettled={load} fail={fail} />}
       {asAdmin && <p className="pk-note">Guardi la partita come admin: per giocare entra con un link d'invito.</p>}
       <div className="tabs pk-tabs" role="tablist" ref={bar}>
         {tabs.map(([k, name]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => go(`${base}/${k}`)}>{name}</button>)}
@@ -165,7 +167,7 @@ export default function PokeroleMatch({ info, isAdmin, fail }) {
           <AdminGifts matchId={matchId} campaignId={campaignId} trainers={everything?.trainers ?? []} fail={fail} onDone={load} />
         ) : (
           <>
-            {tab === "storia" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Story {...ctx} trainers={view.trainers} adventure={view.adventure} isAdmin={isAdmin} onChange={load} /></Suspense>}
+            {tab === "storia" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Story {...ctx} trainers={view.trainers} talking={view.talking ?? []} adventure={view.adventure} isAdmin={isAdmin} onChange={load} /></Suspense>}
             {tab === "mappa" && <Suspense fallback={<p className="muted">Caricamento…</p>}><WorldMap table={table} campaignId={campaignId} trainers={view.trainers} fail={fail} /></Suspense>}
             {tab === "squadra" && <Team {...ctx} out={view.started ? view.out?.[me.id] : undefined} />}
             {tab === "arena" && <Suspense fallback={<p className="muted">Caricamento…</p>}><Arena table={table} campaignId={campaignId} dex={view.dex} fail={fail} /></Suspense>}

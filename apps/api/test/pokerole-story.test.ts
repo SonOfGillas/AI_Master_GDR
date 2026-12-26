@@ -75,7 +75,7 @@ async function game(more: Record<string, { id: string }[]> = {}) {
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
-type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals" | "research";
+type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals" | "research" | "intro" | "intro_sheet" | "intro_read" | "intro_check";
 interface Asked { role: Role; system: string; user: string }
 const SCENARIO = {
   titolo: "La nebbia di Punta Nera", premessa: "Qualcuno spegne i fari.", verita: "SEGRETO-VERITA", inizio: { luogo: "Molo di Punta Nera", momento: "mattina", situazione: "Il faro è spento.", gancio: "Ada ne è la guardiana." },
@@ -97,6 +97,14 @@ const ROAD = {
   segreto: { titolo: "La tana sotto la quercia", cosa: "SEGRETO-STRADA una tana piena di bottoni lucidi.", come: "seguendo le orme" },
   missione: { titolo: "La lettera perduta", chi: "Mirta", richiesta: "Ritrovare la lettera volata nel prato.", compiuta_quando: "Mirta ha di nuovo la lettera", premio: "Spruzzo" },
 };
+const SHEET = {
+  segreti: ["Il guardiano nasconde le lampade nella grotta"], contesto: "Un'isola di pescatori. La nebbia copre il porto da giorni.", luoghi: [{ nome: "Il molo", pubblico: "Legno vecchio e barche ferme." }, { nome: "La grotta", pubblico: "SPOILER-LUOGO" }],
+  persone: [{ nome: "Orsola", pubblico: "guardiana" }], ingressi: ["Chi lavora al porto."], limiti: [], adesso: "",
+};
+/** What the check says of each line: `no` is what it does not let through. */
+const verdicts = (user: string, no?: string) => Array.from(user.split("<da_controllare>").at(-1)!.matchAll(/^(\d+)\. (.*)$/gm), (x) => ({ riga: Number(x[1]), esito: no && x[2]!.includes(no) ? "spoiler" : "ok" }));
+const talk = (over = {}) => ({ risposta: "La nebbia copre il porto da giorni, e le barche restano ferme. Da dove vuoi partire?", proposte: ["Lavoro al porto"], inizio: null, ...over });
+const START = { luogo: "Molo di Punta Nera", situazione: "Aspetta la prima barca del mattino.", legame: "Conosce la barcaiola.", sa: ["Il faro è spento"] };
 let n = 0;
 /** Words never used before: a plan that says something new. */
 const fresh = () => Array.from({ length: 5 }, () => Array.from({ length: 7 }, (_, i) => "bcdfglmnprstv"[(n++ * 7 + i * 3) % 13]! + "aeiou"[(n + i) % 5]!).join("").slice(0, 9)).join(" ");
@@ -106,12 +114,12 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const [system, user] = (JSON.parse(String(init?.body)).messages as { content: string }[]).map((m) => m.content) as [string, string];
-    const role: Role = system.includes("strumento di correzione") ? "god" : system.includes("Sei l'archivista del Master") ? "research" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
+    const role: Role = system.includes("a tu per tu con un giocatore") ? "intro" : system.includes("dietro le quinte") ? (user.includes("SCRIVI LA SCHEDA") ? "intro_sheet" : user.includes("CONTROLLA LA SCHEDA") ? "intro_read" : "intro_check") : system.includes("strumento di correzione") ? "god" : system.includes("Sei l'archivista del Master") ? "research" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
     const a = { role, system, user };
     asked.push(a);
     const def: Record<Role, () => unknown> = {
       scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.", evolution: () => "Una luce avvolge Fumo.",
-      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD, goals: () => ({ proposte: [] }), research: () => ({ sezioni: [], cerca: [] }),
+      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD, goals: () => ({ proposte: [] }), research: () => ({ sezioni: [], cerca: [] }), intro: () => talk(), intro_sheet: () => SHEET, intro_read: () => ({ righe: verdicts(user) }), intro_check: () => ({ righe: verdicts(user), trama: user.split("<da_controllare>").at(-1)!.includes("[inizio]") ? "SEGRETO-TRAMA" : "" }),
     };
     const out = await (answers[role] ?? def[role])(a);
     if (out instanceof Response) return out;
@@ -762,6 +770,105 @@ describe("the story in a match", () => {
     expect(JSON.stringify((await call("GET", `${g.base}/story`, undefined, g.a)).data)).not.toContain("PAGINA-");
     // Every card has its meaning too, for the search.
     await runInDurableObject(stub, (_i, s) => expect(s.storage.sql.exec("SELECT count(*) AS n FROM pk_cards WHERE quiet = 0 AND emb IS NULL").one().n).toBe(0));
+  });
+
+  it("before playing the Master and the player decide where the character starts, without spoilers", async () => {
+    const g = await game();
+    const adventure = (await call("POST", `/admin/campaigns/${g.c}/pokerole/adventures`, { title: "Il faro", intro: "Un'isola nella nebbia.", notes: "Tono calmo.", script: "# Il faro\n\nCOPIONE-INIZIO\n\n# Il finale\n\nCOPIONE-FINALE" })).data;
+    const id = (adventure.adventure ?? adventure.adventures?.[0] ?? adventure).id;
+    expect((await call("PUT", `/admin/matches/${g.m}/pokerole/adventure`, { adventure: id })).status).toBe(200);
+    await call("POST", `${g.base}/trainer`, body(), g.a);
+    await call("POST", `${g.base}/trainer`, body({ trainer: ada({ name: "Bruno Neri" }), pokemon: brumotto({ nickname: "Cenere" }) }), g.b);
+    const secret = "Il guardiano nasconde le lampade nella grotta.";
+    const answers = [
+      ...Array.from({ length: 3 }, () => talk({ risposta: `La nebbia copre il porto. ${secret} Rosa vive sola. Da dove vuoi partire?` })), talk({ risposta: "Bene: al molo, all'alba. Ti va bene così?", inizio: START }),
+    ];
+    const asked = model({
+      intro: () => answers.shift() ?? new Response("no", { status: 400 }),
+      // One of the two readers of the sheet finds the cave; the check finds what the Master has made up.
+      intro_read: ({ user }) => ({ righe: verdicts(user, user.includes("SOTTINTESI") ? "SPOILER-LUOGO" : undefined) }),
+      intro_check: ({ user }) => ({ righe: verdicts(user, "Rosa vive").map((x) => ({ ...x, fonte: "PERCHE-SEGRETO" })), trama: user.split("<da_controllare>").at(-1)!.includes("Molo di") ? "SEGRETO-TRAMA" : "" }),
+    });
+    const stub = env.MATCH.get(env.MATCH.idFromName(g.m));
+    const talkTo = async (b: unknown, key = g.a) => {
+      const r = await call("POST", `/matches/${g.m}/intro`, b, key);
+      await drainJobs(stub);
+      return r.status === 200 ? (await call("GET", `/matches/${g.m}/intro`, undefined, key)).data.intro : r;
+    };
+    expect((await call("GET", `/matches/${g.m}/intro`, undefined, g.a)).data.intro).toMatchObject({ open: true, status: null, lines: [] });
+    let v = await talkTo({ do: "open" });
+    // Said every time, what does not go is cut out by the server.
+    expect(v).toMatchObject({ status: "waiting", lines: [{ who: "master", text: "La nebbia copre il porto. Da dove vuoi partire?" }], choices: ["Lavoro al porto"], offer: null });
+    const of = (role: Role) => asked.filter((a) => a.role === role).map((a) => a.user);
+    expect([of("intro_sheet").length, of("intro_read").length, of("intro").length, of("intro_check").length]).toEqual([1, 2, 3, 6]);
+    // Who talks has never seen the script, nor what the readers took away, nor why a sentence does not go.
+    for (const x of ["COPIONE-", "Tono calmo.", "SPOILER-LUOGO", "PERCHE-SEGRETO", "nella grotta"]) expect(of("intro")[0]).not.toContain(x);
+    expect(of("intro")[1]!.split("<da_rifare>")[1]).toContain("- Rosa vive sola.");
+    expect(of("intro").join()).not.toContain("PERCHE-SEGRETO");
+    for (const x of ["<scheda_pubblica>", "Orsola: guardiana", "<presentazione>\nUn'isola nella nebbia.", "Ada Ferri: Guardiana del faro", "- Bruno Neri: "]) expect(of("intro")[0]).toContain(x);
+    for (const role of ["intro_sheet", "intro_read", "intro_check"] as const) for (const x of ["COPIONE-FINALE", "Tono calmo."]) expect(of(role)[0]).toContain(x);
+    // The scenario comes first and is the same: the provider reads it once.
+    const head = (u: string) => u.split("<istruzioni>")[0]!;
+    expect(head(of("intro_read")[0]!)).toBe(head(of("intro_sheet")[0]!));
+    expect(of("intro_check")[0]!.startsWith(head(of("intro_sheet")[0]!).trimEnd())).toBe(true);
+    expect((await call("GET", g.base, undefined, g.b)).data.talking).toHaveLength(1);
+    expect((await call("POST", `/matches/${g.m}/intro`, { do: "accept" }, g.a)).status).toBe(400);
+    v = await talkTo({ do: "say", text: "Lavoro al porto" });
+    expect(v.offer).toMatchObject({ luogo: "Molo di Punta Nera", sa: ["Il faro è spento"] });
+    expect(JSON.stringify(v)).not.toContain("SEGRETO");
+    expect((await talkTo({ do: "accept" })).status).toBe("done");
+    // The other one's talk fails, and the Master will decide.
+    expect((await talkTo({ do: "open" }, g.b)).status).toBe("failed");
+    // The sheet is one for the table, and what Ada agreed stays hers.
+    expect(of("intro_sheet")).toHaveLength(1);
+    expect(of("intro").at(-1)).not.toContain("Molo di Punta Nera");
+    expect((await talkTo({ do: "skip" }, g.b)).status).toBe("skipped");
+
+    await call("POST", `/admin/matches/${g.m}/pokerole/story`, { do: "start" });
+    await drainJobs(stub);
+    for (const role of ["scenario", "plan", "prep"] as const) expect(of(role)[0]).toContain("SEGRETO-TRAMA");
+    expect(of("planner")[0]!.split("<azione>")[1]).toContain("- Ada Ferri: Molo di Punta Nera. Aspetta la prima barca del mattino.");
+    expect(of("narrator")[0]).toContain("Aspetta la prima barca");
+    expect(of("narrator")[0]).not.toContain("SEGRETO-TRAMA");
+    expect((await call("GET", `/matches/${g.m}/intro`, undefined, g.a)).data.intro.open).toBe(false);
+    expect((await call("POST", `/matches/${g.m}/intro`, { do: "say", text: "Cambio idea" }, g.a)).status).toBe(409);
+  });
+
+  it("if who looks for spoilers cannot answer, the player reads nothing", async () => {
+    const g = await game();
+    await call("POST", `${g.base}/trainer`, body(), g.a);
+    const no = () => new Response("no", { status: 400 });
+    const stub = env.MATCH.get(env.MATCH.idFromName(g.m));
+    for (const role of ["intro_read", "intro_check"] as const) {
+      model({ [role]: no });
+      await call("POST", `/matches/${g.m}/intro`, { do: role === "intro_read" ? "open" : "retry" }, g.a);
+      await drainJobs(stub);
+      expect((await call("GET", `/matches/${g.m}/intro`, undefined, g.a)).data.intro).toMatchObject({ status: "failed", lines: [], choices: [], offer: null });
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("who joins a story already begun decides how to come in, and the next turn tells it", async () => {
+    const s = await story({ intro: () => talk({ risposta: "Il gruppo è al molo: puoi arrivare con la barca. Va bene?", inizio: START }) });
+    await s.drain(); // the opening is over, however slow the machine
+    await call("POST", `${s.base}/trainer`, body({ trainer: ada({ name: "Bruno Neri" }), pokemon: brumotto({ nickname: "Cenere" }) }), s.b);
+    const act = async (b: unknown) => (await call("POST", `/matches/${s.m}/intro`, b, s.b)).status;
+    expect((await call("GET", `/matches/${s.m}/intro`, undefined, s.a)).data.intro.open).toBe(false);
+    expect(await act({ do: "open" })).toBe(200);
+    await s.drain();
+    expect(s.asked.find((a) => a.role === "intro_sheet")!.user).toContain("<storia_fin_qui>");
+    expect(s.asked.find((a) => a.role === "intro_check")!.user).toContain("<storia_fin_qui>");
+    expect(s.asked.find((a) => a.role === "intro")!.user).not.toContain("<storia_fin_qui>");
+    expect(await act({ do: "accept" })).toBe(200);
+    await call("POST", `${s.base}/story`, { do: "say", text: "Guardo il mare" }, s.a);
+    await call("POST", `${s.base}/story`, { do: "say", text: "Scendo dalla barca" }, s.b);
+    await s.drain();
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("Entra adesso nella storia chi non c'era");
+    await call("POST", `${s.base}/story`, { do: "say", text: "Saluto tutti" }, s.b);
+    await call("POST", `${s.base}/story`, { do: "say", text: "Rispondo" }, s.a);
+    await s.drain();
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).not.toContain("Entra adesso nella storia");
+    expect(await act({ do: "open" })).toBe(409);
   });
 
   it("scenes and clocks move with the turns, and go back with them", async () => {

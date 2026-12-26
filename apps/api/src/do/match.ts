@@ -47,6 +47,7 @@ import {
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
 import { advance, CLOCK_KEY, readClock, renderClock, renderSpan, sayPassed, sayTime, takeTimeLine, timeOf } from "../match/clock";
+import { Intro, startText, type IntroAct, type IntroHost, type Sources } from "../match/intro";
 import { AGENDA, agendasDue, agendasToWorld, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, type AgendaKind, type NpcPlan } from "../match/npcs";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
@@ -115,7 +116,9 @@ const OPENING_ACTION =
 /** The long term reads ~500k: besides its triggers (chapter, twist, front, deviation), every 30 turns of story. */
 const PLAN_EVERY_TURNS = 30;
 /** Pokérole: the jobs somebody at the table is waiting for. */
-const PK_LIVE = ["pk_turn", "pk_battle_tell", "pk_evolution", "pk_oog"];
+const PK_LIVE = ["pk_turn", "pk_battle_tell", "pk_evolution", "pk_oog", "intro"];
+/** The same in every game, while a player talks with the Master before playing. */
+const LIVE = ["run_turn", "archive_turn", "oog_answer", "character_entry", ...PK_LIVE];
 
 /** A "Non faccio nulla" declaration (play by post, Riccardo 20/12/2026). */
 function isPass(metaJson: string | null): boolean {
@@ -280,6 +283,7 @@ export class MatchDO extends DurableObject<Env> {
     this.pk = new PokeroleTable(this.sql, (f) => ctx.storage.transactionSync(f));
     this.arena = new PokeroleArena(this.sql, (f) => ctx.storage.transactionSync(f));
     this.fights = new PokeroleArena(this.sql, (f) => ctx.storage.transactionSync(f), Math.random, "story");
+    this.intro = new Intro(this.introHost());
     this.story = new PokeroleStory(this.storyHost());
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, MATCH_MIGRATIONS);
@@ -320,6 +324,7 @@ export class MatchDO extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       if (scenarioId) setMeta(this.sql, "scenario_id", scenarioId);
       else this.sql.exec("DELETE FROM meta WHERE key = 'scenario_id'");
+      this.intro.forget(null); // agreed on another story
       // A plan or a preparation made for another scenario (or none) no longer applies.
       this.sql.exec("DELETE FROM master_plans");
       this.sql.exec("DELETE FROM session_preps");
@@ -422,6 +427,7 @@ export class MatchDO extends DurableObject<Env> {
     const pcs = new Set(this.partyPcIds());
     return {
       started: this.storyBegun(),
+      talking: this.intro.talking(),
       new_character_used: keyHash ? this.sql.exec("SELECT 1 FROM entries WHERE player_key_hash = ?", keyHash).toArray().length > 0 : false,
       characters: characters.map((c) => {
         const seat = seats.get(c.id);
@@ -574,6 +580,102 @@ export class MatchDO extends DurableObject<Env> {
     return { plan_mode: mode, narrator_temperature: this.setting("narrator_temperature", NARRATOR.temperature) };
   }
 
+  // ======================= the talk before playing (match/intro.ts) =======================
+
+  private introHost(): IntroHost {
+    return {
+      sql: this.sql, tx: (f) => this.ctx.storage.transactionSync(f), llm: (role, version, system, user, o) => this.llm(role, version, system, user, o),
+      enqueue: (kind, payload) => void this.jobs.enqueue(kind, payload),
+      open: (who) => (this.isPokerole() ? this.story.canEnter(who) : !this.sql.exec("SELECT 1 FROM turns LIMIT 1").toArray().length || this.entering(who)),
+      sources: (who, small) => (this.isPokerole() ? this.pkIntroSources(who, small) : this.introSources(who, small)),
+      keep: { get: () => getMeta(this.sql, "intro_sheet"), put: (v) => setMeta(this.sql, "intro_sheet", v) },
+      // A new character halfway: the arrival is written now, on what was agreed.
+      settled: (who) => void (this.entering(who) && this.jobs.enqueue("character_entry", { character_id: who })),
+    };
+  }
+  private isPokerole = () => getMeta(this.sql, "game") === "pokerole3";
+  private entering(id: string): boolean {
+    return this.sql.exec("SELECT 1 FROM entries WHERE character_id = ? AND status = 'pending'", id).toArray().length > 0;
+  }
+
+  /** The caller's talk with the Master; null for who has no character here. */
+  introView(keyHash: string) {
+    const seat = this.seatOf(keyHash);
+    return { intro: seat ? this.intro.view(seat.character_id, keyHash) : null };
+  }
+  introDo(keyHash: string, act: IntroAct) {
+    if (!this.isPokerole()) this.requirePlayable();
+    const seat = this.seatOf(keyHash);
+    if (!seat) throw new Error("character_required: prima scegli un personaggio");
+    this.intro.act(seat.character_id, keyHash, act);
+    return this.introView(keyHash);
+  }
+
+  /** The others at the table. What each agreed with the Master is theirs: only the check reads it. */
+  private introOthers(who: string, others: { id: string; text: string }[]): { names: Block; starts: Block } {
+    const them = others.filter((o) => o.id !== who);
+    return {
+      names: block("altri_personaggi", them.map((o) => `- ${o.text}`).join("\n")),
+      starts: block("inizi_degli_altri", them.flatMap((o) => {
+        const s = this.intro.start(o.id);
+        return s ? [`- ${o.text}: ${startText(s, true)}`] : [];
+      }).join("\n")),
+    };
+  }
+  /** What was agreed with the players at the table, for who prepares or opens the story. */
+  private startsText(secret: boolean): string {
+    return this.pcIds().flatMap((id) => {
+      const s = this.intro.start(id);
+      return s ? [`- ${getMeta(this.sql, `name:${id}`) ?? id}: ${startText(s, secret)}`] : [];
+    }).join("\n");
+  }
+
+  private async introSources(who: string, small: boolean): Promise<Sources> {
+    const c = await this.playable(who);
+    this.ensureState(c);
+    const scenarioId = getMeta(this.sql, "scenario_id");
+    const chapterOrd = this.currentChapterOrd(this.prepNow());
+    let scenario: Block[] = [block("scenario", "Non c'è uno scenario: la storia nasce al tavolo.")];
+    if (scenarioId) {
+      try {
+        scenario = ((await this.campaign().prepScenario(scenarioId, { chapterOrd, budget: small ? LONG_BUDGET.fallbackScenario : LONG_BUDGET.scenario })) as unknown as { blocks: Block[] }).blocks;
+      } catch {
+        // Not loaded in full: what the turn planner sees.
+        scenario = ((await this.campaign().gameContext(scenarioId, { purpose: "plan", query: "", chapterOrd })) as unknown as { stable: Block[] }).stable;
+      }
+    }
+    const others: { id: string; text: string }[] = [];
+    for (const id of [...this.pcIds(), ...this.partyNpcIds()].filter((x) => x !== who)) {
+      const o = await this.playable(id).catch(() => null);
+      if (o) others.push({ id, text: `${o.name}${o.concept ? `, ${o.concept}` : ""}${this.partyNpcIds().includes(id) ? " (lo interpreta il Master)" : ""}` });
+    }
+    const sheet = renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified });
+    const pn = this.prepNow();
+    const begun = this.storyBegun();
+    const { names, starts } = this.introOthers(who, others);
+    return {
+      begun, starts, known: `${sheet}\n${others.map((o) => o.text).join("\n")}`,
+      about: [block("gioco", "Il Richiamo di Cthulhu, 7ª edizione"), block("personaggio", sheet), names],
+      scenario: [
+        ...scenario, block("storia_fin_qui", begun ? [
+          this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "",
+          pn ? `Scena in corso: ${pn.scene.titolo}: ${pn.scene.cosa_succede}` : "",
+          this.sql.exec<{ character_id: string; cause: string }>("SELECT character_id, cause FROM fallen").toArray().map((f) => `${getMeta(this.sql, `name:${f.character_id}`) ?? f.character_id} è morto: ${f.cause}`).join("\n"),
+          "Ultimi messaggi:", this.recentLines(null, 2_500),
+        ].filter(Boolean).join("\n") : ""),
+      ],
+    };
+  }
+
+  private async pkIntroSources(who: string, small: boolean): Promise<Sources> {
+    const chosen = this.pkAdventure();
+    // Before the story begins the script is still in the game's adventure.
+    const a = !this.story.begun() && chosen ? await this.campaign().pkAdventure(chosen.id) : null;
+    const s = await this.story.introSources(who, a ? { notes: a.notes, script: a.script } : null, small);
+    const { names, starts } = this.introOthers(who, s.others);
+    return { ...s, starts, known: `${chosen?.intro ?? ""}\n${s.known}`, about: [block("gioco", "Pokérole: il mondo dei Pokémon"), block("presentazione", chosen?.intro ?? ""), ...s.about, names] };
+  }
+
   // ======================= a PC dies (Riccardo, 20/12/2026) =======================
 
   private fallenIds(): string[] {
@@ -592,7 +694,7 @@ export class MatchDO extends DurableObject<Env> {
    * The player of a dead PC chooses: "spectator" (frees the seat and watches), "npc" (takes a party NPC,
    * which leaves the Master) or "new" (a free character, once per player per match, with an entry context).
    */
-  async fallenChoice(keyHash: string, choice: "spectator" | "npc" | "new", characterId: string | null) {
+  async fallenChoice(keyHash: string, choice: "spectator" | "npc" | "new", characterId: string | null, talk = false) {
     const seat = this.seatOf(keyHash);
     if (!seat) throw new Error("character_required: non hai un personaggio in questa partita");
     if (!this.fallenIds().includes(seat.character_id)) throw new Error("bad_request: il tuo personaggio è vivo");
@@ -631,7 +733,9 @@ export class MatchDO extends DurableObject<Env> {
         c.id,
       );
     });
-    if (choice === "new") await this.jobs.enqueue("character_entry", { character_id: c.id });
+    // With `talk` the player and the Master first decide how they come in: the arrival is written after that.
+    if (choice === "new" && talk) this.intro.act(c.id, keyHash, { do: "open" });
+    else if (choice === "new") await this.jobs.enqueue("character_entry", { character_id: c.id });
     return this.seats(keyHash);
   }
 
@@ -683,6 +787,7 @@ export class MatchDO extends DurableObject<Env> {
       const pn = this.prepNow();
       const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
       const user = render([
+        block("ingresso_concordato", ((s) => (s ? startText(s, true) : ""))(this.intro.start(c.id))),
         block("nuovo_pg", renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })),
         block("sinossi", synopsis),
         block("scena_in_corso", pn ? `${pn.scene.titolo}: ${pn.scene.cosa_succede}` : ""),
@@ -1627,6 +1732,7 @@ export class MatchDO extends DurableObject<Env> {
         rebuild_memory: (_p, _job, slice) => this.rebuildMemory(slice),
         prepare_session: async (p) => void (await this.prepareSession(p.trigger as PrepTrigger, null)),
         character_entry: (p) => this.runEntry(String(p.character_id)),
+        intro: (p, _job, slice) => this.jobs.alongside(this.intro.run(String(p.who)), LIVE, slice),
         // Pokérole (games/pokerole/story.ts)
         pk_turn: (p) => this.story.runTurn(Number(p.turn_id)),
         pk_battle_tell: (p) => this.story.tellRounds(String(p.trainer), String(p.battle)),
@@ -1946,7 +2052,7 @@ export class MatchDO extends DurableObject<Env> {
       const told = turn.mode === "narrative" || turn.mode === "roll" ? this.roundAction(turn) : null;
       const actors = new Set([actor.id, ...(told?.actors ?? [])]);
       const action =
-        turn.mode === "opening" ? (getMeta(this.sql, "scenario_id") ? OPENING_ACTION : OPENING_FREE)
+        turn.mode === "opening" ? [getMeta(this.sql, "scenario_id") ? OPENING_ACTION : OPENING_FREE, ((t) => (t ? `Punti di partenza decisi con i giocatori: rispettali. Ognuno comincia dal suo, e la scena li avvicina.\n${t}` : ""))(this.startsText(false))].filter(Boolean).join("\n\n")
         : turn.mode === "resume" ? resumeAction((JSON.parse(turn.constraints_json ?? "{}") as { resume?: { instruction?: string; done?: string[]; rewound?: boolean } }).resume)
         : told ? told.text
         : turn.mode === "roll" ? `${actor.name} ha appena tirato. ${trigger?.content ?? ""}\n${ROLL_CLARITY}`
@@ -4809,6 +4915,7 @@ export class MatchDO extends DurableObject<Env> {
       block("master_plan_precedente", prev ? fitLines(prev.plan_json.split("\n"), LONG_BUDGET.previous).text : ""),
       block("bloccate", locked.fields.length || locked.items.length ? JSON.stringify(locked) : ""),
       block("indicazioni_admin", directives.map((d) => `- [${d.id}] ${d.testo}`).join("\n")),
+      block("punti_di_partenza", this.startsText(true)),
       block("compito", why),
     ]);
     let user = build();
@@ -5037,6 +5144,7 @@ export class MatchDO extends DurableObject<Env> {
         block("lungo_termine", longPlan ? planMarkdown(JSON.parse(longPlan.plan_json) as Record<string, unknown>, null, longPlan).slice(0, PREP_BUDGET.longTerm * 3) : ""),
         block("preparazione_precedente", fitLines(previous.split("\n"), PREP_BUDGET.previous).text),
         block("note_admin", getMeta(this.sql, "prep_notes") ?? ""),
+        block("punti_di_partenza", this.startsText(true)),
         block("compito", trigger === "inizio" ? "La partita non è ancora cominciata: la prima scena è l'apertura dello scenario." : `Motivo della preparazione: ${trigger}.`),
       ]);
       let user = buildUser();
@@ -5719,7 +5827,7 @@ export class MatchDO extends DurableObject<Env> {
     const viewer = keyHash === null ? null : (this.pk.trainerOf(keyHash) ?? "");
     const view = this.pk.view(viewer, await this.pkData(this.pk.wanted(viewer)), settings);
     const a = this.pkAdventure();
-    return JSON.stringify({ ...view, settings, started: this.story.begun(), out: this.story.outside(), adventure: a && { title: a.title, intro: a.intro, ...(keyHash === null ? { id: a.id } : {}) } });
+    return JSON.stringify({ ...view, settings, started: this.story.begun(), talking: this.intro.talking(), out: this.story.outside(), adventure: a && { title: a.title, intro: a.intro, ...(keyHash === null ? { id: a.id } : {}) } });
   }
 
   /** A species for the creation page: its data, the moves it can already know, its abilities, and one ready-made. */
@@ -5742,6 +5850,7 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   // An adventure of the game (adventures.ts), and its ready-made characters.
+  private intro: Intro;
   private pkAdventure(): { id: string; title: string; intro: string } | null {
     const v = getMeta(this.sql, "pk_adventure");
     return v ? (JSON.parse(v) as { id: string; title: string; intro: string }) : null;
@@ -5752,6 +5861,7 @@ export class MatchDO extends DurableObject<Env> {
     if (this.story.begun()) throw new Error("bad_request: la storia è già cominciata");
     const a = id === null ? null : await this.campaign().pkAdventure(id);
     if (id !== null && !a) throw new Error("not_found: questa avventura non c'è più");
+    if ((a?.id ?? null) !== (this.pkAdventure()?.id ?? null)) this.intro.forget(null); // agreed on another story
     setMeta(this.sql, "pk_adventure", a ? JSON.stringify({ id: a.id, title: a.title, intro: a.intro }) : "");
     return this.pkView(null);
   }
@@ -5797,6 +5907,7 @@ export class MatchDO extends DurableObject<Env> {
     this.systemMessage(`${this.pk.remove(id)} lascia la partita.`, null);
     this.arena.remove(id);
     this.fights.remove(id);
+    this.intro.forget(id);
     return this.pkView(keyHash);
   }
 
@@ -6001,6 +6112,7 @@ export class MatchDO extends DurableObject<Env> {
       running: () => this.runningTurn(), fail: (id, error) => this.failTurn(id, error), turnInfo: () => this.turnStatus(),
       notify: (text, checks, challenged) => this.pushAfterMaster(text, checks, challenged), turnOf: (id, round) => this.pushBattleTurn(id, round), remind: () => void this.armReminder(false),
       embedder: embedderFor(this.env),
+      startOf: (id) => this.intro.start(id), arriving: (ids, turn) => this.intro.arriving(ids, turn), untold: (id) => this.intro.untold(id),
     };
   }
   /** Tests replace the dice. */

@@ -35,7 +35,7 @@ async function call(method: string, path: string, body?: unknown, who: { admin?:
 }
 const as = (player: string) => ({ player });
 
-type Role = "entry" | "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "npc_party" | "npc_plot" | "master_plan" | "oog" | "push_warning" | "template" | "extract" | "god";
+type Role = "intro" | "intro_sheet" | "intro_read" | "intro_check" | "entry" | "planner" | "narrator" | "scene_change" | "session_prep" | "master" | "archivist" | "summary" | "synopsis" | "profile" | "npc_party" | "npc_plot" | "master_plan" | "oog" | "push_warning" | "template" | "extract" | "god";
 type Call = { role: Role; system: string; user: string; body: Record<string, unknown> };
 
 /** Web Push requests that reached a (fake) push service; an endpoint with "gone" answers 410. */
@@ -58,6 +58,9 @@ function withChanges(value: unknown, user: string) {
   };
 }
 
+/** The check of the talk before playing lets every line through. */
+const ALL_FINE = Array.from({ length: 40 }, (_, i) => ({ riga: i + 1, esito: "ok" }));
+
 /** Answers each LLM call by role; `answers` overrides the defaults (a function gets the call). */
 function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>> = {}) {
   const calls: Call[] = [];
@@ -71,7 +74,8 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
     const body = JSON.parse(String(init?.body));
     const system = body.messages[0].content as string;
     const user = body.messages[1].content as string;
-    const role: Role = system.startsWith("Sei lo strumento di correzione") ? "god"
+    const role: Role = system.includes("a tu per tu con un giocatore") ? "intro"
+      : system.includes("dietro le quinte") ? (user.includes("SCRIVI LA SCHEDA") ? "intro_sheet" : user.includes("CONTROLLA LA SCHEDA") ? "intro_read" : "intro_check") : system.startsWith("Sei lo strumento di correzione") ? "god"
       : system.includes("scheda personaggio di esempio") ? "template"
       : system.includes("<modello>") || user.includes("<modello>") ? "extract"
       : system.startsWith("Sei l'archivista") ? "archivist"
@@ -92,6 +96,10 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
     const c: Call = { role, system, user, body };
     calls.push(c);
     const def: Record<Role, unknown> = {
+      intro_sheet: { segreti: [], contesto: "Un paese di mare, con un porto e un faro spento.", luoghi: [], persone: [], ingressi: ["Chi cerca una notizia."], limiti: [], adesso: "" },
+      intro_read: { righe: ALL_FINE },
+      intro_check: { righe: ALL_FINE, trama: "SEGRETO-TRAMA" },
+      intro: { risposta: "Il faro è spento da una settimana, e in paese se ne parla. Va bene partire dal porto?", proposte: [], inizio: { luogo: "Porto di Punta Nera", situazione: "Cerca una notizia.", legame: "", sa: [] } },
       god: JSON.stringify({ risposta: "Nessuna modifica.", operazioni: [] }),
       template: TEMPLATE,
       extract: EXTRACTED,
@@ -968,6 +976,40 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.relations[0].livello).toBe("freddo");
     await call("POST", `/matches/${m}/turns/last/undo`, undefined, as(KEY_A));
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.relations[0].livello).toBe("cordiale");
+  });
+
+  it("decides with the player where the investigator starts, and how a new one comes in halfway (Riccardo, 26/12/2026)", async () => {
+    const { m, ada, bruno, stub } = await setup("always");
+    const calls = mockLlm({});
+    const act = (b: unknown, key = KEY_A) => call("POST", `/matches/${m}/intro`, b, as(key));
+    expect((await act({ do: "open" })).data.intro).toMatchObject({ who: ada, status: "thinking" });
+    await drainJobs(stub);
+    const first = calls.find((x) => x.role === "intro")!.user;
+    for (const x of ["<scheda_pubblica>", "Un paese di mare", "<personaggio>", "Bruno Neri"]) expect(first).toContain(x);
+    expect(first).not.toContain("<scenario>");
+    for (const role of ["intro_sheet", "intro_check"]) expect(calls.find((x) => x.role === role)!.user).toContain("<scenario>");
+    const done = (await act({ do: "accept" })).data.intro;
+    expect(done).toMatchObject({ status: "done", start: { luogo: "Porto di Punta Nera" } });
+    expect(JSON.stringify(done)).not.toContain("SEGRETO");
+    expect((await call("POST", `/admin/matches/${m}/start`)).status).toBe(202);
+    await drainJobs(stub);
+    const opening = calls.filter((x) => x.role === "master").at(-1)!.user;
+    expect(opening).toContain("Punti di partenza decisi con i giocatori");
+    expect(opening).toContain("Ada Ferri: Porto di Punta Nera. Cerca una notizia.");
+    expect((await act({ do: "say", text: "Ripensandoci" })).status).toBe(409);
+    // Halfway: a new character talks first, and the arrival is written on what was agreed.
+    await call("POST", `/matches/${m}/seats/${bruno}/release`, undefined, as(KEY_B));
+    await runInDurableObject(stub, (_i: unknown, state: DurableObjectState) => {
+      state.storage.sql.exec("DELETE FROM party_pcs WHERE character_id = ?", bruno);
+      state.storage.sql.exec("INSERT INTO fallen (character_id, cause, created_at) VALUES (?, 'caduta', '2026-01-01')", ada);
+    });
+    expect((await call("POST", `/matches/${m}/fallen/choice`, { choice: "new", character_id: bruno, talk: true }, as(KEY_A))).status).toBe(200);
+    await drainJobs(stub);
+    expect(calls.some((x) => x.role === "entry")).toBe(false);
+    expect(calls.filter((x) => x.role === "intro_sheet").at(-1)!.user).toContain("<storia_fin_qui>");
+    expect((await act({ do: "accept" })).status).toBe(200);
+    await drainJobs(stub);
+    expect(calls.find((x) => x.role === "entry")!.user).toContain("<ingresso_concordato>\nPorto di Punta Nera. Cerca una notizia.");
   });
 
   it("lets the player of a dead PC watch, take a party NPC, or once enter with a new character (Riccardo, 20/12/2026)", async () => {

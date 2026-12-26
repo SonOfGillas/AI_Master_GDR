@@ -235,7 +235,7 @@ export function initiativeLines(plan: TurnPlan, outcomes: CheckOutcomes): string
 
 // ======================= the invitation at the end =======================
 
-const stems = (s: string) => new Set((plain(s).match(/[a-z]{4,}/g) ?? []).map((w) => w.slice(0, 5)));
+export const stems = (s: string) => new Set((plain(s).match(/[a-z]{4,}/g) ?? []).map((w) => w.slice(0, 5)));
 
 /** Sheets often have the name in capitals. */
 const calmCase = (n: string) => (n === n.toUpperCase() ? n.toLowerCase().replace(/(^|[\s'’-])(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase()) : n);

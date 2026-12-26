@@ -435,3 +435,20 @@ Richiesta di Riccardo del 26/12/2026: una campagna lunga, con informazioni spars
 - **Le immagini** non si leggono: il loro contenuto va scritto nel copione, in una sezione sua.
 - **Per l'admin.** «Avventure e personaggi» dice in quante sezioni è diviso il copione; «Regia», alla voce Scenario, quali pagine ha riletto l'ultimo turno.
 - **Storie già cominciate.** L'archivio nasce al primo turno dopo l'aggiornamento.
+
+## 22. Il dialogo prima di giocare
+
+Richiesta di Riccardo del 26/12/2026, per tutti i giochi: scelto il personaggio, si apre una finestra in cui il Master presenta la storia senza spoiler e decide con il giocatore da dove parte.
+
+- **Quando.** Appena un giocatore ha un personaggio: pronto, creato da lui o portato da un'altra partita. Si apre da sola la prima volta; chiusa, resta una barra per riprenderla. In Pokérole anche per chi si unisce a storia cominciata, prima della sua prima giocata; in Call of Cthulhu anche per il personaggio nuovo dopo una morte: il suo arrivo si scrive dopo l'accordo.
+- **Chi parla non conosce lo scenario.** Così non ha niente da lasciarsi sfuggire. I passaggi sono tre:
+  1. **Scheda pubblica**, una volta per partita: una chiamata legge lo scenario intero (fino a 320.000 token) e scrive ciò che direbbe un abitante qualunque: contesto, luoghi, persone, modi di entrare, limiti. Per ogni persona dichiara che cosa lo scenario nasconde: se c'è qualcosa, il server la toglie, insieme alle righe che la nominano. Due revisori, uno sui fatti e uno sui sottintesi, danno un verdetto su ogni riga; senza due «ok» la riga cade.
+  2. **Dialogo**: il Master legge solo scheda pubblica, personaggio, nomi degli altri personaggi e conversazione.
+  3. **Controllo** di ogni risposta con lo scenario intero, con gli stessi due occhi: segreti indovinati per caso, fatti che devono ancora succedere, inizi che non reggono. A chi parla si dice quali frasi rifare, mai il perché. Dopo tre tentativi le frasi rimaste si tolgono.
+- **Se un controllo non risponde**, il giocatore non legge niente e può riprovare.
+- **Memoria del fornitore.** Lo scenario apre le richieste 1 e 3 ed è sempre uguale: dalla seconda chiamata è già in memoria.
+- **A storia cominciata** la scheda pubblica è una per ogni nuovo arrivato e dice solo dove può incontrare il gruppo.
+- **Che cosa si decide.** Luogo, situazione, legami, ciò che il personaggio sa. In più una nota solo per il Master, scritta dal controllo: come intrecciare quell'inizio alla trama. Il giocatore conferma, chiede modifiche o lascia decidere al Master. Al massimo 12 messaggi suoi.
+- **Dove finisce.** In scenario (se lo scrive il Master), master plan, preparazione e apertura. Se cambia l'avventura o lo scenario della partita, il dialogo ricomincia.
+- **Gli altri giocatori.** Ciò che uno ha deciso con il Master non si racconta agli altri: lo legge solo il controllo.
+- **Non blocca nessuno.** L'admin vede chi sta ancora parlando con il Master e può cominciare lo stesso.

@@ -6,6 +6,7 @@ import { absoluteLink, go } from "../router.js";
 import { suggest } from "../rollSuggest.js";
 import CharacterSheet from "./CharacterSheet.jsx";
 import Diary from "./Diary.jsx";
+import Intro from "./Intro.jsx";
 import MemoryPanel from "./MemoryPanel.jsx";
 import RollCard from "./RollCard.jsx";
 
@@ -191,6 +192,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         <div className="panel-head padded match-head-desktop">
           {matchHead}
         </div>
+        {!spectator && myChar && !myChar.fallen && !picking && <Intro matchId={matchId} who={myChar.id} name={myChar.name} stamp={`${turn?.id ?? ""}/${myChar.entry ?? ""}/${info.match.scenario_id ?? ""}`} onSettled={loadSeats} fail={fail} />}
         {combat && <CombatBar combat={combat} me={myChar} colors={colors} />}
         {!combat && chase && <ChaseBar chase={chase} me={myChar} colors={colors} />}
         <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} myName={spectator ? null : myChar?.name} matchId={matchId} fail={fail}
@@ -208,11 +210,11 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         {round && !running && <RoundBar round={round} me={spectator ? null : myChar} isAdmin={isAdmin} matchId={matchId} fail={fail} onDone={poll} />}
         <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
         {!spectator && myChar?.fallen && <FallenChoice seats={seats} me={myChar} matchId={matchId} fail={fail} onDone={async () => { await loadSeats(); await poll(); }} />}
-        {!spectator && myChar?.entry === "pending" && <p className="turn-bar"><span className="dots"><i /><i /><i /></span> Il Master prepara l'arrivo di {myChar.name} nella storia…</p>}
+        {!spectator && myChar?.entry === "pending" && !seats.talking?.includes(mine) && <p className="turn-bar"><span className="dots"><i /><i /><i /></span> Il Master prepara l'arrivo di {myChar.name} nella storia…</p>}
         <Composer
           matchId={matchId}
           isAdmin={isAdmin}
-          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : !combat && chase?.waiting && myChar && chase.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && chase.waiting !== myChar.name ? `Inseguimento: tocca a ${chase.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? "Il Master prepara il tuo ingresso." : null}
+          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : !combat && chase?.waiting && myChar && chase.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && chase.waiting !== myChar.name ? `Inseguimento: tocca a ${chase.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? seats.talking?.includes(mine) ? "Prima decidi con il Master come entri nella storia." : "Il Master prepara il tuo ingresso." : null}
           busyReason={running ? (turn.mode === "god" ? "Il God mode applica la correzione…" : turn.mode === "resume" ? "Il Master riprende la narrazione dopo la correzione…" : turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
@@ -708,6 +710,7 @@ function MatchStart({ info, matchId, seats, fail, onChanged }) {
         title={!seated ? "Serve almeno un giocatore seduto" : info.scenario ? "Il Master prepara la sessione leggendo lo scenario, poi apre con la scena iniziale (qualche minuto)" : "Gioco libero: il Master improvvisa la scena iniziale"}>
         Inizia la partita
       </button>
+      {seated > 0 && seats.talking?.length > 0 && <span className="muted">Decidono ancora l&apos;inizio con il Master: {seats.characters.filter((c) => seats.talking.includes(c.id)).map((c) => c.name).join(", ")}. Se cominci ora, sceglie il Master.</span>}
       {info.scenario && !seated && <span className="muted">Serve almeno un giocatore al tavolo.</span>}
     </div>
   );
@@ -1140,7 +1143,7 @@ function FallenChoice({ seats, me, matchId, fail, onDone }) {
         </div>
         <div>
           <strong>Entra con un personaggio nuovo</strong>
-          <p className="muted">In via eccezionale, una volta sola per partita: il Master prepara come arriva nella scena e cosa sa.</p>
+          <p className="muted">In via eccezionale, una volta sola per partita: decidi con il Master come arriva nella scena e cosa sa.</p>
           {seats.new_character_used ? <p className="muted">Lo hai già usato in questa partita.</p> : free.length === 0 ? <p className="muted">Nessun personaggio libero.</p> : free.map((ch) => (
             <button key={ch.id} disabled={busy} onClick={() => choose("new", ch.id)} style={{ borderLeft: `4px solid ${ch.color}` }}>{ch.name}</button>
           ))}

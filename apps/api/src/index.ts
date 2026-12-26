@@ -5,6 +5,7 @@ import { campaignStub, directory, matchStub, type Env } from "./env";
 import { DEFAULT_GAME, GAME_IDS, GAMES, type GameId } from "./games";
 import { MemoryEditSchema, type LockedPlan } from "./match/turn";
 import { pushConfigured, validPushEndpoint } from "./push";
+import { INTRO } from "./match/intro";
 import { characterRoutes } from "./routes/characters";
 import { contentRoutes } from "./routes/content";
 import { pokeroleGallery, pokeroleIcon, pokeroleImage, pokeroleRoutes, pokeroleSprite } from "./routes/pokerole";
@@ -326,8 +327,23 @@ const attackMode: Handler = async ({ request, env, caller, params }) => {
 const fallenChoice: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
   const keyHash = requirePlayer(caller);
-  const body = await parseBody(request, z.object({ choice: z.enum(["spectator", "npc", "new"]), character_id: z.string().max(40).nullable().optional() }));
-  return json(await stub.fallenChoice(keyHash, body.choice, body.character_id ?? null));
+  const body = await parseBody(request, z.object({ choice: z.enum(["spectator", "npc", "new"]), character_id: z.string().max(40).nullable().optional(), talk: z.boolean().default(false) }));
+  return json(await stub.fallenChoice(keyHash, body.choice, body.character_id ?? null, body.talk));
+};
+
+/** The talk with the Master before playing (match/intro.ts), the same in every game. */
+const IntroBody = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("open") }), z.object({ do: z.literal("say"), text: z.string().trim().min(1).max(INTRO.length) }),
+  z.object({ do: z.literal("accept") }), z.object({ do: z.literal("skip") }), z.object({ do: z.literal("retry") }),
+]);
+const getIntro: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.introView(requirePlayer(caller)));
+};
+const postIntro: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const keyHash = requirePlayer(caller);
+  return json(await stub.introDo(keyHash, await parseBody(request, IntroBody)));
 };
 
 /** Admin: takes back a death recorded by mistake (DELETE), or records one the archivist missed (PUT). */
@@ -678,6 +694,8 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", new RegExp(`^/matches/${SEG}/images/${SEG}$`), matchImage],
   ["POST", new RegExp(`^/matches/${SEG}/messages/(\\d+)/reaction$`), react],
   ["POST", new RegExp(`^/matches/${SEG}/fallen/choice$`), fallenChoice],
+  ["GET", new RegExp(`^/matches/${SEG}/intro$`), getIntro],
+  ["POST", new RegExp(`^/matches/${SEG}/intro$`), postIntro],
   ["POST", new RegExp(`^/matches/${SEG}/attack-mode$`), attackMode],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/fallen/${SEG}$`), adminRevive],

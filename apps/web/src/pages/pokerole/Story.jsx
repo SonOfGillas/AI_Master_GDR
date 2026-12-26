@@ -26,7 +26,7 @@ const SHARED_MS = 2_500;
  * The story (docs/PIANO_POKEROLE.md, phase 5): what the Master tells, what the players do, the dice, who is met.
  * A battle takes the place of the writing box; Center and shop appear only where there are some.
  */
-export default function Story({ table, campaignId, me, trainers, isAdmin, fail, open, openDex, onChange, adventure = null }) {
+export default function Story({ table, campaignId, me, trainers, talking, isAdmin, fail, open, openDex, onChange, adventure = null }) {
   const [v, setV] = useState(null);
   const [messages, setMessages] = useState([]);
   const [battle, setBattle] = useState(null);
@@ -98,7 +98,7 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
   const admin = (body) => act(() => table.storyAdmin(body));
 
   if (!v) return <p className="muted">Caricamento…</p>;
-  if (!v.begun) return <Begin trainers={trainers} me={me} isAdmin={isAdmin} busy={busy} notice={notice} onStart={(notes, script) => admin({ do: "start", notes, script })} {...{ table, campaignId, adventure, onChange }} />;
+  if (!v.begun) return <Begin trainers={trainers} talking={talking} me={me} isAdmin={isAdmin} busy={busy} notice={notice} onStart={(notes, script) => admin({ do: "start", notes, script })} {...{ table, campaignId, adventure, onChange }} />;
 
   const fighting = {
     arenaChoose: async (seq, choice) => setBattle((await table.storyBattleDo({ do: "choose", seq, choice })).battle),
@@ -156,7 +156,7 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
   );
 }
 
-function Begin({ trainers, me, isAdmin, busy, notice, onStart, table, campaignId, adventure, onChange }) {
+function Begin({ trainers, talking, me, isAdmin, busy, notice, onStart, table, campaignId, adventure, onChange }) {
   const [adventures, setAdventures] = useState([]);
   useEffect(() => {
     // A server of before has none.
@@ -169,6 +169,7 @@ function Begin({ trainers, me, isAdmin, busy, notice, onStart, table, campaignId
     <div className="pk-create">
       <h2>La storia</h2>
       {trainers.length ? <p>Al tavolo: {trainers.map((t) => t.name).join(", ")}.</p> : <p>Nessun allenatore ancora.</p>}
+      {isAdmin && talking.length > 0 && <p className="muted">Decidono ancora l&apos;inizio con il Master: {trainers.filter((t) => talking.includes(t.id)).map((t) => t.name).join(", ")}. Se cominci ora, sceglie il Master.</p>}
       {notice && <p className="pk-alert" role="alert">{notice}</p>}
       {isAdmin ? (
         <form onSubmit={(e) => { e.preventDefault(); onStart(notes, script); }}>
@@ -185,7 +186,7 @@ function Begin({ trainers, me, isAdmin, busy, notice, onStart, table, campaignId
           <details className="pk-log" hidden={!!chosen}>
             <summary>Ho già uno scenario</summary>
             <label className="pk-field"><span>Testo dello scenario</span>
-              <textarea rows={8} maxLength={200000} value={script} onChange={(e) => setScript(e.target.value)} placeholder="Incolla qui il testo. Il Master lo segue, con i suoi nomi e i suoi segreti." />
+              <textarea rows={8} maxLength={1000000} value={script} onChange={(e) => setScript(e.target.value)} placeholder="Incolla qui il testo. Il Master lo segue, con i suoi nomi e i suoi segreti." />
               <small>Resta nella partita: lo vedono solo il Master e l&apos;admin.</small>
             </label>
           </details>

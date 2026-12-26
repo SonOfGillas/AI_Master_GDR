@@ -1,5 +1,6 @@
 import { newId } from "../../auth";
 import { block, render, type Block } from "../../context/budget";
+import { startText, type Start } from "../../match/intro";
 import { leaks, safeInvite, withInvite } from "../../match/npcs";
 import { cutRepeats, samePerson, told, wornWords } from "../../match/repeats";
 import { safePurpose } from "../../match/spoilers";
@@ -14,7 +15,7 @@ import type { Order } from "./opponent";
 import type { Embed } from "./archive";
 import { askJson, firstLines, lastLines, type Llm } from "./calls";
 import { PokeroleCoach, type GrowAct } from "./coach";
-import { Director, type Fronts, type Where } from "./direction";
+import { Director, WIDE, type Fronts, type Where } from "./direction";
 import { armed, climbText, facedAs, MEDALS, officialText, grownUp, named, reward, roadText, START, typeIn, wayOf, type Climb, type Cup, type Faced, type Official, gymKey, gymOf, passed, tried, type Trials } from "./league";
 import { parseGod, respend, type GodOp, type GodResult } from "./god";
 import { crystalOf, GEAR, MEGA_STONE, TERA_CRYSTAL, WORN } from "./powers";
@@ -62,6 +63,8 @@ export const LIMITS = {
 export const OUT = { planner: 1_500, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
 /** What a leader gives with some medals: a machine for one use, then one for ever. */
 const GYM_PRIZES = ["dt-mossa-base", "mt-mossa-base"] as const;
+/** The script for the talk before playing, when a provider refuses it whole. */
+const INTRO_SMALL = 100_000;
 /** Turns between two summaries; when a day ends, fewer are enough. */
 const SUMMARY_EVERY = 12;
 const SUMMARY_AT_NIGHT = 5;
@@ -100,6 +103,11 @@ export interface Host {
   /** The daily reminder starts to count when someone has spoken. */
   remind(): void;
   embedder: Embed | null;
+  /** What a player and the Master agreed before playing (match/intro.ts). */
+  startOf(trainer: string): Start | null;
+  /** The starts this turn has to tell, and whether one is still to be told. */
+  arriving(ids: string[], turn: number): { who: string; start: Start }[];
+  untold(trainer: string): boolean;
 }
 
 interface Scene { luogo: string; momento: string; meteo: string; presenti: string[]; ambiente: string | null; centro: boolean; negozio: boolean; hours: number }
@@ -219,7 +227,10 @@ export class PokeroleStory {
         const settings = await h.settings();
         const players = this.players();
         const dex = await this.dexOf(players);
-        return { names: players.map((p) => p.trainer.name), region: settings.region, text: players.map((p) => this.card(p, dex, settings, true, 1_500)).join("\n\n") };
+        return { names: players.map((p) => p.trainer.name), region: settings.region, text: players.map((p) => {
+          const s = h.startOf(p.id);
+          return `${this.card(p, dex, settings, true, 1_500)}${s ? `\n  Punto di partenza deciso con il giocatore, da rispettare: ${startText(s, true)}` : ""}`;
+        }).join("\n\n") };
       },
       memory: () => this.get("memory"), recent: () => this.recent(new Set()), place: () => this.sceneText(this.players()),
       fronts: (next) => (next && this.set("fronts", next), next ?? this.get("fronts")),
@@ -252,6 +263,39 @@ export class PokeroleStory {
   }
   private told(): boolean {
     return this.sql.exec("SELECT 1 FROM turns WHERE mode = 'opening' AND status = 'done' LIMIT 1").toArray().length > 0;
+  }
+
+  /** Whether this trainer's start can still be decided: before the story, or before coming into one already begun. */
+  canEnter(trainerId: string): boolean {
+    const opening = this.sql.exec<{ started_at: string }>("SELECT started_at FROM turns WHERE mode = 'opening' AND status <> 'undone' ORDER BY id DESC LIMIT 1").toArray()[0];
+    if (!opening) return true;
+    return this.h.untold(trainerId)
+      && this.sql.exec("SELECT 1 FROM pk_trainers WHERE id = ? AND created_at > ?", trainerId, opening.started_at).toArray().length > 0
+      && !this.sql.exec("SELECT 1 FROM messages WHERE role = 'player' AND hidden = 0 AND character_id = ? LIMIT 1", trainerId).toArray().length;
+  }
+
+  /** What the Master reads to decide a start with a player. `own`: the adventure, while the story has not begun. */
+  async introSources(trainerId: string, own: { notes: string; script: string } | null, small: boolean) {
+    const settings = await this.h.settings();
+    const players = this.players();
+    const dex = await this.dexOf(players);
+    const me = players.find((p) => p.id === trainerId);
+    if (!me) throw new Error("not_found: allenatore");
+    const begun = this.begun();
+    const script = own?.script ?? (begun ? this.director.script() : "");
+    const scenario = begun ? this.director.scenario() : null;
+    const card = this.card(me, dex, settings, true, 1_500);
+    const others = players.map((p) => ({ id: p.id, text: `${p.trainer.name}: ${p.trainer.idea}` }));
+    const { region } = settings;
+    return {
+      scenario: [
+        block("scenario", script ? firstLines(script.split("\n"), small ? INTRO_SMALL : WIDE.whole) : scenario ? JSON.stringify(scenario) : "Non c'è ancora: il Master lo scriverà quando si comincia."),
+        block("indicazioni", own?.notes ?? (begun ? this.get("notes") : "")), block("regione", region),
+        block("storia_fin_qui", this.told() ? [this.get("memory").summary, `Adesso:\n${this.sceneText(players)}`, "Ultimi messaggi:", lastLines(this.recent(new Set()), 2_000)].filter(Boolean).join("\n") : ""),
+      ],
+      begun: this.told(), about: [block("personaggio", card)],
+      others, known: `${card}\n${others.map((o) => o.text).join("\n")}\n${region}`,
+    };
   }
 
   /** The trainers whose player sits at the table: the ones the story waits for. */
@@ -1262,7 +1306,9 @@ export class PokeroleStory {
     const before = held.flatMap((id) => this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE id = ? AND hidden = 0", id).toArray());
     const plays = [...before, ...said];
     const resuming = turn.mode === "resume";
-    const action = this.actionText(turn.mode, plays, checks, fought) || (resuming ? "Nessun allenatore ha ancora agito." : "");
+    const arriving = this.h.arriving(players.map((p) => p.id), turn.id);
+    const starts = arriving.length ? `${turn.mode === "opening" ? "Punti di partenza decisi con i giocatori: rispettali. Ognuno comincia dal suo, e la scena li avvicina." : "Entra adesso nella storia chi non c'era: fallo arrivare in scena così, come deciso con il giocatore."}\n${arriving.map((a) => `- ${this.nameOf(players, a.who)}: ${startText(a.start, false)}`).join("\n")}` : "";
+    const action = [this.actionText(turn.mode, plays, checks, fought), starts].filter(Boolean).join("\n\n") || (resuming ? "Nessun allenatore ha ancora agito." : "");
     const correction = this.correctionText(resuming && !plays.length);
     // While the Master takes up a correction, who has already spoken waits: they are answered with the others.
     const recent = this.recent(new Set([...plays, ...(resuming ? this.saidSince() : [])].map((m) => m.id)));
@@ -1294,7 +1340,7 @@ export class PokeroleStory {
     const opening = turn.mode === "opening" ? this.director.openingText() : "";
     const lastTold = recent.filter((l) => l.startsWith("[Master]")).at(-1) ?? "";
     const archive = await this.director.cards({
-      names: presenti.map(shortName), places: [...new Set([area, luogo.split(/[,(]/)[0]!, opening.split(". ")[0]!].filter(Boolean))],
+      names: presenti.map(shortName), places: [...new Set([area, luogo.split(/[,(]/)[0]!, opening.split(". ")[0]!, ...arriving.map((a) => a.start.luogo)].filter(Boolean))],
       action: opening || plays.map((m) => m.content).join("\n") || action, around: `${luogo} ${area}\n${direction.join("\n")}\n${lastTold.slice(-900)}`,
     });
     const blocks: Block[] = [

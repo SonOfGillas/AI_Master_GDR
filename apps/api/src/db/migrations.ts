@@ -416,4 +416,11 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   CREATE INDEX pk_cards_by_section ON pk_cards (sec, part);
   CREATE VIRTUAL TABLE pk_cards_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');
   `,
+  // v17 — the talk with the Master before playing (match/intro.ts): `who` = the character, `used_turn` = the turn that told the start.
+  `
+  CREATE TABLE intros (
+    who TEXT PRIMARY KEY, key_hash TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('thinking','waiting','failed','done','skipped')),
+    lines_json TEXT NOT NULL DEFAULT '[]', choices_json TEXT NOT NULL DEFAULT '[]', offer_json TEXT, start_json TEXT, error TEXT, used_turn INTEGER,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+  `,
 ];

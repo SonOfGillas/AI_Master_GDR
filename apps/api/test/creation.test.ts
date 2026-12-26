@@ -198,5 +198,8 @@ describe("custom characters through the API", () => {
     expect(seatsB.characters.find((x: { id: string }) => x.id === id)).toMatchObject({ owner: "other", verified: true });
     expect((await call("POST", `/matches/${m}/seats/${id}/claim`, { display_name: "Bruno" }, as(KEY_B))).status).toBe(403);
     expect((await call("POST", `/matches/${m}/seats/${id}/claim`, { display_name: "Carla" }, as(KEY_A))).status).toBe(200);
+    // An invented character talks with the Master before playing, like the ready-made ones.
+    expect((await call("GET", `/matches/${m}/intro`, undefined, as(KEY_A))).data.intro).toMatchObject({ who: id, open: true, status: null });
+    expect((await call("POST", `/matches/${m}/intro`, { do: "open" }, as(KEY_A))).data.intro.status).toBe("thinking");
   });
 });
