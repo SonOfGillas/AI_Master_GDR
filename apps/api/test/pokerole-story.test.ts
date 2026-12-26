@@ -781,7 +781,7 @@ describe("the story in a match", () => {
     await call("POST", `${g.base}/trainer`, body({ trainer: ada({ name: "Bruno Neri" }), pokemon: brumotto({ nickname: "Cenere" }) }), g.b);
     const secret = "Il guardiano nasconde le lampade nella grotta.";
     const answers = [
-      ...Array.from({ length: 3 }, () => talk({ risposta: `La nebbia copre il porto. ${secret} Rosa vive sola. Da dove vuoi partire?` })), talk({ risposta: "Bene: al molo, all'alba. Ti va bene così?", inizio: START }),
+      ...Array.from({ length: 3 }, () => talk({ risposta: `La nebbia copre il porto da giorni e le barche restano ferme al molo. ${secret} Rosa vive sola. Da dove vuoi partire?` })), talk({ risposta: "Bene: al molo, all'alba. Ti va bene così?", inizio: START }),
     ];
     const asked = model({
       intro: () => answers.shift() ?? new Response("no", { status: 400 }),
@@ -798,7 +798,7 @@ describe("the story in a match", () => {
     expect((await call("GET", `/matches/${g.m}/intro`, undefined, g.a)).data.intro).toMatchObject({ open: true, status: null, lines: [] });
     let v = await talkTo({ do: "open" });
     // Said every time, what does not go is cut out by the server.
-    expect(v).toMatchObject({ status: "waiting", lines: [{ who: "master", text: "La nebbia copre il porto. Da dove vuoi partire?" }], choices: ["Lavoro al porto"], offer: null });
+    expect(v).toMatchObject({ status: "waiting", lines: [{ who: "master", text: "La nebbia copre il porto da giorni e le barche restano ferme al molo. Da dove vuoi partire?" }], choices: ["Lavoro al porto"], offer: null });
     const of = (role: Role) => asked.filter((a) => a.role === role).map((a) => a.user);
     expect([of("intro_sheet").length, of("intro_read").length, of("intro").length, of("intro_check").length]).toEqual([1, 2, 3, 6]);
     // Who talks has never seen the script, nor what the readers took away, nor why a sentence does not go.

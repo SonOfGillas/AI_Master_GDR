@@ -27,11 +27,12 @@ export const INTRO = {
 } as const;
 /** When nothing else could be said. */
 const PLAIN = "Questo lo scoprirai giocando. Dimmi del tuo personaggio: che cosa lo porta da queste parti, e da dove vorresti farlo cominciare?";
-/** An empty or unreadable answer is asked for once more; a refusal by the provider is not. */
+const PLAIN_START = "Questo lo scoprirai giocando. Intanto ti propongo questo inizio: dimmi se va bene, o che cosa cambieresti.";
+/** An empty or unreadable answer is asked for once more, with twice the room to think; a refusal by the provider is not. */
 const refused = (err: unknown) => err instanceof LlmError && (err.code === "provider_error" || err.code === "network");
-const again = <T>(f: () => Promise<T>) => f().catch((err) => {
+const again = <T>(f: (room: number) => Promise<T>) => f(1).catch((err) => {
   if (refused(err)) throw err;
-  return f();
+  return f(2);
 });
 /** From this message on the Master puts the start in writing. */
 const CLOSE_AT = 3;
@@ -134,6 +135,12 @@ export function without(v: Answer, spoilt: Piece[]): Answer {
   const bad = of("inizio");
   const s = v.inizio && { ...v.inizio, luogo: cut(v.inizio.luogo, bad), situazione: cut(v.inizio.situazione, bad), legame: cut(v.inizio.legame, bad), sa: v.inizio.sa.filter((x) => !bad.includes(x)) };
   return { ...v, risposta: cut(v.risposta, of("risposta")), proposte: v.proposte.filter((p) => !of("proposte").includes(p)), inizio: s?.luogo && s.situazione ? s : null };
+}
+
+/** A reply with holes in it says that something was there: only the first message, long, can lose a sentence. */
+export function afterCut(v: Answer, clean: Answer, first: boolean): string {
+  if (clean.risposta === v.risposta || (first && clean.risposta.length > 80)) return clean.risposta;
+  return clean.inizio ? PLAIN_START : PLAIN;
 }
 
 /** The start as the players may know it, or with what only the Master knows. */
@@ -240,9 +247,9 @@ export class Intro {
   private readers = (role: string, p: Prompt, base: Block[], lines: string[]) => Promise.all(INTRO_EYES.map((eye) => this.read(role, p, eye, base, lines)));
   /** Someone who has read the scenario goes through `lines`. If they cannot answer nothing is shown. */
   private async read(role: string, p: Prompt, eye: string, base: Block[], lines: string[]) {
-    const v = await again(() => askJson(this.h.llm, null, role, { version: p.version, text: INTRO_BACK }, render([
+    const v = await again((room) => askJson(this.h.llm, null, role, { version: p.version, text: INTRO_BACK }, render([
       ...base, block("istruzioni", `${p.text}\n\n${eye}`), block("da_controllare", lines.map((l, k) => `${k + 1}. ${l}`).join("\n")),
-    ]), CheckSchema, { maxTokens: INTRO.check, temperature: 0.2, reasoning: "low" }));
+    ]), CheckSchema, { maxTokens: INTRO.check * room, temperature: 0.2, reasoning: "low" }));
     // A line nobody has vouched for does not pass.
     const ok = new Set(v.righe.filter((x) => x.esito === "ok").map((x) => x.riga - 1));
     for (const x of v.righe) if (x.esito !== "ok") ok.delete(x.riga - 1);
@@ -257,7 +264,7 @@ export class Intro {
     const kept = JSON.parse(this.h.keep.get() || "null") as { key: string; text: string; secrets: string[] } | null;
     if (kept?.key === key) return kept;
     const write = async () => {
-      const v = await again(() => askJson(this.h.llm, null, "intro_sheet", { version: INTRO_SHEET_V1.version, text: INTRO_BACK }, render([...s.scenario, block("istruzioni", INTRO_SHEET_V1.text)]), SheetSchema, { maxTokens: INTRO.sheet, temperature: 0.4, reasoning: "low" }));
+      const v = await again((room) => askJson(this.h.llm, null, "intro_sheet", { version: INTRO_SHEET_V1.version, text: INTRO_BACK }, render([...s.scenario, block("istruzioni", INTRO_SHEET_V1.text)]), SheetSchema, { maxTokens: INTRO.sheet * room, temperature: 0.4, reasoning: "low" }));
       const all = sheetLines(v);
       const found = (await this.readers("intro_read", INTRO_READ_V1, s.scenario, all.map((l) => `[${l.head}] ${l.text}`))).flatMap((c) => c.bad);
       const left = all.filter((_, k) => !found.includes(k));
@@ -320,7 +327,7 @@ export class Intro {
       }
       // Still there after the last try: those sentences go.
       const clean = wrong.length ? without(v, wrong) : v;
-      return { text: clean.risposta.length > 30 ? clean.risposta : PLAIN, choices: clean.proposte, start: clean.inizio };
+      return { text: afterCut(v, clean, !lines.length), choices: clean.proposte, start: clean.inizio };
     };
     try {
       let v;

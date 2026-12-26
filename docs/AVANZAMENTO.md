@@ -1763,7 +1763,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## Il dialogo prima di giocare, nei due giochi (26/12/2026)
 
-**Stato:** fatto; prove dal vivo in locale finite in anticipo per esaurimento dei crediti del provider. Da pubblicare insieme all'archivio del copione: prima l'API (schema v17, si aggiorna da solo), poi la pagina. Regole nel capitolo 22 di `docs/PIANO_POKEROLE.md`.
+**Stato:** fatto e provato dal vivo in locale. Da pubblicare insieme all'archivio del copione: prima l'API (schema v17, si aggiorna da solo), poi la pagina. Regole nel capitolo 22 di `docs/PIANO_POKEROLE.md`.
 
 | Chiamata | Quando | Ingresso: copione di 450.000 caratteri | Ingresso: scenario di 20 pagine | Uscita media (tetto) |
 |---|---|---|---|---|
@@ -1773,6 +1773,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 | `intro_check` (`INTRO_CHECK_V1`), controllo della risposta | due per risposta | 164.500 | 16.500 | 1.700–2.400 (8.000) |
 
 - Una risposta bocciata si riscrive e si ricontrolla, tre volte al massimo.
+- Una chiamata tornata vuota o illeggibile si ripete una volta, con il doppio del tetto in uscita per scheda, revisori e controllo.
 - Ingresso a metà storia in Call of Cthulhu (`ENTRY_V2`): circa 300 token in più. Scenario, master plan, preparazione e apertura: 100–300 in più per giocatore. Lotte, turni e tutte le altre: invariate.
 - Costo misurato con il copione lungo: scheda e revisori 0,02–0,07 $ una volta per partita, poi circa 0,006 $ per ogni risposta controllata. Con lo scenario breve circa 0,01 e 0,004 $.
 - Attesa: 35–110 secondi per il primo messaggio della partita, con molte prove insieme; poi di solito 6–25.
@@ -1783,6 +1784,8 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - **Prima versione** (un solo Master con lo scenario davanti): in tre prove è uscita una persona che un'altra tiene nascosta. È successo anche con due revisori aggiunti. Da qui la scelta di non far conoscere lo scenario a chi parla.
 - **Scheda pubblica**: nelle prime versioni lasciava passare particolari curiosi e, due volte, un'attività clandestina. Aggiunti il verdetto riga per riga e la dichiarazione di ciò che ogni persona nasconde: nelle schede successive non è più comparso.
 - **Ultimo giro completo** (12 conversazioni finite su 14): uno spoiler, una morte della prima scena data per avvenuta. Aggiunte la regola sul tempo e il secondo revisore sulle risposte.
-- **Da riprovare** con il modello vero: queste ultime due aggiunte, provate solo in parte prima che finissero i crediti.
-- API: 452 test. Pagina: invariata da questa revisione.
+- **Dopo le aggiunte**: altre 6 conversazioni in cui la morte veniva chiesta apertamente, o si chiedeva chi vive con chi. Nessuno spoiler nelle 5 lette per intero; la sesta non è finita.
+- Due difetti trovati lì e corretti: risposte monche dopo un taglio (ora esce una frase neutra) e controlli rimasti senza spazio due volte di fila.
+- **Limite noto**: un compagno che l'avventura consegna solo nel prologo può comparire già accanto al personaggio, perché è sulla sua scheda. Non svela niente; l'apertura segue comunque le indicazioni dell'avventura.
+- API: 453 test. Pagina: invariata da questa revisione.
 - Personaggio inventato in Call of Cthulhu, ingresso dopo una morte e arrivo a storia cominciata: provati nei test, non con il modello vero.
