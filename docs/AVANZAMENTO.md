@@ -1763,7 +1763,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## Il dialogo prima di giocare, nei due giochi (26/12/2026)
 
-**Stato:** fatto e provato dal vivo in locale. Da pubblicare insieme all'archivio del copione: prima l'API (schema v17, si aggiorna da solo), poi la pagina. Regole nel capitolo 22 di `docs/PIANO_POKEROLE.md`.
+**Stato:** fatto e provato dal vivo in locale. API pubblicata il 26/12/2026 insieme all'archivio del copione (versione `315189f8`, schema v17). La pagina arriva con il push. Regole nel capitolo 22 di `docs/PIANO_POKEROLE.md`.
 
 | Chiamata | Quando | Ingresso: copione di 450.000 caratteri | Ingresso: scenario di 20 pagine | Uscita media (tetto) |
 |---|---|---|---|---|
