@@ -11,7 +11,7 @@ export function merge(old, view) {
 
 const list = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs.at(-1)}`);
 
-const STEPS = { queued: "Il Master ci pensa…", scenario: "Il Master scrive lo scenario: la prima volta servono alcuni minuti…", master_plan: "Il Master prepara il piano della storia…", session_prep: "Il Master prepara le prime scene…", plan: "Il Master decide che cosa succede…", narrate: "Il Master racconta…" };
+const STEPS = { queued: "Il Master ci pensa…", scenario: "Il Master scrive lo scenario: la prima volta servono alcuni minuti…", master_plan: "Il Master prepara il piano della storia…", session_prep: "Il Master prepara le prime scene…", plan: "Il Master decide che cosa succede…", narrate: "Il Master racconta…", god: "La God mode applica la correzione…" };
 
 /** What is going on, in a line: who the story waits for. */
 export function statusText(v) {

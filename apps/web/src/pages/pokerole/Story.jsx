@@ -10,6 +10,7 @@ import { Face } from "./faces.jsx";
 import { EvolutionScene } from "./Growth.jsx";
 import { HpBar, PkImage, TypeTag } from "./parts.jsx";
 import { placeClass, weatherOf } from "./scene.js";
+import God from "./God.jsx";
 import { canBuy, merge, outcomeText, statusText } from "./story.js";
 import Training, { TrainResult } from "./Training.jsx";
 import "./arena.css";
@@ -33,6 +34,7 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [training, setTraining] = useState(false);
+  const [god, setGod] = useState(false);
   const working = useRef(false);
   const last = useRef(0);
   const reading = useRef(0);
@@ -144,10 +146,11 @@ export default function Story({ table, campaignId, me, trainers, isAdmin, fail, 
       ))}
       {canPlay && (v.scene.center || v.scene.shop) && <Services scene={v.scene} me={me} table={table} busy={busy} send={(b) => send(b).then((ok) => ok && onChange())} fail={fail} />}
       {status && <p className={`pk-status ${running ? "thinking" : ""}`} role="status">{status}</p>}
-      {canPlay && !checks.length && !(v.contest?.mine && !v.contest.mine.out) && (training
+      {canPlay && !god && !checks.length && !(v.contest?.mine && !v.contest.mine.out) && (training
         ? <Training table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setTraining(false))} onClose={() => setTraining(false)} />
         : <Composer busy={busy} send={send} canPass={trainers.length > 1 && !v.round?.spoken} onTrain={mine ? null : () => (v.no_training ? setNotice(`Allenarsi: ${v.no_training}.`) : setTraining(true))} />)}
-      <Tools v={v} busy={busy} me={me} isAdmin={isAdmin} send={send} admin={admin} onChange={onChange} />
+      {isAdmin && v.told && <God v={v} table={table} busy={busy} admin={admin} open={god} setOpen={setGod} done={done} />}
+      <Tools v={v} busy={busy} me={me} isAdmin={isAdmin} send={send} admin={admin} onChange={() => { last.current = 0; onChange(); load().catch(() => {}); }} />
     </div>
   );
 }

@@ -402,4 +402,10 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   INSERT INTO pk_battle_players (battle_id, trainer_id, team, reactions) SELECT id, trainer_id, 0, reactions FROM pk_battles;
   ALTER TABLE pk_battle_steps ADD COLUMN trainer_id TEXT;
   `,
+  // v15 — Pokérole's God mode: how the table was after a turn (to go back to its telling), and the battles under way
+  // before a correction (to take the correction back).
+  `
+  ALTER TABLE pk_snapshots ADD COLUMN after_json TEXT;
+  ALTER TABLE pk_snapshots ADD COLUMN battles_json TEXT;
+  `,
 ];

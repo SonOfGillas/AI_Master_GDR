@@ -304,6 +304,41 @@ export class PokeroleArena {
     }
   }
 
+  /** The battles of these trainers, with their latest state: a correction of the admin's can be taken back (god.ts). */
+  dump(trainers: string[]): string {
+    const ids = [...new Set(trainers.flatMap((t) => this.battle(t)?.id ?? []))];
+    const all = (q: string, ...b: string[]) => this.sql.exec(q, ...b).toArray();
+    return JSON.stringify(ids.flatMap((id) => all("SELECT * FROM pk_battles WHERE id = ?", id)).map((b) => ({
+      pk_battles: [b], pk_battle_players: all("SELECT * FROM pk_battle_players WHERE battle_id = ?", b.id as string), pk_battle_tells: all("SELECT * FROM pk_battle_tells WHERE battle_id = ?", b.id as string),
+      pk_battle_steps: all("SELECT battle_id, seq, CASE WHEN seq = (SELECT max(seq) FROM pk_battle_steps WHERE battle_id = s.battle_id) THEN state_json END AS state_json, events_json, trainer_id FROM pk_battle_steps s WHERE battle_id = ?", b.id as string),
+    })));
+  }
+  load(text: string) {
+    for (const battle of JSON.parse(text) as Record<string, Record<string, SqlStorageValue>[]>[]) for (const [table, rows] of Object.entries(battle)) {
+      for (const r of rows) this.sql.exec(`INSERT OR REPLACE INTO ${table} (${Object.keys(r).join(", ")}) VALUES (${Object.keys(r).map(() => "?").join(", ")})`, ...Object.values(r));
+    }
+  }
+  /** Admin: one of a battle under way put right, on either side. Nobody faints this way: for that the battle is stopped. */
+  amend(trainerId: string, name: string, fix: { hp?: number; will?: number; status?: string[] }): string | null {
+    const row = this.battle(trainerId);
+    if (!row || row.ended_at) return null;
+    const step = this.step(row.id);
+    const e = this.engine(row, step);
+    const same = (m: Mon) => m.name.toLowerCase() === name.trim().toLowerCase();
+    const mons = Object.values(e.b.mons).filter((m) => m.hp > 0);
+    const m = mons.find(same) ?? mons.find((x) => x.name.toLowerCase().includes(name.trim().toLowerCase()));
+    if (!m) return null;
+    if (fix.hp !== undefined) m.hp = Math.max(1, Math.min(m.max, fix.hp));
+    if (fix.will !== undefined) m.will = Math.max(0, Math.min(m.will_max, fix.will));
+    if (fix.status) {
+      const lasting = ["bruciatura", "paralisi", "congelamento", "veleno", "intossicazione", "sonno"] as Status[];
+      for (const k of lasting) if (!fix.status.includes(k)) delete m.status[k];
+      for (const k of fix.status as Status[]) m.status[k] ??= { n: k === "congelamento" ? 5 : 1, got: 0 };
+    }
+    this.sql.exec("UPDATE pk_battle_steps SET state_json = ? WHERE battle_id = ? AND seq = ?", JSON.stringify(e.b), row.id, step.seq);
+    return `${m.name}, in lotta: PS ${m.hp}/${m.max}, Volontà ${m.will}/${m.will_max}${fix.status ? `, ${fix.status.join(", ") || "nessun problema di stato"}` : ""}`;
+  }
+
   // ---------- the story's battles ----------
 
   /** The battle as it stands, for whoever settles it or tells it. */

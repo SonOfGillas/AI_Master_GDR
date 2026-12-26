@@ -15,12 +15,13 @@ import { askJson, firstLines, lastLines, type Llm } from "./calls";
 import { PokeroleCoach, type GrowAct } from "./coach";
 import { Director, type Fronts, type Where } from "./direction";
 import { armed, climbText, facedAs, MEDALS, officialText, grownUp, named, reward, roadText, START, typeIn, wayOf, type Climb, type Cup, type Faced, type Official, gymKey, gymOf, passed, tried, type Trials } from "./league";
+import { parseGod, respend, type GodOp, type GodResult } from "./god";
 import { crystalOf, GEAR, MEGA_STONE, TERA_CRYSTAL, WORN } from "./powers";
 import { chart, findArea, firstMap, mapText, NO_MAP, type WorldMap } from "./map";
 import { ends, missions, roadSecrets, RoadSchema, roadsText, roadView, settle, unwritten, type Mission } from "./roads";
 import { evolutionNote, gapOf, HARDEST, SESSION_HOURS, trainTogether, type Machine } from "./growth";
 import { calledBalls, freshen, inWords, onlyFacts, PlanSchema, staysDown, SummarySchema, wantsContest, whole, withoutAnimals, wrong, type Plan } from "./plan";
-import { BATTLE, EVOLUTION, NARRATOR, OOG, PLANNER, ROAD, SUMMARY } from "./prompts";
+import { BATTLE, EVOLUTION, GOD, NARRATOR, OOG, PLANNER, ROAD, SUMMARY } from "./prompts";
 import { abilityOf, knownMoves, label, pokemonStats, rankIndex, trainerStats, type Pokemon, type Spread, type Trainer } from "./rules";
 import { fullSheet, shortSheet, voiceOf, type Around, type Face, type Known, type Person } from "./people";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
@@ -51,15 +52,19 @@ export const LIMITS = {
   roads: 550,
   /** A battle call: what happened in the round. */
   battleFacts: 650,
+  /** The admin's corrections: teams in full, and the messages one can go back to. */
+  godTeams: 4_500, godMessages: 5_000,
+  /** What the admin has asked for at every turn. */
+  rules: 900,
 } as const;
-export const OUT = { planner: 1_500, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, evolution: 260, road: 700 } as const;
+export const OUT = { planner: 1_500, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, evolution: 260, road: 700, god: 3_000 } as const;
 /** What a leader gives with some medals: a machine for one use, then one for ever. */
 const GYM_PRIZES = ["dt-mossa-base", "mt-mossa-base"] as const;
 /** Turns between two summaries; when a day ends, fewer are enough. */
 const SUMMARY_EVERY = 12;
 const SUMMARY_AT_NIGHT = 5;
-/** Turns that can be undone. */
-const SNAPSHOTS = 12;
+/** Turns that can be undone, or gone back to. The opening always can. */
+const SNAPSHOTS = 40;
 /** Well-known people who could turn up, offered to a turn. */
 const NEAR = 4;
 
@@ -168,12 +173,21 @@ interface State {
   /** Who walks outside the Ball, by trainer; one not here yet has the first of the team beside. */
   out: Record<string, string[]>;
   contest: (Contest & { age: number }) | null;
+  // God mode (god.ts).
+  /** The admin's word on every turn, and on where the story goes. `voice`: for the narrator too. */
+  rules: { id: string; text: string; voice: boolean }[];
+  course: { id: string; text: string }[];
+  /** Corrections the Master has not yet taken up in its telling. */
+  corrected: { instruction: string; done: string[]; rewound: boolean }[];
 }
 const EMPTY: State = {
   notes: "", memory: { summary: "", episodes: [], facts: [], people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, out: {}, contest: null, trials: {},
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
 };
+
+/** What a correction keeps with its turn: the admin's words, and the messages it took out of the chat. */
+interface GodTurn { instruction: string; hidden?: number[] }
 
 interface Party { id: string; key: string | null; trainer: Trainer; team: { id: string; pokemon: Pokemon }[]; bag: { id: string; qty: number; doses: number | null }[]; big: { id: string; qty: number }[]; gear?: Gear }
 type Msg = { id: number; role: string; character_id: string | null; display_name: string | null; content: string; meta_json: string | null; turn_id: number | null };
@@ -197,7 +211,7 @@ export class PokeroleStory {
     this.coach = new PokeroleCoach({ table: h.table, data: h.data, family: h.family, named: h.named, teachable: h.teachable, settings: h.settings, rng: h.rng, light: () => (this.told() ? lightOf(this.clock()) : null) });
     this.director = new Director({
       sql: h.sql, tx: h.tx, llm: h.llm, enqueue: h.enqueue,
-      notes: () => this.get("notes"),
+      notes: () => [this.get("notes"), ...this.get("course").map((c) => `Da chi conduce, a storia cominciata (vale più del resto): ${c.text}`)].filter(Boolean).join("\n"),
       trainers: async () => {
         const settings = await h.settings();
         const players = this.players();
@@ -314,15 +328,21 @@ export class PokeroleStory {
     return true;
   }
 
-  private begin(mode: "opening" | "narrative" | "roll" | "battle", actor: string, said: number[]) {
+  private begin(mode: "opening" | "narrative" | "roll" | "battle" | "god" | "resume", actor: string, said: number[], constraints: GodTurn | null = null): number {
     if (this.h.running()) throw new Error("turn_in_progress: il Master sta già rispondendo");
     const id = this.sql.exec<{ id: number }>(
-      "INSERT INTO turns (status, mode, actor_character_id, trigger_message_id, step, started_at) VALUES ('running', ?, ?, ?, 'queued', ?) RETURNING id", mode, actor, said[0] ?? null, now(),
+      "INSERT INTO turns (status, mode, actor_character_id, trigger_message_id, step, started_at, constraints_json) VALUES ('running', ?, ?, ?, 'queued', ?, ?) RETURNING id", mode, actor, said[0] ?? null, now(), constraints && JSON.stringify(constraints),
     ).one().id;
-    this.sql.exec("INSERT INTO pk_snapshots (turn_id, data_json) VALUES (?, ?)", id, this.h.table.snapshot());
-    this.sql.exec("DELETE FROM pk_snapshots WHERE turn_id <= ?", id - SNAPSHOTS);
+    this.photograph(id, mode === "god");
+    this.sql.exec("DELETE FROM pk_snapshots WHERE turn_id <= ? AND turn_id NOT IN (SELECT id FROM turns WHERE mode = 'opening')", id - SNAPSHOTS);
     for (const m of said) this.sql.exec("UPDATE messages SET turn_id = ? WHERE id = ?", id, m);
     this.h.enqueue("pk_turn", { turn_id: id });
+    return id;
+  }
+  /** How things are, to come back to. A correction may touch a battle, so it keeps those too. */
+  private photograph(turnId: number, battles: boolean) {
+    const fighting = this.get("encounters").filter((e) => e.status === "lotta").map((e) => e.trainer);
+    this.sql.exec("INSERT OR REPLACE INTO pk_snapshots (turn_id, data_json, battles_json) VALUES (?, ?, ?)", turnId, this.h.table.snapshot(), battles && fighting.length ? this.h.fights.dump(fighting) : null);
   }
 
   // ---------- what players and admin do ----------
@@ -670,15 +690,20 @@ export class PokeroleStory {
   }
 
   /** Undoes one turn. Returns its plays, and what the players have said since. */
-  private takeBack(t: TurnRow): { said: number[]; later: number[] } {
-    const snap = this.sql.exec<{ data_json: string }>("SELECT data_json FROM pk_snapshots WHERE turn_id = ?", t.id).toArray()[0];
-    if (!snap) throw bad("non si può tornare più indietro di così");
-    for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
-    this.h.table.restore(snap.data_json);
+  private takeBack(t: TurnRow, restore = true): { said: number[]; later: number[] } {
+    const snap = this.sql.exec<{ data_json: string; battles_json: string | null }>("SELECT data_json, battles_json FROM pk_snapshots WHERE turn_id = ?", t.id).toArray()[0];
+    if (!snap && restore) throw bad("non si può tornare più indietro di così");
+    if (snap && restore) {
+      for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
+      this.h.table.restore(snap.data_json);
+      if (snap.battles_json) this.h.fights.load(snap.battles_json);
+    }
     const said = this.sql.exec<{ id: number }>("SELECT id FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 ORDER BY id", t.id).toArray().map((r) => r.id);
     const later = this.saidSince().map((m) => m.id);
     // What came after it, too: battles, purchases, words not yet answered.
     this.sql.exec("UPDATE messages SET hidden = 1, turn_id = coalesce(turn_id, ?) WHERE hidden = 0 AND role NOT IN ('oog_question','oog_answer') AND (turn_id = ? OR (turn_id IS NULL AND created_at >= ?))", t.id, t.id, t.started_at);
+    // What a correction had taken out of the chat comes back.
+    if (t.mode === "god") for (const id of (JSON.parse(t.constraints_json ?? "{}") as Partial<GodTurn>).hidden ?? []) this.sql.exec("UPDATE messages SET hidden = 0 WHERE id = ?", id);
     this.sql.exec("UPDATE turns SET status = 'undone', finished_at = coalesce(finished_at, ?) WHERE id = ?", now(), t.id);
     this.sql.exec("DELETE FROM pk_snapshots WHERE turn_id >= ?", t.id);
     this.director.takenBack(t.id, t.mode === "opening");
@@ -700,10 +725,10 @@ export class PokeroleStory {
       let t: TurnRow | undefined = first;
       while (t) {
         this.takeBack(t);
-        if (t.mode === "narrative" || t.mode === "opening") break;
+        if (t.mode === "narrative" || t.mode === "opening" || t.mode === "god") break;
         t = this.lastTurn();
       }
-      this.message("system", "Ultima giocata annullata: si riparte da prima.");
+      this.message("system", first.mode === "god" || first.mode === "resume" ? "Correzione annullata: si riparte da prima." : "Ultima giocata annullata: si riparte da prima.");
     });
   }
 
@@ -713,8 +738,474 @@ export class PokeroleStory {
     this.h.tx(() => {
       const { said, later } = this.takeBack(t);
       for (const id of [...said, ...later]) this.sql.exec("UPDATE messages SET hidden = 0, turn_id = NULL WHERE id = ?", id);
-      this.begin(t.mode as "narrative", t.actor_character_id, said);
+      const c = JSON.parse(t.constraints_json ?? "null") as GodTurn | null;
+      this.begin(t.mode as "narrative", t.actor_character_id, said, c && { instruction: c.instruction });
     });
+  }
+
+  // ---------- God mode (god.ts) ----------
+
+  /** Admin: what the Master got wrong, in their own words. It holds the table like a turn of the Master's. */
+  god(text: string) {
+    if (!this.told()) throw bad("la storia non è ancora cominciata");
+    if (this.h.running()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta che finisca");
+    const last = this.lastTurn();
+    this.h.tx(() => {
+      // A turn that failed wrote nothing: its plays wait for the next one.
+      if (last?.status === "failed") {
+        this.sql.exec("UPDATE messages SET turn_id = NULL WHERE turn_id = ? AND role = 'player'", last.id);
+        this.sql.exec("UPDATE turns SET status = 'undone' WHERE id = ?", last.id);
+      }
+      this.begin("god", "", [], { instruction: text });
+    });
+  }
+
+  private async runGod(turn: TurnRow) {
+    const { instruction } = JSON.parse(turn.constraints_json ?? "{}") as GodTurn;
+    this.step(turn.id, "god");
+    const settings = await this.h.settings();
+    const raw = await this.h.llm("pk_god", GOD.version, GOD.text, render(await this.godContext(instruction, settings)), { maxTokens: OUT.god, temperature: 0.1, json: true, turnId: turn.id });
+    const { answer, ops, invalid } = parseGod(raw);
+    if (!ops.length && !answer) throw new Error(`la God mode non ha capito: ${invalid.join("; ") || "risposta vuota"}`);
+    this.stillOn(turn.id);
+    const done: { text: string; open: boolean }[] = [];
+    const failed = [...invalid];
+    const hidden: number[] = [];
+    let back: { said: number[] } | null = null;
+    for (const op of ops) {
+      try {
+        if (op.tipo === "torna_a") {
+          const r = this.h.tx(() => this.rewind(op.messaggio, turn.id));
+          back = r;
+          done.push({ text: r.text, open: true });
+        } else done.push(await this.amend(op, instruction, settings, hidden));
+      } catch (err) {
+        // Gone already, with what came after the message one has gone back to.
+        if (back && /^(togli_|nascondi_)/.test(op.tipo)) continue;
+        failed.push(`${op.tipo}: ${(err instanceof Error ? err.message : String(err)).replace(/^\w+: /, "")}`);
+      }
+    }
+    const result: GodResult = { answer, done: done.map((d) => d.text), failed };
+    this.h.tx(() => {
+      this.stillOn(turn.id);
+      // The players read what has changed on the table; what was said to the Master stays with the admin.
+      const open = done.filter((d) => d.open).map((d) => d.text);
+      if (open.length) this.message("system", `Correzione dell'admin. ${open.join(". ")}.`, { turn: turn.id, meta: { event: "note" } });
+      if (done.length) this.set("corrected", [...this.get("corrected"), { instruction, done: result.done, rewound: !!back }].slice(-4));
+      this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ?, plan_json = ?, constraints_json = ? WHERE id = ?", now(), JSON.stringify(result), JSON.stringify({ instruction, hidden } satisfies GodTurn), turn.id);
+      this.settled(turn.id);
+      // Only the way to tell, or what comes later: nothing is different now, and a telling would say the same again.
+      if (done.length && !ops.every((o) => /(regia|piano)$/.test(o.tipo))) this.resume(back?.said ?? []);
+    });
+    if (this.told() && ops.some((o) => o.tipo === "piano" || o.tipo === "togli_piano")) this.director.queuePlan("god");
+  }
+
+  /**
+   * "Ogni volta che faccio una modifica il master deve prendere atto del nuovo contesto e riprendere la narrazione da
+   * lì" (Riccardo, 20/12/2026). While dice, battles or a contest are on, the Master takes it up in the turn after them.
+   */
+  private resume(said: number[]) {
+    if (!this.told()) return;
+    if (said.length) {
+      this.begin("narrative", this.sql.exec<{ character_id: string }>("SELECT character_id FROM messages WHERE id = ?", said[0]!).one().character_id, said);
+      return;
+    }
+    const r = this.round();
+    if (r.ready) {
+      if (this.go()) return;
+    } else if (r.phase !== "giocate") return;
+    this.begin("resume", "", []);
+  }
+
+  /** How the table is now that this turn is over: its telling can be gone back to. */
+  private settled(turnId: number) {
+    this.sql.exec("UPDATE pk_snapshots SET after_json = ? WHERE turn_id = ?", this.h.table.snapshot(), turnId);
+  }
+
+  /**
+   * Back to a message, the last one left: what came after never happened. To a telling, or to what a player did: then
+   * the Master answers it again. 0 = before the story. The admin's own word, `rules` and `course`, stays.
+   */
+  private rewind(to: number, godId: number): { said: number[]; text: string } {
+    const [rules, course, corrected] = [this.get("rules"), this.get("course"), this.get("corrected")];
+    const telling = (t: TurnRow) => this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE turn_id = ? AND role = 'master' AND hidden = 0 ORDER BY id", t.id).toArray().find((m) => !metaOf(m).asks)?.id ?? null;
+    const past = this.sql.exec<TurnRow>("SELECT * FROM turns WHERE status <> 'undone' AND id < ? ORDER BY id DESC", godId).toArray();
+    const at = past.findIndex((t) => { const n = telling(t); return n !== null && n <= to; });
+    const stays = past[at];
+    const gone = at < 0 ? past : past.slice(0, at);
+    const photo = (id: number | undefined) => (id === undefined ? undefined : this.sql.exec<{ data_json: string; after_json: string | null }>("SELECT data_json, after_json FROM pk_snapshots WHERE turn_id = ?", id).toArray()[0]);
+    const first = gone.at(-1);
+    // Turns of before there was an "after": the next one's "before" will do, if nothing was fought in between.
+    const text = (stays && photo(stays.id)?.after_json) ?? (first && (!stays || first.mode === "narrative" || first.mode === "resume" || first.mode === "god") ? photo(first.id)?.data_json : undefined);
+    if (!text) throw bad("fin lì non si può più tornare: è troppo indietro");
+    const end = stays ? telling(stays)! : 0;
+    // The words of the players up to there wait for an answer again.
+    const kept = this.sql.exec<{ id: number }>("SELECT id FROM messages WHERE role = 'player' AND hidden = 0 AND closed = 0 AND id > ? AND id <= ? ORDER BY id", end, to).toArray().map((m) => m.id);
+    for (const t of gone) this.takeBack(t, false);
+    this.sql.exec(
+      "UPDATE messages SET hidden = 1 WHERE hidden = 0 AND id > ? AND role NOT IN ('oog_question','oog_answer') AND (coalesce(turn_id, -1) <> ? OR created_at > ?)", end, stays?.id ?? -1, stays?.finished_at ?? "",
+    );
+    for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
+    this.h.table.restore(text);
+    this.set("rules", rules);
+    this.set("course", course);
+    this.set("corrected", corrected);
+    // Undoing the correction goes back to here: what was taken away does not return.
+    this.photograph(godId, false);
+    for (const id of kept) this.sql.exec("UPDATE messages SET hidden = 0, turn_id = NULL WHERE id = ?", id);
+    return { said: kept, text: stays ? "La storia torna indietro: si riparte da qui, e ciò che è successo dopo non è mai successo" : "La storia torna all'inizio: l'admin può avviarla di nuovo" };
+  }
+
+  /** One change, checked and done. `open`: the players may read it. */
+  private async amend(op: GodOp, instruction: string, settings: PokeroleSettings, hidden: number[]): Promise<{ text: string; open: boolean }> {
+    const players = this.players();
+    const table = this.h.table;
+    const who = (name: string): Party => {
+      const p = players.find((x) => x.trainer.name.toLowerCase() === name.toLowerCase()) ?? players.find((x) => samePerson(name, x.trainer.name));
+      if (!p) throw bad(`${name} non è un allenatore del tavolo`);
+      return p;
+    };
+    const mon = async (p: Party, name: string) => {
+      const all = table.all(p.id);
+      const { species } = await this.h.data({ species: all.map((x) => x.pokemon.species) });
+      const called = (x: (typeof all)[number]) => x.pokemon.nickname || (species[x.pokemon.species]?.full_name ?? x.pokemon.species);
+      const m = all.find((x) => called(x).toLowerCase() === name.toLowerCase()) ?? all.find((x) => [x.pokemon.nickname, species[x.pokemon.species]?.full_name].some((n) => n && samePerson(n, name)));
+      if (!m) throw bad(`${p.trainer.name} non ha ${name}`);
+      return { ...m, name: called(m), species: species[m.pokemon.species]! };
+    };
+    const known = async (kind: Kind, name: string) => {
+      const [id] = await this.h.named(kind, [name]);
+      if (!id) throw bad(`«${name}» non è nei dati di gioco`);
+      return id;
+    };
+    const did = (text: string, open = false) => ({ text: text.replace(/\.$/, ""), open });
+    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const memory = this.get("memory");
+    const scene = this.get("scene");
+    switch (op.tipo) {
+      case "torna_a": throw bad("si torna indietro una volta sola");
+      case "allenatore": {
+        const p = who(op.chi);
+        const t = p.trainer;
+        const v = respend(t, trainerStats(t, settings), op.valori ?? {}, keyOf);
+        const goals = op.traguardi ?? t.goals;
+        const patch: Partial<Trainer> = {
+          ...(op.nome ? { name: op.nome } : {}), ...(op.ps === undefined ? {} : { hp: op.ps }), ...(op.volonta === undefined ? {} : { will: op.volonta }), ...(op.soldi === undefined ? {} : { money: op.soldi }),
+          ...(op.rango ? { rank: op.rango } : {}), ...(op.natura ? { nature: op.natura } : {}), ...(op.valori ? v.next : {}), ...(op.medaglie ? { badges: op.medaglie } : {}), ...(op.storia === undefined ? {} : { background: op.storia }),
+          ...(op.traguardi || op.traguardi_raggiunti ? { goals, goals_done: (op.traguardi_raggiunti?.map((n) => n - 1) ?? t.goals_done.map((i) => goals.indexOf(t.goals[i]!))).filter((i) => i >= 0 && i < goals.length) } : {}),
+        };
+        table.amendTrainer(p.id, patch, settings);
+        if (op.allenato_oggi !== undefined) {
+          const { [p.id]: _day, ...others } = this.get("trained");
+          this.set("trained", op.allenato_oggi ? { ...others, [p.id]: dayOf(this.clock()) } : others);
+        }
+        if (op.lega) this.set("climb", { ...this.get("climb"), [p.id]: { ...(this.get("climb")[p.id] ?? START), ...op.lega } });
+        const n = table.fighters(p.id).trainer;
+        const said = [
+          op.nome && `ora si chiama ${n.name}`, op.ps !== undefined && `PS ${n.hp}`, op.volonta !== undefined && `Volontà ${n.will}`, op.soldi !== undefined && `${n.money} ₽`, op.rango && `rango ${n.rank}`, op.natura && `Natura ${n.nature}`, ...v.said,
+          op.medaglie && `medaglie: ${n.badges.join(", ") || "nessuna"}`, (op.traguardi || op.traguardi_raggiunti) && "traguardi rivisti", op.storia !== undefined && "storia riscritta", op.allenato_oggi !== undefined && (op.allenato_oggi ? "oggi si è già allenato" : "oggi può allenarsi"), op.lega && "percorso nella Lega rivisto",
+          v.unknown.length > 0 && `(sconosciuti: ${v.unknown.join(", ")})`,
+        ].filter(Boolean);
+        if (!said.length) throw bad(`per ${t.name} non c'è niente da cambiare`);
+        return did(`${t.name}: ${said.join(", ")}`, true);
+      }
+      case "pokemon": {
+        const p = who(op.chi);
+        const m = await mon(p, op.pokemon);
+        if (this.inBattle(p.id) && (op.ps !== undefined || op.volonta !== undefined || op.stato || op.tiene !== undefined || op.specie || op.posto)) throw bad(`${p.trainer.name} sta lottando: usa "in_lotta", o prima "ferma_lotta"`);
+        const kind = op.specie ? await known("species", op.specie) : m.pokemon.species;
+        const s = (await this.h.data({ species: [kind] })).species[kind]!;
+        const v = respend(m.pokemon, pokemonStats({ ...m.pokemon, rank: op.rango ?? m.pokemon.rank }, s, settings), op.valori ?? {}, keyOf);
+        const moves = op.mosse ? await Promise.all(op.mosse.map((x) => known("moves", x))) : null;
+        const ability = op.abilita ? await known("abilities", op.abilita) : null;
+        if (ability && !s.abilities.includes(ability)) throw bad(`${s.full_name} non può avere ${op.abilita}`);
+        const held = op.tiene ? await known("items", op.tiene) : null;
+        if (op.posto) table.place(m.id, null, op.posto === "box" ? "box" : "team", null);
+        table.amendPokemon(m.id, {
+          ...(op.soprannome === undefined ? {} : { nickname: op.soprannome }), ...(op.ps === undefined ? {} : { hp: op.ps }), ...(op.volonta === undefined ? {} : { will: op.volonta }), ...(op.stato ? { status: op.stato } : {}),
+          ...(op.felicita === undefined ? {} : { happiness: op.felicita }), ...(op.lealta === undefined ? {} : { loyalty: op.lealta }), ...(op.allenamento === undefined ? {} : { training: op.allenamento }), ...(op.rango ? { rank: op.rango } : {}),
+          ...(op.natura ? { nature: op.natura } : {}), ...(op.specie ? { species: kind, past: [...(m.pokemon.past ?? []), m.pokemon.species], ability: null } : {}), ...(ability ? { ability } : {}), ...(moves ? { moves: [...new Set(moves)] } : {}), ...(op.valori ? v.next : {}),
+          ...(op.tiene === undefined ? {} : { held }),
+        }, s, settings);
+        const n = table.all(p.id).find((x) => x.id === m.id)!.pokemon;
+        const said = [
+          op.soprannome !== undefined && `ora si chiama ${n.nickname || s.full_name}`, op.specie && `è ${s.full_name}`, op.ps !== undefined && `PS ${n.hp}`, op.volonta !== undefined && `Volontà ${n.will}`, op.stato && (n.status.join(", ") || "nessun problema di stato"),
+          op.felicita !== undefined && `Felicità ${n.happiness}`, op.lealta !== undefined && `Lealtà ${n.loyalty}`, op.allenamento !== undefined && `Punti Allenamento ${n.training}`, op.rango && `rango ${n.rank}`, op.natura && `Natura ${n.nature}`, ...v.said,
+          op.abilita && `abilità ${op.abilita}`, op.mosse && `mosse: ${op.mosse.join(", ")}`, op.tiene !== undefined && (op.tiene ? `tiene ${op.tiene}` : "non tiene niente"), op.posto && (op.posto === "box" ? "va nel Box" : "è in squadra"),
+          v.unknown.length > 0 && `(sconosciuti: ${v.unknown.join(", ")})`,
+        ].filter(Boolean);
+        if (!said.length) throw bad(`per ${m.name} non c'è niente da cambiare`);
+        return did(`${m.name} di ${p.trainer.name}: ${said.join(", ")}`, true);
+      }
+      case "dai_pokemon": {
+        const p = who(op.chi);
+        const id = await known("species", op.specie);
+        const { species } = await this.h.data({ species: [id] });
+        const { moves } = await this.h.data({ moves: knownMoves(species[id]!, op.rango) });
+        return did(table.givePokemon(p.id, id, op.rango, op.soprannome, { species, moves, abilities: {}, items: {} }, settings, this.h.rng), true);
+      }
+      case "togli_pokemon": case "passa_pokemon": {
+        const p = who(op.tipo === "togli_pokemon" ? op.chi : op.da);
+        const to = op.tipo === "passa_pokemon" ? who(op.a) : null;
+        for (const x of [p, to]) if (x && this.inBattle(x.id)) throw bad(`${x.trainer.name} sta lottando: prima "ferma_lotta"`);
+        const m = await mon(p, op.pokemon);
+        if (!to) {
+          this.h.tx(() => table.dropPokemon(m.id));
+          return did(`${m.name} non è più con ${p.trainer.name}`, true);
+        }
+        const place = this.h.tx(() => table.handOver(m.id, to.id));
+        return did(`${m.name} passa da ${p.trainer.name} a ${to.trainer.name}${place === "box" ? ", nel Box" : ""}`, true);
+      }
+      case "strumento": {
+        const p = who(op.chi);
+        if (this.inBattle(p.id)) throw bad(`${p.trainer.name} sta lottando: prima "ferma_lotta"`);
+        const id = await known("items", op.nome);
+        const dex = await this.h.data({ items: [id] });
+        const more = op.quanti - [...p.bag, ...p.big].filter((i) => i.id === id).reduce((n, i) => n + i.qty, 0);
+        if (!more) throw bad(`${p.trainer.name} ne ha già ${op.quanti}`);
+        if (more > 0) table.giveItem(p.id, id, more, dex);
+        else table.dropItem(p.id, id, -more, dex);
+        return did(`${p.trainer.name}: ${dex.items[id]?.name ?? op.nome} ×${op.quanti}`, true);
+      }
+      case "fuori": {
+        const p = who(op.chi);
+        if (this.inBattle(p.id)) throw bad(`${p.trainer.name} sta lottando`);
+        const out = await Promise.all(op.pokemon.map((n) => mon(p, n)));
+        this.set("out", { ...this.get("out"), [p.id]: out.filter((m) => m.place === "team").map((m) => m.id) });
+        return did(`Fuori dalla Ball, con ${p.trainer.name}: ${out.map((m) => m.name).join(", ") || "nessuno"}`);
+      }
+      case "in_lotta": {
+        for (const e of this.get("encounters").filter((x) => x.status === "lotta")) {
+          const text = this.h.fights.amend(e.trainer, op.chi, { ...(op.ps === undefined ? {} : { hp: op.ps }), ...(op.volonta === undefined ? {} : { will: op.volonta }), ...(op.stato ? { status: op.stato } : {}) });
+          if (text) return did(text, true);
+        }
+        throw bad(`${op.chi} non sta lottando`);
+      }
+      case "ferma_lotta": {
+        const p = who(op.chi);
+        await this.stop(p.id);
+        return did(`La lotta di ${p.trainer.name} finisce qui, senza vincitori`);
+      }
+      case "incontro": case "sfida": case "concorso": {
+        const chi = this.several(players, op.chi);
+        if (!chi.length) throw bad(`${op.chi} non è un allenatore del tavolo`);
+        if (chi.some((p) => this.inBattle(p.id))) throw bad("c'è una lotta in corso: prima \"ferma_lotta\"");
+        const { tipo, ...rest } = op;
+        const plan = PlanSchema.parse(op.tipo === "sfida" ? { lotta: { ...rest, tipo: op.tipo_palestra } } : { [tipo]: rest });
+        const mine = (e: Encounter) => partyOf(e).some((id) => chi.some((p) => p.id === id));
+        const before = this.get("encounters");
+        // The one it takes the place of must not hold it back.
+        this.set("encounters", before.filter((e) => !mine(e)));
+        try {
+          const dex = await this.dexOf(players);
+          const asking = this.asking(players, settings, 0);
+          const cast = await this.casting(plan, players, dex, asking);
+          const fx = await this.resolve(plan, players, dex, settings, this.clock(), `${instruction} ${op.tipo === "concorso" ? "" : op.specie.join(" ")}`, cast, []);
+          if (fx.contest) {
+            this.set("contest", { ...fx.contest, age: 0 });
+            return did(`Si apre il concorso «${fx.contest.name}» per ${chi.map((p) => p.trainer.name).join(" e ")}`);
+          }
+          const e = fx.encounters[0];
+          if (!e) throw bad(op.tipo === "concorso" ? "il concorso non si può aprire adesso" : "nessuno può lottare, o il Pokémon non esiste");
+          this.set("encounters", [...this.get("encounters"), e]);
+          if (e.kind === "wild") table.seen(e.species);
+          else this.meetFaces(cast, e.opponent ?? "");
+          return did(`Davanti a ${this.namesOf(players, e)}: ${e.opponent ? `${e.opponent}, che sfida con ${countNames(e.names)}` : `${countNames(e.names)}, selvatico`}`);
+        } catch (err) {
+          this.set("encounters", before);
+          throw err;
+        }
+      }
+      case "togli_incontro": {
+        const chi = this.several(players, op.chi).map((p) => p.id);
+        const all = this.get("encounters");
+        const left = all.filter((e) => e.status !== "aperto" || !partyOf(e).some((id) => chi.includes(id)));
+        if (left.length === all.length) throw bad(`${op.chi} non ha nessun incontro aperto`);
+        this.set("encounters", left);
+        return did("Incontro tolto");
+      }
+      case "togli_concorso":
+        if (!this.get("contest")) throw bad("non c'è nessun concorso");
+        this.set("contest", null);
+        return did("Concorso tolto");
+      case "togli_tiri": {
+        const chi = op.chi ? this.several(players, op.chi).map((p) => p.id) : players.map((p) => p.id);
+        const all = this.get("checks");
+        const left = all.filter((c) => !chi.includes(c.trainer));
+        if (left.length === all.length) throw bad("non c'è nessun tiro da togliere");
+        this.set("checks", left);
+        return did(`Non serve più il tiro di ${all.filter((c) => !left.includes(c)).map((c) => c.who).join(" e ")}`);
+      }
+      case "prova_palestra": {
+        const gym = (this.director.scenario()?.palestre ?? []).find((g) => g.capo && samePerson(g.capo, op.capo));
+        const key = gymKey(gym?.capo ?? op.capo);
+        this.set("trials", { ...this.get("trials"), [key]: { tries: op.superata ? Math.max(1, this.get("trials")[key]?.tries ?? 0) : 0, ok: op.superata } });
+        return did(`Prova della palestra di ${gym?.capo ?? op.capo}: ${op.superata ? "superata" : "da rifare"}`);
+      }
+      case "scena": {
+        const { tipo: _tipo, ...patch } = op;
+        if (!Object.keys(patch).length) throw bad("nella scena non c'è niente da cambiare");
+        this.set("scene", { ...scene, ...patch, presenti: (op.presenti ?? scene.presenti).filter((x) => !this.isPlayer(players, x)) });
+        return did(`Scena: ${[op.luogo && `luogo ${op.luogo}`, op.meteo !== undefined && `meteo ${op.meteo || "non detto"}`, op.presenti && `presenti ${op.presenti.join(", ") || "nessuno"}`, op.ambiente && `ambiente ${op.ambiente}`, op.centro !== undefined && `${op.centro ? "c'è" : "non c'è"} un Centro Pokémon`, op.negozio !== undefined && `${op.negozio ? "c'è" : "non c'è"} un negozio aperto`].filter(Boolean).join(", ")}`);
+      }
+      case "ora": {
+        const at = this.clock();
+        const hour = op.ora ? readHour(op.ora) : at % 1_440;
+        if (hour === null || (op.giorno === undefined && !op.ora)) throw bad("l'ora non si capisce");
+        const to = ((op.giorno ?? dayOf(at)) - 1) * 1_440 + hour;
+        this.set("clock", to);
+        this.set("scene", { ...scene, momento: momentOf(to), hours: Math.floor(to / 60) });
+        return did(`Adesso è ${sayTime(to)}`);
+      }
+      case "adesso": return did(`Succede adesso: ${op.testo}`);
+      case "fatto":
+        this.set("memory", { ...memory, facts: [...memory.facts, op.testo] });
+        return did(`Fatto nuovo: ${op.testo}`);
+      case "togli_fatto": {
+        const text = this.numbered[op.numero - 1];
+        if (!text || !memory.facts.includes(text)) throw bad(`il fatto ${op.numero} non c'è`);
+        this.set("memory", { ...memory, facts: memory.facts.filter((f) => f !== text) });
+        return did(`Non è più un fatto: ${text}`);
+      }
+      case "riassunto":
+        this.set("memory", { ...memory, summary: op.testo });
+        return did("Riassunto riscritto");
+      case "persona": {
+        if (this.isPlayer(players, op.nome)) throw bad(`${op.nome} è di un giocatore: usa "allenatore"`);
+        const old = Object.keys(memory.people).find((n) => samePerson(n, op.nome)) ?? op.nome;
+        this.set("memory", { ...memory, people: { ...memory.people, [old]: op.scheda } });
+        return did(`${old}: ${op.scheda}`);
+      }
+      case "togli_persona": {
+        const name = Object.keys(memory.people).find((n) => same(n, op.nome)) ?? Object.keys(memory.people).find((n) => samePerson(n, op.nome));
+        const here = scene.presenti.filter((n) => samePerson(shortName(n), op.nome));
+        if (!name && !here.length) throw bad(`${op.nome} non c'è`);
+        this.set("memory", { ...memory, people: Object.fromEntries(Object.entries(memory.people).filter(([n]) => n !== name)) });
+        this.set("scene", { ...scene, presenti: scene.presenti.filter((n) => !here.includes(n)) });
+        return did(`${op.nome} non c'è più`);
+      }
+      case "area": {
+        const map = structuredClone(this.get("map"));
+        const a = map.areas.find((x) => same(x.name, op.nome)) ?? findArea(map, op.nome);
+        if (!a) throw bad(`«${op.nome}» non è sulla mappa`);
+        const name = a.name;
+        if (op.elimina) {
+          if (map.here === a.id) throw bad(`il gruppo è in ${name}: prima spostalo`);
+          map.areas = map.areas.filter((x) => x !== a);
+          map.links = map.links.filter((l) => !l.includes(a.id));
+        } else {
+          if (op.nuovo_nome) a.name = op.nuovo_nome;
+          if (op.qui) {
+            map.here = a.id;
+            a.seen = true;
+          }
+          if (!op.nuovo_nome && !op.qui) throw bad(`per ${name} non c'è niente da cambiare`);
+        }
+        this.set("map", map);
+        return did(op.elimina ? `${name} non è più sulla mappa` : [op.nuovo_nome && `${name} ora si chiama ${a.name}`, op.qui && `il gruppo è in ${a.name}`].filter(Boolean).join(", "));
+      }
+      case "missione": {
+        const map = structuredClone(this.get("map"));
+        const all = map.areas.flatMap((a) => a.road?.mission ?? []);
+        const m = all.find((x) => same(x.title, op.titolo)) ?? all.find((x) => x.title.toLowerCase().includes(op.titolo.toLowerCase()));
+        if (!m) throw bad(`la missione «${op.titolo}» non c'è`);
+        m.state = op.stato;
+        this.set("map", map);
+        return did(`Missione «${m.title}»: ${op.stato}`);
+      }
+      case "nascondi_messaggio": {
+        const gone = this.sql.exec<{ id: number }>("UPDATE messages SET hidden = 1 WHERE id = ? AND hidden = 0 AND role IN ('master','system') RETURNING id", op.id).toArray();
+        if (!gone.length) throw bad(`il messaggio ${op.id} non c'è, o è di un giocatore`);
+        hidden.push(op.id);
+        return did(`Messaggio ${op.id} tolto dalla storia`);
+      }
+      case "regia": case "piano": {
+        const key = op.tipo === "regia" ? "rules" as const : "course" as const;
+        const left = (this.get(key) as State["rules"]).filter((x) => !same(x.id, op.id));
+        if (left.length >= 12) throw bad("ce ne sono già dodici: togline una");
+        const next = [...left, { id: op.id, text: op.testo, voice: op.tipo === "regia" && op.voce }];
+        this.set(key, next);
+        return did(op.tipo === "regia" ? `A ogni turno: ${op.testo}` : `Per il piano della storia: ${op.testo}`);
+      }
+      case "togli_regia": case "togli_piano": {
+        const key = op.tipo === "togli_regia" ? "rules" as const : "course" as const;
+        const all = this.get(key) as State["rules"];
+        const old = all.find((x) => same(x.id, op.id));
+        if (!old) throw bad(`l'indicazione «${op.id}» non c'è`);
+        this.set(key, all.filter((x) => x !== old));
+        return did(`Non vale più: ${old.text}`);
+      }
+    }
+  }
+  /** The facts as the model has just read them, by number: taking one away must not move the others. */
+  private numbered: string[] = [];
+
+  private async godContext(instruction: string, settings: PokeroleSettings): Promise<Block[]> {
+    const players = this.players();
+    const all = players.map((p) => ({ p, mons: this.h.table.all(p.id) }));
+    const mons = all.flatMap((x) => x.mons.map((m) => m.pokemon));
+    const { species } = await this.h.data({ species: mons.map((m) => m.species) });
+    const { moves, items } = await this.h.data({ moves: [...new Set(mons.flatMap((m) => m.moves))], items: [...new Set([...mons.flatMap((m) => m.held ?? []), ...players.flatMap((p) => [...p.bag, ...p.big].map((i) => i.id))])] });
+    const { abilities } = await this.h.data({ abilities: Object.values(species).flatMap((s) => s.abilities) });
+    const list = (p: Record<string, number>) => Object.entries(p).filter(([, n]) => n > 0).map(([k, n]) => `${label(k)} ${n}`).join(", ");
+    const memory = this.get("memory");
+    const map = this.get("map");
+    const encounters = this.get("encounters");
+    this.numbered = memory.facts;
+    const messages = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE hidden = 0 AND closed = 0 AND role IN ('player','master','system') ORDER BY id DESC LIMIT 120").toArray().reverse();
+    return [
+      block("allenatori", firstLines(all.flatMap(({ p, mons: his }) => {
+        const [t, s] = [p.trainer, trainerStats(p.trainer, settings)];
+        return [
+          `${t.name}: rango ${t.rank}, Natura ${t.nature}, PS ${t.hp}/${s.hp}, Volontà ${t.will}/${s.will}, ${t.money} ₽. ${list({ ...s.attributes, ...s.social, ...s.skills })}. Medaglie: ${t.badges.join(", ") || "nessuna"}. Traguardi: ${t.goals.map((g, i) => `${i + 1}) ${g}${t.goals_done.includes(i) ? " (raggiunto)" : ""}`).join("; ") || "nessuno"}.`,
+          `  Borsa: ${[...p.bag, ...p.big].map((i) => `${items[i.id]?.name ?? i.id}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(", ") || "vuota"}.`,
+          ...his.map(({ pokemon: m, place, id }) => {
+            const kind = species[m.species];
+            if (!kind) return `  - ${m.nickname || m.species}`;
+            const v = pokemonStats(m, kind, settings);
+            const ability = abilityOf(m, kind);
+            return `  - ${m.nickname ? `${m.nickname}, un ${kind.full_name}` : kind.full_name} (${place === "box" ? "nel Box" : this.outOf(p).includes(id) ? "in squadra, fuori" : "in squadra, nella Ball"}): rango ${m.rank}, PS ${m.hp}/${v.hp}, Volontà ${m.will}/${v.will}, ${m.status.join(", ") || "nessuno stato"}, Natura ${m.nature}, Felicità ${m.happiness}, Lealtà ${m.loyalty}, Punti Allenamento ${m.training}. ${list({ ...v.attributes, ...v.social, ...v.skills })}. Abilità: ${(ability && abilities[ability]?.name) || "nessuna"}. Mosse: ${m.moves.map((x) => moves[x]?.name ?? x).join(", ")}.${m.held ? ` Tiene ${items[m.held]?.name ?? m.held}.` : ""}`;
+          }),
+        ];
+      }), LIMITS.godTeams)),
+      block("scena", [this.sceneText(players), `Ambiente: ${this.get("scene").ambiente ?? "non detto"}.`].join("\n")),
+      block("lotte", encounters.filter((e) => e.status === "lotta").map((e) => {
+        const f = this.h.fights.open(e.trainer);
+        return `Lotta di ${this.namesOf(players, e)} contro ${e.opponent ?? `${countNames(e.names)} selvatici`}${f ? `, round ${f.engine.b.round}: ${Object.values(f.engine.b.mons).filter((m) => !m.human).map((m) => `${m.name} (${m.side === 0 ? "dei giocatori" : "avversario"}) PS ${m.hp}/${m.max}, Volontà ${m.will}/${m.will_max}${Object.keys(m.status).length ? `, ${Object.keys(m.status).join(", ")}` : ""}`).join("; ")}` : ""}.`;
+      }).join("\n")),
+      block("tiri_attesi", this.get("checks").filter((c) => !c.done).map((c) => `- ${c.who}: ${c.label}${c.purpose ? `, ${c.purpose}` : ""}`).join("\n")),
+      block("riassunto", firstLines(memory.summary.split("\n"), LIMITS.summary)),
+      block("fatti", lastLines(memory.facts.map((f, i) => `${i + 1}. ${f}`), LIMITS.facts)),
+      block("persone", lastLines(Object.entries(memory.people).map(([n, c]) => `- ${n}: ${c}`), LIMITS.people)),
+      block("mappa", firstLines([...mapText(map, []).filter((l) => l.startsWith("- ") || l.startsWith("Adesso")), ...map.areas.flatMap((a) => (a.road?.mission ? [`Missione «${a.road.mission.title}» (${a.name}): ${a.road.mission.state}`] : []))], 600)),
+      block("palestre", (this.director.scenario()?.palestre ?? []).map((g) => `- ${g.capo || g.luogo}, ${g.luogo}: prova ${passed(this.get("trials"), gymKey(g.capo)) ? "superata" : "da fare"}`).join("\n")),
+      block("regia", this.get("rules").map((r) => `- [${r.id}] ${r.text}`).join("\n")),
+      block("indicazioni_piano", this.get("course").map((r) => `- [${r.id}] ${r.text}`).join("\n")),
+      block("messaggi", lastLines(messages.map((m) => `${m.id} [${m.role === "master" ? (metaOf(m).asks ? "Master, chiede un tiro" : "Master") : m.role === "player" ? m.display_name : "Gioco"}] ${m.content.replace(/\s+/g, " ").slice(0, m.role === "master" ? 260 : 160)}`), LIMITS.godMessages)),
+      block("istruzione", instruction),
+    ];
+  }
+
+  /** For the admin: the last corrections, and what holds at every turn. */
+  private gods() {
+    const last = this.sql.exec<TurnRow>("SELECT * FROM turns WHERE mode = 'god' AND status = 'done' ORDER BY id DESC LIMIT 5").toArray();
+    return {
+      rules: this.get("rules"), course: this.get("course"),
+      last: last.map((t) => ({ id: t.id, instruction: (JSON.parse(t.constraints_json ?? "{}") as Partial<GodTurn>).instruction ?? "", ...(JSON.parse(t.plan_json ?? "{}") as Partial<GodResult>) })),
+    };
+  }
+
+  /** For the one who plans the turn after a correction. The narrator reads only what comes of it. */
+  private correctionText(resuming: boolean): string {
+    const all = this.get("corrected");
+    if (!all.length) return "";
+    return [
+      "CHI CONDUCE IL TAVOLO HA APPENA CORRETTO LA STORIA, dietro le quinte:",
+      ...all.map((c) => `- «${c.instruction}»${c.rewound ? "" : ` Cambiato: ${c.done.join("; ")}.`}`),
+      ...(all.some((c) => c.rewound) ? ["La storia è tornata indietro: ciò che non è più in <recenti> non è mai successo, e il seguito va scritto in un altro modo, come chiede la correzione."] : []),
+      "<allenatori>, <scena>, <fatti>, <persone>, <mappa> e <regia> sono già quelli giusti: sono la verità, anche dove <recenti> dice altro. Rispetta la correzione e non nominarla mai: è come se fosse sempre andata così.",
+      ...(resuming ? ["Nessun allenatore ha ancora agito: \"giocate\" e \"tiri\" restano vuoti, non farli agire né parlare. In \"fatti\" 1-3 frasi: la situazione com'è adesso, o ciò che la correzione chiede di far succedere. \"minuti\": 1, se la correzione non dice altro. Solo ciò che è cambiato: chi c'è già non arriva di nuovo, e niente di ciò che è in <recenti> si ridice. Poi la parola torna a loro."] : []),
+    ].join("\n");
   }
 
   /** Anyone may: the turn is everybody's. */
@@ -733,6 +1224,7 @@ export class PokeroleStory {
     // It may have waited behind a preparation: its time starts now.
     this.sql.exec("UPDATE turns SET started_at = ? WHERE id = ?", now(), turnId);
     try {
+      if (turn.mode === "god") return await this.runGod(turn);
       const settings = await this.h.settings();
       const players = this.players();
       const dex = await this.dexOf(players);
@@ -765,8 +1257,11 @@ export class PokeroleStory {
     const said = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE role = 'player' AND hidden = 0 AND turn_id = ? ORDER BY id", turn.id).toArray();
     const before = held.flatMap((id) => this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE id = ? AND hidden = 0", id).toArray());
     const plays = [...before, ...said];
-    const action = this.actionText(turn.mode, plays, checks, fought);
-    const recent = this.recent(new Set(plays.map((m) => m.id)));
+    const resuming = turn.mode === "resume";
+    const action = this.actionText(turn.mode, plays, checks, fought) || (resuming ? "Nessun allenatore ha ancora agito." : "");
+    const correction = this.correctionText(resuming && !plays.length);
+    // While the Master takes up a correction, who has already spoken waits: they are answered with the others.
+    const recent = this.recent(new Set([...plays, ...(resuming ? this.saidSince() : [])].map((m) => m.id)));
     // A gym is entered by its trial: what is rolled or fought there is one attempt.
     const gyms = this.director.scenario()?.palestre ?? [];
     const trialOf = gymOf(`${this.get("scene").luogo}\n${/palestr|sfid|medagli/i.test(action) ? `${this.get("scene").presenti.join(", ")}\n${action}` : ""}`, gyms);
@@ -809,8 +1304,8 @@ export class PokeroleStory {
       block("mappa", firstLines(mapText(this.get("map"), this.unmapped()), LIMITS.map)),
       block("strade", firstLines(roadsText(this.get("map")), LIMITS.roads)),
       block("scena", scene),
-      block("regia", [...direction, ...(stage.length ? [`${stage.join(", ")}: vuole gareggiare. Se il concorso di bellezza è qui, si comincia adesso: compila "concorso" con chi partecipa.`] : [])].map((d) => `- ${d}`).join("\n")),
-      block("azione", action),
+      block("regia", [...firstLines(this.get("rules").map((r) => r.text), LIMITS.rules).split("\n").filter(Boolean), ...direction, ...(stage.length ? [`${stage.join(", ")}: vuole gareggiare. Se il concorso di bellezza è qui, si comincia adesso: compila "concorso" con chi partecipa.`] : [])].map((d) => `- ${d}`).join("\n")),
+      block("azione", [action, correction].filter(Boolean).join("\n\n")),
     ];
     const rolled = checks.length > 0;
     const plan = await askJson(this.h.llm, turn.id, "pk_planner", PLANNER, render(blocks), PlanSchema, { maxTokens: OUT.planner, temperature: 0.5 }, (p) => {
@@ -833,7 +1328,7 @@ export class PokeroleStory {
     this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })) }), turn.id);
 
     // The dice first: nothing is told until they are on the table.
-    const asked = rolled || turn.mode === "opening" ? [] : this.checksOf(plan, players, dex, settings, `${recent.join("\n")}\n${action}`, acting);
+    const asked = rolled || turn.mode === "opening" || (resuming && !plays.length) ? [] : this.checksOf(plan, players, dex, settings, `${recent.join("\n")}\n${action}`, acting);
     if (asked.length) {
       this.h.tx(() => {
         this.stillOn(turn.id);
@@ -850,6 +1345,7 @@ export class PokeroleStory {
     const begins = from ?? readHour(plan.fino_a) ?? startOf(`${plan.scena?.momento ?? ""} ${this.director.scenario()?.inizio.momento ?? ""}`);
     const promised = this.get("map").areas.flatMap((a) => a.road?.mission?.item?.id ?? []);
     if (plan.missioni.some((m) => m.stato === "compiuta") && promised.length) this.prizes = await this.h.data({ items: promised });
+    if (resuming && plan.minuti === null && !plan.fino_a) plan.minuti = 1;
     const time = { from: begins, to: from === null ? begins : Math.max(advance(begins, plan), trained.length ? begins + SESSION_HOURS * 60 : 0) };
     plan.ore = Math.floor((time.to - time.from) / 60);
     const cast = await this.casting(plan, players, dex, { ...asking, shown: [...world.here, ...world.near].map((p) => p.id) });
@@ -894,6 +1390,7 @@ export class PokeroleStory {
       this.set("fought", []);
       this.set("trials", trials);
       this.set("direction", []);
+      this.set("corrected", []);
       const moved = this.director.apply(turn.mode === "opening" ? { ...plan, fronti: [] } : plan, turn.id);
       this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ? WHERE id = ?", now(), turn.id);
       if (turn.mode !== "opening") this.director.upkeep(moved, silence);
@@ -904,6 +1401,7 @@ export class PokeroleStory {
       const all = await this.h.data({ species: this.h.table.wanted(null).species });
       this.h.table.rest(eights, nights, all, settings);
     }
+    this.settled(turn.id);
     this.h.notify(cut, [], effects.encounters.flatMap((e) => partyOf(e).map((id) => ({ e, id }))).map(({ e, id }) => ({ id, attacker: e.opponent ?? `${e.names[0]} selvatico` })));
     const done = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", this.summarized()).one().n;
     if (done >= (nights > 0 ? SUMMARY_AT_NIGHT : SUMMARY_EVERY)) this.h.enqueue("pk_summary", {});
@@ -1077,6 +1575,8 @@ export class PokeroleStory {
         plan.chiusura ? `Situazione aperta alla fine: ${fx.rename(plan.chiusura)}` : "",
         plan.invito ? `Ultimo capoverso, l'invito a giocare: ${plan.invito}` : "",
       ].filter(Boolean).join("\n")),
+      // Last, so that it weighs more than what it changes.
+      block("regia", firstLines(this.get("rules").filter((r) => r.voice).map((r) => `- ${r.text}`), LIMITS.rules)),
     ];
     const text = (await this.h.llm("pk_narrator", NARRATOR.version, NARRATOR.text, render(blocks), { maxTokens: OUT.narrator, temperature: 0.9, turnId })).trim();
     if (!text) throw new Error("Il Master non ha scritto niente. Riprova");
@@ -1908,7 +2408,7 @@ export class PokeroleStory {
   secrets() {
     const { scenario, notes, memory, direction } = { scenario: this.director.scenario(), notes: this.get("notes"), memory: this.get("memory"), direction: this.get("direction") };
     const usage = this.sql.exec("SELECT role, count(*) AS calls, sum(prompt_tokens) AS input, sum(completion_tokens) AS output, sum(cost_usd) AS cost FROM usage_log GROUP BY role ORDER BY role").toArray();
-    return { scenario, script: this.director.script().length, notes, memory, direction, usage, plan_error: this.director.planError() };
+    return { scenario, script: this.director.script().length, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
   }
 }
 
@@ -1947,7 +2447,7 @@ export type ContestAct = { act: "enter"; pokemon: string } | { act: "leave" } | 
 export type StoryAct =
   | { do: "start"; notes: string; script: string } | { do: "say"; text: string } | { do: "pass" } | { do: "ask"; text: string } | { do: "roll"; check: string; will: boolean } | { do: "will"; check: string; use: "luck" | "pain" }
   | { do: "ball"; pokemon: string; out: boolean } | ({ do: "contest" } & ContestAct)
-  | { do: "proceed" } | { do: "stop"; trainer: string } | { do: "direct"; text: string } | { do: "undo" } | { do: "again" } | { do: "retry" }
+  | { do: "proceed" } | { do: "stop"; trainer: string } | { do: "direct"; text: string } | { do: "god"; text: string } | { do: "undo" } | { do: "again" } | { do: "retry" }
   | ({ do: "train" } & TrainAct)
   | ({ do: "fight"; now?: boolean } & Going) | { do: "join"; encounter: string } | { do: "auto"; trainer: string; on: boolean } | { do: "center" } | { do: "treat"; item: string; pokemon: string } | { do: "trade"; action: "buy" | "sell"; item: string; qty: number; pocket?: Pocket };
 export type BattleAct =

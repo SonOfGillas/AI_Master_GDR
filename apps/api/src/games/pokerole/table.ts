@@ -532,6 +532,40 @@ export class PokeroleTable {
     return { trainer: r.trainer_id, text: `L'admin corregge ${name}: ${said.join(", ")}.` };
   }
 
+  // ---------- God mode (god.ts): anything may be put right ----------
+
+  /** The values given, as they are; HP and will stay within what the trainer can have. */
+  amendTrainer(trainerId: string, patch: Partial<Trainer>, settings: PokeroleSettings) {
+    const t = { ...this.trainer(trainerId), ...patch };
+    const max = trainerStats(t, settings);
+    this.saveTrainer(trainerId, { ...t, hp: Math.max(0, Math.min(max.hp, t.hp)), will: Math.max(0, Math.min(max.will, t.will)) });
+  }
+  amendPokemon(pokemonId: string, patch: Partial<Pokemon>, s: SpeciesEntry, settings: PokeroleSettings) {
+    const p = { ...(JSON.parse(this.row(pokemonId).data_json) as Pokemon), ...patch };
+    const max = pokemonStats(p, s, settings);
+    this.savePokemon(pokemonId, { ...p, hp: Math.max(0, Math.min(max.hp, p.hp)), will: Math.max(0, Math.min(max.will, p.will)) });
+    this.met(p.species, true);
+  }
+  /** Gone for good, or to another trainer. */
+  dropPokemon(pokemonId: string) {
+    this.leaves(pokemonId);
+    this.sql.exec("DELETE FROM pk_pokemon WHERE id = ?", pokemonId);
+  }
+  handOver(pokemonId: string, to: string): Place {
+    this.leaves(pokemonId);
+    const place: Place = this.count(to, "team") < TEAM_SIZE ? "team" : "box";
+    this.sql.exec("UPDATE pk_pokemon SET trainer_id = ?, place = ?, ord = ? WHERE id = ?", to, place, this.nextOrd(to, place), pokemonId);
+    return place;
+  }
+  private leaves(pokemonId: string) {
+    const r = this.row(pokemonId);
+    if (r.place === "team" && this.count(r.trainer_id, "team") <= 1) throw bad("in squadra deve restare almeno un Pokémon");
+  }
+  /** All of one trainer's Pokémon, wherever they are. */
+  all(trainerId: string): { id: string; place: Place; pokemon: Pokemon }[] {
+    return this.rows(trainerId).map((r) => ({ id: r.id, place: r.place, pokemon: JSON.parse(r.data_json) as Pokemon }));
+  }
+
   setFace(trainerId: string, face: Face | null) {
     this.saveTrainer(trainerId, { ...this.trainer(trainerId), face });
   }
@@ -588,9 +622,13 @@ export class PokeroleTable {
   }
   restore(text: string) {
     const data = JSON.parse(text) as Record<string, Record<string, SqlStorageValue>[]>;
+    // Who has sat down since keeps what is theirs.
+    const then = JSON.stringify((data.pk_trainers ?? []).map((t) => t.id));
     for (const [table, rows] of Object.entries(data)) {
-      this.sql.exec(`DELETE FROM ${table}`);
-      for (const r of rows) this.sql.exec(`INSERT INTO ${table} (${Object.keys(r).join(", ")}) VALUES (${Object.keys(r).map(() => "?").join(", ")})`, ...Object.values(r));
+      const whose = table === "pk_trainers" ? "id" : table === "pk_pokemon" || table === "pk_bag" ? "trainer_id" : null;
+      if (whose) this.sql.exec(`DELETE FROM ${table} WHERE ${whose} IN (SELECT value FROM json_each(?))`, then);
+      else this.sql.exec(`DELETE FROM ${table}`);
+      for (const r of rows) this.sql.exec(`INSERT OR REPLACE INTO ${table} (${Object.keys(r).join(", ")}) VALUES (${Object.keys(r).map(() => "?").join(", ")})`, ...Object.values(r));
     }
   }
 

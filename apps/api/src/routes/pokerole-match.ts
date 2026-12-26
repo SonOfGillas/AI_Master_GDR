@@ -119,7 +119,7 @@ const StoryBody = z.union([
   z.object({ do: z.literal("trade"), action: z.enum(["buy", "sell"]), item: Id, qty: z.number().int().min(1).max(99), pocket: Pocket.optional() }),
 ]);
 const AdminBody = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("stop"), trainer: Id }), z.object({ do: z.literal("auto"), trainer: Id, on: z.boolean() }), z.object({ do: z.literal("direct"), text: Said.max(600) }), ...TurnActs,
+  z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("stop"), trainer: Id }), z.object({ do: z.literal("auto"), trainer: Id, on: z.boolean() }), z.object({ do: z.literal("direct"), text: Said.max(600) }), z.object({ do: z.literal("god"), text: Said }), ...TurnActs,
 ]);
 const BattleBody = z.discriminatedUnion("do", [
   z.object({ do: z.literal("choose"), seq: Seq, choice: Chosen }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),

@@ -1693,3 +1693,24 @@ Limiti cambiati: capitoli da 10 a 16 (istruzioni V3 → V4, una frase in più); 
 Piano del turno, narratore, lotte e tutte le altre: invariate.
 
 Le avventure fino a 10 capitoli non cambiano. API: 432 test.
+
+## Pokérole: God mode (26/12/2026)
+
+**Stato:** fatta e provata in locale. Da pubblicare: prima l'API (schema v15), poi la pagina.
+
+L'admin corregge la partita a parole, come in Call of Cthulhu. Che cosa può cambiare è nel capitolo 19 di `docs/PIANO_POKEROLE.md`.
+
+| Chiamata | Ingresso | Uscita |
+|---|---|---|
+| Nuova, `pk_god`, una per correzione | 3.000–3.500 misurati, fino a circa 20.000 con squadre e storia lunghe | 150–300, massimo 3.000 |
+| Ripresa del Master dopo la correzione | come un turno normale (12.000 + 3.000 misurati), più circa 300 | come un turno normale |
+| Piano del turno, con indicazioni di regia attive | più 900 al massimo | invariata |
+| Narratore, con indicazioni sul modo di raccontare | più 900 al massimo; senza, una riga di istruzioni in più (V4 → V5) | invariata |
+| Master plan e preparazione, dopo un'indicazione di piano | le chiamate di sempre, rifatte una volta | invariata |
+| Lotte, riassunti, strade e tutte le altre | invariate | invariate |
+
+### Prove
+
+- API: 437 test, cinque nuovi. Pagina: test invariati, tutti verdi.
+- Dal vivo in locale: valori e scena corretti insieme, tiro tolto, sfida aperta, avversario corretto in lotta, ritorno a una giocata a lotta in corso, indicazioni di regia e di piano, annulla. Riquadro visto a 1100 e 500 di larghezza.
+- Errore trovato dal vivo e corretto: la quantità di uno strumento era letta come differenza; ora è quella finale.

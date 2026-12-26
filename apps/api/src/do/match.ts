@@ -6034,6 +6034,7 @@ export class MatchDO extends DurableObject<Env> {
       case "proceed": this.story.proceed(); break;
       case "stop": await this.story.stop(act.trainer); break;
       case "direct": this.story.direct(act.text); break;
+      case "god": this.story.god(act.text); break;
       case "undo": this.story.undo(who()); break;
       case "again": this.story.again(who()); break;
       case "retry": this.story.retry(); break;

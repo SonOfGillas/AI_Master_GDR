@@ -396,3 +396,15 @@ Verifica chiesta da Riccardo su sette punti (25/12/2026), con le regole del manu
 - **Da dove.** Dalla pagina «Avventure e personaggi» del gioco, o da una cartella privata con `python -m pokerole campagna CARTELLA --campaign ID`. Ricaricare aggiorna ciò che ha lo stesso titolo o nome.
 - **In partita.** L'admin sceglie l'avventura prima di cominciare. I giocatori vedono titolo, presentazione e personaggi; copione e indicazioni non arrivano mai alla loro pagina.
 - **Dove sta il materiale.** Solo in `~/gdr-materiale/pokerole/campagne/` e nel gioco. Mai nel repository.
+
+## 19. God mode
+
+Richiesta di Riccardo del 26/12/2026: la stessa God mode di Call of Cthulhu, adattata a Pokérole.
+
+- **Come si usa.** L'admin scrive a parole sue che cosa correggere, dal pulsante «God mode» sotto la storia. Una chiamata piccola (`PK_GOD_V1`) lo traduce in operazioni; il server controlla ognuna e la applica. Se una non va, le altre valgono lo stesso.
+- **Che cosa cambia.** Schede di allenatori e Pokémon (ogni valore, rango, mosse, medaglie, traguardi), Pokémon e strumenti dati, tolti o passati, chi è fuori dalla Ball, scena, ora, memoria, mappa, missioni, incontri, sfide, concorsi, tiri attesi, prove di palestra. In lotta: PS, Volontà e stato di chiunque sia in campo, o lotta fermata.
+- **Tornare indietro.** Fino a un racconto del Master, o a una giocata: allora il Master risponde di nuovo. Arriva a 40 turni fa, e sempre all'inizio della storia. Per questo ogni turno conserva com'era il tavolo anche alla sua fine. Non si può annullare.
+- **Regia e piano.** Un'indicazione di regia vale a ogni turno finché non la si toglie; se riguarda il modo di raccontare la legge anche il narratore. Una di piano rifà subito il master plan. Restano anche tornando indietro.
+- **Il Master riprende.** Dopo ogni correzione racconta la situazione nuova, senza nominarla. Non lo fa se sono cambiati solo regia o piano: non c'è niente di diverso da raccontare. Se si aspettano dadi, una lotta o un concorso, ne tiene conto nel turno dopo.
+- **Niente anticipazioni.** I giocatori leggono solo ciò che cambia sul tavolo. L'istruzione, i fatti segreti, la regia e il piano li vede solo l'admin.
+- **Annulla** toglie la correzione e il suo racconto, anche a lotta in corso.

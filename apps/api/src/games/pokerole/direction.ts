@@ -184,6 +184,7 @@ export class Director {
       : trigger === "deviation" ? `Chi prepara le scene dice che la storia ha lasciato il piano: ${this.meta("plan_deviation") ?? ""}`
       : trigger === "front" ? "Un orologio è arrivato alla fine: fai succedere ciò che prevedeva e ripensa il piano."
       : trigger === "chapter" ? "Il gruppo è passato a un altro capitolo dello scenario."
+      : trigger === "god" ? "Chi conduce il tavolo ha cambiato le <indicazioni>, o la storia: il piano le rispetta alla lettera, e si adatta."
       : trigger === "admin" ? "Lo chiede chi conduce il tavolo." : "Aggiornamento periodico.";
     const user = render([
       ...(await this.story()),

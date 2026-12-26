@@ -75,7 +75,7 @@ async function game(more: Record<string, { id: string }[]> = {}) {
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
-type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road";
+type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god";
 interface Asked { role: Role; system: string; user: string }
 const SCENARIO = {
   titolo: "La nebbia di Punta Nera", premessa: "Qualcuno spegne i fari.", verita: "SEGRETO-VERITA", inizio: { luogo: "Molo di Punta Nera", momento: "mattina", situazione: "Il faro è spento.", gancio: "Ada ne è la guardiana." },
@@ -106,12 +106,12 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const [system, user] = (JSON.parse(String(init?.body)).messages as { content: string }[]).map((m) => m.content) as [string, string];
-    const role: Role = system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
+    const role: Role = system.includes("strumento di correzione") ? "god" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
     const a = { role, system, user };
     asked.push(a);
     const def: Record<Role, () => unknown> = {
       scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.", evolution: () => "Una luce avvolge Fumo.",
-      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", road: () => ROAD,
+      summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD,
     };
     const out = await (answers[role] ?? def[role])(a);
     if (out instanceof Response) return out;
@@ -1280,5 +1280,172 @@ describe("Will, Balls, contests, adventures", () => {
     expect((await call("PUT", `/admin${g.base}/adventure`, { adventure: null })).status).toBe(400);
     expect((await call("DELETE", `${base}/adventures/${adv}`)).status).toBe(200);
     expect((await call("GET", `${base}/adventures`)).data.premades[0].adventure).toBeNull();
+  });
+});
+
+describe("God mode", () => {
+  const ops = (...operazioni: object[]) => ({ risposta: "Fatto.", operazioni });
+  const fix = async (s: Awaited<ReturnType<typeof story>>, text: string) => {
+    const r = await s.admin({ do: "god", text });
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    await s.drain();
+    const v = await s.view();
+    expect(v.turn.status, v.turn.error).toBe("done");
+    return { v, god: (await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data.god };
+  };
+
+  it("puts sheets, bag, scene and memory right; the Master goes on from there; the secret part stays with the admin; undo takes it back", async () => {
+    let step = 0;
+    const s = await story({
+      god: () => ops(
+        { tipo: "allenatore", chi: "Ada", ps: 2, soldi: 777, valori: { Forza: 3 }, medaglie: ["Medaglia Lume"] }, { tipo: "pokemon", chi: "Ada Ferri", pokemon: "Fumo", ps: 1, stato: ["veleno"], felicita: 5, mosse: ["graffio-caldo"] },
+        { tipo: "dai_pokemon", chi: "Ada", specie: "Granchione", rango: "iniziale", soprannome: "Chela" }, { tipo: "strumento", chi: "Ada", nome: "spruzzo", quanti: 1 }, { tipo: "scena", luogo: "Faro di Punta Nera", centro: true, presenti: ["Orsola", "Ada Ferri"] },
+        { tipo: "ora", giorno: 2, ora: "21:30" }, { tipo: "fatto", testo: "Orsola è la ladra delle lampade" }, { tipo: "persona", nome: "Orsola", scheda: "Mente a tutti." }, { tipo: "regia", id: "ritmo", testo: "Racconta in poche righe.", voce: true }, { tipo: "regia", id: "orsola", testo: "Orsola resta gentile." },
+        { tipo: "strumento", chi: "Ada", nome: "inesistente", quanti: 1 }, { tipo: "castello" },
+      ),
+      planner: () => plan({ scena: null, tiri: ++step === 2 ? [{ chi: "Ada", attributo: "forza", abilita: "atletica" }] : [] }),
+    });
+    const before = await s.table();
+    const { v, god } = await fix(s, "Ada ha 2 PS, e Orsola in segreto è la ladra");
+    const now = await s.table();
+    expect([now.hp.now, now.money, now.stats.attributes.forza, now.badges]).toEqual([2, 777, 3, ["Medaglia Lume"]]);
+    expect(now.team.map((p: any) => [p.name, p.hp.now, p.status])).toEqual([["Fumo", 1, ["veleno"]], ["Chela", expect.any(Number), []]]);
+    expect(now.bag.find((i: any) => i.id === "spruzzo").qty).toBe(1);
+    expect(v.scene).toMatchObject({ place: "Faro di Punta Nera", center: true, day: 2, hour: "21:31" });
+    expect(god.last[0]).toMatchObject({ instruction: expect.stringContaining("ladra"), failed: [expect.stringContaining("castello"), expect.stringContaining("inesistente")] });
+    expect(god.last[0].done).toHaveLength(10);
+    expect(god.rules.map((r: any) => r.id)).toEqual(["ritmo", "orsola"]);
+    // The players read what changed on the table, and a new telling: never the secret.
+    expect(last(v, "system").content).toContain("Ada Ferri: PS 2");
+    expect(JSON.stringify(v)).not.toContain("ladra");
+    expect(v.turn.mode).toBe("resume");
+    expect(v.checks).toEqual([]);
+    const [planner, narrator] = ["planner", "narrator"].map((r) => s.asked.filter((a) => a.role === r).at(-1)!.user);
+    expect(planner).toContain("CHI CONDUCE IL TAVOLO HA APPENA CORRETTO");
+    expect(planner).toContain("Orsola resta gentile.");
+    expect(narrator).toContain("Racconta in poche righe.");
+    expect(narrator).not.toMatch(/ladra|resta gentile|CORRETTO/);
+    // Told once; what holds at every turn stays.
+    await s.turn("Salgo le scale");
+    const next = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(next).not.toContain("APPENA CORRETTO");
+    expect(next).toContain("Racconta in poche righe.");
+    // Undone: first the play, then the correction with its telling.
+    await s.admin({ do: "undo" });
+    await s.admin({ do: "undo" });
+    const back = await s.table();
+    expect([back.hp, back.money, back.team.length, back.badges]).toEqual([before.hp, before.money, 1, []]);
+    expect((await s.view()).messages.some((m: any) => m.content.startsWith("Correzione dell'admin"))).toBe(false);
+  });
+
+  it("back in time: to a telling, to what a player did, to the beginning", async () => {
+    let to = 0;
+    const s = await story({ god: () => ops({ tipo: "torna_a", messaggio: to }, { tipo: "regia", id: "tono", testo: "Più mistero." }) });
+    const one = await s.turn("Guardo il molo");
+    const told1 = last(one);
+    // After the telling, and before the next play: it was so when that message was the last.
+    expect((await s.act({ do: "ball", pokemon: s.ta.team[0].id, out: false })).status).toBe(200);
+    const two = await s.turn("Entro nella grotta");
+    const play2 = last(two, "player");
+    await s.turn("Torno fuori");
+    to = told1.id;
+    let { v } = await fix(s, "Torna a prima della grotta");
+    expect(v.messages.map((m: any) => m.content)).not.toContain("Entro nella grotta");
+    expect(v.messages.some((m: any) => m.id === told1.id)).toBe(true);
+    expect(v.out[s.ta.id]).toEqual([s.ta.team[0].id]);
+    expect(v.turn.mode).toBe("resume");
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("La storia è tornata indietro");
+    // To a play: the Master answers it again.
+    const three = await s.turn("Entro nella grotta di nuovo");
+    const play = last(three, "player");
+    await s.turn("Accendo un fuoco");
+    to = play.id;
+    ({ v } = await fix(s, "Riscrivi la risposta sulla grotta"));
+    expect([v.turn.mode, last(v, "player").content, last(v).id > last(three).id]).toEqual(["narrative", "Entro nella grotta di nuovo", true]);
+    expect(play2.id).toBeLessThan(play.id);
+    // The admin's word stays, whatever goes back; undoing the correction does not bring back what was taken away.
+    await s.admin({ do: "undo" });
+    await s.admin({ do: "undo" });
+    v = await s.view();
+    expect(v.messages.map((m: any) => m.content)).not.toContain("Accendo un fuoco");
+    to = 0;
+    ({ v } = await fix(s, "Ricomincia da capo"));
+    expect([v.begun, v.told]).toEqual([false, false]);
+    expect((await s.admin({ do: "start", notes: "" })).status).toBe(200);
+    await s.drain();
+    expect((await s.view()).told).toBe(true);
+  });
+
+  it("in a battle: values put right there, undone with it; stopped, the story goes on; a new challenge, dice called off", async () => {
+    let step = 0;
+    let now: object[] = [];
+    const s = await story({ god: () => ops(...now), planner: () => (++step === 2 ? plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }) : step === 5 ? plan({ tiri: [{ chi: "Ada", attributo: "percezione", abilita: "allerta" }] }) : plan()) });
+    await s.turn("Cerco tra gli scogli");
+    await s.act({ do: "fight", team: [] });
+    const see = async () => (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
+    const start = await see();
+    now = [{ tipo: "in_lotta", chi: "Granchione", ps: 1 }, { tipo: "pokemon", chi: "Ada", pokemon: "Fumo", ps: 1 }];
+    let { v, god } = await fix(s, "Granchione è quasi a terra");
+    expect((await see()).foe.active.hp).toBeLessThan(start.foe.active.hp);
+    expect([god.last[0].done[0], v.turn.mode, god.last[0].failed[0]]).toEqual([expect.stringContaining("PS 1/"), "god", expect.stringContaining("sta lottando")]);
+    await s.admin({ do: "undo" });
+    expect((await see()).foe.active.hp).toBe(start.foe.active.hp);
+    now = [{ tipo: "pokemon", chi: "Ada", pokemon: "Fumo", ps: 2 }, { tipo: "ferma_lotta", chi: "Ada" }];
+    ({ v, god } = await fix(s, "Ferma la lotta"));
+    expect([v.fight, v.encounters, v.turn.mode, god.last[0].failed]).toEqual([null, [], "battle", []]);
+    expect((await s.table()).team[0].hp.now).toBe(2);
+    now = [{ tipo: "sfida", chi: "Ada", avversario: "Mirta", presentazione: "Una pescatrice decisa.", battuta: "Fatti sotto!", specie: ["Granchione"], quanti: 1 }];
+    ({ v } = await fix(s, "Mirta la sfida adesso"));
+    expect(v.encounters).toEqual([expect.objectContaining({ kind: "trainer", name: "Mirta", mine: true })]);
+    now = [{ tipo: "togli_incontro", chi: "Ada" }];
+    ({ v } = await fix(s, "Niente sfida"));
+    expect(v.encounters).toEqual([]);
+    // Dice awaited: a correction waits with them, or calls them off and the play is answered.
+    v = await s.turn("Ascolto il mare");
+    for (let i = 0; i < 3 && !v.checks.length; i++) {
+      step = 4;
+      v = await s.turn("Ascolto ancora");
+    }
+    expect(v.checks).toHaveLength(1);
+    now = [{ tipo: "fatto", testo: "Il mare è calmo da giorni" }];
+    ({ v } = await fix(s, "Il mare è calmo"));
+    expect([v.checks.length, v.turn.mode]).toEqual([1, "god"]);
+    now = [{ tipo: "togli_tiri" }];
+    ({ v } = await fix(s, "Non serviva un tiro"));
+    expect([v.checks.length, v.turn.mode]).toEqual([0, "resume"]);
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("Il mare è calmo");
+  });
+
+  it("a word on how to tell it, or on what comes later, is not a new telling: it holds from the next turn, until taken away", async () => {
+    let now: object[] = [{ tipo: "regia", id: "tono", testo: "Più mistero.", voce: true }, { tipo: "piano", id: "ladro", testo: "Il ladro si pente." }];
+    const s = await story({ god: () => ops(...now) });
+    let { v, god } = await fix(s, "Più mistero, e il ladro si pente");
+    expect([v.turn.mode, god.rules.length, god.course.length, v.messages.filter((m: any) => m.role === "master").length]).toEqual(["god", 1, 1, 1]);
+    now = [{ tipo: "togli_regia", id: "Tono" }, { tipo: "togli_piano", id: "ladro" }, { tipo: "togli_regia", id: "boh" }];
+    ({ v, god } = await fix(s, "Come prima"));
+    expect([god.rules, god.course, god.last[0].failed.length]).toEqual([[], [], 1]);
+    await s.turn("Guardo il molo");
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).not.toContain("<regia>");
+  });
+
+  it("is only the admin's; what is not understood can be tried again; plays of a failed turn are not lost", async () => {
+    let broken = true;
+    const s = await story({ god: () => (broken ? "boh" : ops({ tipo: "adesso", testo: "Si spegne il faro." }, { tipo: "piano", id: "faro", testo: "Il faro resta spento." })), planner: ({ user }) => (broken && user.includes("Busso") ? new Response("no", { status: 400 }) : plan()) });
+    expect((await s.act({ do: "god", text: "Ada è ricca" })).status).toBe(400);
+    await s.act({ do: "say", text: "Busso alla porta" });
+    await s.drain();
+    expect((await s.view()).turn.status).toBe("failed");
+    await s.admin({ do: "god", text: "Spegni il faro" });
+    await s.drain();
+    expect((await s.view()).turn).toMatchObject({ status: "failed", mode: "god", error: expect.stringContaining("non ha capito") });
+    broken = false;
+    expect((await s.admin({ do: "retry" })).status).toBe(200);
+    await s.drain();
+    const v = await s.view();
+    expect([v.turn.mode, v.turn.status]).toEqual(["narrative", "done"]);
+    const asked = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(asked).toContain("Busso alla porta");
+    expect(asked).toContain("Succede adesso: Si spegne il faro");
+    expect(s.asked.filter((a) => a.role === "plan").at(-1)!.user).toContain("Il faro resta spento.");
   });
 });
