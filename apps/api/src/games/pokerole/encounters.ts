@@ -1,6 +1,6 @@
 import type { Pokemon, Trainer } from "./rules";
-import { pokemonStats, rankIndex, trainerStats, label, SOCIAL, TRAINER_ATTRIBUTES, TRAINER_SKILLS, POKEMON_SKILLS, ATTRIBUTES } from "./rules";
-import type { SpeciesEntry } from "./data";
+import { moveDice, pokemonStats, rankIndex, trainerStats, label, SOCIAL, TRAINER_ATTRIBUTES, TRAINER_SKILLS, POKEMON_SKILLS, ATTRIBUTES } from "./rules";
+import type { MoveEntry, SpeciesEntry } from "./data";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
 
 // What the story asks of the rules outside a battle (rulebook pp. 51–53 and 604–610): dice of a check, who is
@@ -88,6 +88,14 @@ export function trainerCheck(t: Trainer, attribute: string, skill: string, setti
   const a = (TRAINER_ATTRIBUTES as readonly string[]).includes(attribute) ? st.attributes[attribute]! : (SOCIAL as readonly string[]).includes(attribute) ? st.social[attribute]! : null;
   if (a === null || !(skill in st.skills)) return null;
   return { dice: a + st.skills[skill]! + dices(t.rank), minus: painOf(t.hp, st.hp, attribute), label: `${label(attribute)} + ${label(skill)}` };
+}
+
+/** A move used out of a battle, with the dice it has in one; null = its dice are not a plain sum. */
+export function moveCheck(p: Pokemon, s: SpeciesEntry, m: MoveEntry, low: number, settings: PokeroleSettings): Check | null {
+  if (p.hp <= 0) return null;
+  const st = pokemonStats(p, s, settings);
+  const { accuracy } = moveDice(m, st, p.rank, s.types);
+  return accuracy === null ? null : { dice: accuracy, minus: painOf(p.hp, st.hp, m.accuracy.traits?.[0] ?? "") + low, label: `${m.name} (${m.accuracy.text})` };
 }
 
 /** A hurt Pokémon does worse outside a battle too. */

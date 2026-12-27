@@ -1,3 +1,4 @@
+import { shown } from "../games/pokerole/outside";
 import { dayTime, REMIND_EVERY_MS, REMIND_MAX } from "../match/reminder";
 import { withholdSpoilers } from "../match/spoilers";
 import { cutRepeats, DEFAULT_PROPOSAL, dropRepeats, nothingNew, renderRhythm, repeatedIn, samePerson, sceneRhythm, told, wornWords, type PastTurn } from "../match/repeats";
@@ -5838,7 +5839,7 @@ export class MatchDO extends DurableObject<Env> {
     const rank = settings.starting_rank;
     const ids = knownMoves(first, rank);
     const dex = await this.pkData({ moves: ids, abilities: first.abilities });
-    return JSON.stringify({ species: first, moves: ids.flatMap((id) => dex.moves[id] ?? []), abilities: Object.values(dex.abilities), suggestion: buildPokemon(first, dex.moves, rank, Math.random) });
+    return JSON.stringify({ species: first, moves: ids.flatMap((id) => (dex.moves[id] ? [shown(dex.moves[id])] : [])), abilities: Object.values(dex.abilities), suggestion: buildPokemon(first, dex.moves, rank, Math.random) });
   }
 
   async pkCreate(keyHash: string, player: string, trainer: TrainerDraft, pokemon: PokemonDraft, purchases: { item: string; qty: number }[]): Promise<string> {
@@ -6004,6 +6005,11 @@ export class MatchDO extends DurableObject<Env> {
     return this.pkView(keyHash);
   }
 
+  async pkMoves(keyHash: string): Promise<string> {
+    await this.pkSettings();
+    return JSON.stringify(await this.story.moves(this.pkMine(keyHash)!));
+  }
+
   async pkTraining(keyHash: string): Promise<string> {
     await this.pkSettings();
     return JSON.stringify(await this.story.training(this.pkMine(keyHash)!));
@@ -6106,7 +6112,7 @@ export class MatchDO extends DurableObject<Env> {
       llm: (role, version, system, user, o) => this.llm(role, version, system, user, o),
       enqueue: (kind, payload) => void this.jobs.enqueue(kind, payload),
       data: (ids) => this.pkData(ids), settings: () => this.pkSettings(),
-      meet: (q) => this.campaign().pkMeet(q), named: (kind, names) => this.campaign().pkNamed(kind, names),
+      meet: (q) => this.campaign().pkMeet(q), named: (kind, names) => this.campaign().pkNamed(kind, names), speciesIn: (texts) => this.campaign().pkSpeciesIn(texts),
       around: (q) => this.campaign().pkAround(q), cast: (names, q) => this.campaign().pkCast(names, q),
       family: async (id) => JSON.parse(await this.campaign().pkLine(id)) as SpeciesEntry[], teachable: (types, power) => this.campaign().pkTeachable(types, power), shop: async () => this.campaign().pkShop(),
       running: () => this.runningTurn(), fail: (id, error) => this.failTurn(id, error), turnInfo: () => this.turnStatus(),
@@ -6159,6 +6165,7 @@ export class MatchDO extends DurableObject<Env> {
       case "undo": this.story.undo(who()); break;
       case "again": this.story.again(who()); break;
       case "retry": this.story.retry(); break;
+      case "move": await this.story.useMove(mine(), act); break;
       case "train": await this.story.train(mine(), act); break;
       case "fight": await this.story.fight(mine(), act); break;
       case "join": this.story.join(mine(), act.encounter); break;

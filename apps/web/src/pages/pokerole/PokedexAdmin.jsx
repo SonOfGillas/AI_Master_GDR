@@ -4,7 +4,7 @@ import { api } from "../../api.js";
 import { go } from "../../router.js";
 import { ATTRIBUTES, capital, movesByRank, search, STAGES, TYPES } from "./data.js";
 import EntryForm from "./EntryForm.jsx";
-import { Dots, PkImage, TypeTag } from "./parts.jsx";
+import { Dots, MoveIcons, PkImage, TypeTag } from "./parts.jsx";
 import { rankLabel, RANKS } from "./settings.js";
 import "./pokedex.css";
 
@@ -175,7 +175,7 @@ function Entry({ pk, kind, id, lists, campaignId, fail, show, onClose, onSaved }
       </div>
       {editing
         ? <EntryForm kind={kind} entry={e} lists={lists} onSave={save} onCancel={() => setEditing(false)} />
-        : kind === "species" ? <Species e={e} lists={lists} campaignId={campaignId} show={show} /> : <Plain kind={kind} e={e} />}
+        : kind === "species" ? <Species e={e} lists={lists} campaignId={campaignId} show={show} /> : <Plain kind={kind} e={e} keywords={data.keywords} campaignId={campaignId} />}
       {data.original && !editing && <p className="muted">Campi corretti da te: {Object.keys(data.original).join(", ")}.</p>}
     </article>
   );
@@ -232,7 +232,7 @@ function Species({ e, lists, campaignId, show }) {
   );
 }
 
-function Plain({ kind, e }) {
+function Plain({ kind, e, keywords, campaignId }) {
   const rows = kind === "moves"
     ? [["Categoria", capital(e.category)], ["Potenza", e.power], ["Precisione", e.accuracy.text], ["Danno", e.damage]]
     : kind === "items" ? [["Effetto", e.effect], ["Prezzo", e.price === null ? null : `${e.price} ₽`], ["Rarità", e.rarity]] : [];
@@ -241,6 +241,7 @@ function Plain({ kind, e }) {
       <h2>{e.name}</h2>
       {e.type && <div className="pk-types"><TypeTag type={e.type} /></div>}
       <dl className="pk-stats">{rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <MoveIcons list={keywords} campaignId={campaignId} />
       {kind !== "items" && <p>{e.effect}</p>}
       <p className="muted">{e.flavour ?? e.description}</p>
     </>

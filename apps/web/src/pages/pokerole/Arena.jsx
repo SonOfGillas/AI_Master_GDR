@@ -4,7 +4,7 @@ import { aimOf, choiceOf, powerGroups, byRound, chance, diceText, effect, extraT
 import { capital, TYPE_COLORS } from "./data.js";
 import { Dice } from "./dice.jsx";
 import { Face } from "./faces.jsx";
-import { Keywords, HpBar, PkImage, TypeTag } from "./parts.jsx";
+import { HpBar, MoveIcons, PkImage, TypeTag } from "./parts.jsx";
 import { battleWeather, blows, placeClass } from "./scene.js";
 import "./arena.css";
 import "./scene.css";
@@ -500,7 +500,6 @@ function BallButton({ o, on = null, busy, send }) {
 const SOFT = [["half", "Metà danni"], ["clean", "Nessun effetto aggiunto su chi colpisce"], ["plain", "Niente dadi in più con un colpo critico"]];
 
 function MoveButton({ o, busy, send, aim, nameOf, campaignId }) {
-  const [open, setOpen] = useState(false);
   const [mode, setMode] = useState(o.modes?.[0]?.id);
   const [hits, setHits] = useState(1);
   const way = aimOf(o, aim);
@@ -553,7 +552,7 @@ function MoveButton({ o, busy, send, aim, nameOf, campaignId }) {
           {SOFT.map(([k, text]) => <label key={k} className="check"><input type="checkbox" checked={soft.includes(k)} onChange={() => setSoft(soft.includes(k) ? soft.filter((x) => x !== k) : [...soft, k])} /> {text}</label>)}
         </details>
       )}
-      <details onToggle={(ev) => setOpen(ev.currentTarget.open)}><summary>Cosa fa</summary><p>{o.effect}</p>{open && <Keywords list={o.keywords} campaignId={campaignId} />}</details>
+      <MoveIcons list={o.keywords} campaignId={campaignId} effect={o.effect} />
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { placeClass, weatherOf } from "./scene.js";
 import God from "./God.jsx";
 import { canBuy, merge, outcomeText, statusText } from "./story.js";
 import Training, { TrainResult } from "./Training.jsx";
+import UseMove, { StillOn } from "./UseMove.jsx";
 import "./arena.css";
 import "./story.css";
 import "./scene.css";
@@ -34,6 +35,7 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [training, setTraining] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [god, setGod] = useState(false);
   const working = useRef(false);
   const last = useRef(0);
@@ -121,6 +123,7 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
     <div className="pk-story">
       <Messages list={messages} running={running} campaignId={campaignId} trainers={trainers} />
       {!v.fight && <SceneBar scene={v.scene} climb={v.climb} me={me} out={me && v.out?.[me.id]} others={trainers.filter((t) => !t.mine && v.out?.[t.id]?.length).map((t) => ({ name: t.name, out: t.team.filter((p) => v.out[t.id].includes(p.id)).map((p) => p.name) }))} campaignId={campaignId} open={open} busy={busy || !canPlay} onBall={(pokemon, isOut) => send({ do: "ball", pokemon, out: isOut })} />}
+      {!v.fight && <StillOn active={v.active} stretch={v.stretch} />}
       {notice && <p className="pk-alert" role="alert">{notice}</p>}
       {others.map((e) => (
         <button key={e.id} className="pk-watch" onClick={() => setWatched(watched === e.trainer_id ? null : e.trainer_id)}>
@@ -149,7 +152,8 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
       {status && <p className={`pk-status ${running ? "thinking" : ""}`} role="status">{status}</p>}
       {canPlay && !god && !checks.length && !(v.contest?.mine && !v.contest.mine.out) && (training
         ? <Training table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setTraining(false))} onClose={() => setTraining(false)} />
-        : <Composer busy={busy} send={send} canPass={trainers.length > 1 && !v.round?.spoken} onTrain={mine ? null : () => (v.no_training ? setNotice(`Allenarsi: ${v.no_training}.`) : setTraining(true))} />)}
+        : moving ? <UseMove table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setMoving(false))} onClose={() => setMoving(false)} />
+        : <Composer busy={busy} send={send} onMove={v.active ? () => setMoving(true) : null} canPass={trainers.length > 1 && !v.round?.spoken} onTrain={mine ? null : () => (v.no_training ? setNotice(`Allenarsi: ${v.no_training}.`) : setTraining(true))} />)}
       {isAdmin && v.told && <God v={v} table={table} busy={busy} admin={admin} open={god} setOpen={setGod} done={done} />}
       <Tools v={v} busy={busy} me={me} isAdmin={isAdmin} send={send} admin={admin} onChange={() => { last.current = 0; onChange(); load().catch(() => {}); }} />
     </div>
@@ -458,7 +462,7 @@ function Goods({ i, each, most, verb, busy, onGo }) {
   );
 }
 
-function Composer({ busy, send, canPass, onTrain }) {
+function Composer({ busy, send, canPass, onTrain, onMove }) {
   const [text, setText] = useState("");
   const [oog, setOog] = useState(false);
   const submit = async () => {
@@ -475,6 +479,7 @@ function Composer({ busy, send, canPass, onTrain }) {
       <div className="row-actions">
         <button className="primary" disabled={busy || !text.trim()}>{oog ? "Chiedi" : "Invia"}</button>
         {canPass && !oog && <button type="button" disabled={busy} onClick={() => send({ do: "pass" })}>Non faccio nulla</button>}
+        {onMove && !oog && <button type="button" disabled={busy} onClick={onMove}>Usa una mossa</button>}
         {onTrain && !oog && <button type="button" disabled={busy} onClick={onTrain}>Allenati</button>}
         <label className="check"><input type="checkbox" checked={oog} onChange={(e) => setOog(e.target.checked)} /> Fuori gioco</label>
       </div>

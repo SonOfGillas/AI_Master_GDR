@@ -5,7 +5,8 @@ import { getMeta, migrate, setMeta } from "../db/migrate";
 import { CAMPAIGN_MIGRATIONS } from "../db/migrations";
 import { embedderFor, llmConfig, type Env } from "../env";
 import { asGame, DEFAULT_GAME, type GameId } from "../games";
-import { PokeroleData, type Doubt, type Kind, type PkImage } from "../games/pokerole/data";
+import { PokeroleData, type Doubt, type Kind, type MoveEntry, type PkImage } from "../games/pokerole/data";
+import { shown } from "../games/pokerole/outside";
 import { PokeroleAdventures, type Adventure, type PremadeInput } from "../games/pokerole/adventures";
 import type { PokeroleSettings, Rank } from "../games/pokerole/settings";
 import { around, PokerolePeople, type Around, type Face, type Known, type Person, type Sprite } from "../games/pokerole/people";
@@ -2523,12 +2524,16 @@ export class CampaignDO extends DurableObject<Env> {
   // As JSON text: the RPC types cannot follow an open record.
   pkEntry(kind: Kind, id: string): string | null {
     const e = this.pk.entry(kind, id);
-    return e && JSON.stringify(e);
+    return e && JSON.stringify(this.pkShown(kind, e));
+  }
+  /** A move with the drawings of the rulebook, and what each means. */
+  private pkShown<T extends { entry: object }>(kind: Kind, e: T) {
+    return kind === "moves" ? { ...e, keywords: shown(e.entry as MoveEntry).keywords } : e;
   }
 
   pkEdit(kind: Kind, id: string, patch: Record<string, unknown> | null): { json: string } | { error: string } | null {
     const e = this.pk.edit(kind, id, patch);
-    return e && ("error" in e ? { error: String(e.error) } : { json: JSON.stringify(e) });
+    return e && ("error" in e ? { error: String(e.error) } : { json: JSON.stringify(this.pkShown(kind, e as { entry: object })) });
   }
 
   pkStarters() {
@@ -2549,6 +2554,10 @@ export class CampaignDO extends DurableObject<Env> {
 
   async pkNamed(kind: Kind, names: string[]): Promise<(string | null)[]> {
     return names.map((n) => this.pk.named(kind, n));
+  }
+
+  async pkSpeciesIn(texts: string[]): Promise<string[][]> {
+    return texts.map((t) => this.pk.speciesIn(t));
   }
 
   async pkLine(species: string): Promise<string> {

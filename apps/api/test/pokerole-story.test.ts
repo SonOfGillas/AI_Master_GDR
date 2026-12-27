@@ -1413,6 +1413,162 @@ describe("Will, Balls, contests, adventures", () => {
     expect((await s.act({ do: "ball", pokemon: id, out: true })).status).toBe(400);
   });
 
+  describe("moves out of a battle", () => {
+    const support: Partial<MoveEntry> = { type: "normale", category: "supporto", power: "-", damage: "-", accuracy: { text: "Grazia + Fascino", traits: ["grazia"], skills: ["fascino"] } };
+    const more = { moves: [
+      move("soffio", { ...support, name: "Grinta Calda", effect: "Su Sé Stesso. Aumenta di 2 la Forza dell’Utilizzatore." }),
+      move("finta", { ...support, name: "Pioggerella", effect: "Bersaglia il Campo di Lotta. Attiva il Meteo Pioggia. Durata 4 Round." }),
+      move("brace", { ...support, name: "Riposino", effect: "Su Sé Stesso. Cura Semplice. Se ha successo, spendi 1 Punto Volontà per attivare l’effetto." }),
+    ] };
+    const setup = async (two = false) => {
+      const o = { next: {} as object, who: two ? ["Ada Ferri", "Bruno Neri"] : ["Ada Ferri"] };
+      const s = await story({ planner: () => plan({ minuti: 5, ...o.next }, o.who) }, two, { more });
+      const id = s.ta.team[0].id as string;
+      const use = async (m: string, over = {}) => { const r = await s.act({ do: "move", pokemon: id, move: m, ...over }); await s.drain(); return { r, v: await s.view() }; };
+      const notes = (v: any) => v.messages.filter((m: any) => m.role === "system").map((m: any) => m.content);
+      return { ...s, o, id, use, notes, planner: () => s.asked.filter((a) => a.role === "planner").at(-1)!.user };
+    };
+
+    it("the page says what each does; used, it counts in the rolls until the scene ends, and the end is said", async () => {
+      const s = await setup();
+      const page = (await call("GET", `${s.base}/moves`, undefined, s.a)).data;
+      expect(page).toMatchObject({ why: null, hours: 6, team: [{ id: s.id, out: true, why: null }] });
+      expect(page.team[0].moves.find((m: any) => m.id === "soffio")).toMatchObject({ name: "Grinta Calda", why: null, outside: { lasts: "fino a fine scena", will: false, on: "self" } });
+      expect((await s.use("incendio")).r.data.message).toContain("non la conosce");
+      let { v } = await s.use("soffio", { text: "Forza, Fumo!" });
+      expect(last(v, "player")).toMatchObject({ content: "Fumo usa Grinta Calda. Forza, Fumo!", meta: { move: { name: "Grinta Calda" } } });
+      expect(s.planner()).toContain("mosse: graffio-caldo, Grinta Calda, Pioggerella");
+      expect(s.planner().split("<mosse_usate>")[1]).toContain("Dura fino a fine scena");
+      expect(v.active).toMatchObject([{ mine: true, who: "Fumo", move: "Grinta Calda", until: "fino a fine scena", ball: true }]);
+      expect(s.notes(v).at(-1)).toContain("Vale fino a fine scena, o finché non rientra nella Ball");
+      s.o.next = { tiri: [{ chi: "Ada Ferri", con: "Fumo", attributo: "forza", abilita: "rissa", difficolta: 1 }] };
+      v = await s.turn("Fumo sposta la cassa.");
+      expect(v.checks[0]).toMatchObject({ dice: 6, label: "Forza + Rissa, +2 per Grinta Calda" });
+      s.o.next = {};
+      await s.act({ do: "roll", check: v.checks[0].id, will: false });
+      await s.drain();
+      expect((await s.view()).active).toHaveLength(1);
+      // The situation is over: said once, and it no longer counts.
+      s.o.next = { nuova_scena: true };
+      v = await s.turn("Ce ne andiamo a dormire.");
+      expect(v.active).toEqual([]);
+      expect(s.notes(v).at(-1)).toBe("La scena è finita: la situazione è cambiata. Non vale più: Grinta Calda di Fumo.");
+      await s.act({ do: "undo" });
+      expect((await s.view()).active).toHaveLength(1);
+    });
+
+    it("another area, hours or the Ball end it too; the weather goes by itself after some minutes", async () => {
+      const s = await setup();
+      const ends = async (then: () => Promise<any>) => { s.o.next = {}; await s.use("soffio"); const v = await then(); expect(v.active).toEqual([]); return s.notes(v).at(-1); };
+      expect(await ends(async () => { s.o.next = { scena: { luogo: "Radura", area: "Bosco del crinale", ambiente: "foresta" } }; return s.turn("Vado nel bosco."); })).toContain("vi siete spostati altrove");
+      expect(await ends(async () => { s.o.next = { minuti: 400 }; return s.turn("Aspetto la sera."); })).toContain("più di 6 ore");
+      expect(await ends(async () => (await s.act({ do: "ball", pokemon: s.id, out: false })).data)).toBe("Finisce, perché il Pokémon rientra nella Ball: Grinta Calda di Fumo.");
+      s.o.next = {};
+      let v = (await s.use("finta")).v;
+      expect(v.active).toMatchObject([{ move: "Pioggerella", ball: false }]);
+      expect((await s.act({ do: "ball", pokemon: s.id, out: false })).data.active).toHaveLength(1);
+      await s.turn("Guardo la pioggia.");
+      v = await s.turn("Guardo ancora.");
+      expect(v.active).toEqual([]);
+      expect(s.notes(v).at(-1)).toContain("il tempo è passato: Pioggerella di Fumo");
+    });
+
+    it("healing is real and costs Will; without Will, or with a failed roll, nothing happens", async () => {
+      const s = await setup();
+      await call("PATCH", `/admin/matches/${s.m}/pokerole/pokemon/${s.id}`, { hp: 1, will: 1 });
+      let { r, v } = await s.use("brace");
+      const mon = async () => (await s.table()).team[0];
+      expect(s.notes(v).at(-1)).toContain("recupera 3 PS");
+      expect((await mon()).hp.now).toBe(4);
+      ({ r, v } = await s.use("brace"));
+      expect(r.data.message).toContain("Volontà");
+      s.o.next = { tiri: [{ chi: "Ada Ferri", con: "Fumo", mossa: "Grinta Calda", difficolta: 6 }] };
+      v = await s.turn("Fumo usa Grinta Calda.");
+      expect(v.checks[0]).toMatchObject({ label: "Grinta Calda (Grazia + Fascino)" });
+      await runInDurableObject(s.stub, (i: MatchDO) => { i.pkRng = () => 0; });
+      s.o.next = {};
+      await s.act({ do: "roll", check: v.checks[0].id, will: false });
+      await s.drain();
+      v = await s.view();
+      expect(v.active).toEqual([]);
+    });
+
+    it("named in a player's words it needs the plan; what the plan stops is stopped", async () => {
+      const s = await setup();
+      let v = await s.turn("Non uso Grinta Calda, aspetto.");
+      expect(s.planner()).toContain("nominata nella giocata");
+      expect(v.active).toEqual([]);
+      const used = (esito: string, over = {}) => ({ mosse: [{ chi: "Ada Ferri", pokemon: "Fumo", mossa: "Grinta Calda", esito, ...over }] });
+      s.o.next = used("riesce", { effetto: "Fumo gonfia il petto." });
+      v = await s.turn("Fumo, Grinta Calda!");
+      expect(v.active).toHaveLength(1);
+      expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("MOSSA: Fumo usa Grinta Calda: ci riesce. Fumo gonfia il petto.");
+      s.o.next = used("finisce");
+      v = await s.turn("Fumo si calma.");
+      expect(v.active).toEqual([]);
+      expect(s.notes(v).at(-1)).toContain("si è interrotta");
+    });
+
+    it("the Pokémon of the others use theirs too: the Master knows them, and the game keeps count", async () => {
+      const s = await setup();
+      s.o.next = { scena: { luogo: "Molo di Punta Nera", ambiente: "acqua", presenti: ["Mirta, postina con un Nebulone"] } };
+      await s.turn("Saluto Mirta.");
+      s.o.next = { mosse: [{ chi: "Mirta", pokemon: "Nebulone", mossa: "Pioggerella", esito: "riesce", effetto: "Una pioggia sottile bagna il molo." }] };
+      let v = await s.turn("Chiedo a Mirta una mano.");
+      const seen = s.planner().split("<pokemon_degli_altri>")[1]!.split("</")[0]!;
+      expect(seen).toContain("Nebulone, di Mirta:");
+      expect(seen).toContain("Pioggerella (Cambia il tempo qui attorno: pioggia)");
+      expect(seen).not.toContain("Brumotto");
+      expect(s.notes(v).at(-1)).toBe("Nebulone di Mirta usa Pioggerella: Una pioggia sottile bagna il molo. Vale per circa 10 minuti.");
+      expect(v.active).toMatchObject([{ mine: false, who: "Nebulone di Mirta", move: "Pioggerella" }]);
+      expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("MOSSA: Nebulone di Mirta usa Pioggerella: ci riesce");
+      // It heals one of the players' for real, once in a scene; and what it gives counts in their rolls.
+      await call("PATCH", `/admin/matches/${s.m}/pokerole/pokemon/${s.id}`, { hp: 1 });
+      s.o.next = { mosse: [{ chi: "Mirta", pokemon: "Nebulone", mossa: "Grinta Calda", su: "Fumo", esito: "riesce" }] };
+      v = await s.turn("Aspetto.");
+      // On itself only: nothing goes to Fumo, and it does not end because no player has it out of a Ball.
+      expect(v.active.map((a: any) => a.move)).toContain("Grinta Calda");
+      s.o.next = { tiri: [{ chi: "Ada Ferri", con: "Fumo", attributo: "forza", abilita: "rissa", difficolta: 1 }] };
+      v = await s.turn("Fumo spinge.");
+      expect(v.checks[0].label).toBe("Forza + Rissa");
+      expect((await s.table()).team[0].will.now).toBe(s.ta.team[0].will.now);
+    });
+
+    it("a move its species cannot learn is sent back; a wild one's stays with it in the battle, and stops there", async () => {
+      const s = await setup();
+      s.o.next = { incontro: { chi: "Ada Ferri", specie: ["Granchione"], livello: "facile" } };
+      await s.turn("Guardo l'acqua.");
+      let tries = 0;
+      const wild = (mossa: string) => ({ mosse: [{ chi: "", pokemon: "Granchione", mossa, esito: "riesce" }] });
+      Object.defineProperty(s.o, "next", { configurable: true, get: () => wild(tries++ ? "Grinta Calda" : "Mossa Mai Vista") });
+      let v = await s.turn("Lo osservo.");
+      expect(tries).toBe(2);
+      expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("Granchione non può conoscere Mossa Mai Vista");
+      expect(v.active).toMatchObject([{ who: "Granchione", move: "Grinta Calda" }]);
+      await s.act({ do: "fight", team: [s.id], reactions: "chiedi" });
+      v = await s.view();
+      expect(v.active).toEqual([]);
+      expect(s.notes(v).at(-1)).toContain("Grinta Calda di Granchione");
+      const foe = await runInDurableObject(s.stub, (i: MatchDO) => { const b = (i as any).fights.open(s.ta.id).engine.b; return JSON.stringify(Object.values(b.mons).filter((m: any) => m.side === 1)); });
+      expect(foe).toContain("soffio");
+    });
+
+    it("a battle is another scene: what those in it had stops there, and they are told", async () => {
+      const s = await setup(true);
+      await s.act({ do: "move", pokemon: s.id, move: "soffio" });
+      const theirs = (await s.view(s.b)).messages.length && (await s.table(s.b)).team[0].id;
+      s.o.next = { incontro: { chi: "Ada Ferri", specie: ["Granchione"], livello: "facile" } };
+      await s.act({ do: "move", pokemon: theirs, move: "soffio" }, s.b);
+      await s.drain();
+      expect((await s.view()).active).toHaveLength(2);
+      await s.act({ do: "fight", team: [s.id], reactions: "chiedi" });
+      const v = await s.view();
+      expect(v.fight).toBeTruthy();
+      expect(v.active.map((a: any) => a.who)).toEqual(["Cenere"]);
+      expect(s.notes(v).at(-1)).toContain("comincia una lotta. Non vale più: Grinta Calda di Fumo");
+    });
+  });
+
   it("a contest: three phases, the others' marks one at a time, the prize, then the Master tells it", async () => {
     const s = await story({ planner: ({ user }) => (user.includes("Concorso appena finito") ? plan() : plan({ concorso: { chi: "Ada", nome: "Gala del molo", categoria: "bellezza", rivali: ["Mirta, postina"] } })) });
     let v = await s.turn("Salgo sul palco.");

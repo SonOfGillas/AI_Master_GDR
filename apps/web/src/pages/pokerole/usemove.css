@@ -1,0 +1,36 @@
+/* A move used out of a battle, and what is still on. */
+.pk-who { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.pk-who button { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; text-align: left; min-height: 56px; padding: 6px 12px 6px 6px; border-radius: 12px; }
+.pk-who .pk-image { width: 42px; flex: none; padding: 3px; }
+.pk-who span { display: flex; flex-direction: column; }
+.pk-who button.chosen { border-color: var(--accent-text) !important; background: #3a3163 !important; }
+.pk-uses { display: grid; gap: 8px; }
+.pk-use { border: 1px solid var(--line); border-radius: 12px; background: #1b1b26; display: flex; flex-direction: column; min-width: 0; }
+.pk-use.chosen { border-color: var(--accent-text); box-shadow: 0 0 0 1px var(--accent-text); background: #28243f; }
+.pk-use.off { opacity: .6; }
+.pk-usemove .pk-use > button { background: none !important; border: 0 !important; border-radius: 12px; text-align: left; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 10px 12px 6px; color: inherit; font-weight: 400; }
+.pk-use .does { font-size: 14px; line-height: 1.4; }
+.pk-use .pk-icons { margin: 0 12px 10px; }
+.pk-usemove textarea { width: 100%; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 10px; padding: 10px 12px; resize: vertical; }
+@media (min-width: 760px) { .pk-uses { grid-template-columns: 1fr 1fr; } }
+
+.pk-still { border: 1px solid #3d4f7a; border-radius: 12px; background: linear-gradient(165deg, #1a2238, #1b1b26 70%); padding: 10px 12px; }
+.pk-still h4 { margin: 0 0 6px; font-size: 13px; color: #a9c1f5; }
+.pk-still ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pk-still p { margin: 2px 0 0; font-size: 13px; color: #c9c9d8; }
+.pk-still .until { float: right; font-size: 12px; font-weight: 600; border-radius: 99px; padding: 2px 9px; background: #2b3a63; color: #d5e0ff; }
+.pk-event.move { border-color: #5a78c8; }
+.pk-event.move_end { border-color: #c98a3a; background: rgb(201 138 58 / .1); border-radius: 0 8px 8px 0; padding-block: 6px; color: #f0d6b0; }
+
+/* The rulebook's drawings beside a move: always in sight, what they mean at a tap. */
+.pk-icons summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; }
+.pk-icons summary::-webkit-details-marker { display: none; }
+.pk-icons summary::after { content: "Cosa vogliono dire"; font-size: 12px; color: var(--accent-text); margin-left: 4px; }
+.pk-icons.rule summary::after { content: "Cosa fa"; }
+.pk-icons[open] summary::after { content: "Chiudi"; }
+.pk-icons summary .pk-key-icon { width: 38px; height: 38px; }
+.pk-icons .pk-key-word { font-size: 12px; font-weight: 600; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: #242433; }
+.pk-icons .pk-keys { margin: 6px 0 4px; font-size: 13px; line-height: 1.4; }
+.pk-choice .pk-icons { padding: 0 12px 8px; }
+.pk-icons > p { margin: 6px 0 0; font-size: 13px; }
+.pk-line-move .pk-icons summary { min-height: 40px; }

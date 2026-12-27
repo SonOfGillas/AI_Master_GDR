@@ -2,8 +2,9 @@ import type { Gear } from "./battle";
 import { TERA_CRYSTAL, gearText, isStone } from "./powers";
 import { newId } from "../../auth";
 import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, SCUFFLE, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side } from "./battle";
-import { keywords, SCENE, type FieldKind, type Stat, type Status } from "./effects";
+import { SCENE, type FieldKind, type Stat, type Status } from "./effects";
 import { gapOf } from "./growth";
+import { iconsOf } from "./icons";
 import { decide, ordered, type Order } from "./opponent";
 import { abilityOf, buildPokemon, knownMoves, label, rankIndex, trainerStats, type Pokemon, type PokemonDraft, type Trainer } from "./rules";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
@@ -485,7 +486,7 @@ export function battleView(e: Engine, team = 0) {
   });
   const move = (id: string) => {
     const m = book.moves[id]!;
-    return { name: m.name, move_type: m.type, category: m.category, effect: m.effect, coverage: m.coverage, manual: m.fx.manual, repeat: m.fx.repeat, area: m.fx.area, random: m.fx.many === "random", keywords: keywords(m) };
+    return { name: m.name, move_type: m.type, category: m.category, effect: m.effect, coverage: m.coverage, manual: m.fx.manual, repeat: m.fx.repeat, area: m.fx.area, random: m.fx.many === "random", keywords: iconsOf(m) };
   };
   const slot = (id: string) => own.bag.find((i) => i.id === id);
   const ball = (o: Extract<Option, { type: "ball" }>) => ({ ...o, name: book.items[o.item]!.name, qty: slot(o.item)?.qty ?? 0 });

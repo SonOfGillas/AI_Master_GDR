@@ -452,3 +452,18 @@ Richiesta di Riccardo del 26/12/2026, per tutti i giochi: scelto il personaggio,
 - **Dove finisce.** In scenario (se lo scrive il Master), master plan, preparazione e apertura. Se cambia l'avventura o lo scenario della partita, il dialogo ricomincia.
 - **Gli altri giocatori.** Ciò che uno ha deciso con il Master non si racconta agli altri: lo legge solo il controllo.
 - **Non blocca nessuno.** L'admin vede chi sta ancora parlando con il Master e può cominciare lo stesso.
+
+## 23. Le mosse fuori dalla lotta, le scene e le icone
+
+Richiesta di Riccardo del 27/12/2026: le mosse devono servire anche nella storia, con una definizione di scena e un avviso quando un effetto si interrompe. In più, icone del manuale su ogni mossa e una grafica migliore per debolezze e resistenze.
+
+- **Che cos'è una scena.** Comincia quando finisce la precedente. Finisce quando il gruppo cambia zona della mappa (non se la zona cambia solo nome), dopo 6 ore di gioco, quando la situazione si chiude (lo dice il Master) o quando comincia una lotta, per chi vi entra.
+- **Quanto dura un effetto.** «Per l'intera scena»: fino a fine scena. Un certo numero di round: circa 10 minuti di gioco. Sonno, paralisi e simili: qualche ora. Ciò che un Pokémon ha su di sé finisce anche se rientra nella Ball o va esausto.
+- **Avvisi.** La storia scrive che cosa ha fatto la mossa e quanto vale; quando smette, quali mosse e perché. Gli effetti ancora attivi sono sempre in vista.
+- **Come si usa.** Dal pulsante «Usa una mossa» (Pokémon, mossa, su che cosa) o scrivendolo. Le regole le applica il server: conosce la mossa, è fuori dalla Ball, non è esausto, non è in lotta, ha la Volontà.
+- **Tiro.** Con i dadi di Precisione della mossa, solo se qualcosa si oppone. Chi si rafforza, si cura, aiuta un compagno o cambia il tempo ci riesce e basta.
+- **Che cosa fa.** Ricavato dai dati della mossa: aumenti ai tiri (al massimo +3), PS, problemi di stato, tempo. Un colpo ha l'effetto del suo tipo: scalda, bagna, taglia, illumina. Il resto lo decide il Master.
+- **Cure.** Quelle che costano Volontà la spendono. Le altre valgono una volta per scena.
+- **I Pokémon degli altri.** Anche quelli degli NPC e i selvatici usano le loro mosse nella storia. Il Master riceve l'elenco di chi è in scena con ciò che sa fare; chi arriva dopo usa solo mosse che la sua specie può imparare. Durata, avvisi e cure seguono le stesse regole. Le mosse di uno stesso Pokémon restano le stesse al suo rango, e quelle che ha mostrato le ha anche in lotta.
+- **Icone.** 206 disegni del manuale, ritagliati dallo strumento di import e caricati nel gioco come le altre immagini: non sono nel repository. Ogni icona ha una spiegazione; il testo della mossa resta.
+- **Debolezze e resistenze.** Due riquadri, «Attento a» e «Si difende bene da», con i danni in più o in meno.

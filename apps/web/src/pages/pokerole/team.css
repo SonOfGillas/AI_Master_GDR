@@ -31,7 +31,6 @@ button.chip.chosen { background: #3a2f6b !important; border-color: #a78bfa !impo
 .pk-facts dd { margin: 2px 0 0; font-weight: 600; }
 .pk-scale { display: inline-flex; align-items: center; gap: 8px; }
 .pk-stats.wide { max-width: none; }
-.pk-versus { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .pk-ability { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-size: 14px; }
 .pk-ability input { margin-top: 4px; }
 .goal { align-items: flex-start; font-size: 14px; padding: 8px 0; min-height: 0; }
@@ -39,7 +38,7 @@ button.chip.chosen { background: #3a2f6b !important; border-color: #a78bfa !impo
 .pk-move { display: flex; flex-direction: column; gap: 6px; }
 .pk-move p { margin: 0; font-size: 14px; }
 .pk-move p.muted { font-size: 12px; }
-.pk-dice { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.pk-pool { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .pk-move button { margin-top: auto; }
 .pk-item { align-items: flex-start !important; }
 .pk-pocket { display: flex; flex-direction: column; gap: 8px; }

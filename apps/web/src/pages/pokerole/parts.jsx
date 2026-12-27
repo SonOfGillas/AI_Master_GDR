@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "../../api.js";
 import { capital, TYPE_COLORS } from "./data.js";
+import "./usemove.css";
 
 export const TypeTag = ({ type }) => <span className="pk-type" style={{ background: TYPE_COLORS[type] ?? "#555" }}>{capital(type)}</span>;
 
@@ -89,7 +90,7 @@ export function PointRow({ name, hint, base = 0, spent, room, canAdd, onStep }) 
 const dice = (n) => (n === 1 ? "1 dado" : `${n} dadi`);
 
 /** A move with the dice already worked out. `dice` missing = as printed (creation page). */
-export function MoveCard({ m, picked, onPick, disabled, children }) {
+export function MoveCard({ m, campaignId, picked, onPick, disabled, children }) {
   if (m.missing) return <div className="card pk-move"><strong>{m.name}</strong><p className="muted">Questa mossa non è più nei dati di gioco.</p></div>;
   const d = m.dice;
   const accuracy = m.accuracy_text ?? m.accuracy.text;
@@ -100,13 +101,15 @@ export function MoveCard({ m, picked, onPick, disabled, children }) {
         <strong>{m.name}</strong>
         <TypeTag type={m.type} />
       </div>
-      <p className="pk-dice">
+      <p className="pk-pool">
         <span>Precisione <b>{d && d.accuracy !== null ? dice(d.accuracy) : accuracy}</b></span>
         {m.category !== "supporto" && <span>Danno <b>{d && d.damage !== null ? `${dice(d.damage)}${d.variable ? " o più" : ""}` : damage}</b></span>}
         <span>{capital(m.category)}</span>
       </p>
       {d && <p className="muted">{accuracy}{m.category !== "supporto" && ` · ${damage}${d.stab ? " + 1 perché è del suo tipo" : ""}`}</p>}
+      <MoveIcons list={m.keywords} campaignId={campaignId} />
       <p>{m.effect}</p>
+      {m.outside && <p className="muted"><strong>Fuori dalla lotta.</strong> {m.outside.text}{m.outside.lasts && ` Dura ${m.outside.lasts}.`}</p>}
       {m.coverage === "manuale" && <p className="muted">In lotta: il gioco non la applica ancora da solo.</p>}
       {m.coverage === "parziale" && <p className="muted">In lotta: automatica in parte. A mano: {m.manual.join(". ")}.</p>}
       {onPick && <button type="button" onClick={onPick} disabled={disabled} aria-pressed={picked}>{picked ? "Togli" : "Scegli"}</button>}
@@ -117,7 +120,7 @@ export function MoveCard({ m, picked, onPick, disabled, children }) {
 
 // Each picture is asked for once; a game without them shows the words alone.
 const icons = new Map();
-function KeyIcon({ campaignId, name }) {
+function KeyIcon({ campaignId, name, word = null }) {
   const [url, setUrl] = useState(null);
   useEffect(() => {
     let live = true;
@@ -128,7 +131,20 @@ function KeyIcon({ campaignId, name }) {
       live = false;
     };
   }, [campaignId, name]);
-  return url && <img className="pk-key-icon" src={url} alt="" />;
+  return url ? <img className="pk-key-icon" src={url} alt="" title={word ?? undefined} /> : word && <span className="pk-key-word">{word}</span>;
+}
+
+/** The rulebook's drawings of a move in a row; at a tap, what each one means. `effect`: the rule in words, when it is not already beside. */
+export function MoveIcons({ list, campaignId, effect = null }) {
+  const [open, setOpen] = useState(false);
+  if (!list?.length) return effect && <p>{effect}</p>;
+  return (
+    <details className={`pk-icons ${effect ? "rule" : ""}`} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary aria-label={`Icone: ${list.map((k) => k.name).join(", ")}. ${effect ? "Cosa fa" : "Cosa vogliono dire"}`}>{list.map((k) => <KeyIcon key={k.key} campaignId={campaignId} name={k.key} word={k.name} />)}</summary>
+      {open && effect && <p>{effect}</p>}
+      {open && <Keywords list={list} campaignId={campaignId} />}
+    </details>
+  );
 }
 
 /** The keywords of a move, each with its picture and what it means. */

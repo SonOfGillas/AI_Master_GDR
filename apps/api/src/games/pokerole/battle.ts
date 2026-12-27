@@ -37,7 +37,7 @@ const other = (s: Side): Side => (s === 0 ? 1 : 0);
 
 export interface BookMove {
   id: string; name: string; type: PkType; category: string; power: string; accuracy: MoveEntry["accuracy"]; damage: string; effect: string;
-  fx: MoveFx; coverage: Coverage;
+  fx: MoveFx; coverage: Coverage; icons?: string[];
 }
 /** What the place adds to the battle (rulebook p. 94). */
 export const CHALLENGES = {
@@ -96,7 +96,7 @@ export function makeBook(dex: Dex): Book {
   for (const x of Object.values(dex.moves)) {
     const m = x.power === "*" && x.damage.endsWith("+ *") ? { ...x, power: POWER_TOLD, damage: x.damage.replace("*", POWER_TOLD) } : x;
     const fx = moveFx(m);
-    moves[m.id] = { id: m.id, name: m.name, type: m.type as PkType, category: m.category, power: m.power, accuracy: m.accuracy, damage: m.damage, effect: m.effect, fx, coverage: coverage(m, fx) };
+    moves[m.id] = { id: m.id, name: m.name, type: m.type as PkType, category: m.category, power: m.power, accuracy: m.accuracy, damage: m.damage, effect: m.effect, fx, coverage: coverage(m, fx), ...(m.icons ? { icons: m.icons } : {}) };
   }
   const abilities: Book["abilities"] = Object.fromEntries(Object.values(dex.abilities).map((a) => [a.id, { name: a.name, effect: a.effect, fx: abilityFx(a) }]));
   // Those with more than one shape, if something here makes them change.

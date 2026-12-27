@@ -291,7 +291,7 @@ function Growth({ draft, pokemon, setDraft, data, rank, chosen, goTo }) {
       <h3>Mosse ({p.moves.length} su {limit})</h3>
       <p className="muted">Ne conosce al massimo Percezione + 3.</p>
       <div className="cards">
-        {chosen.moves.map((m) => <MoveCard key={m.id} m={m} picked={p.moves.includes(m.id)} onPick={() => toggle(m.id)} disabled={!p.moves.includes(m.id) && p.moves.length >= limit} />)}
+        {chosen.moves.map((m) => <MoveCard key={m.id} m={m} campaignId={campaignId} picked={p.moves.includes(m.id)} onPick={() => toggle(m.id)} disabled={!p.moves.includes(m.id) && p.moves.length >= limit} />)}
       </div>
       <div className="pk-columns">
         <PointGroup title="Attributi" kind={room.attributes} spent={p.attributes} start={base} onChange={(attributes) => pokemon({ attributes })} />

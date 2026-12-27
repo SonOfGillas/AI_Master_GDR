@@ -106,8 +106,18 @@ def read(args: argparse.Namespace) -> None:
         print("Correzioni che non servono più:", "; ".join(left))
 
 
+def with_icons(moves: list[dict], home: Path) -> None:
+    """The drawings beside each move, in the order of the page: read once from the manual, kept apart from the text."""
+    path = home / "icone_mosse.json"
+    known = json.loads(path.read_text("utf-8")) if path.exists() else {}
+    for m in moves:
+        if keys := known.get(m["id"]):
+            m["icons"] = keys
+
+
 def load(args: argparse.Namespace) -> None:
     data = json.loads((args.home / "dati.json").read_text("utf-8"))
+    with_icons(data["moves"], args.home)
     # Cut out of the PDF when they are not there yet: data read before they existed need not be read again.
     pdf = next(iter(sorted(args.home.glob("*.pdf"))), None)
     folder = args.home / "immagini"

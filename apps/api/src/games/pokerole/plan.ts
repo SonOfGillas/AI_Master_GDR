@@ -24,10 +24,16 @@ const Bond = z.coerce.number().catch(0).transform((n) => Math.sign(Math.round(n)
 
 export const PlanSchema = z.object({
   giocate: List(z.object({ chi: Text(60), cosa_cambia: S(400).default("") }), 8),
-  tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: Text(30), abilita: S(30).default(""), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default("") }), 6),
+  tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: S(30).default(""), abilita: S(30).default(""), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default(""),
+    /** Rolled with a move: its own dice, and no attribute nor skill. */
+    mossa: S(60).catch("").default("") }).refine((t) => !!t.mossa || !!t.attributo), 6),
   fatti: List(Text(500), 8),
   pokemon: List(z.object({ nome: Text(60), gesto: Text(240) }), 2),
   dettagli: List(Text(240), 5),
+  /** Moves used out of a battle in this turn (outside.ts), and those of before that stop here. */
+  mosse: List(z.object({ /** Its trainer, a player or not; empty for a wild one. */ chi: S(60).catch("").default(""), pokemon: Text(60), mossa: Text(60), su: S(120).catch("").default(""), esito: z.enum(["riesce", "fallisce", "finisce"]).catch("riesce").default("riesce"), effetto: S(240).catch("").default(""), resta: Bool }), 8),
+  /** The situation is over: another scene begins (scenes.ts). */
+  nuova_scena: Bool,
   scena: maybe(z.object({
     luogo: S(120).default(""), momento: S(60).default(""), meteo: S(80).default(""), presenti: List(Text(80), 8),
     ambiente: z.enum(PLACES).nullable().catch(null).default(null), centro: Bool, negozio: Bool,

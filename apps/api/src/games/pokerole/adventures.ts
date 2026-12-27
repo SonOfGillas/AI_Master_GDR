@@ -1,3 +1,4 @@
+import { shown } from "./outside";
 import { z } from "zod";
 
 import { newId } from "../../auth";
@@ -177,6 +178,6 @@ export class PokeroleAdventures {
     if (!s) return null;
     const ids = knownMoves(s, rank);
     const dex = this.dex({ moves: ids, abilities: s.abilities });
-    return JSON.stringify({ species: s, moves: ids.flatMap((id) => dex.moves[id] ?? []), abilities: Object.values(dex.abilities), suggestion: buildPokemon(s, dex.moves, rank, rng) });
+    return JSON.stringify({ species: s, moves: ids.flatMap((id) => (dex.moves[id] ? [shown(dex.moves[id])] : [])), abilities: Object.values(dex.abilities), suggestion: buildPokemon(s, dex.moves, rank, rng) });
   }
 }

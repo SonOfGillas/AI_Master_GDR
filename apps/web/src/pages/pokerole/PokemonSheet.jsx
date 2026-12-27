@@ -6,6 +6,7 @@ import { NATURES } from "./labels.js";
 import { HpBar, MoveCard, PkImage, Scale, TypeTag } from "./parts.jsx";
 import { rankLabel } from "./settings.js";
 import { Traits } from "./Table.jsx";
+import Versus from "./Versus.jsx";
 
 /** Everything about one of your Pokémon, with the dice already counted. */
 export default function PokemonSheet({ id, table, campaignId, me, run, refresh, openDex, onClose }) {
@@ -55,8 +56,8 @@ export default function PokemonSheet({ id, table, campaignId, me, run, refresh, 
       </dl>
       <Growth p={p} table={table} campaignId={campaignId} readOnly={!me} onDone={async () => { const now = await load(); await refresh(); return now; }} />
       <h3>Mosse ({p.moves.length} su {p.stats.move_limit})</h3>
-      <div className="cards">{p.moves.map((m) => <MoveCard key={m.id} m={m} />)}</div>
-      <Matchups m={p.matchups} />
+      <div className="cards">{p.moves.map((m) => <MoveCard key={m.id} m={m} campaignId={campaignId} />)}</div>
+      <Versus m={p.matchups} />
       <Traits stats={p.stats} />
       <div className="pk-columns">
         <section>
@@ -102,20 +103,5 @@ export default function PokemonSheet({ id, table, campaignId, me, run, refresh, 
         <div className="row-actions"><button onClick={() => openDex(s.id)}>Apri nel Pokédex</button></div>
       </section>
     </article>
-  );
-}
-
-/** What hurts it and what does not: here and in the Pokédex. */
-export function Matchups({ m }) {
-  const list = (items) => <span className="pk-types">{items.map((x) => <span key={x.type} className="pk-versus"><TypeTag type={x.type} />{x.double && <b>doppia</b>}</span>)}</span>;
-  return (
-    <section>
-      <h3>Contro i tipi</h3>
-      <dl className="pk-stats wide">
-        <div><dt>Debole a</dt><dd>{m.weak.length ? list(m.weak) : "Niente"}</dd></div>
-        <div><dt>Resiste a</dt><dd>{m.resists.length ? list(m.resists) : "Niente"}</dd></div>
-        {m.immune.length > 0 && <div><dt>Immune a</dt><dd>{list(m.immune.map((type) => ({ type })))}</dd></div>}
-      </dl>
-    </section>
   );
 }

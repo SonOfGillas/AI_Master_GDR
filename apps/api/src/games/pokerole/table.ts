@@ -3,7 +3,9 @@ import type { Gear } from "./battle";
 import { gearOf, gearText } from "./powers";
 import type { Face } from "./people";
 import { newId } from "../../auth";
-import { coverage, keywords, moveFx, remedy } from "./effects";
+import { coverage, moveFx, remedy } from "./effects";
+import { iconsOf } from "./icons";
+import { outsideOf, outsideView } from "./outside";
 import { EVOLUTION_COST, gapOf, rankStep, SESSION_WILL } from "./growth";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "./data";
 import {
@@ -221,7 +223,7 @@ export class PokeroleTable {
       known: caught ? {
         attributes: s.attributes, hp: s.hp, rank: s.rank, any_move: !!s.any_move,
         abilities: s.abilities.flatMap((a) => dex.abilities[a] ?? []).map((a) => ({ id: a.id, name: a.name, effect: a.effect })),
-        moves: s.moves.flatMap(([id, rank]) => (dex.moves[id] ? [{ id, rank, name: dex.moves[id].name, type: dex.moves[id].type, category: dex.moves[id].category, effect: dex.moves[id].effect }] : [])),
+        moves: s.moves.flatMap(([id, rank]) => (dex.moves[id] ? [{ id, rank, name: dex.moves[id].name, type: dex.moves[id].type, category: dex.moves[id].category, effect: dex.moves[id].effect, keywords: iconsOf({ ...dex.moves[id], fx: moveFx(dex.moves[id]) }) }] : [])),
         stage: s.stage, evolution_time: s.evolution_time, evolution_how: s.evolution_how,
         // Of the relatives never met, only that they exist.
         line: line.filter((x) => x.id !== s.id).map((x) => (seen.has(x.id) ? { id: x.id, name: x.full_name, types: x.types, portrait: x.portrait } : { id: null, name: null, types: [], portrait: null })),
@@ -289,7 +291,7 @@ export class PokeroleTable {
     const m = dex.moves[id];
     if (!m) return { id, name: id, missing: true };
     const fx = moveFx(m);
-    return { id, name: m.name, type: m.type, category: m.category, power: m.power, accuracy_text: m.accuracy.text, damage_text: m.damage, effect: m.effect, flavour: m.flavour, dice: moveDice(m, stats, rank, s.types), coverage: coverage(m, fx), manual: fx.manual, keywords: keywords({ ...m, fx }) };
+    return { id, name: m.name, type: m.type, category: m.category, power: m.power, accuracy_text: m.accuracy.text, damage_text: m.damage, effect: m.effect, flavour: m.flavour, dice: moveDice(m, stats, rank, s.types), coverage: coverage(m, fx), manual: fx.manual, keywords: iconsOf({ ...m, fx }), outside: outsideView(m, fx) };
   }
 
   // ---------- creation ----------
@@ -726,6 +728,25 @@ export class PokeroleTable {
   }
 
   /** What is left to spend, of the trainer or of one of the team. */
+  /** What a move does to a Pokémon out of a battle, whoever's it is. Says what has changed; "" = nothing. */
+  mend(pokemonId: string, o: { hp: number; cure: readonly string[] | "tutti" | null }, dex: Dex, settings: PokeroleSettings): string {
+    const row = this.own(pokemonId, null);
+    const p = JSON.parse(row.data_json) as Pokemon;
+    const s = dex.species[p.species];
+    if (!s || (p.hp <= 0 && o.hp < 99)) return "";
+    const heal = Math.max(0, Math.min(o.hp, pokemonStats(p, s, settings).hp - p.hp));
+    const left = o.cure ? p.status.filter((x) => o.cure !== "tutti" && !o.cure!.includes(x)) : p.status;
+    if (!heal && left.length === p.status.length) return "";
+    this.savePokemon(row.id, { ...p, hp: p.hp + heal, status: left });
+    return `${p.nickname || s.full_name} ${[heal ? `recupera ${heal} PS` : "", left.length < p.status.length ? "guarisce dai suoi problemi di stato" : ""].filter(Boolean).join(" e ")}`;
+  }
+  has(pokemonId: string): boolean {
+    return this.sql.exec("SELECT 1 FROM pk_pokemon WHERE id = ?", pokemonId).toArray().length > 0;
+  }
+  faint(pokemonId: string) {
+    const row = this.own(pokemonId, null);
+    this.savePokemon(row.id, { ...(JSON.parse(row.data_json) as Pokemon), hp: 0 });
+  }
   willOf(trainerId: string, pokemonId: string | null): number {
     return pokemonId ? (JSON.parse(this.own(pokemonId, trainerId).data_json) as Pokemon).will : this.trainer(trainerId).will;
   }

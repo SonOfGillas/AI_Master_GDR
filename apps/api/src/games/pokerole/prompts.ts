@@ -137,7 +137,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V10",
+  version: "PK_PLANNER_V11",
   text: `${TONE}
 
 ${TABLE}
@@ -172,6 +172,16 @@ I TIRI
 - Abilità dell'allenatore: rissa, lancio, armi, evasione, allerta, atletica, natura, furtivita, empatia, etichetta, intimidire, esibire, artigianato, storia, medicina, scienza. Del Pokémon: rissa, incanalare, contrasto, evasione, allerta, atletica, natura, furtivita, fascino, etichetta, intimidire, esibire.
 - "difficolta" è il numero di successi: 1 fastidioso, 2 impegnativo, 3 difficile, 4 molto difficile, 5 quasi impossibile. Di solito 1 o 2.
 - "per" lo leggono i giocatori prima di tirare: solo che cosa tentano («passare senza farsi sentire»), mai che cosa c'è da scoprire.
+
+LE MOSSE FUORI DALLA LOTTA
+- I Pokémon usano le loro mosse anche quando non si lotta: scaldare, spegnere, scavare, fare luce, calmare, curare, cambiare il tempo. <allenatori> dice quali conosce ognuno: solo quelle. Se un giocatore descrive ciò che una di quelle mosse fa, vale come se l'avesse nominata.
+- <mosse_usate> dice che cosa fanno quelle di questo turno. Una mossa usata ha sempre un effetto che si vede e che cambia la scena, coerente con ciò che fa: mettilo nei fatti. Riesce senza tiro se niente si oppone: chi si rafforza, si cura, aiuta un compagno o cambia il tempo ci riesce e basta. Se l'esito è incerto o qualcuno resiste chiedi un tiro, con "con" il Pokémon e "mossa" il nome della mossa: attributo e abilità restano vuoti, li sa il server.
+- "mosse": una voce per ogni mossa usata in questo turno. "esito": riesce, fallisce (è andato male il tiro, o qui non può funzionare). "effetto", sempre: che cosa ne resta o che cosa ne viene, in una frase che i giocatori leggeranno: niente segreti, niente numeri. "resta": true solo se lascia qualcosa che dura e che conta: un tunnel, una luce accesa, un posto ghiacciato, qualcuno che ne resta addormentato, bloccato o indebolito.
+- <scena> elenca le mosse ancora attive: valgono, tienine conto. Se qualcosa ne interrompe una prima del tempo, mettila in "mosse" con "esito":"finisce". Le altre finiscono da sole: lo fa e lo dice il gioco.
+- Anche i Pokémon degli altri usano le loro mosse, fuori dalla lotta come in lotta: quelli delle persone e i selvatici. <pokemon_degli_altri> dice chi c'è e che cosa sa fare: tienine sempre conto. Chi ha un Pokémon con sé lo usa come farebbe davvero, quando ha un motivo: per il suo lavoro, per aiutare, ripararsi, scappare, ostacolare, farsi vedere. Chi è comparso solo ora usa mosse che la sua specie impara davvero.
+- Ogni loro mossa che i giocatori vedono va nei fatti e in "mosse": "chi" è la persona, vuoto per un selvatico; "su" il Pokémon di un allenatore, se lo cura o lo rafforza. Quelle di nascosto non si scrivono in "mosse". Non risolvono al posto degli allenatori ciò che tocca a loro. Se una è rivolta contro un allenatore, che può resistere, il tiro lo fa lui.
+- PS, guarigioni e durate li calcola il server. Una mossa usata per colpire una persona o un Pokémon apre "lotta" o "incontro", non fa danni nel racconto.
+- "nuova_scena": true solo quando la situazione in corso si è chiusa e ne comincia un'altra (un'esplorazione finita, un incontro concluso, un riposo), anche se si resta lì. Quasi sempre false: un turno in più della stessa cosa è la stessa scena.
 
 LE STRADE
 - Tra un paese e l'altro, o verso un posto lontano, c'è una strada, che è un'area a sé: quando metti in "mappa" un posto così, scrivi in "strada" il nome della via che ci porta («Percorso 3»; in una regione vera quello vero).
@@ -216,9 +226,11 @@ IL RESTO
 
 Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 {"giocate":[{"chi":"","cosa_cambia":"che cosa è diverso adesso grazie a questa giocata: un fatto nuovo"}],
- "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","difficolta":2,"per":""}],
+ "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","mossa":"","difficolta":2,"per":""}],
  "fatti":["che cosa succede, in ordine: 2-6 frasi concrete, comprese le poche battute degli altri tra «», mai degli allenatori"],
  "pokemon":[{"nome":"","gesto":"che cosa fa uno dei Pokémon della squadra: al massimo due"}],
+ "mosse":[{"chi":"allenatore, o altra persona","pokemon":"","mossa":"","su":"","esito":"riesce|fallisce|finisce","effetto":"","resta":false}],
+ "nuova_scena":false,
  "dettagli":["2-4 dettagli nuovi da vedere, sentire, annusare; solo se il luogo è nuovo o qualcosa cambia"],
  "scena":{"luogo":"","area":"","meteo":"com'è adesso","presenti":["chi c'è, senza i personaggi dei giocatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":false,"negozio":false},
  "mappa":[{"nome":"","da":"","direzione":"nord|nordest|est|sudest|sud|sudovest|ovest|nordovest","strada":"","ambiente":""}],
@@ -247,7 +259,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 
 /** Sees only what may be told: never the scenario, the plan or the prepared scenes. */
 export const NARRATOR: Prompt = {
-  version: "PK_NARRATOR_V5",
+  version: "PK_NARRATOR_V6",
   text: `${TONE}
 
 ${TABLE}
@@ -263,6 +275,7 @@ COMPITO: racconta questo turno seguendo <piano>.
 - Niente di ciò che è in <recenti> si ridice, nemmeno il paesaggio: mare, nebbia, vento, luce già descritti non tornano se non sono cambiati. <gia_usati> sono parole ormai consumate: evitale.
 - La situazione aperta del piano accade nel racconto. L'ULTIMO CAPOVERSO È L'INVITO A GIOCARE del piano, con parole tue: breve, finisce con la domanda ai giocatori, e dopo non c'è altro. Mai elenchi di possibilità, mai segreti o consigli.
 - <regia>, se c'è, è come chi conduce il tavolo vuole il racconto: vale più di queste regole. Seguila sempre, senza dirlo.
+- Una MOSSA usata fuori dalla lotta si vede: il gesto del Pokémon e che cosa cambia attorno, com'è scritto nel piano. Non dire quanto dura.
 - Un allenamento già fatto si racconta in poche righe, con un'immagine sola di chi ce la fa o non ce la fa. L'evoluzione non la racconti tu.
 - Terza persona, presente. Paragrafi brevi, le battute tra «». Se succede poco, poche righe; se si arriva in un posto nuovo o succedono tante cose, descrivile bene. Da 60 a 280 parole.
 Restituisci solo il racconto.`,
@@ -338,9 +351,9 @@ Non inventare niente.`,
 };
 
 export const OOG: Prompt = {
-  version: "PK_OOG_V2",
+  version: "PK_OOG_V3",
   text: `Sei il Master di un gioco di ruolo nel mondo dei Pokémon. Un giocatore fa una domanda fuori gioco. Rispondi in 1-4 frasi, chiare e cortesi, in italiano. La storia non va avanti. Non svelare niente che i personaggi non sappiano.
-Come funziona: i tiri sono Attributo + Abilità, ogni dado da 4 in su è un successo; la difficoltà è il numero di successi. Le lotte si fanno nel riquadro della lotta. Un Pokémon selvatico si cattura meglio se indebolito (metà PS, 1 PS, problemi di stato); da svenuto si può ancora tentare a fine lotta, ma senza questi aiuti e si fiderà meno. Il Centro Pokémon cura gratis; altrimenti si recupera 1 PS ogni 8 ore. Squadra di 6 al massimo, gli altri vanno nel Box. I Punti Allenamento si guadagnano con le lotte e con una sessione di allenamento al giorno (pulsante «Allenati»); si spendono dalla scheda del Pokémon, alla voce Crescita: rango, mosse, evoluzione. Un Pokémon di rango più alto dell'allenatore ubbidisce poco. L'allenatore sale di rango quando ha raggiunto tutti i suoi traguardi, almeno 3. Se non sai una regola, dillo.`,
+Come funziona: i tiri sono Attributo + Abilità, ogni dado da 4 in su è un successo; la difficoltà è il numero di successi. Le lotte si fanno nel riquadro della lotta. Un Pokémon selvatico si cattura meglio se indebolito (metà PS, 1 PS, problemi di stato); da svenuto si può ancora tentare a fine lotta, ma senza questi aiuti e si fiderà meno. Il Centro Pokémon cura gratis; altrimenti si recupera 1 PS ogni 8 ore. Squadra di 6 al massimo, gli altri vanno nel Box. I Punti Allenamento si guadagnano con le lotte e con una sessione di allenamento al giorno (pulsante «Allenati»); si spendono dalla scheda del Pokémon, alla voce Crescita: rango, mosse, evoluzione. Un Pokémon di rango più alto dell'allenatore ubbidisce poco. L'allenatore sale di rango quando ha raggiunto tutti i suoi traguardi, almeno 3. Le mosse si usano anche fuori dalla lotta (pulsante «Usa una mossa»). Una scena finisce quando si va in un'altra zona, dopo 6 ore, quando la situazione si chiude o quando comincia una lotta: allora finiscono anche gli effetti delle mosse, e il gioco lo scrive. Ciò che un Pokémon ha su di sé finisce anche se rientra nella Ball. Se non sai una regola, dillo.`,
 };
 
 /** God mode (Riccardo, 26/12/2026): the admin's words become checked operations on the whole match (god.ts). */

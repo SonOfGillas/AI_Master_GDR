@@ -175,6 +175,7 @@ export const api = {
       trainerGrowth: () => request("GET", `${base}/growth`, { asPlayer: true }),
       promote: (body) => request("POST", `${base}/growth`, { body, asPlayer: true }),
       training: () => request("GET", `${base}/training`, { asPlayer: true }),
+      moves: () => request("GET", `${base}/moves`, { asPlayer: true }),
       give: (trainerId, gift) => request("POST", `/admin${base}/trainers/${trainerId}/give`, { body: gift }),
       fixPokemon: (id, fix) => request("PATCH", `/admin${base}/pokemon/${id}`, { body: fix }),
       fixTrainer: (id, fix) => request("PATCH", `/admin${base}/trainers/${id}`, { body: fix }),

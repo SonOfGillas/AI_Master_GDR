@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 
 import { ATTRIBUTES, capital, movesByRank, STAGES } from "./data.js";
-import { Dots, PkImage, TypeTag } from "./parts.jsx";
-import { Matchups } from "./PokemonSheet.jsx";
+import { Dots, MoveIcons, PkImage, TypeTag } from "./parts.jsx";
 import { RANKS, rankLabel } from "./settings.js";
+import Versus from "./Versus.jsx";
 
 const number = (n) => `#${String(n).padStart(3, "0")}`;
 
@@ -28,7 +28,7 @@ export default function DexPage({ id, table, campaignId, open, onClose }) {
           <p>{s.description}</p>
         </div>
       </div>
-      <Matchups m={s.matchups} />
+      <Versus m={s.matchups} />
       {s.known
         ? <Known k={s.known} campaignId={campaignId} open={open} />
         : <p className="pk-note">Lo avete solo visto. Abilità, mosse ed evoluzioni si scoprono quando uno di voi ne ha uno in squadra.</p>}
@@ -70,7 +70,7 @@ function Known({ k, campaignId, open }) {
         {movesByRank(k.moves.map((m) => [m, m.rank]), RANKS).map(([rank, moves]) => (
           <details key={rank} className="pk-log" open={rank === "iniziale" || rank === "principiante"}>
             <summary>Rango {rankLabel(rank)} ({moves.length})</summary>
-            {moves.map((m) => <p key={m.id} className="pk-line-move"><TypeTag type={m.type} /> <strong>{m.name}</strong> <small className="muted">{capital(m.category)}</small><br />{m.effect}</p>)}
+            {moves.map((m) => <div key={m.id} className="pk-line-move"><TypeTag type={m.type} /> <strong>{m.name}</strong> <small className="muted">{capital(m.category)}</small><MoveIcons list={m.keywords} campaignId={campaignId} /><p>{m.effect}</p></div>)}
           </details>
         ))}
       </section>

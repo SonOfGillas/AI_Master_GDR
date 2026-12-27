@@ -113,6 +113,7 @@ const StoryBody = z.union([
   z.object({ do: z.literal("ball"), pokemon: Id, out: z.boolean() }), z.object({ do: z.literal("contest"), act: z.literal("enter"), pokemon: Id }), z.object({ do: z.literal("contest"), act: z.literal("leave") }), z.object({ do: z.literal("contest"), act: z.literal("close") }),
   z.object({ do: z.literal("contest"), act: z.literal("show"), phase: z.number().int().min(0).max(2), skill: z.string().max(20).optional(), move: Id.optional(), daring: z.boolean().optional(), fate: z.boolean().default(false) }), ...TurnActs, TrainBody,
   z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi"), slots: z.number().int().min(1).max(MOST_SLOTS).default(1), inside: z.boolean().default(false), ambush: z.boolean().optional(), now: z.boolean().default(false) }),
+  z.object({ do: z.literal("move"), pokemon: Id, move: Id, target: Id.nullable().default(null), text: z.string().trim().max(4_000).default("") }),
   z.object({ do: z.literal("join"), encounter: Id }),
   z.object({ do: z.literal("center") }),
   z.object({ do: z.literal("treat"), item: Id, pokemon: Id }),
@@ -225,6 +226,7 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
       return text(await stub.pkPromote(player(keyHash), b.spread, b.goals));
     },
   ],
+  ["GET", "/matches/:id/pokerole/moves", async ({ stub, keyHash }) => text(await stub.pkMoves(player(keyHash)))],
   ["GET", "/matches/:id/pokerole/training", async ({ stub, keyHash }) => text(await stub.pkTraining(player(keyHash)))],
   ["GET", "/matches/:id/pokerole/pokemon/:id/growth", async ({ request, stub, params, keyHash }) => text(await stub.pkGrowth(keyHash, params[1]!, new URL(request.url).searchParams.get("machine")))],
   ["POST", "/matches/:id/pokerole/pokemon/:id/growth", async ({ request, stub, params, keyHash }) => text(await stub.pkGrow(player(keyHash), { ...(await parseBody(request, GrowBody)), pokemon: params[1]! }))],

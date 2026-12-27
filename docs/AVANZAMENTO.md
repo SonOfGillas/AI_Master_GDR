@@ -1789,3 +1789,15 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - **Limite noto**: un compagno che l'avventura consegna solo nel prologo può comparire già accanto al personaggio, perché è sulla sua scheda. Non svela niente; l'apertura segue comunque le indicazioni dell'avventura.
 - API: 453 test. Pagina: invariata da questa revisione.
 - Personaggio inventato in Call of Cthulhu, ingresso dopo una morte e arrivo a storia cominciata: provati nei test, non con il modello vero.
+
+## Pokérole: mosse fuori dalla lotta, scene, icone
+
+**Stato:** fatto e provato in locale. Regole nel capitolo 23 di `PIANO_POKEROLE.md`. API da pubblicare; icone e mosse aggiornate da caricare nel gioco in produzione.
+
+- Nuovi moduli: `scenes.ts` (inizio e fine di una scena), `outside.ts` (che cosa fa ogni mossa fuori dalla lotta), `icons.ts` (significato delle icone), `others.ts` (i Pokémon di NPC e selvatici, con le loro mosse).
+- Pagina: pannello «Usa una mossa», elenco «Mosse ancora attive», icone su scheda, Pokédex, crescita e scelte di lotta, nuovi riquadri per debolezze e resistenze.
+- Import: `icons.py` ritaglia 206 icone; l'elenco delle icone di ogni mossa è un file privato, unito ai dati al momento di `carica`.
+- Prove con il modello vero, in locale: mossa con tiro riuscito e fallito, aumento attivo, pioggia finita per il tempo, scena chiusa cambiando zona. Gli avvisi sono comparsi in tutti i casi. Un NPC ha usato due volte una mossa del suo Pokémon, coerente con la specie.
+- Corretto durante le prove: il Master chiedeva un tiro anche per rafforzarsi o cambiare il tempo; un effetto pensato per un avversario restava attivo se usato su un oggetto; la scena finiva anche se la zona cambiava solo nome; i dadi nella scheda delle mosse erano coperti da una macchia.
+- Limite noto: per circa un ottavo delle mosse il testo del manuale non dice niente di utile fuori dalla lotta, e l'effetto lo decide il Master.
+- API: 471 test. Pagina: test e build superati.

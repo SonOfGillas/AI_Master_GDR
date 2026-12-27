@@ -66,6 +66,8 @@ const Move = z.object({
   effect: Text,
   flavour: Text,
   maneuver: z.boolean(),
+  // The drawings beside it in the rulebook, in order (icons.ts).
+  icons: z.array(z.string().regex(/^[a-z0-9_]{1,40}$/)).max(8).optional(),
   page: Page,
 });
 
@@ -264,6 +266,13 @@ export class PokeroleData {
     const ours = kind === "items" ? Object.values(GEAR).find((i) => i.id === name || i.name.toLowerCase() === name.trim().toLowerCase()) : null;
     if (ours) return ours.id;
     return this.sql.exec<{ id: string }>("SELECT id FROM pk_entries WHERE kind = ? AND (json_extract(card_json, '$.name') = ? COLLATE NOCASE OR id = ?) LIMIT 1", kind, name.trim(), name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")).toArray()[0]?.id ?? null;
+  }
+
+  /** The species named in a text, as names: with a capital letter, whole. */
+  speciesIn(text: string): string[] {
+    if (!text) return [];
+    return this.sql.exec<{ id: string; name: string }>("SELECT id, json_extract(card_json, '$.name') AS name FROM pk_entries WHERE kind = 'species' AND instr(?, json_extract(card_json, '$.name')) > 0", text).toArray()
+      .filter((r) => r.name && new RegExp(`(?<![\\p{L}])${r.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "u").test(text)).map((r) => r.id);
   }
 
   /** The names of some species, in the same order; the unknown ones are left out. */

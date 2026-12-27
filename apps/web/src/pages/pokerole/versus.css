@@ -1,0 +1,23 @@
+/* Weaknesses and resistances: two sides, the strongest first, each type in its own colour. */
+.pk-vs-sides { display: grid; gap: 10px; }
+.pk-vs { display: flex; flex-direction: column; gap: 8px; }
+.pk-vs-side { border: 1px solid var(--edge); border-radius: 14px; padding: 12px; background: linear-gradient(165deg, var(--wash), #1b1b26 70%); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pk-vs-side.bad { --edge: #6b3436; --wash: #35191d; --tone: #ff9c8f; }
+.pk-vs-side.fine { --edge: #2f5f46; --wash: #16301f; --tone: #8fdcaa; }
+.pk-entry .pk-vs-side h4 { display: flex; align-items: center; gap: 8px; color: var(--tone); font-size: 14px; }
+.pk-vs-side h4 svg { width: 20px; height: 20px; flex: none; }
+.pk-vs-row { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 12px; align-items: center; }
+.pk-vs-row + .pk-vs-row { border-top: 1px solid rgb(255 255 255 / .07); padding-top: 10px; }
+.pk-vs-row .by { display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 12px; padding: 6px 0; background: rgb(0 0 0 / .28); color: var(--tone); line-height: 1.05; }
+.pk-vs-row .by b { font-size: 21px; font-variant-numeric: tabular-nums; }
+.pk-vs-row .by small { font-size: 11px; opacity: .85; }
+.pk-vs-row.awful .by { background: #a4322c; color: #fff; }
+.pk-vs-row.great .by { background: #23714a; color: #fff; }
+.pk-vs-row.immune .by { background: #d9dbe8; color: #1b1b26; }
+.pk-vs-row .what { display: block; margin-bottom: 5px; font-size: 12px; color: #c9c9d8; }
+.pk-vs-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pk-vs-row ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.pk-vs-row li { background: linear-gradient(180deg, color-mix(in srgb, var(--type) 88%, #fff), var(--type)); color: #fff; font-size: 13px; font-weight: 600; line-height: 1; padding: 7px 11px; border-radius: 99px; text-shadow: 0 1px 2px rgb(0 0 0 / .45); box-shadow: 0 1px 3px rgb(0 0 0 / .4); }
+.pk-vs-row.awful li { box-shadow: 0 0 0 2px #ff9c8f; }
+.pk-vs-plain summary { cursor: pointer; font-size: 13px; color: var(--muted); min-height: 32px; display: flex; align-items: center; }
+@media (min-width: 700px) { .pk-vs-sides { grid-template-columns: 1fr 1fr; align-items: start; } }

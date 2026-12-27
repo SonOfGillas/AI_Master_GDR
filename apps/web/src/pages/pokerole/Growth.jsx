@@ -71,7 +71,7 @@ export default function Growth({ p, table, campaignId, readOnly, onDone }) {
       <Ways {...ctx} />
       {g.rank && <RankUp key={`${g.rank.to}/${g.points}`} {...ctx} />}
       {!g.rank && <p className="muted">È al rango più alto.</p>}
-      <Lessons {...ctx} table={table} />
+      <Lessons {...ctx} table={table} campaignId={campaignId} />
       <Retrain key={`${g.retrain.free}/${g.points}`} {...ctx} />
     </section>
   );
@@ -117,7 +117,7 @@ function Spread({ kinds, spent, start, onChange, open }) {
   );
 }
 
-function RankUp({ g, p, busy, grow }) {
+function RankUp({ g, p, busy, grow, campaignId }) {
   const r = g.rank;
   const kinds = fresh(r, g.spent);
   const [open, setOpen] = useState(false);
@@ -137,7 +137,7 @@ function RankUp({ g, p, busy, grow }) {
       <p>{open ? "Distribuisci i punti nuovi. Quelli che ha già restano." : "I punti nuovi sono già distribuiti: conferma così, oppure scegli tu."}</p>
       <Spread kinds={kinds} spent={more} start={p.stats} onChange={setMore} open={open} />
       {room > 0 && <p><strong>Impara gratis {room === 1 ? "una mossa" : `${room} mosse`}:</strong> {picked.map((id) => cards.find((c) => c.id === id)?.name ?? id).join(", ") || "da scegliere"}.</p>}
-      {open && room > 0 && <div className="cards">{cards.map((m) => <MoveCard key={m.id} m={m} picked={picked.includes(m.id)} onPick={() => toggle(m.id)} disabled={!picked.includes(m.id) && picked.length >= room} />)}</div>}
+      {open && room > 0 && <div className="cards">{cards.map((m) => <MoveCard key={m.id} m={m} campaignId={campaignId} picked={picked.includes(m.id)} onPick={() => toggle(m.id)} disabled={!picked.includes(m.id) && picked.length >= room} />)}</div>}
       {problems.length > 0 && <p className="warn-text" role="status">{problems.join(" · ")}</p>}
       <div className="row-actions">
         <button className="primary" disabled={busy || problems.length > 0} onClick={() => grow({ do: "raise", spread, learn: picked })}>Sali di rango ({points(r.cost)})</button>
@@ -147,7 +147,7 @@ function RankUp({ g, p, busy, grow }) {
   );
 }
 
-function Lessons({ g, p, busy, grow, table }) {
+function Lessons({ g, p, busy, grow, table, campaignId }) {
   const [out, setOut] = useState("");
   const [machine, setMachine] = useState(null);
   const [said, setSaid] = useState("");
@@ -186,13 +186,13 @@ function Lessons({ g, p, busy, grow, table }) {
       {out && g.moves.known.length > 1 && <button className="danger-text" disabled={busy} onClick={() => grow({ do: "forget", move: out }, `${p.name} dimentica ${nameOf(out)}, senza impararne un'altra?`).then(() => setOut(""))}>Dimentica soltanto {nameOf(out)}</button>}
       {groups.map((x) => x.closed
         ? <p key={x.source} className="muted">{x.title}: può imparare una mossa di un rango più alto. {capital(x.closed)}.</p>
-        : <MoveList key={x.source} title={x.title} hint={HINTS[x.source]} list={x.lessons} busy={busy} choose={full && !out && !(x.source === "limiti" && g.moves.beyond)} onLearn={learn} />)}
+        : <MoveList key={x.source} title={x.title} hint={HINTS[x.source]} list={x.lessons} campaignId={campaignId} busy={busy} choose={full && !out && !(x.source === "limiti" && g.moves.beyond)} onLearn={learn} />)}
       {g.machines.length > 0 && (
         <>
           <h4>Con una macchina</h4>
           <div className="row-actions">{g.machines.map((m) => <button key={m.item} aria-expanded={machine?.item === m.item} onClick={() => open(m.item)}>{m.name}{m.once ? " (una volta sola)" : ""}</button>)}</div>
           {said && <p className="warn-text">{said}</p>}
-          {machine && <MoveList key={machine.item} list={machine.lessons} busy={busy} choose={full && !out} onLearn={learn} />}
+          {machine && <MoveList key={machine.item} list={machine.lessons} campaignId={campaignId} busy={busy} choose={full && !out} onLearn={learn} />}
         </>
       )}
       {!groups.length && !g.machines.length && <p className="muted">Conosce già tutto quello che può imparare.</p>}
@@ -204,7 +204,7 @@ function Lessons({ g, p, busy, grow, table }) {
 const HINTS = { limiti: "Mosse di un rango più alto del suo. Ne può tenere una sola per volta.", passato: "Le sapeva la forma di prima, la sua di adesso no." };
 
 /** `choose`: one of those it knows has to be picked first, to make room. */
-function MoveList({ title, hint, list, busy, choose, onLearn }) {
+function MoveList({ title, hint, list, campaignId, busy, choose, onLearn }) {
   const [query, setQuery] = useState("");
   const [all, setAll] = useState(false);
   const found = search(list, query);
@@ -217,7 +217,7 @@ function MoveList({ title, hint, list, busy, choose, onLearn }) {
       {!found.length && <p className="muted">Nessuna mossa.</p>}
       <div className="cards">
         {shown.map((m) => (
-          <MoveCard key={m.id} m={m}>
+          <MoveCard key={m.id} m={m} campaignId={campaignId}>
             {m.why ? <p className="muted">{capital(m.why)}.</p> : <button type="button" disabled={busy || choose} onClick={() => onLearn(m)}>{choose ? "Prima scegli quale dimentica" : `Impara (${points(m.cost)})`}</button>}
           </MoveCard>
         ))}
