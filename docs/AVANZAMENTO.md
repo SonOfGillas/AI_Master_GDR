@@ -1792,7 +1792,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## Pokérole: mosse fuori dalla lotta, scene, icone
 
-**Stato:** fatto e provato in locale. Regole nel capitolo 23 di `PIANO_POKEROLE.md`. API pubblicata il 27/12/2026; icone e mosse aggiornate da caricare nel gioco in produzione.
+**Stato:** fatto e provato in locale. Regole nel capitolo 23 di `PIANO_POKEROLE.md`. API pubblicata e icone caricate nel gioco in produzione il 27/12/2026.
 
 - Nuovi moduli: `scenes.ts` (inizio e fine di una scena), `outside.ts` (che cosa fa ogni mossa fuori dalla lotta), `icons.ts` (significato delle icone), `others.ts` (i Pokémon di NPC e selvatici, con le loro mosse).
 - Pagina: pannello «Usa una mossa», elenco «Mosse ancora attive», icone su scheda, Pokédex, crescita e scelte di lotta, nuovi riquadri per debolezze e resistenze.
