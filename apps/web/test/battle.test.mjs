@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { aimOf, byRound, choiceOf, effect, extraText, field, groupOptions, latest, rollText } from "../src/pages/pokerole/battle.js";
+import { aheadText, aimOf, bookedText, byRound, choiceOf, effect, extraText, field, groupOptions, latest, rollText, unbooked } from "../src/pages/pokerole/battle.js";
 
 assert.equal(rollText({ dice: 5, need: 1, minus: 0 }), "5 dadi · serve 1 successo");
 assert.equal(rollText({ dice: 1, need: 2, minus: 1 }), "1 dado · servono 2 successi · −1 successo di penalità");
@@ -40,3 +40,9 @@ console.log("battle: ok");
 const forms = groupOptions({ options: [{ type: "form", modes: [{ id: "tipo:acqua", text: "Acqua" }] }, { type: "grab", targets: ["f1"] }] });
 assert.deepEqual([forms.forms.length, forms.extras.length, forms.moves.length], [1, 1, 0]);
 assert.deepEqual(choiceOf(forms.forms[0], { mode: "tipo:acqua" }), { type: "form", mode: "tipo:acqua" });
+
+// Choices made ahead: named for the page, sent back bare.
+assert.deepEqual(unbooked({ type: "move", move: "a", at: ["f1"], name: "Spallata" }), { type: "move", move: "a", at: ["f1"] });
+const called = (id) => ({ f1: "Granchione", b: "Cenere" })[id];
+assert.deepEqual([{ type: "move", move: "a", at: ["f1"], name: "Spallata" }, { type: "move", move: "a", name: "Spallata", hits: 2 }, { type: "finish" }, { type: "switch", to: "b", when: "end" }, { type: "help", target: "b" }].map((c) => bookedText(c, called)), ["Spallata su Granchione", "Spallata, 2 colpi", "Finisce il round", "Lascia il posto a Cenere a fine round", "Aiuta Cenere"]);
+assert.equal(aheadText({ choices: [], round: 3 }, 2, "Fumo"), "Scegli in anticipo per Fumo, per il prossimo round");

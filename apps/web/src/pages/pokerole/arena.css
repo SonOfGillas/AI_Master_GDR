@@ -99,3 +99,7 @@
 .pk-roster small { margin: 0; }
 .pk-soft { padding: 0 12px 8px; }
 .pk-soft .check { padding: 4px 0; }
+
+/* Chosen while the others choose. */
+.pk-ahead { border: 1px dashed #4a4480; border-radius: 10px; padding: 12px; }
+.pk-booked { margin: 0; padding-left: 1.4rem; display: grid; gap: 4px; }

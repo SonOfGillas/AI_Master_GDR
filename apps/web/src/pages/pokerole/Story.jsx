@@ -107,6 +107,7 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
     arenaUndo: async (seq) => setBattle((await table.storyBattleDo({ do: "undo", seq })).battle),
     arenaReactions: async (reactions) => setBattle((await table.storyBattleDo({ do: "react", reactions })).battle),
     ballAfter: async (seq, item, target) => setBattle((await table.storyBattleDo({ do: "ball", seq, item, ...(target ? { target } : {}) })).battle),
+    book: async (mon, choices) => setBattle((await table.storyBattleDo({ do: "book", mon, choices })).battle),
     auto: async (on) => setBattle((await table.storyBattleDo({ do: "auto", on })).battle),
     arenaClose: async (seq) => {
       await table.storyBattleDo({ do: "close", seq });
@@ -378,6 +379,7 @@ function Meeting({ out = [], e, scene, me, campaignId, busy, openDex, onFight })
       {e.intro && <blockquote className="pk-tell"><span>{e.intro}</span></blockquote>}
       {e.official && <p className="pk-note official"><strong>{e.official}.</strong>{e.double && " Si lotta in doppio: due Pokémon per parte."} Durante la lotta non si usano strumenti dalla borsa. Se perdi non paghi niente e puoi riprovare.</p>}
       {e.challenge && <p className="pk-note">{e.challenge}.</p>}
+      {e.boss && <p className="pk-note"><strong>È un boss.</strong> Ha molti più PS e agisce più volte a round: vi serviranno tutti.</p>}
       {together && <p>Siete insieme: {party.map((p) => p.name).join(", ")}. {ready ? `Sei pronto. ${missing.length ? `Si aspetta ${missing.join(", ")}.` : ""}` : "La lotta comincia quando ognuno ha detto chi manda."}</p>}
       {able.length ? (
         <>

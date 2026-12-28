@@ -6334,6 +6334,7 @@ export class MatchDO extends DurableObject<Env> {
     const id = this.pkMine(keyHash)!;
     switch (act.do) {
       case "choose": this.story.choose(id, act.seq, act.choice); break;
+      case "book": this.story.book(id, act.mon, act.choices); break;
       case "undo": this.fights.undo(id, act.seq); break;
       case "react": this.story.react(id, act.reactions); break;
       case "ball": this.story.ballAfter(id, act.seq, act.item, act.target); break;

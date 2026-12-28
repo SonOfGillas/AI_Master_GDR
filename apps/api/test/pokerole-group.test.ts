@@ -269,3 +269,41 @@ describe("the trainer in the field, cover and places", () => {
     expect(new Set(["a", "b", "w1", "w2"].map((id) => f.mon(id).name)).size).toBe(4);
   });
 });
+
+describe("companions who do not wait for each other (chapter 26)", () => {
+  const four = () => fight([ada([mon("a", "Brumotto", ["spallata"], { quick: 9 })]), wild([mon("w", "Granchione", ["spallata"], { quick: 4 })]), bruno([mon("b", "Fumello", ["spallata", "raffica"], { quick: 8 })]), { ...bruno([mon("c", "Cenerino", ["spallata"], { quick: 1 })]), name: "Carla" }]);
+
+  it("one next in line may play first, is passed over once, and the other still has its turn", () => {
+    const f = four();
+    expect([f.ask.mon, f.e.beside().map((m) => m.id)]).toEqual(["a", ["b"]]);
+    expect(() => f.e.overtake("c")).toThrow("non può agire adesso");
+    f.e.overtake("b");
+    expect(f.ask.mon).toBe("b");
+    f.do({ type: "finish" });
+    expect([f.ask.mon, f.e.beside().map((m) => m.id)]).toEqual(["a", []]);
+    // Then it is the wild one's, not Bruno's again.
+    f.do({ type: "finish" });
+    expect(f.ask.mon).toBe("w");
+  });
+
+  it("what one could choose later is asked of a copy: costs go up, a move already in is out", () => {
+    const f = four();
+    const before = JSON.stringify(f.e.b);
+    const first = f.e.foresee("c")!;
+    expect(first.options.find((o) => o.type === "move")).toMatchObject({ move: "spallata", need: 1 });
+    const then = f.e.foresee("b", [{ type: "move", move: "spallata" }])!.options.filter((o) => o.type === "move") as { move: string; need: number; why?: string }[];
+    expect(then.map((o) => [o.move, o.need, !!o.why])).toEqual([["spallata", 2, true], ["raffica", 2, false]]);
+    expect(JSON.stringify(f.e.b)).toBe(before);
+    f.mon("c").status.sonno = { n: 1, got: 0 };
+    expect(f.e.foresee("c")).toBeNull();
+  });
+
+  it("one alone against many: more HP, and actions that cost it nothing", () => {
+    const f = fight([ada([mon("a", "Brumotto", ["spallata"], { quick: 1 })]), wild([{ ...mon("w", "Granchione", ["spallata"], { quick: 9 }), bulk: 3, boss: 1 }])]);
+    expect([f.mon("w").max, f.mon("a").max]).toEqual([21, 7]);
+    f.mon("w").acts = 1;
+    f.do({ type: "hold" });
+    f.do({ type: "finish" });
+    expect([f.ask.mon, f.mon("w").boss, f.mon("w").acts]).toEqual(["w", { extra: 1, left: 0 }, 0]);
+  });
+});

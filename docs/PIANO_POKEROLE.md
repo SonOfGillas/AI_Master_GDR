@@ -509,3 +509,44 @@ Richiesta di Riccardo del 28/12/2026, per entrambi i giochi: le giocate non devo
 - **Impossibile per uno solo.** Le altre giocate succedono lo stesso. Un tiro non rende possibile ciò che non lo è, come volare senza ali.
 - **Con i dadi, in Pokérole.** Se qualcuno deve tirare, tutto si racconta dopo il tiro, come prima.
 - **Con i dadi, in Call of Cthulhu.** Chi non dipende dal tiro ha subito la sua risposta. Chi tira, e chi aspetta il tiro di un altro, resta in sospeso con le sue parole e riceve risposta nel turno dopo i dadi; se manca, il piano torna indietro. Se intanto quel giocatore fa altro, vale la giocata nuova.
+
+## 26. Lotte con tre o quattro giocatori
+
+Richieste di Riccardo del 28/12/2026. Fra cinque proposte ha scelto le mosse prenotate, con due fronti quando la scena lo chiede. Poi ha chiesto che la difficoltà si decida prima di ogni lotta e che lo scontro si tari su quella, soprattutto con più giocatori contro un solo PNG.
+
+### Aspettare meno
+
+- **Prenotare.** Chi aspetta sceglie già mossa e bersaglio, fino a cinque azioni. Il server le gioca quando tocca a quel Pokémon.
+- **Che cosa si prenota.** Mosse, passare la mano, finire il round, cambio, manovre, fiamme e ghiaccio. Non strumenti, Ball, Volontà, trasformazioni e fuga.
+- **Quando la prenotazione cade.** Se il Pokémon sente più dolore, se davanti c'è un altro avversario o se la scelta non è più valida, il gioco la richiede e dice perché.
+- **Ordine libero fra compagni.** Se due giocatori sono vicini nell'iniziativa, senza avversari in mezzo, agisce per primo chi è pronto. Le altre regole del manuale non cambiano.
+- **Annullare.** Chi annulla la propria scelta non toglie le prenotazioni degli altri.
+
+### Due fronti
+
+- Il pianificatore può dividere il gruppo in due lotte in parallelo (`secondo_fronte`), solo con almeno tre allenatori e solo se la scena ha davvero due posti o due avversari.
+- Ogni allenatore sta da una parte sola. Se i conti non tornano, il server rimanda il piano.
+
+### Quanto deve essere difficile
+
+- **Lo decide il Master, prima.** Per ogni scontro sceglie il livello e scrive il motivo (`perche_livello`). Senza motivo il piano torna indietro. Il motivo lo vede solo l'admin.
+- **Lo mette in pratica il server.** Quando la lotta comincia, `balance.ts` prova in anticipo lo scontro con i colpi medi delle squadre che entrano davvero, e ne ricava la probabilità di vittoria dei giocatori. Poi cambia gli avversari finché si avvicina a quella voluta.
+- **Che cosa cambia.** Il rango (fino a due in più o in meno), i PS e, per chi è in minoranza, alcune azioni gratuite a round. La pagina lo mostra sugli avversari.
+- **Obiettivi.** Vittorie: facile 95%, normale 85%, impegnativo 68%, difficile 48%, estremo 30%.
+- **Facile** non rinforza mai nessuno.
+- **Quando gli avversari sono troppo forti.** Scendono di rango; se sono già al più basso, hanno fino a metà dei PS. Se non basta, qualche selvatico del branco si tiene lontano, e la pagina lo dice. A un allenatore non si toglie nessuno.
+- **Le ferite** con cui si entra non rendono la lotta più facile: si pesa la squadra intera.
+- **Un giocatore solo** contro un selvatico facile o normale lo trova com'è. Negli altri casi i cambiamenti sono più piccoli: un rango, metà PS in più se gli avversari non sono in minoranza, il doppio se lo sono.
+- **Quanti Pokémon ha un PNG.** Contro tre o più allenatori sono quelli che dice il Master, anche uno solo: sarà lui a valere per tutti.
+- **Cattura.** Un esemplare con più PS, una volta preso, torna a quelli normali.
+
+La formula viene da 1.768 lotte giocate dal motore, 952 delle quali con tre giocatori contro un PNG. Verifica su lotte nuove, tre contro un PNG, dopo la taratura:
+
+| Livello | Voluto | Vinte | Lotte |
+| --- | --- | --- | --- |
+| normale | 85% | 81% | 211 |
+| impegnativo | 68% | 62% | 207 |
+| difficile | 48% | 51% | 209 |
+| estremo | 30% | 36% | 203 |
+
+Sono due serie sommate. In queste lotte sceglie il computer per entrambe le parti, senza strumenti; l'errore è di circa sei punti. Con quattro giocatori le prove sono poche (84 in tutto): 85, 78, 57 e 14%.

@@ -1,7 +1,7 @@
 import type { Gear } from "./battle";
 import { TERA_CRYSTAL, gearText, isStone } from "./powers";
 import { newId } from "../../auth";
-import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, SCUFFLE, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side } from "./battle";
+import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, SCUFFLE, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Booking, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side, type TeamInput } from "./battle";
 import { SCENE, type FieldKind, type Stat, type Status } from "./effects";
 import { gapOf } from "./growth";
 import { iconsOf } from "./icons";
@@ -58,6 +58,16 @@ interface StepRow extends Record<string, SqlStorageValue> { seq: number; state_j
 /** What a Pokémon does by itself; the rest is up to its trainer. */
 const ITS_OWN = new Set<string>(["move", "hold", "finish", "flames", "ice", "will", "take", "dodge", "clash", "hide", "spring", "form"]);
 
+/** What can be chosen before one's turn: nothing that spends the trainer's things, or leaves. */
+const BOOKABLE = new Set<string>(["move", "hold", "finish", "switch", "flames", "ice", "help", "guard", "grab"]);
+/** Why something chosen ahead has to be asked again. */
+function stale(e: Engine, m: Mon, b: Booking): string {
+  if (e.pain(m) > b.pain) return `${m.name} è stato ferito, e i dadi sono cambiati`;
+  const c = b.choices[0]!;
+  const fx = c.move ? e.book.moves[c.move]?.fx : undefined;
+  return fx && !c.at && fx.target === "foe" && !fx.many && !fx.area && b.foe && !e.foes(m).some((x) => x.id === b.foe) ? "davanti c'è un altro avversario" : "";
+}
+
 /** Without what only its trainer can start: stones, bracelets, the bond. */
 const unpowered = (options: Option[]) => options.flatMap((o): Option[] => {
   if (o.type === "move" && o.power) return [];
@@ -70,7 +80,7 @@ const unpowered = (options: Option[]) => options.flatMap((o): Option[] => {
 export const facing = (rank: Rank) => RANKS.slice(0, rankIndex(rank) + 1);
 
 /** An opponent, ready to fight. */
-export interface Foe { species: string; rank: Rank; ability: string | null; draft: PokemonDraft; /** What it holds: a stone, for those who know how to use it. */ held?: string | null }
+export interface Foe { species: string; rank: Rank; ability: string | null; draft: PokemonDraft; /** What it holds: a stone, for those who know how to use it. */ held?: string | null; /** One alone against many (balance.ts). */ bulk?: number; boss?: number }
 
 /** A battle of the story: against whom, and what to remember of it. */
 export interface StoryFight {
@@ -137,6 +147,16 @@ export class PokeroleArena {
     });
   }
 
+  /** The same battle, only to weigh it: nothing is kept, and nobody has rolled anything that counts. */
+  trial(fighters: Fighter[], foes: Foe[], setup: { kind: "wild" | "trainer"; foes: number }, dex: Dex, settings: PokeroleSettings): Engine {
+    const input = (id: string, pokemon: MonInput["pokemon"], species: string, held: string | null): MonInput[] => (dex.species[species] ? [{ id, pokemon, species: dex.species[species]!, ability: null, held }] : []);
+    const uses = new Set([...fighters.flatMap((f) => f.team.flatMap((x) => x.pokemon.moves)), ...foes.flatMap((f) => f.draft.moves)]);
+    const book = makeBook({ ...dex, moves: Object.fromEntries(Object.entries(dex.moves).filter(([id]) => uses.has(id))) });
+    const [first, ...rest] = fighters.map((f): TeamInput => ({ name: f.trainer.name, side: 0, slots: f.slots ?? 1, trainer: { name: f.trainer.name, medicine: 2, athletics: 2 }, mons: f.order.flatMap(({ id }) => { const p = f.team.find((x) => x.id === id)!.pokemon; return p.hp > 0 ? input(id, p, p.species, null) : []; }) }));
+    const theirs: TeamInput = { name: "", side: 1, slots: setup.kind === "wild" ? foes.length : setup.foes, trainer: setup.kind === "wild" ? null : { name: "", medicine: 2, athletics: 2 }, mons: foes.flatMap((f, i) => input(`foe${i}`, { ...f.draft, rank: f.rank, happiness: 2, loyalty: 2 }, f.species, null)) };
+    return Engine.start(setup.kind, [first!, theirs, ...rest], book, settings, randomDice(Math.random));
+  }
+
   start(fighters: Fighter[], opponents: string[], setup: Pick<ArenaSetup, "kind" | "rank" | "place"> & { foes?: number }, dex: Dex, settings: PokeroleSettings, story: StoryFight | null = null) {
     const input = (f: Fighter): MonInput[] => {
       const mine = f.order.map(({ id, ability }): MonInput => {
@@ -158,7 +178,7 @@ export class PokeroleArena {
     const theirs: MonInput[] = (story?.foes ?? this.foes(opponents, setup.rank, dex)).map((f, i) => {
       const s = dex.species[f.species];
       if (!s) throw bad("questo avversario non è nei dati di gioco");
-      return { id: `foe${i}`, pokemon: { ...f.draft, rank: f.rank, happiness: 2, loyalty: 2, ...(f.held ? { happiness: 3, loyalty: 3 } : {}) }, species: s, ability: f.ability, held: f.held ?? null };
+      return { id: `foe${i}`, pokemon: { ...f.draft, rank: f.rank, happiness: 2, loyalty: 2, ...(f.held ? { happiness: 3, loyalty: 3 } : {}) }, species: s, ability: f.ability, held: f.held ?? null, ...(f.bulk ? { bulk: f.bulk } : {}), ...(f.boss ? { boss: f.boss } : {}) };
     });
     if (!theirs.length) throw bad("non ci sono avversari adatti nei dati di gioco");
 
@@ -201,11 +221,77 @@ export class PokeroleArena {
     while (e.b.ask) {
       const { side, team, kind, unruly } = e.b.ask;
       const who = seats.find((x) => x.team === team);
+      if (kind === "act" && side === 0 && seats.length > 1 && this.booked(e, seats)) continue;
       const c = side === 1 || !who ? decide(e, e.b.ask, this.rng) : unruly ? (kind === "act" && !who.auto ? null : this.itsOwn(e)) : who.auto ? this.forThem(e) : ordered(e, e.b.ask, who.reactions);
       if (!c) return;
       e.choose(team, c);
     }
   }
+  /**
+   * What somebody has chosen ahead, played now: by the one whose turn it is, else by a companion who may go first.
+   * One that no longer holds is dropped, with the reason, and is asked as always.
+   */
+  private booked(e: Engine, seats: { team: number; auto: number }[]): boolean {
+    const mine = (m: Mon) => seats.some((x) => x.team === m.team && !x.auto);
+    const ready = (m: Mon): Choice | null => {
+      const b = e.b.booked?.[m.id];
+      const c = b?.choices[0];
+      if (!b || !c || b.round > e.b.round || !mine(m)) return null;
+      const why = b.round < e.b.round ? "il round è finito prima" : stale(e, m, b);
+      const ask = why ? null : e.b.ask?.mon === m.id ? e.b.ask : e.foresee(m.id);
+      try {
+        if (why || !ask) throw new Error(why || "adesso non può");
+        if (ask.unruly) throw new Error("non ti ascolta");
+        e.pick(ask, c);
+        return c;
+      } catch (err) {
+        b.choices = [];
+        b.dropped = (err as Error).message.replace(/^bad_request: /, "");
+        return null;
+      }
+    };
+    const play = (m: Mon, c: Choice) => {
+      e.b.booked![m.id]!.choices.shift();
+      e.choose(m.team, c);
+      return true;
+    };
+    const now = e.mon(e.b.ask!.mon!);
+    const c = ready(now);
+    if (c) return play(now, c);
+    if (seats.find((x) => x.team === now.team)?.auto) return false;
+    for (const m of e.beside()) if (m.team !== now.team && ready(m)) {
+      e.overtake(m.id);
+      const c2 = e.b.ask?.kind === "act" && e.b.ask.mon === m.id ? ready(m) : null;
+      return c2 ? play(m, c2) : true;
+    }
+    return false;
+  }
+
+  /** Chooses ahead for one of theirs, up to a whole round; an empty list takes it back. It may be played at once. */
+  book(trainerId: string, mon: string, choices: Choice[]) {
+    const row = this.battle(trainerId);
+    if (!row) throw new Error("not_found: non c'è nessuna lotta");
+    const step = this.step(row.id);
+    const e = this.engine(row, step);
+    const m = e.b.mons[mon];
+    if (e.b.over) throw new Error("stale: la lotta è finita");
+    if (!m || m.team !== row.team || m.human) throw bad("non è un tuo Pokémon");
+    if (e.b.ask?.team === row.team && e.b.ask.mon === mon && e.b.ask.kind === "act") throw new Error("stale: tocca già a te: scegli adesso");
+    for (const [i, c] of choices.entries()) {
+      const ask = e.foresee(mon, choices.slice(0, i));
+      if (!ask || !BOOKABLE.has(c.type) || (i && choices[i - 1]!.type === "finish")) throw bad("questa scelta non si può prenotare");
+      e.pick({ ...ask, options: unpowered(ask.options) }, c);
+    }
+    (e.b.booked ??= {})[mon] = { round: e.roundOf(m), choices, foe: e.foeOf(m)?.id ?? null, pain: e.pain(m) };
+    const seats = this.players(row.id);
+    this.advance(e, seats);
+    this.tx(() => {
+      if (!e.events.length) this.sql.exec("UPDATE pk_battle_steps SET state_json = ? WHERE battle_id = ? AND seq = ?", JSON.stringify(e.b), row.id, step.seq);
+      else this.save(row.id, step.seq + 1, e, trainerId);
+      if (e.b.over) this.sql.exec("UPDATE pk_battles SET ended_at = ? WHERE id = ?", now(), row.id);
+    });
+  }
+
   /** For a companion who is away: their Pokémon fight on, but nothing of theirs is spent and nobody walks out. */
   private forThem(e: Engine): Choice {
     const ask = e.b.ask!;
@@ -250,7 +336,22 @@ export class PokeroleArena {
     return { row, step };
   }
 
-  choose(trainerId: string, seq: number, choice: Choice | { type: "let" }) {
+  /** Only companions have moved since that page, and the same question is still there: the choice counts. */
+  private caughtUp(trainerId: string, seq: number): number {
+    const row = this.battle(trainerId);
+    if (!row || seq < 1) return seq;
+    const step = this.step(row.id);
+    if (step.seq <= seq) return seq;
+    const since = this.sql.exec<{ by: string | null }>("SELECT trainer_id AS by FROM pk_battle_steps WHERE battle_id = ? AND seq > ?", row.id, seq).toArray();
+    const old = this.sql.exec<{ s: string | null }>("SELECT state_json AS s FROM pk_battle_steps WHERE battle_id = ? AND seq = ?", row.id, seq).toArray()[0]?.s;
+    if (!old || since.some((x) => !x.by || x.by === trainerId)) return seq;
+    const [a, b] = [JSON.parse(old) as Battle, JSON.parse(step.state_json!) as Battle];
+    const same = a.ask?.kind === "act" && b.ask?.kind === "act" && a.ask.team === row.team && a.ask.mon === b.ask.mon && a.round === b.round && a.mons[a.ask.mon!]!.acts === b.mons[a.ask.mon!]!.acts;
+    return same ? step.seq : seq;
+  }
+
+  choose(trainerId: string, page: number, choice: Choice | { type: "let" }) {
+    const seq = this.caughtUp(trainerId, page);
     const { row, step } = this.at(trainerId, seq);
     const e = new Engine(JSON.parse(step.state_json!) as Battle, JSON.parse(row.book_json) as Book, randomDice(this.rng));
     this.take(e, row.team, choice);
@@ -267,7 +368,12 @@ export class PokeroleArena {
     if (step.trainer_id && step.trainer_id !== trainerId) throw bad("l'ultima scelta è di un compagno: può annullarla solo chi l'ha fatta");
     const before = this.sql.exec<StepRow>("SELECT seq, state_json, events_json, trainer_id FROM pk_battle_steps WHERE battle_id = ? AND seq = ?", row.id, seq - 1).toArray()[0];
     if (!before?.state_json) throw bad("non si può tornare più indietro di così");
+    // What the others have chosen ahead since then stays chosen.
+    const back = JSON.parse(before.state_json) as Battle;
+    const later = (JSON.parse(step.state_json!) as Battle).booked ?? {};
+    for (const [id, x] of Object.entries(later)) if (back.mons[id]?.team !== row.team && (x.choices.length || !x.dropped) && x.round >= back.round && !back.booked?.[id]?.choices.length) (back.booked ??= {})[id] = x;
     this.tx(() => {
+      this.sql.exec("UPDATE pk_battle_steps SET state_json = ? WHERE battle_id = ? AND seq = ?", JSON.stringify(back), row.id, seq - 1);
       this.sql.exec("DELETE FROM pk_battle_steps WHERE battle_id = ? AND seq = ?", row.id, seq);
       this.sql.exec("DELETE FROM pk_battle_tells WHERE battle_id = ? AND seq >= ?", row.id, seq);
       this.sql.exec("UPDATE pk_battles SET ended_at = NULL WHERE id = ?", row.id);
@@ -422,6 +528,8 @@ function badges(m: Mon, book: Book, round = 0): { text: string; kind: "bad" | "g
     const n = (m.up[s] ?? 0) + (m.own[s] ?? 0) - (m.down[s] ?? 0);
     if (n) out.push({ text: `${statName(s)} ${n > 0 ? "+" : "−"}${Math.abs(n)}`, kind: n > 0 ? "good" : "bad" });
   }
+  if (m.bulky) out.push({ text: "Molti più PS del normale", kind: "bad" });
+  if (m.boss) out.push({ text: `Boss: ${m.boss.extra} ${m.boss.extra > 1 ? "azioni" : "azione"} in più a round`, kind: "bad" });
   if (m.mega) out.push({ text: "Megaevoluto", kind: "good" });
   if (m.tera) out.push({ text: `Teracristal ${label(m.tera.type)}`, kind: "good" });
   if (m.max_form) out.push({ text: `${m.max_form.giant ? "Gigamax" : "Dynamax"}, ancora ${Math.max(1, m.max_form.until - round + 1)}`, kind: "good" });
@@ -508,13 +616,25 @@ export function battleView(e: Engine, team = 0) {
     everywhere: (Object.entries(b.field ?? {}) as [FieldKind, number][]).map(([k, n]) => `${FIELD_SHORT[k]}${n < SCENE ? ` (${n})` : ""}`),
     place: b.place ? b.place.challenges.map((c) => ({ id: c, text: CHALLENGES[c] })) : [],
     order: e.order().map((m) => ({ id: m.id, name: looks(m).name, side: m.side, mine: m.team === team })),
+    // Chosen ahead, or to be chosen: only with companions, alone nobody is waited for.
+    book: b.over || !b.teams.some((t, i) => t.side === 0 && i !== team && !t.gone) ? [] : actives.filter((m) => m.hp > 0 && !(b.ask?.kind === "act" && b.ask.mon === m.id)).flatMap((m) => {
+      const kept = b.booked?.[m.id];
+      const round = e.roundOf(m);
+      const choices = kept && kept.round >= round ? kept.choices : [];
+      const next = e.foresee(m.id, choices);
+      const last = choices.at(-1)?.type;
+      return next || choices.length ? [{
+        mon: m.id, round, choices: choices.map((c) => ({ ...c, name: c.move ? book.moves[c.move]!.name : null })), dropped: kept?.dropped && b.round - kept.round < 2 ? kept.dropped : null,
+        options: !next || last === "finish" || last === "switch" ? [] : unpowered(next.options).filter((o) => BOOKABLE.has(o.type) && !("why" in o && o.why)).map(option),
+      }] : [];
+    }),
     // Whose choice it is, when it is not this player's.
     waits: b.ask && b.ask.team !== team && b.ask.side === 0 ? b.teams[b.ask.team]!.name : null,
     me: {
       name: own.name, active: now?.id ?? null, actives: actives.map((m) => m.id), field: fieldOf(b, 0), mons: mine.map(full), gone: !!own.gone,
       human: human ? { ...full(human), inside: own.active.includes(human.id), cover: human.cover?.level ?? 0, step: own.step ?? null } : null,
     },
-    allies: b.teams.flatMap((t, i) => (t.side === 0 && i !== team ? [{ team: i, name: t.name, gone: !!t.gone, left: all.filter((m) => m.team === i && !m.human && m.hp > 0).length, mons: t.active.map((id) => ({ ...seen(e.mon(id)), hp: bar(e.mon(id)) })) }] : [])),
+    allies: b.teams.flatMap((t, i) => (t.side === 0 && i !== team ? [{ team: i, name: t.name, gone: !!t.gone, ready: t.active.some((id) => !!b.booked?.[id]?.choices.length && b.booked[id]!.round >= b.round), left: all.filter((m) => m.team === i && !m.human && m.hp > 0).length, mons: t.active.map((id) => ({ ...seen(e.mon(id)), hp: bar(e.mon(id)) })) }] : [])),
     foe: {
       name: b.teams[1]!.name, trainer: b.teams[1]!.trainer !== null, left: theirs.filter((m) => m.hp > 0 && !m.gone).length, total: theirs.length, field: fieldOf(b, 1),
       active: facing ? { ...seen(facing), hp: bar(facing) } : null, actives: against.map((m) => ({ ...seen(m), hp: bar(m) })),

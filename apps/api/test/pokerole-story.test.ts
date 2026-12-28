@@ -1,4 +1,5 @@
 import { env, runInDurableObject } from "cloudflare:test";
+import { Scale } from "../src/games/pokerole/balance";
 import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -68,10 +69,11 @@ async function game(more: Record<string, { id: string }[]> = {}) {
   await put("species", [species(), species({ id: "granchione", num: 2, name: "Granchione", full_name: "Granchione", types: ["acqua"], starter: undefined }), species({ id: "nebulone", num: 3, name: "Nebulone", full_name: "Nebulone", types: ["acqua"], category: "La scheda non contiene niente.", starter: undefined })]);
   for (const [kind, rows] of Object.entries(more)) await put(kind, rows, "bbbbbbbb");
   const inv = await call("POST", `/admin/campaigns/${c}/invites`);
-  const [a, b] = [player(), player()];
+  const [a, b, third] = [player(), player(), player()];
   await call("POST", "/join", { campaign_id: c, invite_token: inv.data.token, display_name: "Lia" }, a);
   await call("POST", "/join", { campaign_id: c, invite_token: inv.data.token, display_name: "Teo" }, b);
-  return { c, m, a, b, base: `/matches/${m}/pokerole` };
+  const join = () => call("POST", "/join", { campaign_id: c, invite_token: inv.data.token, display_name: "Zoe" }, third);
+  return { c, m, a, b, third, join, base: `/matches/${m}/pokerole` };
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
@@ -109,7 +111,9 @@ let n = 0;
 /** Words never used before: a plan that says something new. */
 const fresh = () => Array.from({ length: 5 }, () => Array.from({ length: 7 }, (_, i) => "bcdfglmnprstv"[(n++ * 7 + i * 3) % 13]! + "aeiou"[(n + i) % 5]!).join("").slice(0, 9)).join(" ");
 const STAKES = { perche: "La botola può cedere", se_riesce: "Trova la scala nascosta sotto le assi", se_fallisce: "Le assi cedono e il rumore sveglia il guardiano" };
-const plan = (over = {}, who = ["Ada Ferri"]) => ({ giocate: who.map((chi) => ({ chi, cosa_cambia: fresh() })), fatti: [`Succede che ${fresh()}.`], scena: { luogo: "Molo di Punta Nera", momento: "mattina", ambiente: "acqua" }, chiusura: "La barca aspetta.", ...over });
+/** A Master who gives a reason for how hard each battle is, as asked. */
+const weighed = (over: object) => Object.fromEntries(Object.entries(over).map(([k, x]) => [k, ["incontro", "lotta", "secondo_fronte"].includes(k) && x ? { perche_livello: "È un momento di passaggio", ...x } : x]));
+const plan = (over: object = {}, who = ["Ada Ferri"]) => ({ giocate: who.map((chi) => ({ chi, cosa_cambia: fresh() })), fatti: [`Succede che ${fresh()}.`], scena: { luogo: "Molo di Punta Nera", momento: "mattina", ambiente: "acqua" }, chiusura: "La barca aspetta.", ...weighed(over) });
 
 function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
@@ -130,10 +134,14 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
 }
 
 /** A match with Ada (and Bruno), the story already open. */
-async function story(answers: Parameters<typeof model>[0] = {}, two = false, o: { more?: Parameters<typeof game>[0]; trainer?: Partial<TrainerDraft> } = {}) {
+async function story(answers: Parameters<typeof model>[0] = {}, two: boolean | 3 = false, o: { more?: Parameters<typeof game>[0]; trainer?: Partial<TrainerDraft> } = {}) {
   const g = await game(o.more);
   const ta = (await call("POST", `${g.base}/trainer`, body(o.trainer ? { trainer: ada(o.trainer) } : {}), g.a)).data.trainers[0];
   if (two) await call("POST", `${g.base}/trainer`, body({ trainer: ada({ name: "Bruno Neri" }), pokemon: brumotto({ nickname: "Cenere" }) }), g.b);
+  if (two === 3) {
+    await g.join();
+    expect((await call("POST", `${g.base}/trainer`, body({ trainer: ada({ name: "Carla Rossi" }), pokemon: brumotto({ nickname: "Cenerino" }) }), g.third)).status).toBeLessThan(300);
+  }
   const asked = model(answers);
   const stub = env.MATCH.get(env.MATCH.idFromName(g.m));
   // Every die is a 6, everywhere.
@@ -431,6 +439,90 @@ describe("the story in a match", () => {
     expect(told[0].content).toContain("Lotta di Ada Ferri e Bruno Neri contro 3 Granchione selvatici");
     expect(told[0].meta.battle.trained.map((t: any) => t.name).sort()).toEqual(["Cenere", "Fumo"]);
     expect(s.asked.filter((x) => x.role === "planner").at(-1)!.user).toContain("Ada Ferri e Bruno Neri contro");
+  });
+
+  it("a companion chooses ahead: it is played without waiting, or asked again when things have changed", async () => {
+    const both = ["Ada Ferri", "Bruno Neri"];
+    let step = 0;
+    const s = await story({ planner: () => (++step === 2 ? plan({ incontro: { chi: "tutti", specie: ["Granchione"], quanti: 2, livello: "facile" } }, both) : plan({}, both)) }, true);
+    await s.act({ do: "say", text: "Cerco qualcuno tra gli scogli" });
+    await s.turn("Vado con lei", s.b);
+    for (const k of [s.a, s.b]) await s.act({ do: "fight", team: [], reactions: "incassa" }, k);
+    const see = async (key: string) => (await call("GET", `${s.base}/story/battle`, undefined, key)).data.battle;
+    const act = (key: string, b: object) => call("POST", `${s.base}/story/battle`, b, key);
+    const [a, b] = [await see(s.a), await see(s.b)];
+    const [now, other, me, you] = a.ask ? [s.a, s.b, a, b] : [s.b, s.a, b, a];
+    // Whoever is asked has nothing to choose ahead; the other has.
+    expect([me.book, you.book.length]).toEqual([[], 1]);
+    const { mon, options } = you.book[0];
+    expect(options.every((o: any) => ["move", "hold", "finish", "switch", "help", "guard", "grab"].includes(o.type))).toBe(true);
+    expect((await act(other, { do: "book", mon: "foe0", choices: [{ type: "finish" }] })).status).toBe(400);
+    expect((await act(other, { do: "book", mon, choices: [{ type: "flee" }] })).status).toBe(400);
+    const r = await act(other, { do: "book", mon, choices: [{ type: "finish" }] });
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    // Next in line it has played already, else it is kept; the page of before still counts for whoever was choosing.
+    const kept = r.data.battle.book[0]?.choices.length ?? 0;
+    expect((await see(now)).allies[0].ready || r.data.battle.seq > you.seq).toBe(true);
+    const next = await act(now, { do: "choose", seq: me.seq, choice: { type: "finish" } });
+    expect(next.status, JSON.stringify(next.data)).toBe(200);
+    // Nobody waited for the other: the round is over.
+    expect(next.data.battle.round, `kept ${kept}`).toBe(2);
+  });
+
+  it("a pack that would be far too much: some keep away, and it is said", async () => {
+    const chance = vi.spyOn(Scale.prototype, "chance").mockReturnValue(0.05);
+    try {
+      const both = ["Ada Ferri", "Bruno Neri"];
+      const s = await story({ planner: ({ user }) => plan(user.includes("Entro nel nido") ? { incontro: { chi: "tutti", specie: ["Granchione"], quanti: 3, livello: "facile" } } : {}, both) }, true);
+      await s.act({ do: "say", text: "Con Ada" }, s.b);
+      const v = await s.turn("Entro nel nido");
+      expect(v.encounters[0].count).toBeGreaterThan(1);
+      for (const k of [s.a, s.b]) expect((await s.act({ do: "fight", team: [], reactions: "incassa" }, k)).status).toBe(200);
+      expect((await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle.foe.total).toBe(1);
+      expect(last(await s.view(), "system").content).toMatch(/del branco si t/);
+    } finally {
+      chance.mockRestore();
+    }
+  });
+
+  it("three against one: the opponent has the team the Master says, and is made for all of them when it starts", async () => {
+    const all = ["Ada Ferri", "Bruno Neri", "Carla Rossi"];
+    const lotta = { chi: "tutti", avversario: "Mirta, una barcaiola", presentazione: "Mirta ha le maniche arrotolate.", battuta: "Tutti insieme, avanti.", specie: ["Granchione"], quanti: 1, livello: "difficile" };
+    const s = await story({ planner: ({ user }) => plan(user.includes("Sfidiamo Mirta") ? { lotta } : {}, all) }, 3);
+    for (const k of [s.b, s.third]) await s.act({ do: "say", text: "Sono con loro" }, k);
+    const v = await s.turn("Sfidiamo Mirta tutti e tre");
+    expect(v.encounters[0]).toMatchObject({ kind: "trainer", count: 1, boss: true, level: "difficile" });
+    for (const k of [s.a, s.b, s.third]) expect((await s.act({ do: "fight", team: [], reactions: "incassa" }, k)).status).toBe(200);
+    const b = (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
+    expect(b.foe.total).toBe(1);
+    expect(JSON.stringify(b.foe.active.badges)).toMatch(/Boss: \d azion/);
+  });
+
+  it("three in two places at once: one goes on against the challenger, the others against the wild one", async () => {
+    const all = ["Ada Ferri", "Bruno Neri", "Carla Rossi"];
+    const s = await story({ planner: ({ user }) => plan(user.includes("Entriamo: noi") ? { incontro: { chi: "Ada Ferri, Bruno Neri", specie: ["Granchione"], quanti: 2, livello: "normale" }, secondo_fronte: { chi: "Carla Rossi", specie: ["Nebulone"], quanti: 1, livello: "normale" } } : {}, all) }, 3);
+    for (const k of [s.b, s.third]) await s.act({ do: "say", text: "Sono con loro" }, k);
+    await s.turn("Entriamo: noi dal molo, Carla dal tetto");
+    const v = await s.view(s.third);
+    expect(v.encounters.map((e: any) => [(e.party ?? []).length || 1, e.mine])).toEqual([[2, false], [1, true]]);
+  });
+
+  it("how hard a battle is gets decided before it, with a reason that stays with the admin", async () => {
+    let step = 0;
+    const lotta = { chi: "Ada Ferri", avversario: "Mirta, una barcaiola", presentazione: "Mirta ha le maniche arrotolate.", battuta: "Fammi vedere.", specie: ["Granchione"], quanti: 1, livello: "difficile" };
+    const s = await story({ planner: () => (++step === 2 ? plan({ lotta: { ...lotta, perche_livello: "" } }) : plan(step === 3 ? { lotta: { ...lotta, perche_livello: "Custodisce il passaggio" } } : {})) });
+    const v = await s.turn("Accetto la sfida di Mirta");
+    expect(s.asked.filter((x) => x.role === "planner").at(-1)!.user).toContain("perche_livello");
+    expect(v.encounters[0]).toMatchObject({ level: "difficile" });
+    expect(JSON.stringify((await s.view(s.a)).encounters)).not.toContain("Custodisce");
+  });
+
+  it("a scene that splits: two battles at the same time, only when there are three to split", async () => {
+    const s = await story({ planner: () => plan({ incontro: { chi: "tutti", specie: ["Granchione"], quanti: 1 }, secondo_fronte: { chi: "Bruno Neri", specie: ["Nebulone"], quanti: 1 } }, ["Ada Ferri", "Bruno Neri"]) }, true);
+    await s.act({ do: "say", text: "Entro dal molo" });
+    const v = await s.turn("Entro dal tetto", s.b);
+    expect(s.asked.filter((x) => x.role === "planner").at(-1)!.user).toContain("almeno tre allenatori");
+    expect(v.encounters).toHaveLength(1);
   });
 
   it("the players' characters are never among the Master's own people", async () => {

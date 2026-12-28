@@ -67,6 +67,16 @@ export function choiceOf(o, extra = {}) {
   return { ...c, ...extra };
 }
 
+/** A choice made ahead, as the server takes it: without the name added for the page. */
+export const unbooked = ({ name: _, ...choice }) => choice;
+/** «Spallata su Granchione» */
+export function bookedText(c, nameOf) {
+  const at = (c.at ?? (c.target ? [c.target] : [])).map(nameOf).join(", ");
+  const what = { hold: "Trattiene l'azione", finish: "Finisce il round", switch: `Lascia il posto a ${nameOf(c.to)}${c.when === "end" ? " a fine round" : ""}`, flames: "Spegne le fiamme", ice: "Rompe il ghiaccio", help: `Aiuta ${at}`, guard: `Difende ${at}`, grab: `Afferra ${at}` }[c.type];
+  return what ?? `${c.name ?? c.move}${c.hits > 1 ? `, ${c.hits} colpi` : ""}${at ? ` su ${at}` : ""}`;
+}
+export const aheadText = (x, round, name) => `${x.choices.length ? `${name} ha già i suoi ordini` : `Scegli in anticipo per ${name}`}${x.round > round ? ", per il prossimo round" : ""}`;
+
 /** The diary, round by round, the last one first; inside a round in the order things happened. */
 export function byRound(log) {
   const out = [];

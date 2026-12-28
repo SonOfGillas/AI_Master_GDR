@@ -54,6 +54,16 @@ export function hordeCount(players: number, able: number, asked: number, level: 
   const most = Math.min(6, level === "facile" || rankLevel(level) > 2 ? players + 1 : players * 2 + (level === "impegnativo" ? 1 : 0), able + 1 + (rankLevel(level) >= 2 ? 1 : 0));
   return Math.max(1, Math.min(asked, most));
 }
+/**
+ * Three players or more: how many are in front of them. How strong they are is decided when the battle starts, on who
+ * goes in (balance.ts). A trainer has those the Master says, even one alone. null: fewer players, the usual rules.
+ */
+export function crowd(players: number, asked: number, level: Level, trainer: boolean): number | null {
+  if (players < 3) return null;
+  const cap = (n: number) => Math.min(6, Math.max(1, n));
+  if (trainer || asked < 2) return cap(asked);
+  return cap(level === "facile" ? Math.min(asked, players + 1) : level === "normale" ? Math.min(asked, players) : level === "difficile" ? Math.ceil(players * 1.5) : level === "impegnativo" ? players + 1 : players);
+}
 const rankLevel = (l: Level) => LEVELS.indexOf(l);
 
 /** Money of a won battle. The rulebook gives no figures: ours, so that a couple of wins pay for a good Ball. */

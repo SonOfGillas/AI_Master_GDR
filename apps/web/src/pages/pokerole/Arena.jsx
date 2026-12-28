@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { aimOf, choiceOf, powerGroups, byRound, chance, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
+import { aimOf, aheadText, bookedText, choiceOf, unbooked, powerGroups, byRound, chance, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
 import { capital, TYPE_COLORS } from "./data.js";
 import { Dice } from "./dice.jsx";
 import { Face } from "./faces.jsx";
@@ -233,7 +233,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
               ? <>
                   {ours.map((m, i) => <Fighter key={m.id} m={m} news={now} campaignId={campaignId} field={i ? [] : b.me.field} title={b.me.name} turn={b.ask?.mon === m.id} />)}
                   {human && <Fighter m={human} news={now} campaignId={campaignId} field={[]} title="In campo" turn={b.ask?.mon === human.id} />}
-                  {allies.map((a) => a.mons.map((m) => <Fighter key={m.id} m={m} news={now} campaignId={campaignId} field={[]} title={a.name} part />))}
+                  {allies.map((a) => a.mons.map((m) => <Fighter key={m.id} m={m} news={now} campaignId={campaignId} field={[]} title={a.ready ? `${a.name} · ha già scelto` : a.name} part />))}
                 </>
               : <Fighter m={ours[0] ?? human ?? allies[0]?.mons[0]} news={now} campaignId={campaignId} field={b.me.field} title={ours.length || human ? b.me.name : (allies[0]?.name ?? b.me.name)} part={!ours.length && !human && !!allies.length} />}
           </div>
@@ -258,8 +258,9 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
           )}
           {!watching && <button className="primary" disabled={busy} onClick={() => act(() => table.arenaClose(b.seq))}>{story ? "Torna alla storia" : "Nuova lotta"}</button>}
         </div>
-      ) : b.ask ? <Choices campaignId={campaignId} key={b.seq} b={b} mine={mine} busy={busy} send={send} aim={aim} onAim={setPicked} foes={foes} />
+      ) : b.ask ? <Choices campaignId={campaignId} key={b.ask.kind === "act" ? `act/${b.since ?? b.seq}` : b.seq} b={b} mine={mine} busy={busy} send={send} aim={aim} onAim={setPicked} foes={foes} />
         : b.waits && <p className="pk-turn" role="status">{b.auto ? "Il gioco sceglie per te. " : ""}Tocca a {b.waits}: la lotta va avanti appena sceglie.</p>}
+      {!watching && !b.over && !b.ask && !b.auto && b.book?.map((x) => <Ahead key={x.mon} x={x} b={b} campaignId={campaignId} busy={busy} aim={aim} onAim={setPicked} foes={foes} save={(choices) => act(() => table.book(x.mon, choices))} />)}
       {!watching && <div className="pk-battle-tools">
         {!b.over && <ReactionSelect value={b.reactions} disabled={busy} onChange={(r) => act(() => table.arenaReactions(r))} />}
         {story && !b.over && b.seats?.length > 1 && (
@@ -481,6 +482,57 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
             </button>
           ))}
         </div>
+      )}
+    </section>
+  );
+}
+
+/** While the others choose: what one's own will do, action by action. The server plays it when it can. */
+function Ahead({ x, b, campaignId, busy, aim, onAim, foes, save }) {
+  const [panel, setPanel] = useState(null);
+  const g = groupOptions({ options: x.options });
+  const name = b.me.mons.find((m) => m.id === x.mon)?.name ?? "";
+  const nameOf = (id) => b.me.mons.find((m) => m.id === id)?.name ?? b.names?.[id] ?? id;
+  const had = x.choices.map(unbooked);
+  const send = (choice) => save([...had, choice]);
+  const tool = (k, text, list) => list.length > 0 && <button aria-expanded={panel === k} onClick={() => setPanel(panel === k ? null : k)}>{text}</button>;
+  return (
+    <section className="pk-choices pk-ahead" aria-label={`Scegli in anticipo per ${name}`}>
+      <h3>{aheadText(x, b.round, name)}</h3>
+      {x.dropped && <p className="pk-note" role="status">La mossa prenotata non è partita: {x.dropped}. Scegli di nuovo.</p>}
+      {had.length > 0 && (
+        <>
+          <ol className="pk-booked">{x.choices.map((c, i) => <li key={i}>{bookedText(c, nameOf)}</li>)}</ol>
+          <div className="row-actions pk-tools">
+            {had.length > 1 && <button disabled={busy} onClick={() => save(had.slice(0, -1))}>Togli l&apos;ultima</button>}
+            <button disabled={busy} onClick={() => save([])}>Annulla la prenotazione</button>
+          </div>
+        </>
+      )}
+      {!had.length && <p className="muted">Non serve aspettare: parte da sola quando tocca a {name}, o subito se può. Se {name} viene ferito o il bersaglio non c&apos;è più, te lo richiedo.{b.reactions === "chiedi" && " Con «Quando viene attaccato» qui sotto puoi decidere anche come si difende da solo."}</p>}
+      {x.options.length > 0 && (
+        <>
+          {had.length > 0 && <p className="muted">E poi? Puoi aggiungere un&apos;altra azione, che costa un successo in più, oppure finire il round.</p>}
+          {foes.length > 1 && (
+            <fieldset className="pk-aim">
+              <legend>Contro chi</legend>
+              {foes.map((f) => <button key={f.id} type="button" aria-pressed={f.id === aim} onClick={() => onAim(f.id)}>{f.name}</button>)}
+            </fieldset>
+          )}
+          <div className="pk-moves">{g.moves.map((o) => <MoveButton key={`${o.type}-${o.move}`} o={o} busy={busy} send={send} aim={aim} nameOf={nameOf} campaignId={campaignId} />)}</div>
+          <div className="row-actions pk-tools">
+            {g.pace.map((o) => <button key={o.type} disabled={busy} onClick={() => send(choiceOf(o))}>{o.type === "hold" ? "Trattieni l'azione" : "Finisci il round"}</button>)}
+            {tool("bench", "Cambia", g.switches)}
+            {tool("extras", "Manovre", g.extras)}
+          </div>
+          {panel === "bench" && <Bench list={g.switches} b={b} busy={busy} send={send} />}
+          {panel === "extras" && (
+            <div className="pk-moves">{g.extras.flatMap((o) => (o.targets ?? []).map((t) => {
+              const [title, what] = extraText(o, nameOf(t));
+              return <button key={`${o.type}/${t}`} className="pk-choice" disabled={busy} onClick={() => send(choiceOf(o, { target: t }))}><strong>{title}</strong><small>{what}</small></button>;
+            }))}</div>
+          )}
+        </>
       )}
     </section>
   );

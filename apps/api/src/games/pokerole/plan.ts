@@ -57,11 +57,13 @@ export const PlanSchema = z.object({
   minuti: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.coerce.number().nullable().catch(null).transform((n) => (n === null ? null : Math.max(0, Math.round(n))))).default(null),
   fino_a: S(20).catch("").default(""),
   ore: z.coerce.number().catch(0).transform((n) => Math.min(24 * 14, Math.max(0, Math.round(n)))).default(0),
-  incontro: maybe(z.object({ chi: Text(160), specie: List(Text(60), 3), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge })),
+  incontro: maybe(z.object({ chi: Text(160), specie: List(Text(60), 3), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, perche_livello: S(200).catch("").default(""), obbligata: Bool, campo: Challenge })),
   /** `presentazione` and `battuta`: who the challenger is and what they say, for the telling and for the page. */
-  lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, obbligata: Bool, campo: Challenge,
+  lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, perche_livello: S(200).catch("").default(""), obbligata: Bool, campo: Challenge,
     /** An official challenge (league.ts). */
     gara: z.enum(CUPS).nullable().catch(null).default(null), medaglia: S(80).catch("").default(""), tipo: S(40).catch("").default(""), doppia: Bool })),
+  /** With three trainers or more: another battle at the same time, for some of them. Without `avversario` they are wild ones. */
+  secondo_fronte: maybe(z.object({ chi: Text(160), avversario: S(120).catch("").default(""), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, perche_livello: S(200).catch("").default(""), obbligata: Bool, campo: Challenge })),
   /** A beauty contest (contest.ts) opens for these. */
   concorso: maybe(z.object({ chi: Text(160), nome: S(80).catch("").default(""), categoria: z.enum(CATEGORIES), livello: Level, rivali: List(Text(60), 3) })),
   /** Who is out of the Ball at the end of the turn, for the trainers for whom it has changed. */
@@ -142,6 +144,7 @@ export function wrong(plan: Plan, players: string[], past: Told, rolled: boolean
   }
   if (plan.fatti.every((f) => repeatedIn(f, past).share >= 0.6)) return "tutti i fatti ripetono cose già dette in <recenti>: fai succedere qualcosa di nuovo";
   if (plan.lotta && !(plan.lotta.presentazione && plan.lotta.battuta)) return `in "lotta" mancano "presentazione" e "battuta": ${plan.lotta.avversario} va presentato, con una frase di sfida`;
+  for (const [where, x] of [["incontro", plan.incontro], ["lotta", plan.lotta], ["secondo_fronte", plan.secondo_fronte]] as const) if (x && !x.perche_livello) return `in "${where}" manca "perche_livello": decidi quanto deve essere difficile questo scontro e scrivi il motivo`;
   const animal = animalIn([...plan.fatti, ...plan.dettagli, ...plan.pokemon.map((p) => p.gesto), plan.chiusura, plan.invito].join("\n"));
   if (animal) return `c'è un animale comune («${animal}»): in questo mondo non esistono, al suo posto metti un Pokémon adatto, con il suo nome`;
   return null;

@@ -1,3 +1,4 @@
+import { expected } from "./opponent";
 import { seal, sealBonus, sealDice, sealNeed, type Seal } from "./capture";
 import { TYPES, type ItemEntry, type MoveEntry, type SpeciesEntry } from "./data";
 import { coverage, abilityFx, heldFx, moveFx, remedy, SCENE, type Coverage, type FieldKind, type Hazard, type MoveFx, type Op, type Passive, type Remedy, type Special, type Stat, type Trait, type Status, type Terrain, type Weather } from "./effects";
@@ -161,6 +162,9 @@ export interface Mon {
   flinched: number;
   yawn: number; wish: number;
   /** Ranks above its trainer's, two at most; and whether it listens, this round. */
+  /** One alone against many: actions a round that cost it nothing, and those left. */
+  boss?: { extra: number; left: number };
+  bulky?: boolean;
   gap?: number; heard?: { round: number; listens: boolean };
   /** A wild one that has left for good: chased away, run off, caught. */
   gone?: boolean;
@@ -328,7 +332,7 @@ export interface Aim { id: string; damage: number | null; eff: number | null; al
 
 type Task =
   | { t: "start" } | { t: "round" } | { t: "next" } | { t: "end" } | { t: "after_end" }
-  | { t: "turn"; mon: string }
+  | { t: "back"; mon: string } | { t: "turn"; mon: string }
   | { t: "ambush"; mon: string }
   | { t: "roll"; play: Play }
   | { t: "react"; play: Play; mon?: string }
@@ -384,6 +388,15 @@ export interface Choice {
   soft?: Soft[];
 }
 
+/** What one will do in that round, action by action, as long as things stay as they were when it was chosen. */
+export interface Booking {
+  round: number; choices: Choice[];
+  /** The first one in front and the pain at the time: with another one there, or in worse shape, it is asked again. */
+  foe: string | null; pain: number;
+  /** Why it was not played, for its trainer. */
+  dropped?: string;
+}
+
 export interface Event {
   round: number;
   kind: "round" | "roll" | "hit" | "heal" | "faint" | "enter" | "status" | "info" | "over";
@@ -420,6 +433,10 @@ export interface Battle {
   falls?: { mon: string; side: Side; round: number; avenged?: boolean }[];
   /** Items used up so far. */
   spent?: { item: string; side: Side }[];
+  /** Actions chosen ahead, by Pokémon (arena.ts plays them). An empty list: taken back. */
+  booked?: Record<string, Booking>;
+  /** Of this round: those who have played before a companion who came first, and are skipped when it is their turn. */
+  ahead?: string[];
   tasks: Task[];
   ask: Ask | null;
   over: { winner: Side | null; why: string } | null;
@@ -441,6 +458,9 @@ export interface MonInput {
   status?: Status[];
   /** Ranks above its trainer's (growth.ts). */
   gap?: number;
+  /** Against several players (balance.ts): times its HP, and how many actions a round cost it nothing. */
+  bulk?: number;
+  boss?: number;
 }
 export interface TeamInput {
   name: string; trainer: Trainer | null; mons: MonInput[]; bag?: Team["bag"];
@@ -516,13 +536,16 @@ function makeMon(i: MonInput, side: Side, team: number, book: Book, settings: Po
   const stats = pokemonStats(p, s, settings);
   const fx = i.ability ? book.abilities[i.ability]?.fx : null;
   const willMax = stats.will + (fx?.will ?? 0);
+  if (i.bulk) stats.hp = Math.max(1, Math.round(stats.hp * i.bulk));
+  const guess = guessed(s, p.rank, settings);
+  if (i.bulk) guess.hp = Math.max(1, Math.round(guess.hp * i.bulk));
   if (fx?.strength_by_rank) stats.attributes.forza! += rankIndex(p.rank) >= rankIndex("esperto") ? 2 : 1;
   const status = Object.fromEntries((i.status ?? []).map((k) => [k, { n: STARTS[k] ?? 1, got: 0 }]));
   return {
     id: i.id, side, team, name: p.nickname || s.full_name, species: s.full_name, types: s.types as PkType[], portrait: s.portrait, sprite: s.sprite, rank: p.rank, nature: p.nature, weight: s.weight_kg ?? 0,
     happiness: p.happiness, loyalty: p.loyalty, stats, moves: p.moves.filter((m) => book.moves[m]), ability: i.ability, held: i.held,
     hp: i.hp ?? stats.hp, max: stats.hp, will: i.will ?? willMax, will_max: willMax,
-    guess: guessed(s, p.rank, settings),
+    guess, ...(i.boss ? { boss: { extra: i.boss, left: i.boss } } : {}), ...(i.bulk && i.bulk >= 1.5 ? { bulky: true } : {}),
     init: 0, score: stats.initiative + (i.held ? (book.items[i.held]?.fx?.initiative ?? 0) : 0),
     acts: 0, done: false, hold: false, used: [], before: [], ever: [], last: null, times: {}, dodges: 0, clashed: false, reacted: 0, unready: 0,
     status, up: {}, down: {}, own: {}, stack: {}, blur: 0, marks: {}, disabled: null, torment: [], pain_off: 0, luck: false, fate: false, fated: false, lock: 0, boosted: null,
@@ -1195,10 +1218,8 @@ export class Engine {
 
   // ---------- the loop ----------
 
-  /** `team`: whose choice it is. */
-  choose(team: number, c: Choice) {
-    const a = this.b.ask;
-    if (!a || a.team !== team) throw new Error("bad_request: non tocca a te scegliere");
+  /** The option a choice is about, if it can be made as things stand. */
+  pick(a: Ask, c: Choice): Option {
     const o = a.options.find((x) =>
       x.type === c.type && (!("move" in x) || x.move === c.move) && (!("to" in x) || (x.to === c.to && x.when === (c.when ?? "now"))) && (x.type !== "step" || x.way === (c.way ?? x.way)) && (!("item" in x) || (x.item === c.item && (!("targets" in x) || ("why" in x && !!x.why) || x.targets.includes(c.target ?? "")))) && (x.type !== "will" || x.use === c.use));
     if (!o) throw new Error("bad_request: questa scelta non è possibile adesso");
@@ -1210,8 +1231,16 @@ export class Engine {
       if (o.max && new Set(c.at).size > o.max) throw new Error(`bad_request: al massimo ${o.max} bersagli`);
     }
     if (o.type === "move" && c.mode !== undefined && !o.modes?.some((x) => x.id === c.mode)) throw new Error("bad_request: questa variante non è possibile");
+    if (o.type === "form" && !o.modes.some((x) => x.id === c.mode)) throw new Error("bad_request: scegli cosa cambiare");
+    return o;
+  }
+
+  /** `team`: whose choice it is. */
+  choose(team: number, c: Choice) {
+    const a = this.b.ask;
+    if (!a || a.team !== team) throw new Error("bad_request: non tocca a te scegliere");
+    const o = this.pick(a, c);
     if (o.type === "form") {
-      if (!o.modes.some((x) => x.id === c.mode)) throw new Error("bad_request: scegli cosa cambiare");
       if (/^(mega|tera|max|legame):/.test(c.mode!)) this.empower(this.mon(a.mon!), c.mode!);
       else this.reshape(this.mon(a.mon!), c.mode!);
       if (this.b.over) this.b.ask = null;
@@ -1235,6 +1264,68 @@ export class Engine {
         this.push({ t: "roll", play });
       }
     } else if (o.type === "switch") this.sent(team, o.to);
+    this.run();
+  }
+
+  /** What this one's blows would do to that one, on average, and the dice to land them (balance.ts). */
+  threats(m: Mon, t: Mon): { move: string; dice: number; minus: number; hp: number }[] {
+    return m.moves.flatMap((id) => {
+      const move = this.book.moves[id]!;
+      const a = move.category === "supporto" ? null : this.aim(m, move);
+      const d = a && this.damageDice(m, t, move, false);
+      return a && d ? [{ move: id, dice: a.dice, minus: a.minus, hp: (move.fx.repeat > 1 ? 1.5 : 1) * expected({ damage: d.fixed ?? d.dice, eff: this.against(m, t, move, { seen: true }) }, move) }] : [];
+    });
+  }
+  /** The round a choice made now is for: the next one, when this one is over for it. */
+  roundOf(m: Mon): number {
+    return this.b.round + (this.out(m) ? 1 : 0);
+  }
+  /**
+   * What this one could choose if it were its turn, after `queued`: asked of a copy, nothing happens here.
+   * null = nothing can be chosen ahead: it sleeps, it is busy with something, or it may not listen.
+   */
+  foresee(id: string, queued: Choice[] = []): Ask | null {
+    const now = this.b.mons[id];
+    if (!now || this.b.over || !this.inField(now) || (now.gap ?? 0) > 1 || now.status.sonno || now.status.tentennamento || now.recharge > 0 || now.charge || now.frenzy) return null;
+    const e = new Engine(JSON.parse(JSON.stringify({ ...this.b, booked: undefined })) as Battle, this.book, randomDice(Math.random));
+    const m = e.mon(id);
+    if (e.out(m)) Object.assign(m, { acts: 0, used: [], times: {}, done: false });
+    m.hold = false;
+    for (const c of queued) {
+      if (c.type !== "hold") m.acts += Math.max(1, c.hits ?? 1);
+      if (c.move) m.used.push(c.move);
+    }
+    if (m.acts >= MAX_ACTIONS) return null;
+    m.heard = { round: e.b.round, listens: true };
+    e.b.ask = null;
+    e.askAct(m);
+    return e.b.ask;
+  }
+  /** Companions who may play before the one who has to choose: nobody of the other side comes in between. */
+  beside(): Mon[] {
+    const a = this.b.ask;
+    if (a?.kind !== "act" || a.side !== 0 || !a.mon || this.b.ambushed) return [];
+    const order = this.order();
+    const at = order.findIndex((m) => m.id === a.mon);
+    if (at < 0) return [];
+    const out: Mon[] = [];
+    for (const m of [...order.slice(at + 1), ...order.slice(0, at)]) {
+      if (this.out(m) || this.b.ahead?.includes(m.id)) continue;
+      if (m.side !== 0) break;
+      // Those before it in the order have to wait for the others to play again.
+      out.push(m);
+    }
+    return out;
+  }
+  /** One of those plays now; then it is again up to whoever was choosing. */
+  overtake(id: string) {
+    const a = this.b.ask;
+    if (!a?.mon || !this.beside().some((m) => m.id === id)) throw new Error("bad_request: non può agire adesso");
+    this.b.ask = null;
+    (this.b.ahead ??= []).push(id);
+    this.b.turn++;
+    this.mon(id).hold = false;
+    this.push({ t: "turn", mon: id }, { t: "back", mon: a.mon });
     this.run();
   }
 
@@ -1275,6 +1366,11 @@ export class Engine {
       case "round": return this.newRound();
       case "next": return this.nextTurn();
       case "turn": return this.turn(this.mon(t.mon));
+      case "back": {
+        const m = this.mon(t.mon);
+        this.b.turn++;
+        return this.out(m) || !this.inField(m) ? undefined : this.turn(m);
+      }
       case "ambush": return this.askAct(this.mon(t.mon), true);
       case "roll": return this.rollPlay(t.play);
       case "react": return this.askReact(t.play, t.mon);
@@ -1363,6 +1459,8 @@ export class Engine {
     }
     b.round++;
     b.last = null;
+    delete b.ahead;
+    for (const m of Object.values(b.mons)) if (m.boss) m.boss.left = m.boss.extra;
     delete b.ambushed;
     this.say("round", `Round ${b.round}`);
     for (const t of b.teams) Object.assign(t, { acts: 0, swaps: 0, moved: false, flee: false, next: {} });
@@ -1431,7 +1529,14 @@ export class Engine {
     // The one after who played last, who may have fallen since.
     const last = b.last === null ? null : this.mon(b.last);
     const at = last ? order.filter((m) => m.id === last.id || this.before(m, last) < 0).length - 1 : -1;
-    const next = [...order.slice(at + 1), ...order.slice(0, at + 1)].find((m) => !this.out(m))!;
+    const turns = [...order.slice(at + 1), ...order.slice(0, at + 1)].filter((m) => !this.out(m));
+    // Who has already played before its turn is passed over once.
+    let next = turns[0]!;
+    for (const m of turns) {
+      next = m;
+      if (!b.ahead?.includes(m.id)) break;
+      b.ahead = b.ahead.filter((id) => id !== m.id);
+    }
     b.last = next.id;
     b.turn++;
     this.push({ t: "turn", mon: next.id }, { t: "next" });
@@ -1441,6 +1546,12 @@ export class Engine {
   }
 
   private turn(m: Mon) {
+    // One alone against many: some of its actions cost it nothing.
+    if (m.boss && m.boss.left > 0 && m.acts > 0) {
+      m.boss.left--;
+      m.acts--;
+      m.used = [];
+    }
     if (m.status.tentennamento) {
       delete m.status.tentennamento;
       m.acts++;

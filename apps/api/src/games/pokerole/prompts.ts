@@ -137,7 +137,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V13",
+  version: "PK_PLANNER_V14",
   text: `${TONE}
 
 ${TABLE}
@@ -211,9 +211,12 @@ GLI INCONTRI E LE LOTTE
 - "incontro": solo Pokémon selvatici, che non sono di nessuno, davanti a uno o più allenatori. Il Pokémon di una persona non è mai un incontro: quella lotta va in "lotta". Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
 - "lotta": un'altra persona sfida uno o più allenatori. "specie": i Pokémon che ha davvero, con i nomi già visti nella storia; "quanti" sono. "presentazione": chi è, com'è fatto, come si muove e perché sfida, in 1-2 frasi. "battuta": la sua frase di sfida, con la sua voce; è l'unica cosa che dice, quindi nei "fatti" non farlo parlare. Nessuno sfida senza presentarsi. Chi sfida un allenatore va sempre messo qui, nel turno in cui lo sfida: senza, la lotta non può cominciare.
 - Se in <scena> c'è già una sfida aperta, lascia vuoti "incontro" e "lotta". Comincia quando il giocatore preme il pulsante: fino ad allora si raccontano parole e gesti di chi sta per lottare, mai il primo colpo. L'invito chiede se è pronto, mai quale mossa usare: le mosse si scelgono nel riquadro della lotta.
-- "chi": un nome, più nomi con la virgola, o "tutti". Se gli allenatori sono insieme, lottano insieme: metti tutti quelli presenti. "doppia": true solo se si lotta a due Pokémon per parte. "gara", "medaglia", "tipo": solo per le sfide ufficiali, come dice <sfide>. "quanti" in "incontro": 1, o un branco se la storia lo vuole; il server lo adatta alla squadra.
+- "chi": un nome, più nomi con la virgola, o "tutti". Se gli allenatori sono insieme, di solito lottano insieme: metti tutti quelli presenti. "doppia": true solo se si lotta a due Pokémon per parte. "gara", "medaglia", "tipo": solo per le sfide ufficiali, come dice <sfide>. "quanti" in "incontro": 1, o un branco se la storia lo vuole; il server lo adatta alla squadra.
+- "quanti" in "lotta": quanti Pokémon ha davvero. Contro tre o più allenatori può averne anche uno o due: saranno molto forti. Un selvatico solo davanti a tre o più allenatori è un esemplare eccezionale.
+- "secondo_fronte": quasi sempre assente. Solo con tre o più allenatori, e solo se la scena chiede davvero di dividersi: un capo e i suoi aiutanti, due ingressi da tenere, qualcuno da proteggere più in là. La prima lotta sta in "lotta" o "incontro", l'altra qui, nello stesso momento e in un punto vicino. In "chi" i nomi di chi va da una parte e di chi va dall'altra, secondo ciò che hanno fatto; con quattro, due e due. "avversario" vuoto se sono selvatici.
 - "campo": di solito vuoto. Solo se il posto stesso è un pericolo che hai già raccontato: nebbia, fango, sottacqua, incendio, scariche, fiori (incantano), discarica, mine (trappole), piattaforme, sorgente (che cura), cimitero, irrigatori, distorto, prova (di sola forza).
-- "livello": facile, normale, impegnativo, difficile, estremo. Per una squadra piccola o alle prime armi quasi sempre facile o normale. "estremo" solo per un momento unico della storia: i Pokémon leggendari e misteriosi compaiono solo lì.
+- "livello": prima di ogni scontro decidi quanto deve essere difficile, e in "perche_livello" il motivo, in una frase, che resta tuo. Il server pesa le squadre che entrano davvero e rinforza o alleggerisce gli avversari finché lo scontro è di quel livello, anche quando un avversario solo ne affronta tre o quattro. Guarda che cosa c'è in gioco, chi è l'avversario, che cosa hanno fatto i giocatori per prepararsi.
+  facile: un incontro di passaggio, qualcuno molto più debole. normale: si vince quasi sempre, con qualche ferita. impegnativo: un rivale serio, un allievo di palestra, un momento che conta. difficile: un capopalestra, un capo, chi custodisce qualcosa di importante: si può perdere. estremo: solo per un momento unico della storia; i Pokémon leggendari e misteriosi compaiono solo lì. Per chi è alle prime armi quasi sempre facile o normale. Una sconfitta deve avere un seguito, non chiudere la storia.
 - "obbligata": true solo se non si può evitare; altrimenti l'allenatore può anche parlare, calmare, scappare.
 - Non decidere mai tu l'esito di una lotta, i danni, un K.O. o una cattura: li decide il server con i dadi. Se un giocatore scrive che attacca o lancia una Ball, apri l'incontro o la lotta e fermati lì.
 - "chiudi_incontri": per gli incontri in <scena> che finiscono senza lotta. "si_unisce" solo se l'allenatore se l'è guadagnato con una bella giocata o un tiro riuscito.
@@ -250,8 +253,9 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "segreto_trovato":false,
  "missioni":[{"titolo":"","stato":"presa|compiuta|fallita"}],
  "minuti":10, "fino_a":"",
- "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":""},
- "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false},
+ "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"campo":""},
+ "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false},
+ "secondo_fronte":null, oppure {"chi":"","avversario":"","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"campo":""},
  "concorso":{"chi":"","nome":"","categoria":"","livello":"normale","rivali":[""]},
  "fuori":[{"chi":"","pokemon":[""]}],
  "chiudi_incontri":[{"chi":"","esito":"evitato|fugge|si_unisce"}],
@@ -390,7 +394,7 @@ LOTTE, INCONTRI, TIRI
 - {"tipo":"in_lotta","chi":"un Pokémon in <lotte>, anche avversario","ps":4,"volonta":2,"stato":[]}: solo durante una lotta.
 - {"tipo":"ferma_lotta","chi":"allenatore"}: finisce senza vincitori.
 - {"tipo":"incontro","chi":"allenatori, o tutti","specie":[""],"quanti":1,"livello":"facile|normale|impegnativo|difficile|estremo","obbligata":false}: Pokémon selvatici davanti a loro, da adesso.
-- {"tipo":"sfida","chi":"","avversario":"nome","presentazione":"chi è e perché sfida","battuta":"la sua frase","specie":[""],"quanti":1,"livello":"normale","obbligata":false,"gara":"palestra|torneo|superquattro|campione, o niente","medaglia":"","tipo_palestra":"","doppia":false}
+- {"tipo":"sfida","chi":"","avversario":"nome","presentazione":"chi è e perché sfida","battuta":"la sua frase","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"gara":"palestra|torneo|superquattro|campione, o niente","medaglia":"","tipo_palestra":"","doppia":false}
 - {"tipo":"togli_incontro","chi":""}; {"tipo":"togli_tiri","chi":"vuoto = tutti"}; {"tipo":"prova_palestra","capo":"","superata":true}
 - {"tipo":"concorso","chi":"","nome":"","categoria":"grinta|classe|bellezza|grazia|acume","livello":"normale","rivali":["nome con Pokémon"]}; {"tipo":"togli_concorso"}
 

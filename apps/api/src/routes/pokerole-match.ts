@@ -123,7 +123,7 @@ const AdminBody = z.discriminatedUnion("do", [
   z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("stop"), trainer: Id }), z.object({ do: z.literal("auto"), trainer: Id, on: z.boolean() }), z.object({ do: z.literal("direct"), text: Said.max(600) }), z.object({ do: z.literal("god"), text: Said }), ...TurnActs,
 ]);
 const BattleBody = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("choose"), seq: Seq, choice: Chosen }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),
+  z.object({ do: z.literal("choose"), seq: Seq, choice: Chosen }), z.object({ do: z.literal("book"), mon: Id, choices: z.array(Choice).max(5) }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),
   z.object({ do: z.literal("ball"), seq: Seq, item: Id, target: Id.optional() }), z.object({ do: z.literal("auto"), on: z.boolean() }), z.object({ do: z.literal("close"), seq: Seq }),
 ]);
 /** The last message the page already has. */

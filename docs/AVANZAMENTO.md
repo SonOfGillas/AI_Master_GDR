@@ -1836,3 +1836,15 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - Corretto durante le prove, in Pokérole: un allenatore volava «con le sue ali» e un altro agiva anche se la sua condizione non si era avverata.
 - Non visto dal vivo, ma coperto dai test: il racconto riscritto perché dimentica qualcuno, e l'aggiunta fatta dal server.
 - API: 497 test. La pagina non cambia.
+
+## Pokérole: lotte in tre o quattro, e difficoltà decisa prima
+
+**Stato:** fatto e provato in locale. Regole nel capitolo 26 di `PIANO_POKEROLE.md`. API da pubblicare.
+
+- Mosse prenotate, ordine libero fra compagni vicini nell'iniziativa, due fronti in parallelo, boss.
+- Nuovo modulo `balance.ts`: stima della vittoria prima della lotta e taratura degli avversari sul livello deciso dal Master. `PK_PLANNER_V14`, con `perche_livello` e `secondo_fronte`. Le chiamate durante la lotta non cambiano.
+- Pagina: «Scegli in anticipo» per chi aspetta, compagni che hanno già scelto, avviso per i boss.
+- Verifica su tre giocatori contro un PNG: vittorie 81, 62, 51 e 36% per normale, impegnativo, difficile ed estremo, su circa 205 lotte per livello.
+- Prove con il modello vero: tre contro un PNG, giocata fino in fondo; quattro giocatori divisi in due lotte nello stesso turno, entrambe finite; una sfida rifiutata dal PNG per ragioni sue.
+- Corretto durante le prove: con tre giocatori un PNG riceveva più Pokémon di quelli decisi dal Master; tre selvatici «facili» restavano troppo forti per una squadra al rango minimo.
+- Non visto dal vivo: un PNG con un solo Pokémon contro tre e il branco alleggerito, coperti dai test.
