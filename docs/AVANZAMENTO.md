@@ -1851,7 +1851,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## Pokérole: interpretare durante la lotta e chat nuova (28/12/2026)
 
-**Stato:** fatto e provato in locale. Regole nel capitolo 27 di `PIANO_POKEROLE.md`. API da pubblicare.
+**Stato:** fatto e provato in locale. Regole nel capitolo 27 di `PIANO_POKEROLE.md`. API pubblicata il 28/12/2026 (versione `f91c597b`). La pagina arriva con il push.
 
 - Battute e gesti che entrano nel racconto del round.
 - Tentativi che non sono mosse, con la posta detta prima dei dadi.
