@@ -28,6 +28,7 @@ import { calledBalls, freshen, inWords, onlyFacts, PlanSchema, staysDown, Summar
 import { BATTLE, EVOLUTION, GOALS, GOD, NARRATOR, OOG, PLANNER, ROAD, SUMMARY } from "./prompts";
 import { abilityOf, knownMoves, label, pokemonStats, rankIndex, trainerStats, type Pokemon, type Spread, type Trainer } from "./rules";
 import { lastsText, movesNamed, outsideOf, shown, useText, type Use } from "./outside";
+import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
 import { aimless, idleRoll, mainName, purposesText, sameOne, settled, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
 import { called, company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
 import { activeText, boostOf, endLines, leaves, NO_STRETCH, SCENE_HOURS, sceneOver, SHORT, untilText, type Active, type Ended, type Stretch, type Why } from "./scenes";
@@ -1723,7 +1724,7 @@ export class PokeroleStory {
       block("azione", [action, correction].filter(Boolean).join("\n\n")),
     ];
     const rolled = checks.length > 0;
-    const plan = await askJson(this.h.llm, turn.id, "pk_planner", PLANNER, render(blocks), PlanSchema, { maxTokens: OUT.planner, temperature: 0.5 }, (p) => {
+    const plan = await askJson(this.h.llm, turn.id, "pk_planner", PLANNER, render(blocks), PlanSchema, { maxTokens: OUT.planner + Math.min(600, Math.max(0, acting.length - 2) * 200), temperature: 0.5 }, (p) => {
       const leader = p.lotta?.gara === "palestra" ? p.lotta.avversario : "";
       const key = leader && gymKey(gyms.find((g) => g.capo && samePerson(g.capo, leader))?.capo);
       if (key && turn.mode !== "opening" && !passed(trials, key) && facedAs(this.get("faced"), shortName(leader)) === undefined) {
@@ -1798,12 +1799,14 @@ export class PokeroleStory {
       const hurt = c.done && !ok && c.stakes?.hurt ? Math.min(3, c.stakes.hurt + (c.done.outcome === "disastro" ? 1 : 0)) : 0;
       return text ? [{ id: c.id, trainer: c.trainer, pokemon: c.pokemon, who: c.who, ok, word: OUTCOME[c.done!.outcome], text: `${text.replace(/[.\s]+$/, "")}.`, hurt }] : [];
     });
+    plan.giocate = inOrder(plan.giocate.filter((g) => ownerOf(g.chi, acting)));
     freshen(plan, past);
     plan.invito = effects.rename(safeInvite(plan.invito, secrets, [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n"), names));
     this.step(turn.id, "narrate");
-    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time, voices: cast.flatMap((c) => c.person ?? []).slice(0, 2) });
+    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time, acting, voices: cast.flatMap((c) => c.person ?? []).slice(0, 2) });
     // Not said again either: what the players wrote themselves. The last word goes back to them.
-    const cut = withInvite(cutRepeats(withoutAnimals(text), [...past, ...told(plays.map((m) => m.content))], true).text, names);
+    const clean = cutRepeats(withoutAnimals(text), [...past, ...told(plays.map((m) => m.content))], true).text;
+    const cut = withInvite(addForgotten(clean, acting, this.answers(plan).map((g) => ({ ...g, cosa_cambia: effects.rename(g.cosa_cambia) }))), names);
     // Hours of silence before this turn: it is a new session.
     const lastAt = this.sql.exec<{ at: string | null }>("SELECT max(finished_at) AS at FROM turns WHERE status = 'done' AND id < ?", turn.id).one().at;
     const silence = lastAt ? Date.parse(turn.started_at) - Date.parse(lastAt) : 0;
@@ -1986,7 +1989,7 @@ export class PokeroleStory {
     };
   }
 
-  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; time: { from: number; to: number }; voices: Person[] }): Promise<string> {
+  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; acting: string[]; time: { from: number; to: number }; voices: Person[] }): Promise<string> {
     const facts = [
       ...fx.outcomes.map((o) => `- TIRO di ${o.who}, ${o.word}. Questa è la conseguenza, e deve capirsi senza dubbi: ${o.text}`),
       ...plan.fatti.map((f) => `- ${fx.rename(f)}`),
@@ -2000,6 +2003,7 @@ export class PokeroleStory {
       ...fx.moves.filter((m) => !m.stop).map((m) => `- MOSSA: ${m.use.who} usa ${m.use.name}: ${m.ok ? `ci riesce. ${m.text}`.trim() : "non ci riesce"}`),
       ...plan.rifiuti.map((r) => `- ${r.chi} non può farlo: ${r.motivo}. Dillo con garbo, senza farlo accadere.`),
     ];
+    const ladder = fx.rename(ladderText(plan.giocate));
     const blocks = [
       block("squadre", c.players.map((p) => this.card(p, c.dex, c.settings, false, 0, this.outAfter(p, plan, c.players, c.dex))).join("\n")),
       block("scena", c.scene),
@@ -2010,6 +2014,7 @@ export class PokeroleStory {
       block("piano", [
         saySpan(c.time.from, c.time.to),
         plan.scena?.luogo ? `Luogo: ${plan.scena.luogo}.${plan.scena.meteo ? ` ${plan.scena.meteo}` : ""}` : "",
+        ...(ladder ? ["SCALETTA DELLE GIOCATE (succedono in quest'ordine: raccontale tutte, nominando chi le fa, ognuna con la reazione che ottiene):", ladder] : []),
         "Che cosa succede:", ...facts,
         plan.dettagli.length ? `Dettagli: ${plan.dettagli.join("; ")}` : "",
         plan.chiusura ? `Situazione aperta alla fine: ${fx.rename(plan.chiusura)}` : "",
@@ -2018,9 +2023,21 @@ export class PokeroleStory {
       // Last, so that it weighs more than what it changes.
       block("regia", firstLines(this.get("rules").filter((r) => r.voice).map((r) => `- ${r.text}`), LIMITS.rules)),
     ];
-    const text = (await this.h.llm("pk_narrator", NARRATOR.version, NARRATOR.text, render(blocks), { maxTokens: OUT.narrator, temperature: 0.9, turnId })).trim();
+    const tell = async (extra = "") => (await this.h.llm("pk_narrator", NARRATOR.version, NARRATOR.text, render(blocks) + extra, { maxTokens: OUT.narrator + Math.min(450, Math.max(0, c.acting.length - 2) * 150), temperature: 0.9, turnId })).trim();
+    let text = await tell();
+    // Nobody's play is forgotten.
+    const forgotten = text ? untold(text, c.acting) : [];
+    if (forgotten.length) {
+      const second = await tell(`\n\n<errore>\n${askAgain(forgotten, this.answers(plan))}\n</errore>`);
+      if (second && untold(second, c.acting).length < forgotten.length) text = second;
+    }
     if (!text) throw new Error("Il Master non ha scritto niente. Riprova");
     return text.replace(/^<\/?[a-z_]+>\s*|\s*<\/?[a-z_]+>$/g, "").replace(/\*\*/g, "");
+  }
+
+  /** What each player gets back: what their play changes, or why it cannot be done. */
+  private answers(plan: Plan) {
+    return [...plan.giocate, ...plan.rifiuti.map((r) => ({ chi: r.chi, cosa_cambia: `${r.chi} non può farlo: ${r.motivo}` }))];
   }
 
   // ---------- from the plan to the table ----------
@@ -2353,11 +2370,13 @@ export class PokeroleStory {
     if (mode === "opening") {
       return `Apri la storia: ${this.director.openingText()}. Presenta il luogo e la situazione, e fai entrare in scena ogni allenatore con i suoi Pokémon, senza farli parlare né decidere.`;
     }
+    // Long ones are shortened, so that the first to write is not left out.
+    const said = shareOut(plays.map((m) => m.content), (LIMITS.action - 700) * 3);
     return lastLines([
-      ...plays.flatMap((m) => {
+      ...plays.flatMap((m, i) => {
         const { pass, train } = metaOf(m);
         if (pass) return [`${m.display_name} questa volta non fa e non dice niente: resta dov'è, non inventargli gesti né parole.`];
-        return [`${m.display_name}: ${m.content}`, ...(train ? [this.sessionText(m.display_name ?? "", train)] : [])];
+        return [`${m.display_name}: ${said[i]}`, ...(train ? [this.sessionText(m.display_name ?? "", train)] : [])];
       }),
       ...(checks.length ? ["Tiri fatti:"] : []),
       ...checks.map((c) => `- ${c.who} ${c.purpose || c.label}: ${c.done ? `${OUTCOME[c.done.outcome]}${c.done.outcome === "disastro" ? " (succede qualcosa di peggio che non riuscire)" : c.done.outcome === "critico" ? " (ottiene qualcosa in più)" : ""}${this.decided(c)}` : "non ha tirato: va come va, senza danni"}`),

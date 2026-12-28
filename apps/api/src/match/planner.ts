@@ -9,6 +9,7 @@ import { CONDITIONS, type Condition } from "./attack";
 import type { Rng } from "../dice/rng";
 import { initiativeLines } from "./npcs";
 import { clip } from "./prep";
+import { ladderText } from "./ladder";
 import { readClock, sayTime } from "./clock";
 
 export type PlanMode = "always" | "auto" | "off";
@@ -53,7 +54,15 @@ export const TurnPlanSchema = z.object({
   /** After a roll: what each one changes now, something the players do not know yet (repeats.ts; 23/12/2026). */
   esiti_tiri: List(z.object({ chi: S(60), prova: S(100).default(""), esito: S(80).default(""), cosa_cambia: S(400).default("") }), 8),
   /** Every PC's play changes the scene, roll or not (Riccardo, 23/12/2026: "priorità assoluta"); checked in repeats.ts. */
-  giocate: List(z.object({ chi: S(60), cosa_cambia: S(400).default("") }), 8),
+  giocate: List(z.object({
+    chi: S(60), fa: S(160).catch("").default(""), cosa_cambia: S(400).default(""),
+    /** Its step in the turn (ladder.ts): the same number = together. */
+    quando: z.coerce.number().int().min(1).max(12).catch(1).default(1),
+    /** The PC whose roll it needs: told after it. */
+    aspetta: S(60).catch("").default(""),
+    /** Why this one alone cannot be done, when others act too. */
+    impossibile: S(300).catch("").default(""),
+  }), 14),
   /** A question to the players, out of the story, when the scene is stuck: something else here, or on to the next? */
   proposta: S(240).catch("").default(""),
   /** Every action of this turn waits for its roll: the Master asks the rolls first and narrates after (22/12/2026). */
@@ -279,13 +288,14 @@ const holds = (cond: string, outcomes: CheckOutcomes) => {
 };
 
 /** 11.2: before the narrator, the beats of the branches that did not happen are removed. */
-export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
+export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes, later: string[] = []): string {
+  const ladder = ladderText(plan.giocate);
   // While a roll is open, the Master's intent and what "may be revealed" would tell its outcome (23/12/2026).
   const waiting = plan.richieste_tiro.length > 0;
   const lines = [
     !waiting && plan.intento_scena && `Intento della scena: ${plan.intento_scena}`,
     plan.esiti_tiri.length ? `ESITI DEI TIRI (la novità di questo turno: racconta prima questi, chiaramente):\n${plan.esiti_tiri.map((e) => `  · ${e.chi}${e.prova ? `, ${e.prova}` : ""}${e.esito ? `: ${e.esito}` : ""}. Cosa cambia: ${e.cosa_cambia}`).join("\n")}` : "",
-    plan.giocate.length ? `COSA CAMBIA CON OGNI GIOCATA (deve vedersi nel racconto):\n${plan.giocate.map((g) => `  · ${g.chi}: ${g.cosa_cambia}`).join("\n")}` : "",
+    ladder ? `SCALETTA DELLE GIOCATE (succedono in quest'ordine: raccontale tutte, nominando chi le fa, ognuna con la reazione che ottiene):\n${ladder}` : plan.giocate.length ? `COSA CAMBIA CON OGNI GIOCATA (deve vedersi nel racconto):\n${plan.giocate.map((g) => `  · ${g.chi}: ${g.cosa_cambia}`).join("\n")}` : "",
     plan.dettagli.length ? `Dettagli nuovi, da usare solo se servono:\n${plan.dettagli.map((d) => `  · ${d}`).join("\n")}` : "",
     ...plan.battute.filter((b) => holds(b.condizione, outcomes)).map((b) => `- ${b.testo}`),
     plan.iniziative.length ? `INIZIATIVE DEI PNG (azioni vere, da raccontare per intero con ciò che cambiano):\n${initiativeLines(plan, outcomes).join("\n")}` : "",
@@ -295,6 +305,7 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes): string {
     plan.non_rivelare.length ? `Non rivelare: ${plan.non_rivelare.join("; ")}` : "",
     plan.continuita.length ? `Da non contraddire (i giocatori lo sanno già: non raccontarlo): ${plan.continuita.join("; ")}` : "",
     plan.richieste_tiro.length ? `Tiri da fare dopo questo messaggio: ${plan.richieste_tiro.map((r) => `${r.chi}, ${r.prova}${r.scopo ? ` (${r.scopo})` : ""}`).join("; ")}. Prima si tira, poi si racconta: non descrivere la giocata di chi deve tirare né il suo esito; al massimo mezza riga che dice che ci prova. La racconterai dopo il tiro, una volta sola. Non far capire che c'è qualcosa da scoprire.` : "",
+    later.length ? `Aspettano il tiro di un altro, e la loro giocata si racconta dopo: ${later.join(", ")}. Adesso non dire che cosa fanno.` : "",
     plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
     // An instruction, not a heading: on the 50-turn bench the narrator copied "Reazione dell'ambiente:" into the text.

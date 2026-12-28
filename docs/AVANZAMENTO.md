@@ -1824,3 +1824,15 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - Una sagoma entrata in scena senza scopo è stata segnalata al turno dopo, e il pianificatore l'ha legata alla trama.
 - Non visto dal vivo: tiro forzato fallito, fallimento critico, più giocatori insieme, una presenza che supera i 4 turni.
 - API: 488 test. Pagina: test e build superati.
+
+## Più giocatori nello stesso turno, in entrambi i giochi
+
+**Stato:** fatto e provato in locale. Regole nel capitolo 25 di `PIANO_POKEROLE.md`. API da pubblicare.
+
+- Nuovo modulo `match/ladder.ts`, comune ai due giochi: scaletta delle giocate, di chi è una giocata, chi è stato dimenticato nel racconto.
+- `PLANNER_TAIL_V19`, `NARRATOR_TAIL_V12`, `SINGLE_TAIL_V14`, `PK_PLANNER_V13`, `PK_NARRATOR_V8`.
+- Corretto in Call of Cthulhu: dopo un tiro il server non controllava più che le giocate rimaste in sospeso ricevessero risposta.
+- Prove con il modello vero, in locale, tre giocatori per gioco: ordine diverso da quello in cui hanno scritto, azioni in parallelo, una giocata che dipende dal tiro di un altro, condizioni non avverate, una giocata impossibile. In tutti i turni ogni giocatore ha avuto la sua risposta.
+- Corretto durante le prove, in Pokérole: un allenatore volava «con le sue ali» e un altro agiva anche se la sua condizione non si era avverata.
+- Non visto dal vivo, ma coperto dai test: il racconto riscritto perché dimentica qualcuno, e l'aggiunta fatta dal server.
+- API: 497 test. La pagina non cambia.

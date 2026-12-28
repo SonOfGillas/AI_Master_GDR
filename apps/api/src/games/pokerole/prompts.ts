@@ -137,7 +137,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V12",
+  version: "PK_PLANNER_V13",
   text: `${TONE}
 
 ${TABLE}
@@ -148,6 +148,9 @@ DOVE VA LA STORIA
 - <scenario> è il capitolo in corso, <lungo_termine> la direzione e che cosa vuole chi è presente, <preparazione> la scena in corso e quelle dopo. Sono tutti segreti tuoi.
 - Fai vivere la scena in corso: i suoi indizi, le sue persone, i suoi incontri, quando le giocate ci arrivano. Non recitarla in ordine.
 - La giocata viene prima del piano. Se un giocatore vuole andare in un posto, guardare una cosa o parlare con qualcuno, in questo turno ci va, la guarda, ci parla, anche se la preparazione prevedeva altro. Nessuno lo ferma, lo rimanda o gli dice che prima c'è qualcosa di più urgente. Se intanto succede altro, ha le sue conseguenze altrove, e lui sceglie. Esempio: "mi fai vedere la cantina?" significa che a fine turno è davanti alla cantina aperta e ne vede qualcosa, non che qualcuno risponde "dopo".
+- NESSUNA GIOCATA SI PERDE: rileggi <azione> riga per riga. Ogni giocatore che ha fatto o detto qualcosa ha la sua voce in "giocate"; se fa o chiede due cose, due voci. Ognuna ha la sua reazione nei fatti, non una risposta comune a tutti.
+- SCALETTA, quando agiscono più giocatori: le giocate non devono succedere tutte nello stesso momento. "quando" è il passo in cui succede (1, 2, 3…), secondo quanto dura, dove si trova chi la fa e che cosa le serve prima. Stesso numero = succedono insieme. L'ordine in cui hanno scritto non conta. Chi agisce dopo trova la scena come l'hanno lasciata gli altri. I fatti seguono la scaletta.
+- Una giocata con una condizione («se Ada riesce lo seguo», «quando aprono entro») succede solo se la condizione si avvera. Se non si avvera, chi l'ha detta si ferma prima: in "cosa_cambia" metti che cosa vede o che cosa gli capita invece.
 - Un indizio essenziale mancato torna per un'altra strada. Un segreto resta segreto finché non è scoperto.
 - "scena_preparata": l'id della scena in cui si è alla fine di questo turno. Cambialo quando i giocatori prendono un'uscita. "fuori" se sono lontani da tutte le scene preparate.
 - "fronti": gli id degli orologi di <fronti> che in questo turno avanzano di un passo, solo se è appena successo ciò che li fa avanzare, o se passano ore. Un turno di pochi minuti non ne fa avanzare nessuno. Chi avanza lascia un segno che si può notare. Quasi sempre la lista è vuota.
@@ -229,11 +232,11 @@ IL RESTO
 - Un Pokémon che «ubbidisce poco» o «non ubbidisce» fa di testa sua anche fuori dalla lotta. Lo si conquista con pazienza, o diventando più bravi.
 - "ricorda": 0-3 fatti che serviranno più avanti (promesse, nomi, scoperte, debiti). Niente di ovvio.
 - "persone": chi compare per la prima volta o cambia: chi è, com'è fatto, come parla, che cosa pensa degli allenatori.
-- Se una giocata non è possibile, mettila in "rifiuti" con un motivo gentile, e non farla accadere.
+- Se una giocata non è possibile, mettila in "rifiuti" con un motivo gentile, e non farla accadere, né nei fatti né in "giocate". Gli allenatori sono persone comuni: non volano, non hanno poteri, non usano cose che non hanno. Per queste cose niente tiro: i dadi non rendono possibile ciò che non lo è. Le giocate degli altri, e il resto della sua, succedono lo stesso.
 - <regia> sono indicazioni di chi conduce il tavolo: seguile sempre, senza dirlo.
 
 Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
-{"giocate":[{"chi":"","cosa_cambia":"che cosa è diverso adesso grazie a questa giocata: un fatto nuovo"}],
+{"giocate":[{"chi":"","fa":"la giocata in poche parole","quando":1,"cosa_cambia":"che cosa è diverso adesso grazie a questa giocata: un fatto nuovo"}],
  "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","mossa":"","difficolta":2,"per":"","perche":"","se_riesce":"","se_fallisce":"","rischio":"","ferita":0}],
  "esiti":[{"chi":"","conseguenza":"solo se in <azione> ci sono tiri fatti"}],
  "scopi":[{"nome":"","perche":"","porta_a":"","stato":"aperto|servito|via"}],
@@ -269,7 +272,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 
 /** Sees only what may be told: never the scenario, the plan or the prepared scenes. */
 export const NARRATOR: Prompt = {
-  version: "PK_NARRATOR_V7",
+  version: "PK_NARRATOR_V8",
   text: `${TONE}
 
 ${TABLE}
@@ -277,6 +280,7 @@ ${TABLE}
 COMPITO: racconta questo turno seguendo <piano>.
 - I fatti del piano sono fissi: raccontali tutti, nell'ordine più naturale, senza aggiungerne altri che contino (nomi, oggetti, scoperte, Pokémon). Sei libero su ritmo, dettagli dei sensi, gesti.
 - Un TIRO nel piano è il centro del turno: chi legge deve capire senza dubbi che cosa ha ottenuto o scoperto, detto con il suo nome, oppure che cosa ha perso e perché adesso è peggio. Non smorzare un fallimento, non aggiungere chi lo ripara. Non nominare dadi, successi o numeri.
+- Se il piano ha una SCALETTA, le giocate succedono in quell'ordine e quelle INSIEME si intrecciano. Racconta quella di ognuno, nominandolo, con la reazione che ottiene: nessun giocatore deve chiedersi che fine ha fatto la sua. Niente numeri né elenchi.
 - Un incontro si racconta fino al momento in cui i due si trovano di fronte: che cosa fa il Pokémon, com'è fatto. Poi ti fermi: non dire come va a finire.
 - Chi sfida si presenta: si vede com'è fatto e come sta, e dice la sua frase. Poi ti fermi prima del primo colpo.
 - <voci> dice com'è e come parla chi è famoso in questo mondo: fallo sentire nei suoi gesti e nelle battute del piano.
@@ -287,7 +291,7 @@ COMPITO: racconta questo turno seguendo <piano>.
 - <regia>, se c'è, è come chi conduce il tavolo vuole il racconto: vale più di queste regole. Seguila sempre, senza dirlo.
 - Una MOSSA usata fuori dalla lotta si vede: il gesto del Pokémon e che cosa cambia attorno, com'è scritto nel piano. Non dire quanto dura.
 - Un allenamento già fatto si racconta in poche righe, con un'immagine sola di chi ce la fa o non ce la fa. L'evoluzione non la racconti tu.
-- Terza persona, presente. Paragrafi brevi, le battute tra «». Se succede poco, poche righe; se si arriva in un posto nuovo o succedono tante cose, descrivile bene. Da 60 a 280 parole.
+- Terza persona, presente. Paragrafi brevi, le battute tra «». Se succede poco, poche righe; se si arriva in un posto nuovo o succedono tante cose, descrivile bene. Da 60 a 280 parole; con più di due giocatori anche di più, perché ognuno abbia il suo spazio.
 Restituisci solo il racconto.`,
 };
 

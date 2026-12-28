@@ -279,7 +279,7 @@ const PT_SCHEMA = `{"valutazione": {"esito": "procedi|rifiuta|difficile", "motiv
  "scopi": [{"nome": "persona o cosa secondaria", "perche": "string", "porta_a": "string", "stato": "aperto|servito|via"}],
  "attendi_tiri": false,
  "esiti_tiri": [{"chi": "nome del PG", "prova": "Persuade", "esito": "successo", "cosa_cambia": "il fatto nuovo che il tiro porta"}],
- "giocate": [{"chi": "nome del PG", "cosa_cambia": "che cosa è diverso nella scena dopo la sua giocata"}],
+ "giocate": [{"chi": "nome del PG", "fa": "la sua giocata in poche parole", "quando": 1, "cosa_cambia": "che cosa è diverso nella scena dopo la sua giocata", "aspetta": "", "impossibile": ""}],
  "iniziative": [{"chi": "nome del PNG", "ruolo": "aiuta|ostacola|per_se", "vuole": "il suo scopo", "fa": "azione concreta", "cosa_cambia": "che cosa di nuovo ne viene", "prova": "n1", "se_fallisce": "string", "prossimo_passo": "string", "passo_compiuto": false}],
  "fuori_scena": [{"chi": "nome del PNG della trama", "fa": "che cosa sta facendo intanto altrove", "passo_compiuto": false, "bloccato": ""}],
  "proposta": "",
@@ -308,6 +308,11 @@ const PT_SCHEMA_END = ` "azioni_png_party": [{"chi": "nome", "cosa_fa": "string"
  "mostra": ["etichetta esatta da <handout> o <mappe>"],
  "stile": {"apertura": "string", "chiusura": "string", "lunghezza": 5}}`;
 const PT_R12 = `0. PRIMA DI TUTTO, "giocate": una voce per ogni PG che in <azione> ha fatto o detto qualcosa (non per chi «non fa nulla»). In "cosa_cambia" scrivi che cosa è diverso nella scena dopo la sua giocata: un fatto concreto e NUOVO, che in <recenti> non c'è. Mai «l'infermiera ripete», «nessuno risponde», «non succede nulla», «resta fermo». Anche guardare, chiedere o esitare fa succedere qualcosa. Se la giocata aspetta un tiro, la sua voce la metti dopo, in "esiti_tiri". Il fatto nuovo è coerente con <scenario>, <memoria> e ciò che è già successo, e non svela segreti. Poi costruisci le battute su questi cambiamenti: il sistema rifiuta un piano in cui una giocata non cambia nulla.
+   - NESSUNA GIOCATA SI PERDE: rileggi <azione> e <giocate_in_sospeso> riga per riga. Se un giocatore fa o chiede due cose, sono due voci. Ognuna ha la sua reazione, non una risposta comune a tutti.
+   - SCALETTA, quando agiscono più giocatori: le giocate non devono succedere tutte nello stesso momento. In "quando" metti il passo in cui succede (1, 2, 3…), secondo quanto dura, dove si trova chi la fa e che cosa le serve prima: prima si apre la porta, poi si entra. Stesso numero = succedono insieme. L'ordine in cui i giocatori hanno scritto non conta. Chi agisce dopo trova la scena come l'hanno lasciata gli altri: scrivilo in "cosa_cambia". Le battute seguono la scaletta.
+   - "aspetta": se una giocata ha senso solo dopo il tiro di un altro PG, il nome di quel PG: non raccontarla ora in nessuna parte del piano, la ritroverai in <giocate_in_sospeso>. Altrimenti vuoto: chi può agire subito agisce subito.
+   - Una giocata con una condizione («se Ada riesce la seguo») succede solo se la condizione si avvera; altrimenti il PG si ferma prima, e in "cosa_cambia" metti che cosa vede o che cosa gli capita invece.
+   - "impossibile": se agiscono più giocatori e una sola giocata non si può fare, il motivo, detto con garbo a quel giocatore. Le altre succedono lo stesso.
 1. VALUTA LA GIOCATA prima di tutto, come farebbe un Master al tavolo:
    - "procedi": l'azione ha senso nella scena e il PG la può tentare.
    - "rifiuta": non c'entra niente con la scena, il PG non può farla (non è lì, non ha l'oggetto, non sa ciò che il giocatore sa), contraddice la storia o le regole, oppure decide per un altro giocatore. In "messaggio" scrivi, come Master fuori dalla storia e con garbo, perché non si può e cosa potrebbe fare invece. Le altre parti del JSON restano vuote tranne una battuta qualsiasi.
@@ -325,7 +330,7 @@ const PT_R12 = `0. PRIMA DI TUTTO, "giocate": una voce per ogni PG che in <azion
    - PRIMA IL TIRO, POI IL RACCONTO: se la giocata di un PG dipende da un tiro, le battute non raccontano né la giocata né il suo esito: chiedi il tiro solo a lui, e la giocata la racconterai dopo il tiro, una volta sola, con il suo esito. Racconta ora solo ciò che non dipende dai tiri. Nemmeno gli altri reagiscono come se fosse già andata bene o male: nessuno sente, si volta, si accorge o si lascia convincere prima dei dadi, né in "battute" né in "iniziative". Se tutte le azioni del turno aspettano un tiro e non c'è altro da raccontare, metti "attendi_tiri": true: il sistema chiede solo i tiri, e il racconto arriva dopo.
    - DOPO UN TIRO (in <azione> o in <recenti>, dopo l'ultima narrazione): per ogni tiro una battuta che dice chiaramente, con il nome del PG, cosa tentava, com'è andata e cosa comporta. Anche per i tiri dei PNG del party.
    - "esiti_tiri", obbligatorio dopo un tiro: una voce per ogni tiro appena fatto. In "cosa_cambia" scrivi il fatto NUOVO che il tiro porta, che in <recenti> non c'è ancora. Con un successo il PG ottiene ciò che voleva o un passo vero in quella direzione: chi viene convinto concede qualcosa (un'eccezione, un nome, un orario, una chiave, un'ammissione), chi osserva scopre qualcosa di utile. Se <recenti> ha già dato per sbaglio ciò che il tiro cercava, dai di più. Con un fallimento, un prezzo vero: nessuno interviene a rimettere le cose a posto, la minaccia non se ne va da sola, e alla fine del turno la situazione è peggiore di prima. Se c'è <posta_dei_tiri>, ciò che era DECISO PRIMA DEI DADI succede adesso, per intero: successo estremo o critico, in più un vantaggio preciso; fallimento critico o tiro forzato fallito, in più un secondo guaio. "cosa_cambia" lo leggono anche i giocatori: una frase chiara, senza segreti. Mai «risponde come prima», mai «non aggiunge altro». I segreti restano segreti: scegli una novità che i PG possono sapere.
-   - Racconta solo l'esito e ciò che ne segue: le altre azioni e battute dette prima del tiro hanno già avuto risposta.`;
+   - Racconta solo l'esito e ciò che ne segue: le altre azioni e battute dette prima del tiro hanno già avuto risposta, tranne quelle in <giocate_in_sospeso>, che la ricevono adesso.`;
 const PT_R2_COMBAT = `   - Se un nemico attacca un PG, va in "reazioni" con il valore d'attacco del nemico (da <scenario> o <regole>, altrimenti 50): il giocatore sceglie come reagire.`;
 const PT_R34 = `3. I PNG GIOCANO PER VINCERE. Ogni PNG, del party o della trama, si comporta come un giocatore al tavolo: ha un obiettivo, un piano a passi, le sue abilità, e fa tutto ciò che può per riuscirci. La sua agenda è in <piani_png>. PRIMA di decidere che cosa succede, in ogni situazione (dialogo, indagine, viaggio, tiro, lotta, inseguimento), chiediti per ognuno: dov'è adesso, che cosa sta facendo in questo momento, e come cambia il suo piano dopo la giocata dei PG? Poi fallo agire.
    - "iniziative": in OGNI turno almeno un PNG del party presente, di solito due PNG in tutto, fa di testa sua il passo ADESSO della sua agenda, adattato alla situazione: qualcosa qualcosa che cambia la scena. "fa" è un'azione con un verbo che lascia il segno: distrae il guardiano, apre la scatola in fondo, ferma il passante e gli chiede chi lo manda, traduce la riga, medica la ferita, tende la corda, chiude la porta a chiave, nasconde una lettera, manda a chiamare qualcuno. NON valgono: guardare, aspettare, tenere d'occhio, restare sulla porta, controllare l'ora, annuire, commentare, toccarsi una tasca. "cosa_cambia" è il fatto nuovo che ne viene.
@@ -420,7 +425,7 @@ export function plannerTail(p: PlannerPhase): Prompt {
     p.chase === "full" ? PT_CHASE_FULL : PT_CHASE_SHORT,
     PT_TAIL,
   ].join("\n");
-  return { version: `PLANNER_TAIL_V18:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
+  return { version: `PLANNER_TAIL_V19:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
 }
 
 /** Every part, as before the split: kept for the previews and the tests that read the whole task. */
@@ -428,7 +433,7 @@ export const PLANNER_TAIL_V2: Prompt = plannerTail({ combat: "full", chase: "ful
 
 /** 11.3: warm, free on words, bound to the plan. */
 export const NARRATOR_TAIL_V1: Prompt = {
-  version: "NARRATOR_TAIL_V11",
+  version: "NARRATOR_TAIL_V12",
   text: `${TABLE_RULES}
 
 COMPITO: scrivi la narrazione di questo turno seguendo <piano>, con le regole del tavolo.
@@ -447,6 +452,7 @@ COMPITO: scrivi la narrazione di questo turno seguendo <piano>, con le regole de
 - I proiettili non si schivano: chi viene mancato da un colpo d'arma da fuoco non lo schiva, il colpo va a vuoto; chi è sotto tiro può solo gettarsi al riparo.
 - Fai immedesimare i giocatori (Riccardo, 22/12/2026): descrivi con sensi e gesti ciò che è nuovo in questo turno. Il luogo e le persone già descritti in <recenti> non si descrivono più: <scena> serve a non sbagliare, non è da raccontare.
 - PRIORITÀ ASSOLUTA: per ogni giocata il piano dice che cosa cambia nella scena. Fallo accadere nel racconto, in modo che si noti: alla fine la scena non è più quella di prima.
+- Se il piano ha una SCALETTA, le giocate succedono in quell'ordine e quelle INSIEME si intrecciano. Nominale tutte, una per una, ognuna con la sua reazione: nessun giocatore deve chiedersi che fine ha fatto la sua. Il passaggio da una all'altra è naturale («intanto», «quando la porta cede»), senza numeri né elenchi.
 - Racconta bene la ruolata di ogni giocatore in <azione>: i suoi gesti e le sue parole, dentro la scena, e come reagiscono il mondo e le persone. Le sue battute di dialogo restano le sue (puoi correggerne la grammatica).
 - Prima il tiro, poi il racconto: la giocata di chi deve ancora tirare (lo dice il piano) non si racconta ora, né il suo esito: al massimo mezza riga che dice che ci prova. E nessuno reagisce come se fosse già riuscita o fallita.
 - Dopo un tiro: per ogni tiro in <azione>, <dadi> o in <recenti> dopo l'ultima narrazione, rendi chiaro, nominando il PG, cosa tentava, com'è andata e cosa comporta. Nessun tiro resta senza una conseguenza visibile. Chi legge capisce senza dubbi che cosa il PG ha ottenuto o scoperto, detto con il suo nome, oppure che cosa ha perso e perché adesso è peggio: non smorzare un fallimento e non aggiungere chi lo ripara.
@@ -643,7 +649,7 @@ export const ROLLABLES_V3: Prompt = {
  * stops and asks for the roll on a "TIRO:" line, which the server turns into a button for the player.
  */
 export const SINGLE_TAIL_V1: Prompt = {
-  version: "SINGLE_TAIL_V13",
+  version: "SINGLE_TAIL_V14",
   text: `COMPITO: scrivi la narrazione di questo turno in risposta a <azione>.
 - Se l'esito dell'azione è incerto e conta, non deciderlo: racconta fino al momento decisivo e chiedi il tiro. Il giocatore lo tira con il sistema e tu racconterai l'esito al turno dopo.
 - Per chiedere un tiro aggiungi in fondo una riga per tiro, esattamente così: TIRO: <nome del PG> | <prova>
@@ -664,6 +670,7 @@ export const SINGLE_TAIL_V1: Prompt = {
 - Segui le regole del tavolo in cima al prompt del Master.
 - Prima il tiro, poi il racconto: se la giocata dipende da un tiro, non raccontarla adesso; chiedi il tiro con lo scopo dopo «#» (TIRO: Ada | Persuade # per convincere l'infermiera) e la racconterai, una volta sola, quando c'è il risultato. Lo scopo dice cosa vuole ottenere il PG, mai cosa c'è da scoprire (mai «per notare che…»). Dopo il tiro rendi chiaro, nominando il PG, cosa tentava, com'è andata e cosa comporta.
 - PRIORITÀ ASSOLUTA: dopo ogni giocata di un giocatore la scena è cambiata in qualcosa di concreto e nuovo.
+- Se agiscono più giocatori, rispondi a ognuno, nominandolo, nell'ordine che ha più senso nel tempo: alcune giocate prima, altre dopo, altre insieme.
 - Racconta bene le ruolate dei giocatori dentro la scena. Descrivi solo ciò che è nuovo: niente di ciò che è in <recenti> si ripete, nemmeno con altre parole.
 - Un tiro riuscito dà al PG qualcosa che prima non aveva. Se la scena gira a vuoto, falla sbloccare o chiedi ai giocatori se vogliono fare altro qui o passare oltre.
 - Lunghezza adatta a quanto c'è da raccontare, senza un limite fisso: una o due righe per una reazione o un'azione in combattimento; circa 160–200 parole per un turno normale; di più per una scena nuova o una sequenza con tante azioni, tutte raccontate.

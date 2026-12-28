@@ -1,3 +1,4 @@
+import { ownerOf } from "../../match/ladder";
 import { z } from "zod";
 
 import { coverage, isRepeat, repeatedIn, samePerson, type Told } from "../../match/repeats";
@@ -23,7 +24,8 @@ const Bool = z.boolean().catch(false).default(false);
 const Bond = z.coerce.number().catch(0).transform((n) => Math.sign(Math.round(n))).default(0);
 
 export const PlanSchema = z.object({
-  giocate: List(z.object({ chi: Text(60), cosa_cambia: S(400).default("") }), 8),
+  /** `quando`: its step in the turn (match/ladder.ts); the same number = together. */
+  giocate: List(z.object({ chi: Text(60), fa: S(160).catch("").default(""), cosa_cambia: S(400).default(""), quando: z.coerce.number().int().min(1).max(12).catch(1).default(1) }), 14),
   tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: S(30).default(""), abilita: S(30).default(""), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default(""),
     /** Decided before the dice (stakes.ts): why it is worth a roll, what comes of it both ways. `rischio` is for the player to read. */
     perche: S(200).catch("").default(""), se_riesce: S(300).catch("").default(""), se_fallisce: S(300).catch("").default(""), rischio: S(140).catch("").default(""), ferita: z.coerce.number().int().catch(0).transform((n) => Math.min(2, Math.max(0, n))).default(0),
@@ -132,8 +134,9 @@ export function wrong(plan: Plan, players: string[], past: Told, rolled: boolean
   if (plan.tiri.length && !rolled) return null;
   if (!plan.fatti.length) return "\"fatti\" è vuoto: scrivi che cosa succede adesso";
   for (const p of players) {
-    if (plan.rifiuti.some((r) => samePerson(r.chi, p))) continue;
-    const g = plan.giocate.find((x) => samePerson(x.chi, p));
+    if (plan.rifiuti.some((r) => ownerOf(r.chi, players) === p)) continue;
+    const mine = plan.giocate.filter((x) => ownerOf(x.chi, players) === p);
+    const g = mine.find((x) => x.cosa_cambia && !STILL.test(x.cosa_cambia) && coverage(x.cosa_cambia, past) < 0.6) ?? mine[0];
     if (!g?.cosa_cambia) return `in "giocate" manca ${p}: scrivi che cosa cambia nella scena con la sua giocata, e mettilo nei fatti`;
     if (STILL.test(g.cosa_cambia) || coverage(g.cosa_cambia, past) >= 0.6) return `la giocata di ${p} lascia la scena com'era («${g.cosa_cambia}»): serve un fatto nuovo, che non è in <recenti>`;
   }

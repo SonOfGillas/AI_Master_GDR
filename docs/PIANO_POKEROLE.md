@@ -494,3 +494,18 @@ Richiesta di Riccardo dello stesso giorno. Il modulo è in comune (`match/stakes
 - **Prima i dadi.** Se tutte le giocate aspettano un tiro, il racconto non parte. Negli altri casi il server toglie dal piano ciò che lascerebbe capire l'esito, in un senso o nell'altro: nessuno sente, si volta o si convince prima dei dadi.
 - **Chi ha già un'agenda.** I compagni e i PNG della trama non hanno bisogno di uno scopo scritto; chi è solo di passaggio sì.
 - **Dove si leggono gli scopi.** Memoria del Master, scheda «Stato», «Perché è in scena». Se un turno si annulla, tornano com'erano.
+
+## 25. Più giocatori nello stesso turno
+
+Richiesta di Riccardo del 28/12/2026, per entrambi i giochi: le giocate non devono avvenire per forza tutte insieme, e nessuna deve essere dimenticata. Il modulo è in comune (`match/ladder.ts`).
+
+- **La scaletta.** Per ogni giocata il pianificatore scrive chi la fa, che cosa fa, che cosa cambia e in quale passo succede. Lo stesso passo vuol dire insieme. Conta il tempo nella storia, non chi ha scritto per primo. Chi agisce dopo trova la scena come l'hanno lasciata gli altri.
+- **Due cose in una giocata.** Diventano due voci, ognuna con la sua reazione.
+- **Con una condizione.** «Se Ada riesce la seguo» succede solo se la condizione si avvera. Altrimenti il personaggio si ferma e vede che cosa succede invece.
+- **Nessuna persa nel piano.** Se manca un giocatore, il server rimanda il piano.
+- **Nessuna persa nel racconto.** Il narratore riceve la scaletta. Se non nomina un giocatore, riscrive una volta. Se manca ancora, il server aggiunge la conseguenza decisa nel piano, prima dell'invito finale.
+- **Limite del controllo.** Il server vede se un giocatore è nominato, non se la risposta è buona. Per chi fa due cose, che siano raccontate entrambe dipende dalle istruzioni.
+- **Giocate molto lunghe.** Se insieme non entrano nella chiamata, si accorciano le più lunghe e non se ne toglie nessuna (Pokérole).
+- **Impossibile per uno solo.** Le altre giocate succedono lo stesso. Un tiro non rende possibile ciò che non lo è, come volare senza ali.
+- **Con i dadi, in Pokérole.** Se qualcuno deve tirare, tutto si racconta dopo il tiro, come prima.
+- **Con i dadi, in Call of Cthulhu.** Chi non dipende dal tiro ha subito la sua risposta. Chi tira, e chi aspetta il tiro di un altro, resta in sospeso con le sue parole e riceve risposta nel turno dopo i dadi; se manca, il piano torna indietro. Se intanto quel giocatore fa altro, vale la giocata nuova.

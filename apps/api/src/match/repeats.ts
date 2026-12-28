@@ -4,6 +4,7 @@
  * message before it. The prompts forbid it; here the server compares what the model wrote with what the players
  * have already read, before the narrator (the plan) and after (the text).
  */
+import { ownerOf } from "./ladder";
 import type { TurnPlan } from "./planner";
 
 const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -165,8 +166,11 @@ export const samePerson = (a: string, b: string) => {
 export function nothingNew(plan: TurnPlan, past: Told, rolled: boolean, players: string[]): string | null {
   if (plan.valutazione.esito === "rifiuta" || plan.cambio_scena.serve) return null;
   for (const p of players) {
-    if (plan.richieste_tiro.some((r) => samePerson(r.chi, p) || /^tutt/i.test(r.chi))) continue;
-    const g = plan.giocate.find((x) => samePerson(x.chi, p));
+    if (plan.richieste_tiro.some((r) => ownerOf(r.chi, players) === p || /^tutt/i.test(r.chi))) continue;
+    const mine = plan.giocate.filter((x) => ownerOf(x.chi, players) === p);
+    // Told after the roll it waits for, or impossible.
+    if (mine.length && mine.every((g) => g.impossibile || g.aspetta)) continue;
+    const g = mine.find((x) => !x.impossibile && !x.aspetta && !old(x.cosa_cambia, past)) ?? mine[0];
     if (!g) return `in "giocate" manca ${p}: scrivi che cosa cambia nella scena con la sua giocata, e raccontalo nelle battute`;
     if (old(g.cosa_cambia, past)) return `la giocata di ${p} lascia la scena com'era («${g.cosa_cambia}»): deve cambiare qualcosa, con un fatto nuovo che non è in <recenti>, raccontato nelle battute`;
   }

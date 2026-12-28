@@ -4,6 +4,7 @@
  * had already told it. The prompts forbid it; here the server checks what the model wrote.
  */
 import type { TurnPlan } from "./planner";
+import { ownerOf } from "./ladder";
 
 const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 /** Rough stems (first 5 letters of words of 4 or more), enough to match "manca" with "mancante". */
@@ -40,10 +41,10 @@ export function safePurpose(purpose: string, known?: string): string {
  * told yet, whatever beats it also wrote: those that react to the play would give its outcome away.
  */
 export function holdAll(plan: TurnPlan, players: string[]): boolean {
-  const same = (a: string, b: string) => plain(a).split(/\s+/)[0] === plain(b).split(/\s+/)[0];
   if (!plan.attendi_tiri || !plan.richieste_tiro.length || !players.length || plan.cambio_scena.serve || plan.valutazione.esito === "rifiuta") return false;
   if (plan.mostra.length || plan.reazioni.length || plan.attacchi.length || plan.incantesimi.length || plan.cure.length || plan.effetti.length || plan.prove_png.length || plan.combattimento.azione !== "nessuna" || plan.inseguimento.azione !== "nessuna") return false;
-  if (!players.every((p) => plan.richieste_tiro.some((r) => same(r.chi, p) || /^tutt/i.test(r.chi.trim())))) return false;
+  const waits = (p: string) => plan.giocate.some((g) => ownerOf(g.chi, players) === p) && plan.giocate.every((g) => ownerOf(g.chi, players) !== p || !!g.aspetta);
+  if (!players.every((p) => plan.richieste_tiro.some((r) => ownerOf(r.chi, players) === p || /^tutt/i.test(r.chi.trim())) || waits(p))) return false;
   plan.iniziative = [];
   plan.azioni_png_party = [];
   plan.giocate = [];

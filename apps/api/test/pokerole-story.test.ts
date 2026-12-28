@@ -1570,6 +1570,18 @@ describe("Will, Balls, contests, adventures", () => {
     });
   });
 
+  it("two players in one turn: a ladder, and nobody's play is forgotten", async () => {
+    const giocate = [{ chi: "Bruno Neri", fa: "sale", quando: 2, cosa_cambia: "La lanterna si accende" }, { chi: "Ada Ferri", fa: "apre", quando: 1, cosa_cambia: "Il portone si spalanca" }];
+    const s = await story({ planner: ({ user }) => plan(user.includes("Apro") ? { giocate } : {}, ["Ada Ferri", "Bruno Neri"]), narrator: ({ user }) => (user.includes("SCALETTA") ? "Ada spinge il portone.\n\nChe cosa fate?" : "Il mare è calmo. Che cosa fate?") }, true);
+    const long = `Salgo la scala ${"piano ".repeat(1500)}`;
+    await s.act({ do: "say", text: long.slice(0, 3900) }, s.b);
+    const v = await s.turn("Apro il portone");
+    const told = s.asked.filter((a) => a.role === "narrator").map((a) => a.user);
+    expect(told.at(-1)).toContain("Hai dimenticato la giocata di Bruno Neri");
+    expect(told.at(-1)).toContain("1. Ada Ferri (apre): Il portone si spalanca.\n2. Bruno Neri (sale): La lanterna si accende.");
+    expect(last(v).content).toBe("Ada spinge il portone.\n\nBruno Neri: La lanterna si accende.\n\nChe cosa fate?");
+  });
+
   describe("rolls that count, and people who are there for a reason", () => {
     const ROLL = { chi: "Ada Ferri", attributo: "destrezza", abilita: "furtivita", difficolta: 1, per: "passare senza farsi sentire", perche: "La guardia è a un passo", se_riesce: "Ada arriva alle lampade rubate", se_fallisce: "La guardia chiude il cancello e tiene la sua borsa", rischio: "Se va male: la guardia potrebbe sentirti", ferita: 1 };
     const run = async (rng: number, after: object = {}) => {

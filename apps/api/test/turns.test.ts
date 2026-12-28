@@ -1994,6 +1994,70 @@ describe("rolls that count, and people who are there for a reason (Riccardo, 28/
   });
 });
 
+describe("several players in one turn (Riccardo, 28/12/2026)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  const none = { ...PLAN, richieste_tiro: [] };
+  const ADA = { chi: "Ada Ferri", fa: "apre la porta", quando: 1, cosa_cambia: "la porta del faro si spalanca" };
+  const BRUNO = { chi: "Bruno Neri", fa: "corre su", quando: 2, cosa_cambia: "la lanterna in cima dondola accesa" };
+  const both = async (answers: object) => {
+    const t = await setup("always");
+    mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet });
+    await call("POST", `/admin/matches/${t.m}/start`);
+    await drainJobs(t.stub);
+    const calls = mockLlm({ archivist: quiet, ...answers });
+    await say(t.m, "Corro in cima alla scala", KEY_B);
+    await say(t.m, "Apro la porta con la spalla");
+    await drainJobs(t.stub);
+    const last = async () => (await log(t.m)).messages.filter((x: any) => x.role === "master").at(-1);
+    return { ...t, calls, last };
+  };
+  const of = (calls: Call[], role: Role) => calls.filter((x) => x.role === role).map((x) => x.user);
+
+  it("the plays follow a ladder, whoever wrote first, and both are told", async () => {
+    const t = await both({ planner: { ...none, giocate: [BRUNO, ADA] }, narrator: "Ada spalanca la porta. Bruno corre su. Che cosa fate?" });
+    expect(of(t.calls, "narrator")).toHaveLength(1);
+    expect(of(t.calls, "narrator")[0]).toContain("1. Ada Ferri (apre la porta): la porta del faro si spalanca.\n2. Bruno Neri (corre su): la lanterna in cima dondola accesa.");
+  });
+
+  it("a play the telling forgets is asked again, then told as the plan has it", async () => {
+    const t = await both({ planner: { ...none, giocate: [ADA, BRUNO] }, narrator: "Ada spalanca la porta.\n\nChe cosa fate?" });
+    expect(of(t.calls, "narrator")).toHaveLength(2);
+    expect(of(t.calls, "narrator")[1]).toContain("Hai dimenticato la giocata di Bruno Neri");
+    expect((await t.last()).content).toBe("Ada spalanca la porta.\n\nBruno Neri: la lanterna in cima dondola accesa.\n\nChe cosa fate?");
+  });
+
+  it("one impossible play does not stop the others, and says why to its player alone", async () => {
+    let n = 0;
+    const t = await both({
+      planner: () => (++n === 1 ? { ...none, giocate: [], valutazione: { esito: "rifiuta", messaggio: "Non si può." } } : { ...none, giocate: [ADA, { chi: "Bruno Neri", cosa_cambia: "", impossibile: "la scala è crollata" }] }),
+      narrator: "Ada spalanca la porta. Che cosa fate?",
+    });
+    expect(of(t.calls, "planner")[1]).toContain("non rifiutare tutto");
+    expect((await t.last()).content).toBe("Ada spalanca la porta. Che cosa fate?\n\n(Il Master a Bruno Neri: la scala è crollata)");
+  });
+
+  it("who waits for another's roll is answered after it", async () => {
+    const t = await both({
+      planner: { ...none, attendi_tiri: true, richieste_tiro: [{ chi: "Ada Ferri", prova: "Stealth", se_riesce: "la serratura si apre senza rumore", se_fallisce: "il ferro si spezza nella serratura" }], giocate: [{ chi: "Bruno Neri", cosa_cambia: "", aspetta: "Ada Ferri" }] },
+      narrator: "Questo non va scritto.",
+    });
+    expect(of(t.calls, "planner")).toHaveLength(1);
+    expect(of(t.calls, "narrator")).toHaveLength(0);
+    let n = 0;
+    const outcome = [{ chi: "Ada Ferri", cosa_cambia: "la serratura adesso ha ceduto del tutto" }];
+    const after = mockLlm({ archivist: quiet, planner: () => (++n === 1 ? { ...none, giocate: [], esiti_tiri: outcome } : { ...none, giocate: [BRUNO], esiti_tiri: outcome }), narrator: "Ada apre. Bruno sale e la lanterna dondola. Che cosa fate?" });
+    const roll = (await say(t.m, "/roll Stealth")).data.messages[0].roll;
+    if (roll.status === "pending") await call("POST", `/matches/${t.m}/rolls/${roll.id}`, { choice: "accept" }, as(KEY_A));
+    await drainJobs(t.stub);
+    const planners = of(after, "planner");
+    expect(planners[0]!.split("<giocate_in_sospeso>")[1]).toMatch(/- Ada Ferri: Apro la porta con la spalla\n {2}\(ha tirato|- Bruno Neri: Corro in cima alla scala\n {2}\(aspettava il tiro di Ada Ferri/);
+    expect(planners[0]).toContain("- Bruno Neri: Corro in cima alla scala\n  (aspettava il tiro di Ada Ferri: non ha ancora avuto risposta, dagliela adesso)");
+    // Forgotten in the plan: sent back.
+    expect(planners[1]).toContain('in "giocate" manca Bruno Neri');
+    expect(of(after, "narrator")[0]).toContain("la lanterna in cima dondola accesa");
+  });
+});
+
 describe("god mode goes back in time and leaves director's notes (Riccardo, 22/12/2026)", () => {
   const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
   const turns = (stub: DurableObjectStub) => runInDurableObject(stub, async (_i: unknown, state: DurableObjectState) =>

@@ -50,6 +50,7 @@ import {
 import { advance, CLOCK_KEY, readClock, renderClock, renderSpan, sayPassed, sayTime, takeTimeLine, timeOf } from "../match/clock";
 import { Intro, startText, type IntroAct, type IntroHost, type Sources } from "../match/intro";
 import { AGENDA, agendasDue, agendasToWorld, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, leaks, type AgendaKind, type NpcPlan } from "../match/npcs";
+import { addForgotten, askAgain, inOrder, ownerOf, untold } from "../match/ladder";
 import { aimless, idleRoll, purposesText, settled, updatePurposes, type Purpose } from "../match/stakes";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
@@ -212,6 +213,9 @@ type ShownImage = { id: string; label: string; description: string | null; categ
 /** Why the secondary ones are in the scene (stakes.ts): the Master's alone, undone with its turn. */
 const PURPOSES_KEY = "scopi";
 const SANITY = /sanit|\bsan\b/i;
+
+/** A play that waits for the dice, in its player's words. `rolled`: the roll is its own. */
+interface HeldPlay { id: string; name: string; text: string; rolled: boolean; waits: string }
 
 interface TurnOutput {
   text: string;
@@ -2229,7 +2233,9 @@ export class MatchDO extends DurableObject<Env> {
     const plot = Object.entries(worldAtStart).filter(([k, v]) => k.startsWith(NPC_PLAN_PREFIX) && (v as NpcPlan | null)?.tipo === "trama").map(([, v]) => (v as NpcPlan).nome);
     const secondary = (names: string[]) => [...new Set(names)].filter((n) => n && ![...partyNpcs, ...ctx.seated.map((x) => x.name), ...plot].some((x) => samePerson(x, n)));
     const pledged = turn.mode === "roll" && calm ? this.pledgedRolls(ctx.seated) : [];
-    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons)), block("ritmo", renderRhythm(rhythm)), block("gia_usati", worn.join(", ")), block("scopi", calm ? fitLines(purposesText(purposes, secondary(this.aroundNames(worldAtStart)), (since) => this.turnsSince(since)), 900).text : ""), block("posta_dei_tiri", pledged.map((r) => r.line).join("\n"))])}\n\n${tail.text}${guard}${npcNote}`;
+    // Plays that waited for the dice: they have had no answer yet.
+    const left = calm ? this.heldPlays(turnId) : [];
+    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons)), block("ritmo", renderRhythm(rhythm)), block("gia_usati", worn.join(", ")), block("scopi", calm ? fitLines(purposesText(purposes, secondary(this.aroundNames(worldAtStart)), (since) => this.turnsSince(since)), 900).text : ""), block("giocate_in_sospeso", left.map((x) => `- ${x.name}: ${x.text}\n  (${x.rolled ? "ha tirato: raccontala adesso, con il suo esito" : `aspettava il tiro di ${x.waits}: non ha ancora avuto risposta, dagliela adesso`})`).join("\n")), block("posta_dei_tiri", pledged.map((r) => r.line).join("\n"))])}\n\n${tail.text}${guard}${npcNote}`;
     this.sql.exec("UPDATE turns SET step = 'plan', constraints_json = ? WHERE id = ?", JSON.stringify(cons), turnId);
 
     let plan: TurnPlan | null = null;
@@ -2237,9 +2243,9 @@ export class MatchDO extends DurableObject<Env> {
     let error = "";
     const retried: string[] = [];
     // Who did or said something in this turn: for each of them the scene must change (repeats.ts).
-    const players = turn.mode === "narrative"
-      ? [...new Set(this.sql.exec<{ c: string; content: string }>("SELECT character_id AS c, content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id IS NOT NULL", turnId).toArray()
-        .filter((m) => !/ non fa nulla\.?$/i.test(m.content.trim())).map((m) => m.c))].map((id) => this.characterName(id)).filter((n): n is string => !!n)
+    const players = turn.mode === "narrative" || turn.mode === "roll"
+      ? [...new Set([...this.sql.exec<{ c: string; content: string }>("SELECT character_id AS c, content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id IS NOT NULL", turnId).toArray()
+        .filter((m) => !/ non fa nulla\.?$/i.test(m.content.trim())).map((m) => m.c), ...left.filter((x) => !x.rolled).map((x) => x.id)])].map((id) => this.characterName(id)).filter((n): n is string => !!n)
       : [];
     let broken = 0;
     for (let attempt = 0; attempt < 3 && broken < 2 && !plan; attempt++) {
@@ -2277,6 +2283,7 @@ export class MatchDO extends DurableObject<Env> {
       // Everything wrong is said at once: a new plan costs a whole call.
       const stale = plan && calm && attempt < 2 ? [
         nothingNew(plan, past, turn.mode === "roll", players) ?? nobodyActs(plan, npcsHere, npcDone, past),
+        plan.valutazione.esito === "rifiuta" && players.length > 1 ? 'agisce più di un giocatore: non rifiutare tutto. "esito" è "procedi", e solo la giocata che non si può fare ha "impossibile" con il motivo; le altre succedono' : null,
         plan.valutazione.esito === "rifiuta" ? null : this.unpledged(plan, pledged),
         attempt || plan.valutazione.esito === "rifiuta" ? null : ((lost) => (lost.length ? `in "scopi" manca perché ci sono ${lost.join(", ")} e a che cosa portano: scrivilo, o toglili dalla scena` : null))(
           aimless(secondary([...plan.png.map((x) => x.nome), ...plan.iniziative.map((x) => x.chi)]), [...purposes, ...plan.scopi.map((x) => ({ name: x.nome }))])),
@@ -2304,6 +2311,13 @@ export class MatchDO extends DurableObject<Env> {
       else plan.esiti_tiri.push({ chi: r.name, prova: r.label, esito: r.word, cosa_cambia: text });
     }
     // What a roll has yet to find never reaches the players or the narrator before the dice (Riccardo, 23/12/2026).
+    // One waits only for somebody else who is about to roll.
+    const rolling = players.length ? plan.richieste_tiro.map((r) => ownerOf(r.chi, ctx.seated.map((x) => x.name))) : [];
+    for (const g of plan.giocate) {
+      const by = g.aspetta ? ownerOf(g.aspetta, ctx.seated.map((x) => x.name)) : undefined;
+      g.aspetta = by && rolling.includes(by) && by !== ownerOf(g.chi, players) ? by : "";
+    }
+    const later = plan.giocate.filter((g) => g.aspetta);
     if (calm) holdAll(plan, players);
     const withheld = plan.richieste_tiro.length ? withholdSpoilers(plan, [this.recentLines(null, 6000), action, ...ctx.seated.map((x) => x.name), ...ctx.npcs.map((x) => x.name)].join("\n")) : [];
 
@@ -2319,7 +2333,10 @@ export class MatchDO extends DurableObject<Env> {
     const clockText = time ? renderSpan(time.from, time.to) : "";
 
     // What a play changes is told after its roll.
-    plan.giocate = plan.giocate.filter((g) => players.some((p) => samePerson(p, g.chi)) && !plan.richieste_tiro.some((x) => sameName(x.chi, g.chi)));
+    const refused = plan.giocate.filter((g) => g.impossibile && ownerOf(g.chi, players));
+    plan.giocate = inOrder(plan.giocate.filter((g) => !g.aspetta && !g.impossibile && ownerOf(g.chi, players) && !plan!.richieste_tiro.some((x) => sameName(x.chi, g.chi))));
+    const answered = [...new Set(plan.giocate.map((g) => ownerOf(g.chi, players)!))];
+    const plays = [...plan.giocate];
     const repeated = calm ? dropRepeats(plan, past, worn) : [];
 
     // The same roll for the whole group (Riccardo, 20/12/2026: "vedono un cadavere, tutti tirano Sanità"):
@@ -2452,7 +2469,7 @@ export class MatchDO extends DurableObject<Env> {
     const showingText = showing.filter((x) => x.description).map((x) => `Testo di «${x.label}» (i giocatori lo leggono nell'immagine: non ricopiarlo, non riassumerlo per intero e non contraddirlo; al massimo cita una frase): ${x.description}`).join("\n");
     // Riccardo, 21/12/2026: the planner picks the length; a new scene always gets the long one.
     if (transition) plan.stile.lunghezza = Math.max(plan.stile.lunghezza, 8);
-    const narratorPlanText = [narratorPlan(plan, outcomes), transition, showingText].filter(Boolean).join("\n");
+    const narratorPlanText = [narratorPlan(plan, outcomes, [...new Set(later.map((g) => g.chi))]), transition, showingText].filter(Boolean).join("\n");
     // Riccardo, 20/12/2026: "TROPPI DIALOGHI durante il combattimento": in a fight the narration is short.
     const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII CONCISO. Una o due righe per ogni azione, di solito intorno alle 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Se agiscono in tanti, una frase per ciascuno: non saltarne nessuno e chiudi sempre la frase. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
       block(chaseScene ? "inseguimento" : "combattimento", combat.text),
@@ -2495,8 +2512,15 @@ export class MatchDO extends DurableObject<Env> {
         const second = await narrate(`\n\n<errore>\nLa tua prima versione ripeteva frasi che i giocatori hanno già letto:\n${first.sentences.slice(0, 12).map((x) => `- ${x}`).join("\n")}\nRiscrivi il racconto senza niente di tutto questo, nemmeno con altre parole: solo ciò che è nuovo, anche se restano poche righe.\n</errore>`);
         if (second.trim() && repeatedIn(second, past).share < first.share) raw = second;
       }
+      // Nobody's play is forgotten (ladder.ts): told again once, and then added as the plan has it.
+      const forgotten = untold(raw, answered);
+      if (forgotten.length) {
+        if (!running()) return null;
+        const second = await narrate(`\n\n<errore>\n${askAgain(forgotten, plays)}\n</errore>`);
+        if (second.trim() && untold(second, answered).length < forgotten.length) raw = second;
+      }
       const clean = cutRepeats(raw, past);
-      raw = clean.text;
+      raw = addForgotten(clean.text, answered, plays);
       cut.push(...clean.cut);
     }
 
@@ -2537,10 +2561,10 @@ export class MatchDO extends DurableObject<Env> {
     const proposal = free && (rhythm.stuck || (plan.proposta && rhythm.turns >= 4 && (rhythm.askedAgo === null || rhythm.askedAgo > 3))) ? plan.proposta || DEFAULT_PROPOSAL : "";
     // Every answer gives the word back to the players: a roll, a reaction and the Master's proposal already do.
     const story = calm && !combat.text && !proposal && !fromPlan.requests.length && !fromPlan.reactions.length && !fromText.requests.length && !fromText.reactions.length ? withInvite(fromText.text, table) : fromText.text;
-    this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(withheld.length ? { withheld } : {}), ...(repeated.length || cut.length ? { repeated: [...repeated, ...cut.map((x) => `racconto: ${x}`)] } : {}), ...(proposal ? { proposal } : {}), ...(retried.length ? { retried } : {}) }), turnId);
+    this.sql.exec("UPDATE turns SET plan_json = ? WHERE id = ?", JSON.stringify({ plan, outcomes, applied, transition, narrator_plan: narratorPlanText, ...(withheld.length ? { withheld } : {}), ...(plan.richieste_tiro.length ? { suspended: this.toHold(turnId, plan, later, left) } : {}), ...(repeated.length || cut.length ? { repeated: [...repeated, ...cut.map((x) => `racconto: ${x}`)] } : {}), ...(proposal ? { proposal } : {}), ...(retried.length ? { retried } : {}) }), turnId);
     return {
       // Dialogue only when the PC spoke (Riccardo: "il master deve evitarli il più possibile").
-      text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : `${story}${proposal ? `\n\n(Il Master: ${proposal.replace(/^[(\s]+|[)\s]+$/g, "")})` : ""}`,
+      text: combat.text ? tightenCombat(fromText.text, 100, /«|"|\b(dico|grido|urlo|parlo|chiedo|rispondo|convinc|minacci|supplic|implor|tratt|sussurr)/i.test(action) ? 1 : 0) : `${story}${proposal ? `\n\n(Il Master: ${proposal.replace(/^[(\s]+|[)\s]+$/g, "")})` : ""}${refused.map((g) => `\n\n(Il Master a ${g.chi}: ${g.impossibile.replace(/^[(\s]+|[)\s]+$/g, "")})`).join("")}`,
       requests: fromPlan.requests.length ? fromPlan.requests : fromText.requests,
       reactions: fromPlan.reactions.length ? fromPlan.reactions : fromText.reactions,
       shows: [...new Set([...fromPlan.shows, ...fromText.shows])],
@@ -2553,6 +2577,29 @@ export class MatchDO extends DurableObject<Env> {
       ...(time ? { time: { from: time.from, to: time.to } } : {}),
       meta: { ...(hard ? { difficult: plan.valutazione.motivo || true } : {}), ...(combat.meta ? { combat: combat.meta } : {}) },
     };
+  }
+
+  /** The plays the last turn left for after the dice, unless their player has now done something else. */
+  private heldPlays(turnId: number): HeldPlay[] {
+    const p = this.sql.exec<{ p: string | null }>("SELECT plan_json AS p FROM turns WHERE id < ? AND status = 'done' ORDER BY id DESC LIMIT 1", turnId).toArray()[0]?.p;
+    const held = p ? ((JSON.parse(p) as { suspended?: HeldPlay[] }).suspended ?? []) : [];
+    const spoke = new Set(this.sql.exec<{ c: string }>("SELECT character_id AS c FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id IS NOT NULL", turnId).toArray().map((r) => r.c));
+    return held.filter((x) => !spoke.has(x.id));
+  }
+
+  /** What waits for the dice this turn asks: the words of who rolls, and of who needs that roll first. */
+  private toHold(turnId: number, plan: TurnPlan, later: TurnPlan["giocate"], left: HeldPlay[]): HeldPlay[] {
+    const said = new Map<string, HeldPlay>();
+    for (const x of left) said.set(x.id, x);
+    for (const m of this.sql.exec<{ c: string; content: string }>("SELECT character_id AS c, content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id IS NOT NULL ORDER BY id", turnId).toArray()) {
+      if (!/ non fa nulla\.?$/i.test(m.content.trim())) said.set(m.c, { id: m.c, name: this.characterName(m.c) ?? "?", text: said.has(m.c) && !left.some((x) => x.id === m.c) ? `${said.get(m.c)!.text} ${m.content}` : m.content, rolled: false, waits: "" });
+    }
+    const names = [...said.values()].map((x) => x.name);
+    return [...said.values()].flatMap((x): HeldPlay[] => {
+      if (plan.richieste_tiro.some((r) => ownerOf(r.chi, names) === x.name)) return [{ ...x, rolled: true, waits: "" }];
+      const waits = later.find((g) => ownerOf(g.chi, names) === x.name)?.aspetta;
+      return waits ? [{ ...x, rolled: false, waits }] : [];
+    });
   }
 
   /** Turns of the story gone by since that one. */
