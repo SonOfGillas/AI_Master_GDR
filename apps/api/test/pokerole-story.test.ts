@@ -108,6 +108,7 @@ const START = { luogo: "Molo di Punta Nera", situazione: "Aspetta la prima barca
 let n = 0;
 /** Words never used before: a plan that says something new. */
 const fresh = () => Array.from({ length: 5 }, () => Array.from({ length: 7 }, (_, i) => "bcdfglmnprstv"[(n++ * 7 + i * 3) % 13]! + "aeiou"[(n + i) % 5]!).join("").slice(0, 9)).join(" ");
+const STAKES = { perche: "La botola può cedere", se_riesce: "Trova la scala nascosta sotto le assi", se_fallisce: "Le assi cedono e il rumore sveglia il guardiano" };
 const plan = (over = {}, who = ["Ada Ferri"]) => ({ giocate: who.map((chi) => ({ chi, cosa_cambia: fresh() })), fatti: [`Succede che ${fresh()}.`], scena: { luogo: "Molo di Punta Nera", momento: "mattina", ambiente: "acqua" }, chiusura: "La barca aspetta.", ...over });
 
 function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
@@ -265,7 +266,7 @@ describe("the story in a match", () => {
 
   it("dice first: nothing is told until they are thrown, then everything once", async () => {
     let turn = 0;
-    const s = await story({ planner: () => (++turn === 2 ? { tiri: [{ chi: "Ada Ferri", con: "Fumo", attributo: "Percezione", abilita: "Allerta", difficolta: 2, per: "per notare che la botola è aperta" }], fatti: ["Non si deve leggere"] } : plan()) });
+    const s = await story({ planner: () => (++turn === 2 ? { tiri: [{ ...STAKES, chi: "Ada Ferri", con: "Fumo", attributo: "Percezione", abilita: "Allerta", difficolta: 2, per: "per notare che la botola è aperta" }], fatti: ["Non si deve leggere"] } : plan()) });
     let v = await s.turn("Mando Fumo a guardare dietro le casse");
     expect(s.asked.filter((a) => a.role === "narrator")).toHaveLength(1);
     expect(last(v).content).toBe("Serve un tiro a Fumo (Ada Ferri), per notare qualcosa.");
@@ -531,9 +532,9 @@ describe("the story in a match", () => {
   it("a gym: the medal comes from the server, once, and the leader comes back with the same team", async () => {
     let step = 0;
     const lotta = { chi: "Ada", avversario: "Orsola, capopalestra", presentazione: "Orsola aspetta al centro della vasca.", battuta: "Avanti!", specie: ["Granchione"], livello: "facile", gara: "palestra", medaglia: "Scoglio", tipo: "acqua" };
-    const trial = { chi: "Ada", con: "allenatore", attributo: "destrezza", abilita: "atletica", difficolta: 1, per: "attraversare la vasca" };
+    const trial = { ...STAKES, chi: "Ada", con: "allenatore", attributo: "destrezza", abilita: "atletica", difficolta: 1, per: "attraversare la vasca" };
     // Asked at once for the leader, the server sends the plan back: first the trial.
-    const s = await story({ planner: ({ user }) => (++step === 1 ? plan() : user.includes("non accetta ancora la sfida") ? { ...plan(), tiri: [trial] } : step <= 4 ? plan({ lotta }) : plan()) });
+    const s = await story({ planner: ({ user }) => (++step === 1 ? plan() : user.includes("non accetta ancora la sfida") ? { ...plan(), tiri: [trial] } : step <= 4 ? plan({ lotta, esiti: [{ chi: "Ada", conseguenza: "Attraversa la vasca e la prova è fatta." }] }) : plan()) });
     const beat = async () => {
       await s.act({ do: "fight", team: [], reactions: "incassa" });
       const see = async () => (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
@@ -1023,7 +1024,7 @@ describe("the story in a match", () => {
 
 describe("time and invitations", () => {
   it("every answer says what day and time it is, and time brings rest", async () => {
-    const plans = [{ fino_a: "09:00" }, { minuti: 20 }, { tiri: [{ chi: "Ada Ferri", con: "Fumo", attributo: "Percezione", abilita: "Allerta", difficolta: 1, per: "" }] }, { ore: 2 }, { fino_a: "ore 7.30" }, { minuti: 10 }];
+    const plans = [{ fino_a: "09:00" }, { minuti: 20 }, { tiri: [{ ...STAKES, chi: "Ada Ferri", con: "Fumo", attributo: "Percezione", abilita: "Allerta", difficolta: 1, per: "" }] }, { ore: 2, esiti: [{ chi: "Ada Ferri", conseguenza: "Fumo vede le impronte del guardiano." }] }, { fino_a: "ore 7.30" }, { minuti: 10 }];
     let i = 0;
     const s = await story({ planner: () => plan(plans[i++]) });
     const at = (v: any) => last(v).meta.clock;
@@ -1355,7 +1356,7 @@ describe("Goals from the story", () => {
 
 describe("Will, Balls, contests, adventures", () => {
   const TIRO = { chi: "Ada Ferri", con: "allenatore", attributo: "percezione", abilita: "allerta", difficolta: 1, per: "guardare lontano" };
-  const asks = (tiri: object[]) => ({ planner: ({ user }: Asked) => (user.includes("Tiri fatti") ? plan() : plan({ tiri, fatti: [] })) });
+  const asks = (tiri: object[]) => ({ planner: ({ user }: Asked) => (user.includes("Tiri fatti") ? plan() : plan({ tiri: tiri.map((t) => ({ ...STAKES, ...t })), fatti: [] })) });
 
   it("tempting fate rolls a failed die again for the whole scene, and shuts out defying destiny", async () => {
     const s = await story(asks([TIRO]));
@@ -1441,7 +1442,7 @@ describe("Will, Balls, contests, adventures", () => {
       expect(s.planner().split("<mosse_usate>")[1]).toContain("Dura fino a fine scena");
       expect(v.active).toMatchObject([{ mine: true, who: "Fumo", move: "Grinta Calda", until: "fino a fine scena", ball: true }]);
       expect(s.notes(v).at(-1)).toContain("Vale fino a fine scena, o finché non rientra nella Ball");
-      s.o.next = { tiri: [{ chi: "Ada Ferri", con: "Fumo", attributo: "forza", abilita: "rissa", difficolta: 1 }] };
+      s.o.next = { tiri: [{ ...STAKES, chi: "Ada Ferri", con: "Fumo", attributo: "forza", abilita: "rissa", difficolta: 1 }] };
       v = await s.turn("Fumo sposta la cassa.");
       expect(v.checks[0]).toMatchObject({ dice: 6, label: "Forza + Rissa, +2 per Grinta Calda" });
       s.o.next = {};
@@ -1482,7 +1483,7 @@ describe("Will, Balls, contests, adventures", () => {
       expect((await mon()).hp.now).toBe(4);
       ({ r, v } = await s.use("brace"));
       expect(r.data.message).toContain("Volontà");
-      s.o.next = { tiri: [{ chi: "Ada Ferri", con: "Fumo", mossa: "Grinta Calda", difficolta: 6 }] };
+      s.o.next = { tiri: [{ ...STAKES, chi: "Ada Ferri", con: "Fumo", mossa: "Grinta Calda", difficolta: 6 }] };
       v = await s.turn("Fumo usa Grinta Calda.");
       expect(v.checks[0]).toMatchObject({ label: "Grinta Calda (Grazia + Fascino)" });
       await runInDurableObject(s.stub, (i: MatchDO) => { i.pkRng = () => 0; });
@@ -1528,7 +1529,7 @@ describe("Will, Balls, contests, adventures", () => {
       v = await s.turn("Aspetto.");
       // On itself only: nothing goes to Fumo, and it does not end because no player has it out of a Ball.
       expect(v.active.map((a: any) => a.move)).toContain("Grinta Calda");
-      s.o.next = { tiri: [{ chi: "Ada Ferri", con: "Fumo", attributo: "forza", abilita: "rissa", difficolta: 1 }] };
+      s.o.next = { tiri: [{ ...STAKES, chi: "Ada Ferri", con: "Fumo", attributo: "forza", abilita: "rissa", difficolta: 1 }] };
       v = await s.turn("Fumo spinge.");
       expect(v.checks[0].label).toBe("Forza + Rissa");
       expect((await s.table()).team[0].will.now).toBe(s.ta.team[0].will.now);
@@ -1566,6 +1567,62 @@ describe("Will, Balls, contests, adventures", () => {
       expect(v.fight).toBeTruthy();
       expect(v.active.map((a: any) => a.who)).toEqual(["Cenere"]);
       expect(s.notes(v).at(-1)).toContain("comincia una lotta. Non vale più: Grinta Calda di Fumo");
+    });
+  });
+
+  describe("rolls that count, and people who are there for a reason", () => {
+    const ROLL = { chi: "Ada Ferri", attributo: "destrezza", abilita: "furtivita", difficolta: 1, per: "passare senza farsi sentire", perche: "La guardia è a un passo", se_riesce: "Ada arriva alle lampade rubate", se_fallisce: "La guardia chiude il cancello e tiene la sua borsa", rischio: "Se va male: la guardia potrebbe sentirti", ferita: 1 };
+    const run = async (rng: number, after: object = {}) => {
+      const s = await story({ planner: ({ user }) => (user.includes("Tiri fatti") ? plan(after) : plan({ tiri: [ROLL], fatti: [] })) });
+      const v = await s.turn("Passo dietro la guardia.");
+      await runInDurableObject(s.stub, (i: MatchDO) => { i.pkRng = () => rng; });
+      await s.act({ do: "roll", check: v.checks[0].id, will: false });
+      await s.drain();
+      return { ...s, asks: v, v: await s.view(), user: s.asked.filter((a) => a.role === "planner").at(-1)!.user, told: s.asked.filter((a) => a.role === "narrator").at(-1)!.user };
+    };
+
+    it("before the dice the player reads what they risk, and nothing of what was decided", async () => {
+      const s = await run(0);
+      expect(s.asks.checks[0]).toMatchObject({ risk: "la guardia potrebbe sentirti" });
+      expect(JSON.stringify([s.asks, s.v.messages.filter((m: any) => m.meta?.check)])).not.toMatch(/tiene la sua borsa|lampade rubate|stakes/);
+    });
+
+    it("a failure costs what had been decided: the Master is told, the story says it, and it hurts", async () => {
+      const s = await run(0);
+      expect(s.user).toContain("DECISO PRIMA DEI DADI, succede adesso: La guardia chiude il cancello e tiene la sua borsa");
+      // The plan forgot to say it, twice: what was decided holds.
+      expect(s.user).toContain("in \"esiti\" manca che cosa comporta il tiro di Ada Ferri");
+      expect(s.told).toContain("TIRO di Ada Ferri, fallito");
+      const m = s.v.messages.filter((x: any) => x.role === "system").at(-1);
+      expect(m.meta.event).toBe("outcome bad");
+      expect(m.content).toMatch(/^Ada Ferri, tiro fallito[^:]*: La guardia chiude il cancello e tiene la sua borsa\. Ada Ferri perde \d PS\.$/);
+    });
+
+    it("a success says what it has given", async () => {
+      const s = await run(0.99, { esiti: [{ chi: "Ada Ferri", conseguenza: "Trova tre lampade con lo stemma del faro." }] });
+      expect(s.v.messages.filter((x: any) => x.role === "system").at(-1)).toMatchObject({ meta: { event: "outcome" }, content: expect.stringContaining("Trova tre lampade con lo stemma del faro.") });
+      expect(s.user).not.toContain("<errore>");
+    });
+
+    it("a roll with nothing at stake is sent back", async () => {
+      const s = await story({ planner: ({ user }) => (user.includes("<errore>") ? plan() : plan({ tiri: [{ ...ROLL, se_fallisce: "Non succede niente di che" }], fatti: [] })) });
+      const v = await s.turn("Faccio una foto al faro.");
+      expect(v.checks).toEqual([]);
+      expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("non rischia niente");
+    });
+
+    it("who comes in without a reason is sent back; the reason is remembered, seen by the admin alone, and undone", async () => {
+      const here = { scena: { luogo: "Molo di Punta Nera", ambiente: "acqua", presenti: ["Mirta, postina"] } };
+      let full = false;
+      const s = await story({ planner: ({ user }) => { if (user.includes("Saluto")) { if (!user.includes("<errore>")) return plan(here); full = true; } return plan({ ...here, ...(full ? { scopi: [{ nome: "Mirta", perche: "cerca una lettera", porta_a: "ha visto chi portava via le lampade" }] } : {}) }); } });
+      await s.turn("Saluto la postina.");
+      expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("manca perché ci sono Mirta, postina");
+      const v = await s.turn("Le chiedo della notte scorsa.");
+      const user = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+      expect(user.split("<scopi>")[1]).toContain("Mirta: è qui perché cerca una lettera. Porta a: ha visto chi portava via le lampade.");
+      expect(JSON.stringify(v)).not.toContain("chi portava via");
+      expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).not.toContain("chi portava via");
+      expect((await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data.purposes).toMatchObject([{ name: "Mirta", leads: "ha visto chi portava via le lampade", turns: 1 }]);
     });
   });
 
@@ -1677,7 +1734,7 @@ describe("God mode", () => {
         { tipo: "ora", giorno: 2, ora: "21:30" }, { tipo: "fatto", testo: "Orsola è la ladra delle lampade" }, { tipo: "persona", nome: "Orsola", scheda: "Mente a tutti." }, { tipo: "regia", id: "ritmo", testo: "Racconta in poche righe.", voce: true }, { tipo: "regia", id: "orsola", testo: "Orsola resta gentile." },
         { tipo: "strumento", chi: "Ada", nome: "inesistente", quanti: 1 }, { tipo: "castello" },
       ),
-      planner: () => plan({ scena: null, tiri: ++step === 2 ? [{ chi: "Ada", attributo: "forza", abilita: "atletica" }] : [] }),
+      planner: () => plan({ scena: null, tiri: ++step === 2 ? [{ ...STAKES, chi: "Ada", attributo: "forza", abilita: "atletica" }] : [] }),
     });
     const before = await s.table();
     const { v, god } = await fix(s, "Ada ha 2 PS, e Orsola in segreto è la ladra");
@@ -1753,7 +1810,7 @@ describe("God mode", () => {
   it("in a battle: values put right there, undone with it; stopped, the story goes on; a new challenge, dice called off", async () => {
     let step = 0;
     let now: object[] = [];
-    const s = await story({ god: () => ops(...now), planner: () => (++step === 2 ? plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }) : step === 5 ? plan({ tiri: [{ chi: "Ada", attributo: "percezione", abilita: "allerta" }] }) : plan()) });
+    const s = await story({ god: () => ops(...now), planner: () => (++step === 2 ? plan({ incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }) : step === 5 ? plan({ tiri: [{ ...STAKES, chi: "Ada", attributo: "percezione", abilita: "allerta" }] }) : plan()) });
     await s.turn("Cerco tra gli scogli");
     await s.act({ do: "fight", team: [] });
     const see = async () => (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;

@@ -1,6 +1,6 @@
 import { shown } from "../games/pokerole/outside";
 import { dayTime, REMIND_EVERY_MS, REMIND_MAX } from "../match/reminder";
-import { withholdSpoilers } from "../match/spoilers";
+import { holdAll, withholdSpoilers } from "../match/spoilers";
 import { cutRepeats, DEFAULT_PROPOSAL, dropRepeats, nothingNew, renderRhythm, repeatedIn, samePerson, sceneRhythm, told, wornWords, type PastTurn } from "../match/repeats";
 import { DurableObject } from "cloudflare:workers";
 
@@ -49,7 +49,8 @@ import {
 } from "../match/planner";
 import { advance, CLOCK_KEY, readClock, renderClock, renderSpan, sayPassed, sayTime, takeTimeLine, timeOf } from "../match/clock";
 import { Intro, startText, type IntroAct, type IntroHost, type Sources } from "../match/intro";
-import { AGENDA, agendasDue, agendasToWorld, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, type AgendaKind, type NpcPlan } from "../match/npcs";
+import { AGENDA, agendasDue, agendasToWorld, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, leaks, type AgendaKind, type NpcPlan } from "../match/npcs";
+import { aimless, idleRoll, purposesText, settled, updatePurposes, type Purpose } from "../match/stakes";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
 import { applySpeed, CHASE_KEY, chaseOver, establish, moveParticipant, movementActions, renderChase, renderTrack, speedPending, startChase, type ChaseParticipant, type ChaseState } from "../match/chase";
@@ -208,6 +209,10 @@ export type MessageRow = {
 /** A handout or map shown in the match: `description` holds the handout's printed text when there is one. */
 type ShownImage = { id: string; label: string; description: string | null; category: string };
 
+/** Why the secondary ones are in the scene (stakes.ts): the Master's alone, undone with its turn. */
+const PURPOSES_KEY = "scopi";
+const SANITY = /sanit|\bsan\b/i;
+
 interface TurnOutput {
   text: string;
   requests: ReturnType<typeof parseRollRequests>["requests"];
@@ -217,6 +222,8 @@ interface TurnOutput {
   meta: { refused?: boolean; difficult?: string | boolean; combat?: Record<string, unknown>; clock?: { iso: string; text: string; passed: string } };
   /** World keys written with the message: a turn that fails and is played again counts them once. */
   world?: [string, unknown][];
+  /** What the rolls of the turn have come to, in a line each after the telling (stakes.ts). */
+  outcomes?: { character_id: string; text: string; ok: boolean }[];
   /** The story's time before and after the turn. */
   time?: { from: string; to: string };
 }
@@ -2133,6 +2140,7 @@ export class MatchDO extends DurableObject<Env> {
             : null,
         );
         for (const [k, v] of later) setWorld(this.sql, k, v, turnId, "archivist");
+        for (const o of out.outcomes ?? []) this.systemEvent(o.text, o.character_id, { kind: "outcome", ok: o.ok }, turnId);
         const sentences = text.replace(/\s+/g, " ").match(/[^.!?…»]+[.!?…»]+/g) ?? [text];
         this.sql.exec(
           "INSERT OR REPLACE INTO style_memory (turn_id, first_sentence, last_sentence) VALUES (?, ?, ?)",
@@ -2216,7 +2224,12 @@ export class MatchDO extends DurableObject<Env> {
     const herePlace = this.placeOf(turn.actor_character_id, worldAtStart);
     const npcsHere = ctx.npcs.filter((x) => { const p = this.placeOf(x.id, worldAtStart); return !p || !herePlace || samePlace(placeWords(p), placeWords(herePlace)); }).map((x) => x.name);
     const npcDone = told(Object.entries(worldAtStart).filter(([k]) => k.startsWith(NPC_PLAN_PREFIX)).flatMap(([, v]) => (v as NpcPlan | null)?.fatto ?? []));
-    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons)), block("ritmo", renderRhythm(rhythm)), block("gia_usati", worn.join(", "))])}\n\n${tail.text}${guard}${npcNote}`;
+    // Why the secondary ones are there, and what had been decided for the rolls just made (stakes.ts).
+    const purposes = (worldAtStart[PURPOSES_KEY] as Purpose[] | undefined) ?? [];
+    const plot = Object.entries(worldAtStart).filter(([k, v]) => k.startsWith(NPC_PLAN_PREFIX) && (v as NpcPlan | null)?.tipo === "trama").map(([, v]) => (v as NpcPlan).nome);
+    const secondary = (names: string[]) => [...new Set(names)].filter((n) => n && ![...partyNpcs, ...ctx.seated.map((x) => x.name), ...plot].some((x) => samePerson(x, n)));
+    const pledged = turn.mode === "roll" && calm ? this.pledgedRolls(ctx.seated) : [];
+    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons)), block("ritmo", renderRhythm(rhythm)), block("gia_usati", worn.join(", ")), block("scopi", calm ? fitLines(purposesText(purposes, secondary(this.aroundNames(worldAtStart)), (since) => this.turnsSince(since)), 900).text : ""), block("posta_dei_tiri", pledged.map((r) => r.line).join("\n"))])}\n\n${tail.text}${guard}${npcNote}`;
     this.sql.exec("UPDATE turns SET step = 'plan', constraints_json = ? WHERE id = ?", JSON.stringify(cons), turnId);
 
     let plan: TurnPlan | null = null;
@@ -2261,7 +2274,13 @@ export class MatchDO extends DurableObject<Env> {
       }
       // Written again, twice at most: a plan where a play or a roll leaves the scene as it was.
       // Or where nobody but the players does anything.
-      const stale = plan && calm && attempt < 2 ? nothingNew(plan, past, turn.mode === "roll", players) ?? nobodyActs(plan, npcsHere, npcDone, past) : null;
+      // Everything wrong is said at once: a new plan costs a whole call.
+      const stale = plan && calm && attempt < 2 ? [
+        nothingNew(plan, past, turn.mode === "roll", players) ?? nobodyActs(plan, npcsHere, npcDone, past),
+        plan.valutazione.esito === "rifiuta" ? null : this.unpledged(plan, pledged),
+        attempt || plan.valutazione.esito === "rifiuta" ? null : ((lost) => (lost.length ? `in "scopi" manca perché ci sono ${lost.join(", ")} e a che cosa portano: scrivilo, o toglili dalla scena` : null))(
+          aimless(secondary([...plan.png.map((x) => x.nome), ...plan.iniziative.map((x) => x.chi)]), [...purposes, ...plan.scopi.map((x) => ({ name: x.nome }))])),
+      ].filter(Boolean).join("; ") || null : null;
       if (stale) {
         error = stale;
         spare = plan;
@@ -2276,12 +2295,21 @@ export class MatchDO extends DurableObject<Env> {
       return null;
     }
 
+    // A roll the plan forgot: what had been decided before the dice holds.
+    for (const r of pledged) {
+      const e = plan.esiti_tiri.find((x) => samePerson(x.chi, r.name));
+      const text = settled(e?.cosa_cambia ?? "", r.stakes, r.ok);
+      if (!text) continue;
+      if (e) e.cosa_cambia = text;
+      else plan.esiti_tiri.push({ chi: r.name, prova: r.label, esito: r.word, cosa_cambia: text });
+    }
     // What a roll has yet to find never reaches the players or the narrator before the dice (Riccardo, 23/12/2026).
+    if (calm) holdAll(plan, players);
     const withheld = plan.richieste_tiro.length ? withholdSpoilers(plan, [this.recentLines(null, 6000), action, ...ctx.seated.map((x) => x.name), ...ctx.npcs.map((x) => x.name)].join("\n")) : [];
 
     // The invitation at the end tells nothing the players do not know.
     const table = this.groupOf(turn.actor_character_id).map((id) => this.characterName(id)).filter((n): n is string => !!n);
-    plan.invito = safeInvite(plan.invito, [...plan.non_rivelare, ...plan.fuori_scena.map((f) => f.fa), ...plan.richieste_tiro.map((r) => r.scoperta ?? "")].filter(Boolean),
+    plan.invito = safeInvite(plan.invito, [...plan.non_rivelare, ...plan.fuori_scena.map((f) => f.fa), ...plan.richieste_tiro.flatMap((r) => [r.scoperta ?? "", r.se_riesce ?? "", r.se_fallisce ?? ""])].filter(Boolean),
       [this.recentLines(null, 6000), action, ...plan.battute.map((b) => b.testo), ...plan.giocate.map((g) => g.cosa_cambia), ...plan.iniziative.map((i) => `${i.fa} ${i.cosa_cambia}`)].join("\n"), table);
 
     // How long the turn takes (clock.ts): the group of the one who acts, with the companions who are there.
@@ -2301,7 +2329,7 @@ export class MatchDO extends DurableObject<Env> {
       const out: typeof plan.richieste_tiro = [];
       for (const r of plan.richieste_tiro) {
         const who = /^(tutti|tutto il (party|gruppo)|il party|il gruppo|everyone|all)$/i.test(r.chi.trim()) ? group : [r.chi];
-        for (const chi of who) if (!out.some((x) => sameName(x.chi, chi) && x.prova === r.prova)) out.push({ chi, prova: r.prova });
+        for (const chi of who) if (!out.some((x) => sameName(x.chi, chi) && x.prova === r.prova)) out.push({ ...r, chi });
       }
       plan.richieste_tiro = out.slice(0, 8);
     }
@@ -2363,6 +2391,7 @@ export class MatchDO extends DurableObject<Env> {
     const attacks = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
     const onStage = [...this.aroundNames(worldAtStart), ...plan.png.map((x) => x.nome), ...plan.iniziative.map((x) => x.chi)];
     worldAfter.push(...Object.entries(nextNpcPlans(loadWorld(this.sql), plan, outcomes, partyNpcs, turnId, { now: time?.clock.ora, present: onStage })));
+    if (calm && (plan.scopi.length || purposes.length)) worldAfter.push([PURPOSES_KEY, updatePurposes(purposes, plan, turnId)]);
     const applied: string[] = [];
     // In a fight the server rolls the damage of the attacks: a damage the planner also wrote on HP would
     // count twice (live test, 20/12/2026: "PF 4 → 6" after the server's blow).
@@ -2489,7 +2518,13 @@ export class MatchDO extends DurableObject<Env> {
       const d = attacks.reactions.find((x) => x.pcId === r.character_id && sameName(x.attacker, r.attacker));
       if (d) Object.assign(r, d.extra);
     }
+    const hidden = [...plan.non_rivelare, ...plan.fuori_scena.map((f) => f.fa), ...plan.scopi.map((x) => x.porta_a), ...purposes.map((x) => x.leads)].filter(Boolean);
+    const readable = [this.recentLines(null, 6000), action, ...ctx.seated.map((x) => x.name), ...ctx.npcs.map((x) => x.name)].join("\n");
     for (const r of fromPlan.requests) {
+      const asked = plan.richieste_tiro.filter((x) => sameName(x.chi, r.character_name));
+      const x = asked.find((y) => r.args.toLowerCase().startsWith(y.prova.toLowerCase().split(" ")[0]!)) ?? asked[0];
+      const risk = x?.rischio?.replace(/^se (?:va male|fallisc\p{L}*)\s*[:,]?\s*/iu, "");
+      if (risk && !leaks(risk, [...hidden, x!.scoperta ?? ""].filter(Boolean), readable)) r.risk = risk;
       const m = attacks.modes.find((x) => x.pcId === r.character_id);
       if (m) {
         r.modes = m.modes;
@@ -2510,9 +2545,51 @@ export class MatchDO extends DurableObject<Env> {
       reactions: fromPlan.reactions.length ? fromPlan.reactions : fromText.reactions,
       shows: [...new Set([...fromPlan.shows, ...fromText.shows])],
       world: worldAfter,
+      outcomes: combat.text ? [] : pledged.flatMap((r) => {
+        const what = plan!.esiti_tiri.find((x) => samePerson(x.chi, r.name))?.cosa_cambia ?? "";
+        // A failed roll does not say what it would have found.
+        return what && !leaks(what, [...hidden, ...(r.ok ? [] : [r.stakes.win])], `${readable}\n${story}`) ? [{ character_id: r.character_id, ok: r.ok, text: `${r.name}, ${r.label}, ${r.word}: ${what.replace(/[.\s]+$/, "")}.` }] : [];
+      }),
       ...(time ? { time: { from: time.from, to: time.to } } : {}),
       meta: { ...(hard ? { difficult: plan.valutazione.motivo || true } : {}), ...(combat.meta ? { combat: combat.meta } : {}) },
     };
+  }
+
+  /** Turns of the story gone by since that one. */
+  private turnsSince(turn: number): number {
+    return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND mode IN ('narrative','roll') AND id > ?", turn).one().n;
+  }
+
+  /** The rolls just made, with what had been decided for them before the dice (stakes.ts). */
+  private pledgedRolls(seated: { id: string; name: string }[]) {
+    const made = this.sql
+      .exec<{ character_id: string; label: string; outcome: string | null; outcome_level: string | null; pushed_from: number | null; c: string }>(
+        "SELECT r.character_id, r.label, r.outcome, r.outcome_level, r.pushed_from, m.content AS c FROM rolls r JOIN messages m ON m.id = r.message_id WHERE r.message_id > ? AND r.status = 'final' AND r.outcome IN ('success','failure') AND m.hidden = 0 AND r.character_id IS NOT NULL ORDER BY r.id", this.lastMasterId())
+      .toArray();
+    if (!made.length) return [];
+    const asked = this.sql.exec<{ p: string }>("SELECT plan_json AS p FROM turns WHERE status = 'done' AND plan_json IS NOT NULL ORDER BY id DESC LIMIT 4").toArray()
+      .flatMap((t) => (JSON.parse(t.p) as { plan?: Partial<TurnPlan> }).plan?.richieste_tiro ?? []);
+    return made.flatMap((r) => {
+      const name = seated.find((x) => x.id === r.character_id)?.name;
+      const mine = asked.filter((x) => name && samePerson(x.chi, name) && (x.se_riesce || x.se_fallisce));
+      const skill = r.label.toLowerCase().split(/[^\p{L}]/u)[0]!;
+      const x = mine.find((y) => y.prova.toLowerCase().includes(skill));
+      if (!name || !x) return [];
+      const ok = r.outcome === "success";
+      const word = `${r.pushed_from ? "tiro forzato " : ""}${ok ? "riuscito" : "fallito"}${r.outcome_level === "critical" ? " alla grande" : r.outcome_level === "fumble" ? " in modo disastroso" : ""}`;
+      const stakes = { why: x.perche ?? "", win: x.se_riesce ?? "", lose: x.se_fallisce ?? "", hurt: 0 };
+      const what = ok ? stakes.win : stakes.lose;
+      return [{ character_id: r.character_id, name, label: r.label, ok, word, stakes, line: `- ${name}, ${r.label}: ${word}. DECISO PRIMA DEI DADI, succede adesso: ${what.replace(/[.\s]+$/, "")}.` }];
+    });
+  }
+
+  /** A roll with nothing at stake, or one just made whose price or gain is not told; null = none. */
+  private unpledged(plan: TurnPlan, pledged: { name: string; label: string; word: string; ok: boolean }[]): string | null {
+    const left = pledged.find((r) => !plan.esiti_tiri.some((e) => samePerson(e.chi, r.name)));
+    if (left) return `in "esiti_tiri" manca il tiro di ${left.name} (${left.label}, ${left.word}): scrivi che cosa comporta${left.ok ? "" : ", un prezzo vero che resta"}`;
+    // Fights and chases have their own consequences, and so has Sanity.
+    if (plan.combattimento.azione === "inizia" || plan.inseguimento.azione === "inizia" || plan.attacchi.length) return null;
+    return idleRoll(plan.richieste_tiro.filter((r) => !SANITY.test(r.prova)), "richieste_tiro");
   }
 
   /** The Master's last messages the players can still read, oldest first. */
@@ -4486,7 +4563,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
       for (const op of a.operazioni_stato) {
-        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|orologio|piani_png\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
+        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|orologio|scopi$|piani_png\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
         setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
       }
       // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).

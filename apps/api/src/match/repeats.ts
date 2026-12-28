@@ -16,7 +16,14 @@ const words = (s: string) => (plain(s).match(/[a-z]{4,}/g) ?? []).map((w) => [w.
 const stems = (s: string) => new Set(words(s).map(([k]) => k));
 
 /** Sentences, with the closing quote kept on its sentence. */
-const sentencesOf = (text: string) => text.match(/[^.!?…\n]+(?:[.!?…]+[»"”]?|(?=\n)|$)\s*/g) ?? [];
+const pieces = (text: string) => text.match(/[^.!?…\n]+(?:[.!?…]+[»"”]?|(?=\n)|$)\s*/g) ?? [];
+/** "Mr. Verdi" is not the end of a sentence. */
+const SHORT = /(?:^|[\s«"“(])(?:mr|mrs|ms|dr|dott|prof|sig|sigra|st|jr)\.\s*$/i;
+const sentencesOf = (text: string) => pieces(text).reduce<string[]>((out, s) => {
+  if (out.length && SHORT.test(out.at(-1)!)) out[out.length - 1] += s;
+  else out.push(s);
+  return out;
+}, []);
 
 /** What the players have already read, sentence by sentence. */
 export type Told = Set<string>[];
@@ -81,7 +88,9 @@ export function cutRepeats(text: string, past: Told, scenery = false): { text: s
     const all = sentencesOf(p);
     const allOld = all.every((s) => isRepeat(s, past));
     for (const [i, s] of all.entries()) {
-      const needed = !allOld && !s.includes("«") && !s.includes("»") && ((i === 0 && !(scenery && !/\s[A-ZÀ-Ú]/.test(s.trim()) && /^(il|lo|la|i|gli|le|l'|un|uno|una|da|dal|dalla|sul|sulla|nel|nella|fuori|intorno|sopra|sotto)\b/i.test(s.trim()))) || !!all[i + 1]?.trimStart().startsWith("«"));
+      // Who starts to speak, before a line that goes on in the next sentences: without it nobody would be speaking.
+      const says = !allOld && /[^\s«»][^«»]*«[^»]*$/.test(s) && i < all.length - 1;
+      const needed = says || !allOld && !s.includes("«") && !s.includes("»") && ((i === 0 && !(scenery && !/\s[A-ZÀ-Ú]/.test(s.trim()) && /^(il|lo|la|i|gli|le|l'|un|uno|una|da|dal|dalla|sul|sulla|nel|nella|fuori|intorno|sopra|sotto)\b/i.test(s.trim()))) || !!all[i + 1]?.trimStart().startsWith("«"));
       // "Altrimenti no." makes no sense without the sentence before it.
       if ((needed || !isRepeat(s, past)) && !(gone && /^\s*(altrimenti|se no|oppure|sennò)\b/i.test(s))) {
         out += s;
@@ -166,7 +175,8 @@ export function nothingNew(plan: TurnPlan, past: Told, rolled: boolean, players:
     const empty = plan.esiti_tiri.find((e) => old(e.cosa_cambia, past));
     if (empty) return `l'esito del tiro di ${empty.chi} («${empty.cosa_cambia}») i giocatori lo sanno già: il tiro deve cambiare qualcosa, con un fatto nuovo, una concessione o una conseguenza che non è in <recenti>`;
   }
-  if (plan.battute.every((b) => repeatedIn(b.testo, past).share >= 0.6)) return "tutte le battute ripetono cose già dette in <recenti>: fai succedere qualcosa di nuovo";
+  // Waiting for the dice nothing is told: the beats do not matter.
+  if (!(plan.attendi_tiri && plan.richieste_tiro.length) && plan.battute.every((b) => repeatedIn(b.testo, past).share >= 0.6)) return "tutte le battute ripetono cose già dette in <recenti>: fai succedere qualcosa di nuovo";
   return null;
 }
 

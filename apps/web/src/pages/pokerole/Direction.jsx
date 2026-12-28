@@ -74,6 +74,7 @@ function Memory({ s }) {
     <div className="pk-secrets">
       {s.memory.summary && <><h4>Riassunto</h4><p>{s.memory.summary}</p></>}
       <Points title="Fatti da ricordare" xs={s.memory.facts} />
+      <Points title="Perché è in scena" xs={(s.purposes ?? []).map((p) => `${p.name}: ${p.why} Porta a: ${p.leads} (${p.turns === 1 ? "da 1 turno" : `da ${p.turns} turni`})`)} />
       {!s.memory.summary && !s.memory.facts.length && <p className="muted">Ancora niente: la storia è appena cominciata.</p>}
       <h4>Spesa</h4>
       <p>{calls ? `${calls} chiamate, ${cents.toFixed(2).replace(".", ",")} centesimi di dollaro.` : "Ancora nessuna."}</p>

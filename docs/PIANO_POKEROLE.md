@@ -467,3 +467,30 @@ Richiesta di Riccardo del 27/12/2026: le mosse devono servire anche nella storia
 - **I Pokémon degli altri.** Anche quelli degli NPC e i selvatici usano le loro mosse nella storia. Il Master riceve l'elenco di chi è in scena con ciò che sa fare; chi arriva dopo usa solo mosse che la sua specie può imparare. Durata, avvisi e cure seguono le stesse regole. Le mosse di uno stesso Pokémon restano le stesse al suo rango, e quelle che ha mostrato le ha anche in lotta.
 - **Icone.** 206 disegni del manuale, ritagliati dallo strumento di import e caricati nel gioco come le altre immagini: non sono nel repository. Ogni icona ha una spiegazione; il testo della mossa resta.
 - **Debolezze e resistenze.** Due riquadri, «Attento a» e «Si difende bene da», con i danni in più o in meno.
+
+## 24. Tiri con una posta e presenze con uno scopo
+
+Richiesta di Riccardo del 28/12/2026, dopo aver giocato: spesso non era chiara la conseguenza di un tiro, un fallimento non costava niente, e in scena comparivano persone e cose che non portavano a nulla.
+
+- **Quando si tira.** Solo se l'esito è incerto e sia riuscire sia fallire cambiano qualcosa. Altrimenti la giocata riesce e basta. Se il giocatore chiede di tirare, si tira, con una posta vera.
+- **Prima dei dadi.** Il pianificatore scrive perché si tira, che cosa si ottiene, che cosa si perde e se ci si fa male (1 o 2 PS). Il server rimanda indietro un tiro senza posta, o con una posta vuota come «non succede niente».
+- **Che cosa vede il giocatore.** Prima: «Se va male», cioè ciò che il suo personaggio può immaginare. Mai la conseguenza decisa.
+- **Dopo i dadi.** Succede ciò che era stato deciso. Con un successo pieno c'è un vantaggio in più, con un disastro un secondo guaio. Se il piano dimentica la conseguenza, vale quella decisa prima.
+- **Detta chiaramente.** Dopo il racconto una riga dice che cosa ha comportato il tiro, verde o rossa. Se conterrebbe un segreto, la conseguenza si omette.
+- **Ferite.** I PS li toglie il server: uno in più con un disastro, e mai sotto 1.
+- **Perché è in scena.** Per ogni persona o cosa secondaria il pianificatore scrive perché c'è e a che cosa porta. L'elenco torna a ogni turno. Dopo 4 turni senza esito, la voce chiede di arrivare al dunque o di uscire di scena.
+- **Chi non ha uno scopo.** Il server rimanda il piano una volta. Se manca ancora, il turno va avanti e al turno dopo il pianificatore se lo vede segnalato.
+- **Chi legge gli scopi.** Solo l'admin, in Regia, sotto «Perché è in scena». Non arrivano ai giocatori né al narratore.
+- **Pokémon degli altri.** Un Pokémon nominato insieme a una persona («un ragazzo con un Nebulone») resta di quella persona.
+
+### Lo stesso in Call of Cthulhu
+
+Richiesta di Riccardo dello stesso giorno. Il modulo è in comune (`match/stakes.ts`); cambia ciò che segue.
+
+- **Eccezioni.** La Sanità segue le regole del manuale e non ha bisogno di una posta. Lotte e inseguimenti restano com'erano.
+- **Indizi necessari.** Con un fallimento arrivano lo stesso, ma a un prezzo.
+- **Ferite.** Non c'è un valore fisso: il danno lo tirano i dadi del manuale, dopo il tiro.
+- **Tiro forzato.** Se fallisce, oltre alla conseguenza decisa c'è un secondo guaio.
+- **Prima i dadi.** Se tutte le giocate aspettano un tiro, il racconto non parte. Negli altri casi il server toglie dal piano ciò che lascerebbe capire l'esito, in un senso o nell'altro: nessuno sente, si volta o si convince prima dei dadi.
+- **Chi ha già un'agenda.** I compagni e i PNG della trama non hanno bisogno di uno scopo scritto; chi è solo di passaggio sì.
+- **Dove si leggono gli scopi.** Memoria del Master, scheda «Stato», «Perché è in scena». Se un turno si annulla, tornano com'erano.

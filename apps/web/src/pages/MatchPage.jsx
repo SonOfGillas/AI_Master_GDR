@@ -320,6 +320,7 @@ function Transcript({ messages, colors, mine, myName, luck, matchId, onDecided, 
               </div>
             )}
             <div className="message-body">{m.content}</div>
+            {m === lastMaster && m.meta?.roll_requests?.filter((r) => !r.done && r.risk).map((r) => <p key={r.args + r.character_id} className="roll-risk"><strong>{r.character_id === mine ? "Se va male" : `Se va male a ${r.character_name}`}:</strong> {r.risk}</p>)}
             {m === lastMaster && m.meta?.roll_requests?.some((r) => !r.done) && (
               <div className="roll-requests">
                 {m.meta.roll_requests.filter((r) => !r.done).map((r) =>
@@ -638,6 +639,7 @@ function CombatEvent({ event: e, text, matchId }) {
       </div>
     );
   }
+  if (e.kind === "outcome") return <p className={`roll-outcome ${e.ok ? "" : "bad"}`}>{text}</p>;
   const ICON = { miss: "💨", maneuver: "🤼", malfunction: "⚙", aim: "🔭", burst: "💥", attack_roll: "🎲", ammo: "🔫", dying: "💀", cure: "🩹", spell: "✨", fire: "🔥" };
   return (
     <div className={`combat-event small ${e.kind}`} title={text}>

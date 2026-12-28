@@ -25,8 +25,14 @@ const Bond = z.coerce.number().catch(0).transform((n) => Math.sign(Math.round(n)
 export const PlanSchema = z.object({
   giocate: List(z.object({ chi: Text(60), cosa_cambia: S(400).default("") }), 8),
   tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: S(30).default(""), abilita: S(30).default(""), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default(""),
+    /** Decided before the dice (stakes.ts): why it is worth a roll, what comes of it both ways. `rischio` is for the player to read. */
+    perche: S(200).catch("").default(""), se_riesce: S(300).catch("").default(""), se_fallisce: S(300).catch("").default(""), rischio: S(140).catch("").default(""), ferita: z.coerce.number().int().catch(0).transform((n) => Math.min(2, Math.max(0, n))).default(0),
     /** Rolled with a move: its own dice, and no attribute nor skill. */
     mossa: S(60).catch("").default("") }).refine((t) => !!t.mossa || !!t.attributo), 6),
+  /** What each roll already made has come to. */
+  esiti: List(z.object({ chi: Text(60), conseguenza: Text(300) }), 6),
+  /** Why each secondary person, creature or thing is in the scene, and what it is for (stakes.ts). */
+  scopi: List(z.object({ nome: Text(80), perche: S(200).catch("").default(""), porta_a: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
   fatti: List(Text(500), 8),
   pokemon: List(z.object({ nome: Text(60), gesto: Text(240) }), 2),
   dettagli: List(Text(240), 5),

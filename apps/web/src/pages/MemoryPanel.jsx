@@ -373,9 +373,15 @@ function World({ view, run, mem }) {
   };
   return (
     <div>
+      {view.world.scopi?.length > 0 && (
+        <>
+          <h4>Perché è in scena</h4>
+          <ul>{view.world.scopi.map((p) => <li key={p.name}><strong>{p.name}</strong>: {p.why} Porta a: {p.leads}</li>)}</ul>
+        </>
+      )}
       <table className="kv">
         <tbody>
-          {Object.entries(view.world).map(([k, v]) => (
+          {Object.entries(view.world).filter(([k]) => k !== "scopi").map(([k, v]) => (
             <tr key={k}>
               <td><code>{k}</code></td>
               <td>{typeof v === "string" ? v : JSON.stringify(v)}</td>

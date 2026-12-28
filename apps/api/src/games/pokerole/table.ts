@@ -740,6 +740,20 @@ export class PokeroleTable {
     this.savePokemon(row.id, { ...p, hp: p.hp + heal, status: left });
     return `${p.nickname || s.full_name} ${[heal ? `recupera ${heal} PS` : "", left.length < p.status.length ? "guarisce dai suoi problemi di stato" : ""].filter(Boolean).join(" e ")}`;
   }
+  /** Hurt in the story, by a roll gone wrong: never enough to put anybody out. How much it really took. */
+  harm(trainerId: string, pokemonId: string | null, n: number): number {
+    if (pokemonId) {
+      const row = this.own(pokemonId, trainerId);
+      const p = JSON.parse(row.data_json) as Pokemon;
+      const lost = Math.max(0, Math.min(n, p.hp - 1));
+      if (lost) this.savePokemon(row.id, { ...p, hp: p.hp - lost });
+      return lost;
+    }
+    const t = this.trainer(trainerId);
+    const lost = Math.max(0, Math.min(n, t.hp - 1));
+    if (lost) this.saveTrainer(trainerId, { ...t, hp: t.hp - lost });
+    return lost;
+  }
   has(pokemonId: string): boolean {
     return this.sql.exec("SELECT 1 FROM pk_pokemon WHERE id = ?", pokemonId).toArray().length > 0;
   }

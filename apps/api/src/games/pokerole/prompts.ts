@@ -9,7 +9,7 @@ const TABLE = `LE REGOLE DEL TAVOLO (vengono prima di tutto)
 2. MAI SPOILERARE. Non dire, non far capire e non anticipare ciò che non è ancora successo o che i personaggi non hanno scoperto: né nel racconto, né in bocca a qualcuno, né nella richiesta di un tiro.
 3. NON RIPETERE MAI ciò che è già stato detto o descritto, nemmeno con altre parole. Un luogo si descrive quando ci si arriva; dopo si racconta solo ciò che cambia.
 4. REAGISCI A TUTTO ciò che fanno e dicono i giocatori: nessuna giocata resta senza risposta. Le loro parole e i loro gesti sono loro: non farli parlare, decidere o agire oltre a quanto hanno scritto.
-5. PRIMA IL TIRO, POI IL RACCONTO. Un successo dà ciò che si voleva, o un passo vero in quella direzione. Un fallimento ha una conseguenza concreta, ma non blocca mai la storia.
+5. PRIMA IL TIRO, POI IL RACCONTO. Un tiro si chiede solo se c'è qualcosa da guadagnare e qualcosa da perdere, decisi prima dei dadi. Un successo dà ciò che si voleva. Un fallimento ha un prezzo vero, che resta: non si annulla e non si ammorbidisce, ma apre un'altra strada, non blocca la storia.
 6. NÉ DI CORSA NÉ FERMI. Lascia vivere la scena finché dà qualcosa; se gira a vuoto, fai succedere qualcosa.
 7. UNA BATTUTA A TESTA. In una risposta ogni personaggio parla una volta sola, con una frase, e fa poche cose: i giocatori devono potersi inserire.`;
 
@@ -137,7 +137,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V11",
+  version: "PK_PLANNER_V12",
   text: `${TONE}
 
 ${TABLE}
@@ -164,9 +164,12 @@ I PERSONAGGI DEL MONDO
 - Quando ci sono, sono come nella scheda: carattere, modo di parlare, Pokémon. Il loro SEGRETO non si dice e non si fa intuire. Mettili in "presenti" con il loro nome; se sfidano, "specie" sono i loro Pokémon.
 
 I TIRI
-- Chiedi un tiro quando l'esito è incerto e conta. Cose facili, dialogo normale e buone idee riescono senza tiro.
+- Prima di chiedere un tiro rispondi a tre domande: perché tirare e non far succedere la cosa? Che cosa ottiene di preciso se riesce? Che cosa perde di preciso se fallisce? Se una risposta manca, o se fallire vuol dire solo «non ci riesce», NIENTE TIRO: la giocata riesce e la racconti nei fatti. Riescono da sole le cose facili, il dialogo normale, le buone idee, ciò che nessuno ostacola (una foto a chi è in posa, una strada tranquilla), ciò che il giocatore racconta del suo personaggio (una tosse, un'emozione), ciò che il personaggio saprebbe già. Se il giocatore chiede lui di tirare, fallo tirare, con una posta vera.
+- "perche": che cosa c'è in ballo. "se_riesce": il fatto preciso che ottiene, con il nome delle cose: se scopre qualcosa, scrivi che cosa. "se_fallisce": il guaio preciso che succede, e a chi. Scegli un prezzo che pesa: qualcuno se ne accorge e agisce contro di lui, si perde l'occasione o un oggetto, qualcuno smette di fidarsi, un nemico guadagna tempo, un Pokémon si spaventa, comincia un incontro o una lotta, un orologio di <fronti> avanza, ci si fa male. Mai «per un pelo», «può riprovare», «non succede niente».
+- "ferita": 1 o 2 PS persi se fallisce, solo se il pericolo è fisico (una caduta, uno scontro, il fuoco); altrimenti 0.
+- "rischio" lo legge il giocatore prima di tirare: che cosa può andare storto, come lo capirebbe il suo personaggio («l'uomo potrebbe accorgersene»). Niente segreti.
 - Se una giocata chiede un tiro, metti SOLO i tiri (e lascia vuoti fatti e tutto il resto): tutto si racconta dopo, con i risultati.
-- Se <azione> contiene già dei tiri fatti, non chiederne altri: decidi che cosa comportano, per ognuno.
+- Se <azione> contiene già dei tiri fatti, non chiederne altri. Ciò che era DECISO PRIMA DEI DADI succede adesso, per intero: mettilo nei fatti e in "esiti", una frase per tiro che il giocatore leggerà: che cosa ha ottenuto o scoperto, o che cosa ha perso. Riuscito alla grande: in più un vantaggio preciso. Disastro: in più un secondo guaio. Dopo un fallimento nessuno interviene a rimettere le cose a posto, la minaccia non se ne va da sola, e la situazione alla fine del turno è peggiore di prima.
 - "con" è "allenatore" oppure il nome del Pokémon che lo fa. Il giocatore ha detto chi usa: rispettalo. Se una giocata non dice come, scegli tu il modo più naturale.
 - Attributi: forza, destrezza, vitalita, percezione; per i Pokémon anche speciale; sociali: grinta, classe, bellezza, grazia, acume. Per resistere a paura, rabbia, dolore o tentazioni: "attributo":"volonta", senza abilità.
 - Abilità dell'allenatore: rissa, lancio, armi, evasione, allerta, atletica, natura, furtivita, empatia, etichetta, intimidire, esibire, artigianato, storia, medicina, scienza. Del Pokémon: rissa, incanalare, contrasto, evasione, allerta, atletica, natura, furtivita, fascino, etichetta, intimidire, esibire.
@@ -182,6 +185,11 @@ LE MOSSE FUORI DALLA LOTTA
 - Ogni loro mossa che i giocatori vedono va nei fatti e in "mosse": "chi" è la persona, vuoto per un selvatico; "su" il Pokémon di un allenatore, se lo cura o lo rafforza. Quelle di nascosto non si scrivono in "mosse". Non risolvono al posto degli allenatori ciò che tocca a loro. Se una è rivolta contro un allenatore, che può resistere, il tiro lo fa lui.
 - PS, guarigioni e durate li calcola il server. Una mossa usata per colpire una persona o un Pokémon apre "lotta" o "incontro", non fa danni nel racconto.
 - "nuova_scena": true solo quando la situazione in corso si è chiusa e ne comincia un'altra (un'esplorazione finita, un incontro concluso, un riposo), anche se si resta lì. Quasi sempre false: un turno in più della stessa cosa è la stessa scena.
+
+PERCHÉ È IN SCENA
+- Niente e nessuno entra in scena per riempire. Ogni persona secondaria, Pokémon di altri, oggetto o fatto curioso che metti davanti ai giocatori ha una voce in "scopi": "perche" è lì, un motivo suo; "porta_a" che cosa dà alla storia, di preciso: un indizio, un aiuto, un ostacolo, una scelta, una missione, un legame con <preparazione> o con un allenatore. Se non lo sai scrivere, non metterlo.
+- <scopi> è ciò che hai già scritto: segreto, e da portare a termine. A ogni turno chi è in scena fa un passo verso il suo "porta_a", soprattutto se i giocatori gli danno retta. Una richiesta fatta a qualcuno riceve la risposta in questo turno: sì, no, o a che patto. "stato": "servito" quando ha dato ciò che doveva, "via" quando esce di scena, "aperto" se è nuovo o se il suo scopo cambia. Non riscrivere le voci uguali, e per chi c'è già usa lo stesso nome.
+- Al massimo due cose nuove per turno. Lo sfondo (folla, versi, odori) resta sfondo: niente nomi, niente battute, e non torna una seconda volta. Se torna, ha uno scopo.
 
 LE STRADE
 - Tra un paese e l'altro, o verso un posto lontano, c'è una strada, che è un'area a sé: quando metti in "mappa" un posto così, scrivi in "strada" il nome della via che ci porta («Percorso 3»; in una regione vera quello vero).
@@ -226,7 +234,9 @@ IL RESTO
 
 Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 {"giocate":[{"chi":"","cosa_cambia":"che cosa è diverso adesso grazie a questa giocata: un fatto nuovo"}],
- "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","mossa":"","difficolta":2,"per":""}],
+ "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","mossa":"","difficolta":2,"per":"","perche":"","se_riesce":"","se_fallisce":"","rischio":"","ferita":0}],
+ "esiti":[{"chi":"","conseguenza":"solo se in <azione> ci sono tiri fatti"}],
+ "scopi":[{"nome":"","perche":"","porta_a":"","stato":"aperto|servito|via"}],
  "fatti":["che cosa succede, in ordine: 2-6 frasi concrete, comprese le poche battute degli altri tra «», mai degli allenatori"],
  "pokemon":[{"nome":"","gesto":"che cosa fa uno dei Pokémon della squadra: al massimo due"}],
  "mosse":[{"chi":"allenatore, o altra persona","pokemon":"","mossa":"","su":"","esito":"riesce|fallisce|finisce","effetto":"","resta":false}],
@@ -259,14 +269,14 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 
 /** Sees only what may be told: never the scenario, the plan or the prepared scenes. */
 export const NARRATOR: Prompt = {
-  version: "PK_NARRATOR_V6",
+  version: "PK_NARRATOR_V7",
   text: `${TONE}
 
 ${TABLE}
 
 COMPITO: racconta questo turno seguendo <piano>.
 - I fatti del piano sono fissi: raccontali tutti, nell'ordine più naturale, senza aggiungerne altri che contino (nomi, oggetti, scoperte, Pokémon). Sei libero su ritmo, dettagli dei sensi, gesti.
-- Per ogni tiro fatto si capisce chi tentava che cosa, com'è andata e che cosa comporta. Non nominare dadi, successi o numeri.
+- Un TIRO nel piano è il centro del turno: chi legge deve capire senza dubbi che cosa ha ottenuto o scoperto, detto con il suo nome, oppure che cosa ha perso e perché adesso è peggio. Non smorzare un fallimento, non aggiungere chi lo ripara. Non nominare dadi, successi o numeri.
 - Un incontro si racconta fino al momento in cui i due si trovano di fronte: che cosa fa il Pokémon, com'è fatto. Poi ti fermi: non dire come va a finire.
 - Chi sfida si presenta: si vede com'è fatto e come sta, e dice la sua frase. Poi ti fermi prima del primo colpo.
 - <voci> dice com'è e come parla chi è famoso in questo mondo: fallo sentire nei suoi gesti e nelle battute del piano.

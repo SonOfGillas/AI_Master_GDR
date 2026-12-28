@@ -45,7 +45,11 @@ export const TurnPlanSchema = z.object({
   // "chi": "tutti" asks the same roll of every PC with the actor (a corpse: Sanity; a noise: Listen).
   // "scopo": what the roll decides (Riccardo, 22/12/2026: "devi essere chiaro su cosa ogni tiro comporta").
   // "scoperta": what a success would find: never shown before the roll (spoilers.ts; Riccardo, 23/12/2026).
-  richieste_tiro: List(z.object({ chi: S(40), prova: S(100), scopo: S(120).optional(), scoperta: S(300).optional() }), 8),
+  richieste_tiro: List(z.object({ chi: S(40), prova: S(100), scopo: S(120).optional(), scoperta: S(300).optional(),
+    /** Decided before the dice (stakes.ts; Riccardo, 28/12/2026). `rischio` alone is for the player to read. */
+    perche: S(200).optional().catch(undefined), se_riesce: S(300).optional().catch(undefined), se_fallisce: S(300).optional().catch(undefined), rischio: S(140).optional().catch(undefined) }), 8),
+  /** Why each secondary person or thing is in the scene, and what it leads to (stakes.ts). For the Master only. */
+  scopi: Each(z.object({ nome: S(80).pipe(z.string().min(1)), perche: S(200).catch("").default(""), porta_a: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
   /** After a roll: what each one changes now, something the players do not know yet (repeats.ts; 23/12/2026). */
   esiti_tiri: List(z.object({ chi: S(60), prova: S(100).default(""), esito: S(80).default(""), cosa_cambia: S(400).default("") }), 8),
   /** Every PC's play changes the scene, roll or not (Riccardo, 23/12/2026: "priorità assoluta"); checked in repeats.ts. */

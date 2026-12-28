@@ -808,3 +808,7 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .picker-field select { width: 100%; font-weight: 400; }
 .picker-who { width: 100%; border-left: 4px solid var(--accent); padding: 8px 12px; background: #1d1d29; border-radius: 0 10px 10px 0; }
 .picker-new { border-top: 1px solid var(--line); margin: 14px 0; padding-top: 14px; }
+/* What one risks before a roll, and what came of it, said plainly. */
+.roll-risk { margin: 8px 0 0; font-size: 14px; color: #f5cfc6; }
+.roll-outcome { align-self: stretch; max-width: 640px; width: 100%; margin: 2px auto; padding: 6px 12px; font-size: 14px; border-left: 3px solid #37a05c; background: rgb(55 160 92 / .1); border-radius: 0 8px 8px 0; color: #d3f0dc; }
+.roll-outcome.bad { border-color: #c8553d; background: rgb(200 85 61 / .12); color: #f5cfc6; }

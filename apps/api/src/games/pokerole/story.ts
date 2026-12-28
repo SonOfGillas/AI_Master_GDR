@@ -28,7 +28,8 @@ import { calledBalls, freshen, inWords, onlyFacts, PlanSchema, staysDown, Summar
 import { BATTLE, EVOLUTION, GOALS, GOD, NARRATOR, OOG, PLANNER, ROAD, SUMMARY } from "./prompts";
 import { abilityOf, knownMoves, label, pokemonStats, rankIndex, trainerStats, type Pokemon, type Spread, type Trainer } from "./rules";
 import { lastsText, movesNamed, outsideOf, shown, useText, type Use } from "./outside";
-import { company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
+import { aimless, idleRoll, mainName, purposesText, sameOne, settled, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
+import { called, company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
 import { activeText, boostOf, endLines, leaves, NO_STRETCH, SCENE_HOURS, sceneOver, SHORT, untilText, type Active, type Ended, type Stretch, type Why } from "./scenes";
 import { fullSheet, shortSheet, voiceOf, type Around, type Face, type Known, type Person } from "./people";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
@@ -63,12 +64,14 @@ export const LIMITS = {
   moves: 500,
   /** The Pokémon of the others, with their moves. */
   others: 500,
+  /** Why those in the scene are there. */
+  purposes: 700,
   /** The admin's corrections: teams in full, and the messages one can go back to. */
   godTeams: 4_500, godMessages: 5_000,
   /** What the admin has asked for at every turn. */
   rules: 900,
 } as const;
-export const OUT = { planner: 1_500, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
+export const OUT = { planner: 1_800, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
 /** What a leader gives with some medals: a machine for one use, then one for ever. */
 const GYM_PRIZES = ["dt-mossa-base", "mt-mossa-base"] as const;
 /** The script for the talk before playing, when a provider refuses it whole. */
@@ -127,6 +130,8 @@ interface CheckAsk {
   done: { rolled: number[]; net: number; outcome: Outcome; will: boolean } | null;
   /** Will spent for the scene: a die to roll again; pain that is not felt. */
   luck?: boolean; eased?: number;
+  /** Decided before the dice, and kept from the players; `risk` is what they may read. */
+  stakes?: Stakes; risk?: string;
 }
 /** Will spent for a whole scene (p. 28): it holds until the place changes, or for some hours. */
 interface Strain { place: string; at: number; /** Since scenes are counted (scenes.ts). */ scene?: number; luck?: boolean; pain?: number }
@@ -195,6 +200,8 @@ interface State {
   active: Active[];
   /** The moves the Pokémon of the others have been seen using, by whose they are (others.ts). */
   shown: Record<string, string[]>;
+  /** Why each secondary person or thing is in the scene (stakes.ts). */
+  purposes: Purpose[];
   /** Who walks outside the Ball, by trainer; one not here yet has the first of the team beside. */
   out: Record<string, string[]>;
   contest: (Contest & { age: number }) | null;
@@ -208,7 +215,7 @@ interface State {
 const EMPTY: State = {
   notes: "", memory: { summary: "", episodes: [], facts: [], people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
 };
 
 /** What a correction keeps with its turn: the admin's words, and the messages it took out of the chat. */
@@ -222,6 +229,7 @@ const now = () => new Date().toISOString();
 const bad = (text: string) => new Error(`bad_request: ${text}`);
 /** Dice a meal adds to the next task of a training session. */
 const mealDice = (i: ItemEntry) => Number(/(\d+) dad[oi][^.]*allenamento/i.exec(`${i.description} ${i.effect ?? ""}`)?.[1] ?? 0);
+const won = (c: Pick<CheckAsk, "done">) => c.done?.outcome === "riuscito" || c.done?.outcome === "critico";
 const RESULT = { won: "vinta", lost: "persa", fled: "interrotta" } as const;
 /** Problems that outlast a battle. */
 export const LASTING = ["bruciatura", "paralisi", "congelamento", "veleno", "intossicazione", "sonno"] as const;
@@ -692,6 +700,21 @@ export class PokeroleStory {
     return out;
   }
 
+  private turnsSince(turn: number): number {
+    return this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ? AND plan_json IS NOT NULL AND json_array_length(plan_json, '$.fatti') > 0", turn).one().n;
+  }
+  /** Rolls made whose outcome the plan does not tell, and people put in the scene for no reason; null = none. */
+  private unsettled(p: Plan, checks: CheckAsk[], players: Party[], dex: Dex): string | null {
+    const c = checks.find((x) => x.done && !this.outcomeIn(p, x));
+    if (c) return `in "esiti" manca che cosa comporta il tiro di ${c.who} (${OUTCOME[c.done!.outcome]})${won(c) ? "" : ": un prezzo vero, che si vede nei fatti e resta"}`;
+    const mons = players.flatMap((q) => q.team.flatMap((m) => [m.pokemon.nickname, dex.species[m.pokemon.species]?.full_name ?? ""])).filter(Boolean);
+    const lost = aimless((p.scena?.presenti ?? []).filter((n) => !this.isPlayer(players, n) && !mons.some((m) => sameOne(m, n)) && !(p.lotta && sameOne(p.lotta.avversario, n))), [...this.get("purposes"), ...p.scopi.map((s) => ({ name: s.nome }))]);
+    return lost.length ? `in "scopi" manca perché ci sono ${lost.join(", ")} e a che cosa portano: scrivilo, o toglili da "presenti" e dai fatti` : null;
+  }
+  private outcomeIn(p: Plan, c: CheckAsk): string {
+    return p.esiti.find((e) => samePerson(e.chi, c.who) || samePerson(e.chi, this.nameOf(this.players(), c.trainer)))?.conseguenza ?? (p.esiti.length === 1 && this.get("checks").length === 1 ? p.esiti[0]!.conseguenza : "");
+  }
+
   /** Whether the plan speaks of a Pokémon that is not of the players: alone, a player's name is guessed too easily. */
   private byOther(x: Plan["mosse"][number], players: Party[], dex: Dex): boolean {
     const mine = (name: string) => players.some((p) => p.team.some((m) => [m.pokemon.nickname, dex.species[m.pokemon.species]?.full_name].some((n) => n && samePerson(n, name))));
@@ -702,10 +725,10 @@ export class PokeroleStory {
   private async othersHere(players: Party[], here: (Person & { mons: string[] })[], script: string, last: string): Promise<{ list: Other[]; dex: Dex }> {
     const { presenti } = this.get("scene");
     const people = [...Object.entries(this.get("memory").people), ...(this.director.scenario()?.persone ?? []).map((p) => [p.nome, `${p.ruolo} ${p.vuole}`] as const), ...this.get("map").areas.flatMap((a) => a.road?.people ?? []).map((p) => [p.name, `${p.about} ${p.team.join(", ")}`] as const)];
-    const names = presenti.map(shortName).filter((n) => n && !this.isPlayer(players, n));
+    const names = [...new Set(presenti.map(mainName))].filter((n) => n && !this.isPlayer(players, n));
     const lines = script.split("\n");
     const [scene, ...said] = await this.h.speciesIn([`${presenti.join("\n")}\n${last}`, ...names.map((n) => [
-      presenti.find((p) => shortName(p) === n)!, ...people.filter(([k]) => samePerson(k, n)).map(([, t]) => t), ...lines.filter((l) => l.includes(n)),
+      presenti.find((p) => mainName(p) === n)!, ...people.filter(([k]) => sameOne(k, n)).map(([, t]) => t), ...lines.filter((l) => l.includes(n)),
     ].join("\n"))]);
     const alone = names.length ? await this.h.speciesIn(names) : [];
     const team = new Set(players.flatMap((p) => p.team.map((m) => m.pokemon.species)));
@@ -743,14 +766,14 @@ export class PokeroleStory {
       const m = s && Object.values(book!.moves).find((y) => y.name.toLowerCase() === x.mossa.toLowerCase() && s.moves.some(([id]) => id === y.id));
       if (!s || !m) continue;
       dex.moves[m.id] = m;
-      const owner = o ? o.owner : /selvatic/i.test(x.chi) ? null : shortName(x.chi) || null;
-      out.set(x, o ? { ...o, moves: [m.id, ...o.moves] } : { id: otherId(owner, s.id), owner, species: s.id, name: s.full_name, who: owner ? `${s.full_name} di ${owner}` : s.full_name, moves: [m.id] });
+      const owner = o ? o.owner : /selvatic/i.test(x.chi) ? null : mainName(x.chi) || null;
+      out.set(x, o ? { ...o, moves: [m.id, ...o.moves] } : { id: otherId(owner, s.id), owner, species: s.id, name: s.full_name, who: called(s.full_name, owner), moves: [m.id] });
     }
     return out;
   }
   private otherIn(list: Other[], x: Plan["mosse"][number]): Other | undefined {
     const same = list.filter((o) => samePerson(o.name, x.pokemon));
-    return same.find((o) => (o.owner ? samePerson(o.owner, x.chi) : !x.chi || /selvatic/i.test(x.chi))) ?? (same.length === 1 && !x.chi ? same[0] : undefined);
+    return same.find((o) => (o.owner ? sameOne(o.owner, x.chi) : !x.chi || /selvatic/i.test(x.chi))) ?? (same.length === 1 && !x.chi ? same[0] : undefined);
   }
 
   private note(lines: string[], turn: number | null, kind = "move_end") {
@@ -885,7 +908,7 @@ export class PokeroleStory {
       const net = Math.max(0, rolled.filter((x) => x >= 4).length - c.minus) + (will ? 1 : 0);
       c.done = { rolled, net, outcome: outcomeOf(net, c.need), will };
       this.set("checks", checks);
-      this.message("system", `${c.who}, ${c.label}: ${net} ${net === 1 ? "successo" : "successi"} su ${c.need}. Tiro ${OUTCOME[c.done.outcome]}.`, { who: trainerId, meta: { check: { ...c } }, turn: this.lastTurn()?.id ?? null });
+      this.message("system", `${c.who}, ${c.label}: ${net} ${net === 1 ? "successo" : "successi"} su ${c.need}. Tiro ${OUTCOME[c.done.outcome]}.`, { who: trainerId, meta: { check: { ...c, stakes: undefined } }, turn: this.lastTurn()?.id ?? null });
       this.go();
     });
   }
@@ -1671,6 +1694,7 @@ export class PokeroleStory {
       action: opening || plays.map((m) => m.content).join("\n") || action, around: `${luogo} ${area}\n${direction.join("\n")}\n${lastTold.slice(-900)}`,
     });
     const others = await this.othersHere(players, world.here, archive.text, lastTold);
+    const present = this.get("scene").presenti.filter((x) => !this.isPlayer(players, x));
     const blocks: Block[] = [
       ...this.director.forTurn([...this.get("scene").presenti, ...names]),
       block("archivio", archive.text),
@@ -1693,6 +1717,7 @@ export class PokeroleStory {
       block("strade", firstLines(roadsText(this.get("map")), LIMITS.roads)),
       block("scena", scene),
       block("pokemon_degli_altri", firstLines(othersText(others.list, others.dex.moves), LIMITS.others)),
+      block("scopi", firstLines(purposesText(this.get("purposes"), present, (since) => this.turnsSince(since)), LIMITS.purposes)),
       block("mosse_usate", firstLines(uses.map(({ use, sure }) => this.useLine(use, sure, players, dex, settings)), LIMITS.moves)),
       block("regia", [...firstLines(this.get("rules").map((r) => r.text), LIMITS.rules).split("\n").filter(Boolean), ...direction, ...(stage.length ? [`${stage.join(", ")}: vuole gareggiare. Se il concorso di bellezza è qui, si comincia adesso: compila "concorso" con chi partecipa.`] : [])].map((d) => `- ${d}`).join("\n")),
       block("azione", [action, correction].filter(Boolean).join("\n\n")),
@@ -1705,6 +1730,8 @@ export class PokeroleStory {
         return `${shortName(leader)} non accetta ancora la sfida: prima serve la prova della palestra. Chiedila adesso in "tiri", o fai sfidare un allievo (in "lotta", livello facile, senza "gara")`;
       }
       if (p.tiri.length && !rolled && turn.mode !== "opening") {
+        const idle = idleRoll(p.tiri);
+        if (idle) return idle;
         const named = p.tiri.map((t) => this.rollerOf(t, players, dex)?.trainer.name);
         const free = acting.filter((n) => !named.includes(n));
         const lost = named.filter((n) => !n).length;
@@ -1715,7 +1742,7 @@ export class PokeroleStory {
         const o = x.esito !== "finisce" && this.byOther(x, players, dex) ? this.otherIn(others.list, x) : undefined;
         if (o && !others.dex.species[o.species]!.moves.some(([id]) => others.dex.moves[id]?.name.toLowerCase() === x.mossa.toLowerCase())) return `${o.who} non può conoscere ${x.mossa}: conosce ${o.moves.map((id) => others.dex.moves[id]!.name).join(", ")}. Cambia anche i fatti`;
       }
-      const problem = wrong(p, acting, past, rolled);
+      const problem = wrong(p, acting, past, rolled) ?? this.unsettled(p, checks, players, dex);
       if (problem || p.lotta || !/\b(accett\p{L}* la (sua )?sfida|pront[oaie] a(lla)? lott\p{L}*)/iu.test(p.invito) || this.get("encounters").some((e) => e.kind === "trainer")) return problem;
       return "qualcuno sfida un allenatore ma \"lotta\" è vuota: compilala, con \"presentazione\" e \"battuta\"";
     });
@@ -1765,6 +1792,12 @@ export class PokeroleStory {
     plan.pokemon = plan.pokemon.filter((x) => !inside.some((n) => n && samePerson(n, x.nome)));
     const effects = await this.resolve(plan, players, dex, settings, time.to, [...recent, action, scene].join("\n"), cast, secrets, archive.text);
     effects.moves = this.movesOf(plan, uses, checks, players, dex, (t) => leaks(t, secrets, [...recent, action, scene].join("\n")), await this.usersOf(plan, players, dex, others));
+    effects.outcomes = checks.flatMap((c) => {
+      const ok = won(c);
+      const text = c.done ? settled(this.outcomeIn(plan, c), c.stakes, ok) : "";
+      const hurt = c.done && !ok && c.stakes?.hurt ? Math.min(3, c.stakes.hurt + (c.done.outcome === "disastro" ? 1 : 0)) : 0;
+      return text ? [{ id: c.id, trainer: c.trainer, pokemon: c.pokemon, who: c.who, ok, word: OUTCOME[c.done!.outcome], text: `${text.replace(/[.\s]+$/, "")}.`, hurt }] : [];
+    });
     freshen(plan, past);
     plan.invito = effects.rename(safeInvite(plan.invito, secrets, [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n"), names));
     this.step(turn.id, "narrate");
@@ -1778,6 +1811,14 @@ export class PokeroleStory {
       this.stillOn(turn.id);
       this.message("master", cut, { name: "Master", turn: turn.id, meta: { clock: { text: sayTime(time.to), passed: sayPassed(time.from, time.to) }, place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
       this.apply(turn.id, plan, effects, players, dex, settings, time, trained);
+      // Said plainly after the telling too: nobody has to ask what a roll was for.
+      for (const o of effects.outcomes) {
+        const lost = o.hurt ? this.h.table.harm(o.trainer, o.pokemon, o.hurt) : 0;
+        const text = leaks(o.text, secrets, [...recent, action, scene, cut].join("\n")) ? "" : o.text;
+        if (!text && !lost) continue;
+        this.message("system", `${o.who}, tiro ${o.word}${text ? `: ${text}` : "."}${lost ? ` ${o.who} perde ${lost} PS.` : ""}`, { who: o.trainer, meta: { event: o.ok ? "outcome" : "outcome bad" }, turn: turn.id });
+      }
+      this.set("purposes", updatePurposes(this.get("purposes"), plan, turn.id));
       this.meetFaces(cast, cut);
       this.chart(turn.id, plan, effects, players, [cut, ...recent].join("\n"), time.to);
       this.turnScene(turn.id, plan, effects, time, dex, settings);
@@ -1947,6 +1988,7 @@ export class PokeroleStory {
 
   private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; time: { from: number; to: number }; voices: Person[] }): Promise<string> {
     const facts = [
+      ...fx.outcomes.map((o) => `- TIRO di ${o.who}, ${o.word}. Questa è la conseguenza, e deve capirsi senza dubbi: ${o.text}`),
       ...plan.fatti.map((f) => `- ${fx.rename(f)}`),
       ...plan.pokemon.map((p) => `- ${p.nome}: ${p.gesto}`),
       ...fx.encounters.map((e) => (e.kind === "wild"
@@ -2039,6 +2081,8 @@ export class PokeroleStory {
         ...(spent?.luck ? { luck: true } : {}), ...(eased ? { eased } : {}),
         id: newId(), trainer: p.id, who: by ? `${by.pokemon.nickname || sp!.full_name} (${p.trainer.name})` : p.trainer.name, pokemon: by?.id ?? null,
         label: c.label, dice: c.dice, minus: c.minus - eased, need: t.difficolta, purpose: known ? safePurpose(t.per, known).replace(/^(?!per )/i, "per ").replace(/^per $/, "") : t.per, done: null,
+        ...(t.se_riesce || t.se_fallisce ? { stakes: { why: t.perche, win: t.se_riesce, lose: t.se_fallisce, hurt: t.ferita } } : {}),
+        ...(t.rischio && !leaks(t.rischio, [...this.director.hidden(), ...roadSecrets(this.get("map"))], known) ? { risk: t.rischio.replace(/^se (?:va male|fallisc\p{L}*)\s*[:,]?\s*/iu, "") } : {}),
       });
     }
     return out;
@@ -2196,7 +2240,7 @@ export class PokeroleStory {
       }).flat();
       if (rivals.length) contest = openContest({ id: newId(), name: hall.nome || `Concorso di ${label(hall.categoria)}`, category: hall.categoria, rank, party: party.map((p) => p.id), rivals }, this.h.rng);
     }
-    return { moves: [], contest, encounters, looks, awards, treats, healed: [...new Set(healed)], joins, kept, items: found, rename };
+    return { moves: [], outcomes: [], contest, encounters, looks, awards, treats, healed: [...new Set(healed)], joins, kept, items: found, rename };
   }
 
   /** On a road one meets those who live there: the ones asked for, else the common ones, now and then the rare one. */
@@ -2316,12 +2360,19 @@ export class PokeroleStory {
         return [`${m.display_name}: ${m.content}`, ...(train ? [this.sessionText(m.display_name ?? "", train)] : [])];
       }),
       ...(checks.length ? ["Tiri fatti:"] : []),
-      ...checks.map((c) => `- ${c.who} ${c.purpose || c.label}: ${c.done ? `${OUTCOME[c.done.outcome]}${c.done.outcome === "disastro" ? " (succede qualcosa di peggio che non riuscire)" : c.done.outcome === "critico" ? " (ottiene qualcosa in più)" : ""}` : "non ha tirato: va come va, senza danni"}`),
+      ...checks.map((c) => `- ${c.who} ${c.purpose || c.label}: ${c.done ? `${OUTCOME[c.done.outcome]}${c.done.outcome === "disastro" ? " (succede qualcosa di peggio che non riuscire)" : c.done.outcome === "critico" ? " (ottiene qualcosa in più)" : ""}${this.decided(c)}` : "non ha tirato: va come va, senza danni"}`),
       ...(fought.some((f) => !f.contest) ? ["Lotte appena finite:"] : []),
       ...fought.filter((f) => !f.contest).map((f) => `- ${f.text}`),
       ...(fought.some((f) => f.contest) ? ["Concorso appena finito, da raccontare (l'esibizione che ha colpito di più, la giuria, la premiazione):"] : []),
       ...fought.filter((f) => f.contest).map((f) => `- ${f.text}`),
     ], LIMITS.action);
+  }
+
+  /** What had been decided for this result, before the dice. */
+  private decided(c: CheckAsk): string {
+    const ok = won(c);
+    const what = ok ? c.stakes?.win : c.stakes?.lose;
+    return what ? `. DECISO PRIMA DEI DADI, succede adesso: ${what.replace(/[.\s]+$/, "")}${!ok && c.stakes!.hurt ? ". Si fa male: la ferita la conta il server" : ""}` : "";
   }
 
   /** How a training session went, in words: the points are the server's. */
@@ -2837,7 +2888,7 @@ export class PokeroleStory {
       hidden,
       scene: { place: s.luogo, moment: r ? momentOf(this.clock()) : "", weather: s.meteo, center: s.centro, shop: s.negozio, people: this.facesHere(s.presenti), habitat: s.ambiente, day: r ? dayOf(this.clock()) : 1, hour: r ? hourOf(this.clock()) : "" },
       no_training: r && trainerId ? this.noTraining(trainerId) : null,
-      checks: this.get("checks").map(({ id, trainer, who, label: l, dice, minus, need, purpose, done, pokemon, luck, eased }) => ({ id, mine: trainer === trainerId, who, pokemon, label: l, dice, minus, need, purpose, done, luck: !!luck, eased: eased ?? 0 })),
+      checks: this.get("checks").map(({ id, trainer, who, label: l, dice, minus, need, purpose, done, pokemon, luck, eased, risk }) => ({ id, risk: risk ?? "", mine: trainer === trainerId, who, pokemon, label: l, dice, minus, need, purpose, done, luck: !!luck, eased: eased ?? 0 })),
       out: this.outside(),
       stretch: r && this.get("stretch").n ? { since: sayTime(this.get("stretch").at), area: this.get("stretch").area } : null,
       active: r ? this.get("active").map((a) => ({ id: a.id, mine: a.trainer === trainerId, who: a.who, move: a.move, text: a.text, until: untilText(a, this.clock()), ball: !a.stays })) : [],
@@ -2879,7 +2930,8 @@ export class PokeroleStory {
     const usage = this.sql.exec("SELECT role, count(*) AS calls, sum(prompt_tokens) AS input, sum(completion_tokens) AS output, sum(cost_usd) AS cost FROM usage_log GROUP BY role ORDER BY role").toArray();
     const read = this.sql.exec<{ context_json: string | null }>("SELECT context_json FROM turns WHERE status = 'done' AND context_json IS NOT NULL ORDER BY id DESC LIMIT 1").toArray()[0]?.context_json;
     const archive = { ...this.director.archive.size(), read: read ? ((JSON.parse(read) as { archive?: string[] }).archive ?? []) : [] };
-    return { scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
+    const purposes = this.get("purposes").map((p) => ({ ...p, turns: this.turnsSince(p.since) }));
+    return { purposes, scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
   }
 }
 
@@ -2909,6 +2961,8 @@ interface Effects {
   contest: Contest | null;
   /** Moves used outside a battle, and those that stop. */
   moves: Moved[];
+  /** What the rolls of this turn have come to. */
+  outcomes: { id: string; trainer: string; pokemon: string | null; who: string; ok: boolean; word: string; text: string; hurt: number }[];
   joins: { trainer: string; encounter: Pick<Encounter, "id" | "rank">; foe: Foe; species: SpeciesEntry }[];
   items: Dex["items"];
   rename: (text: string) => string;

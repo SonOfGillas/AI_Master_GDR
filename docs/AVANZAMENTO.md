@@ -1801,3 +1801,26 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - Corretto durante le prove: il Master chiedeva un tiro anche per rafforzarsi o cambiare il tempo; un effetto pensato per un avversario restava attivo se usato su un oggetto; la scena finiva anche se la zona cambiava solo nome; i dadi nella scheda delle mosse erano coperti da una macchia.
 - Limite noto: per circa un ottavo delle mosse il testo del manuale non dice niente di utile fuori dalla lotta, e l'effetto lo decide il Master.
 - API: 471 test. Pagina: test e build superati.
+
+## Pokérole: tiri con una posta e presenze con uno scopo
+
+**Stato:** fatto e provato in locale. Regole nel capitolo 24 di `PIANO_POKEROLE.md`. API da pubblicare.
+
+- Nuovo modulo `match/stakes.ts`, comune ai due giochi: posta dei tiri, scopo di chi è in scena, riconoscimento delle persone per nome.
+- `PK_PLANNER_V12`: le tre domande prima di un tiro, le conseguenze decise prima dei dadi, gli scopi. `PK_NARRATOR_V7`: il tiro è il centro del turno e un fallimento non si smorza.
+- Pagina: «Se va male» nel riquadro del tiro, riga verde o rossa con la conseguenza, «Perché è in scena» in Regia.
+- Corretto: il Pokémon di una persona veniva attribuito a un'altra; il taglio delle ripetizioni poteva lasciare una battuta senza chi la dice, o spezzare una frase dopo «Mr.».
+- Prove con il modello vero, in locale, sei giocate: tosse e foto sono riuscite senza tiro; un salvataggio, un furto e un salto pericoloso hanno avuto la loro posta. Il furto fallito ha fatto perdere l'aiuto di un NPC, e la perdita è rimasta. Arrivati in un villaggio nuovo, le due persone principali avevano uno scopo scritto; un bambino e un Pokémon di passaggio no.
+- Non visto dal vivo: una ferita da tiro fallito e una presenza che supera i 4 turni (coperte dai test), e il secondo guaio di un disastro (nessun test dedicato).
+
+## Call of Cthulhu: tiri con una posta e presenze con uno scopo
+
+**Stato:** fatto e provato in locale. Regole in fondo al capitolo 24 di `PIANO_POKEROLE.md`. API da pubblicare.
+
+- `PLANNER_TAIL_V18`, `NARRATOR_TAIL_V11`, `SINGLE_TAIL_V13`. Gli scopi stanno nello stato del mondo (`scopi`), dove l'archivista non può scriverli.
+- Pagina: «Se va male» sopra il pulsante del tiro, riga verde o rossa con la conseguenza, «Perché è in scena» nella memoria del Master.
+- Prove con il modello vero, in locale, su uno scenario inventato: una chiave sfilata, un passo falso sulla scala, una presa da cui divincolarsi. Con i due fallimenti il personaggio è stato scoperto e ha perso la chiave; nessuno ha rimediato al posto suo.
+- Corretto durante le prove: un PNG reagiva al rumore prima del tiro di Furtività; il Master chiedeva Persuasione per una domanda qualsiasi.
+- Una sagoma entrata in scena senza scopo è stata segnalata al turno dopo, e il pianificatore l'ha legata alla trama.
+- Non visto dal vivo: tiro forzato fallito, fallimento critico, più giocatori insieme, una presenza che supera i 4 turni.
+- API: 488 test. Pagina: test e build superati.

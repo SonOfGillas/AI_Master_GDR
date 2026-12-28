@@ -36,6 +36,21 @@ export function safePurpose(purpose: string, known?: string): string {
 }
 
 /**
+ * "Everything waits for its roll": the plan says so, and every player who acted is about to roll. Then nothing is
+ * told yet, whatever beats it also wrote: those that react to the play would give its outcome away.
+ */
+export function holdAll(plan: TurnPlan, players: string[]): boolean {
+  const same = (a: string, b: string) => plain(a).split(/\s+/)[0] === plain(b).split(/\s+/)[0];
+  if (!plan.attendi_tiri || !plan.richieste_tiro.length || !players.length || plan.cambio_scena.serve || plan.valutazione.esito === "rifiuta") return false;
+  if (plan.mostra.length || plan.reazioni.length || plan.attacchi.length || plan.incantesimi.length || plan.cure.length || plan.effetti.length || plan.prove_png.length || plan.combattimento.azione !== "nessuna" || plan.inseguimento.azione !== "nessuna") return false;
+  if (!players.every((p) => plan.richieste_tiro.some((r) => same(r.chi, p) || /^tutt/i.test(r.chi.trim())))) return false;
+  plan.iniziative = [];
+  plan.azioni_png_party = [];
+  plan.giocate = [];
+  return true;
+}
+
+/**
  * Cleans the plan of a turn that still waits for rolls: safe purposes, and no beat or detail that tells what a
  * roll has yet to find ("scoperta", and the finding the model put in the purpose). Returns what was held back.
  */
@@ -45,6 +60,8 @@ export function withholdSpoilers(plan: TurnPlan, known: string): string[] {
   const secrets: Set<string>[] = [];
   const subjects: Set<string>[] = [];
   for (const r of plan.richieste_tiro) {
+    // What success finds is a secret too, wherever the plan wrote it.
+    if (!r.scoperta && r.se_riesce && r.scopo && DISCOVERY.test(r.scopo)) r.scoperta = r.se_riesce;
     const safe = r.scopo ? safePurpose(r.scopo, known) : undefined;
     const finding = [r.scoperta, safe !== r.scopo ? r.scopo : ""].filter(Boolean).join(" ");
     if (safe !== r.scopo) {
@@ -55,6 +72,11 @@ export function withholdSpoilers(plan: TurnPlan, known: string): string[] {
     if (subject.size) subjects.push(subject);
     const words = new Set([...stems(finding)].filter((w) => !seen.has(w) && !NEUTRAL.has(w)));
     if (words.size) secrets.push(words);
+    // Nor what was decided for either result (stakes.ts): "Chi è?", said the keeper before the Stealth was rolled.
+    for (const t of [r.se_riesce, r.se_fallisce]) {
+      const fresh = new Set([...stems(t ?? "")].filter((w) => !seen.has(w) && !NEUTRAL.has(w)));
+      if (fresh.size) secrets.push(fresh);
+    }
   }
   // A detail is easy to give up: any one about the thing to find is held back, whatever its words (on turn 19 the
   // purpose said "metà dell'orecchio le manca" and the detail "una cicatrice irregolare, come strappata").

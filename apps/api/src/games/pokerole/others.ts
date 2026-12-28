@@ -12,7 +12,9 @@ export interface Other { id: string; owner: string | null; species: string; name
 /** Somebody there, and the Pokémon said to be with them. */
 export interface Company { owner: string | null; species: string[] }
 
-const fold = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const ARTICLE = /^(?:un['’]\s*|l['’]\s*|(?:uno|una|un|il|lo|la|i|gli|le)\s+)/i;
+/** "Il ragazzo" and "un ragazzo" are the same one. */
+const fold = (t: string) => t.replace(ARTICLE, "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const PREFIX = "altri:";
 export const isOther = (id: string) => id.startsWith(PREFIX);
 export const otherId = (owner: string | null, species: string) => `${PREFIX}${owner ? fold(owner) : ""}/${species}`;
@@ -37,9 +39,17 @@ export function company(all: Company[]): { owner: string | null; species: string
   return out.slice(0, MOST);
 }
 
+const OF: Record<string, string> = { il: "del ", lo: "dello ", la: "della ", "l'": "dell'", i: "dei ", gli: "degli ", le: "delle " };
+/** "Nebulone di Mirta", "Nebulone del ragazzo". */
+export function called(species: string, owner: string | null): string {
+  if (!owner) return species;
+  const m = /^(il|lo|la|l['’]|i|gli|le)\s*(?=\p{L})/iu.exec(owner);
+  const art = m && (/['’]$/.test(m[1]!) || /\s$/.test(m[0])) ? OF[m[1]!.toLowerCase().replace("’", "'")] : undefined;
+  return `${species} ${art ? `${art}${owner.slice(m![0].length)}` : `di ${ARTICLE.test(owner) ? owner.charAt(0).toLowerCase() + owner.slice(1) : owner}`}`;
+}
 export function otherOf(owner: string | null, s: SpeciesEntry, rank: Rank, moves: Record<string, MoveEntry>, seen: string[] = []): Other {
   const id = otherId(owner, s.id);
-  return { id, owner, species: s.id, name: s.full_name, who: owner ? `${s.full_name} di ${owner}` : s.full_name, moves: withSeen(buildPokemon(s, moves, rank, chance(id)).moves, seen.filter((m) => moves[m])) };
+  return { id, owner, species: s.id, name: s.full_name, who: called(s.full_name, owner), moves: withSeen(buildPokemon(s, moves, rank, chance(id)).moves, seen.filter((m) => moves[m])) };
 }
 /** The moves it has been seen using come first; it does not know more of them for that. */
 export const withSeen = (moves: string[], seen: string[]) => [...new Set([...seen, ...moves])].slice(0, Math.max(moves.length, seen.length));

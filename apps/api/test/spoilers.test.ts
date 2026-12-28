@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { narratorPlan, parseTurnPlan } from "../src/match/planner";
-import { safePurpose, withholdSpoilers } from "../src/match/spoilers";
+import { holdAll, safePurpose, withholdSpoilers } from "../src/match/spoilers";
 import { parseRollRequests } from "../src/match/turn";
 
 const known = "Ada: Mi incuriosisce il guardiano, tiene sempre la mano in tasca. Voglio capire se c'è qualcosa.";
@@ -37,5 +37,30 @@ describe("no spoilers before the dice", () => {
     expect(text).toContain("Il vento fischia");
     expect(text).toContain("Il guardiano versa il tè.");
     expect(held).toHaveLength(3);
+  });
+
+  const sneak = (over = {}) => {
+    const r = parseTurnPlan({
+      valutazione: { esito: "procedi" }, attendi_tiri: true,
+      richieste_tiro: [{ chi: "Ada Ferri", prova: "Stealth", scopo: "per salire senza farsi sentire", se_riesce: "Ada arriva alla lanterna inosservata", se_fallisce: "Un gradino cede e la custode la scopre con la lampada in mano" }],
+      battute: [{ testo: "«Chi c'è?» La custode alza la lampada verso il gradino rotto." }, { testo: "Fuori il mare batte sugli scogli." }],
+      iniziative: [{ chi: "Orsola", fa: "Scopre Ada sul gradino e la afferra", cosa_cambia: "la custode la tiene per un braccio" }], ...over,
+    });
+    if (!r.ok) throw new Error(r.error);
+    return r.value;
+  };
+  it("nobody reacts to a play that still waits for its roll", () => {
+    const plan = sneak();
+    withholdSpoilers(plan, "Ada: salgo piano la scala");
+    expect(plan.battute.map((b) => b.testo)).toEqual(["Fuori il mare batte sugli scogli."]);
+    expect(plan.iniziative).toEqual([]);
+  });
+  it("everything waits: nothing is told, unless somebody else played or the scene moves", () => {
+    const all = sneak();
+    expect(holdAll(all, ["Ada Ferri"])).toBe(true);
+    expect(all.iniziative).toEqual([]);
+    expect(holdAll(sneak(), ["Ada Ferri", "Bruno Neri"])).toBe(false);
+    expect(holdAll(sneak({ attendi_tiri: false }), ["Ada Ferri"])).toBe(false);
+    expect(holdAll(sneak({ cambio_scena: { serve: true, verso: "s2" } }), ["Ada Ferri"])).toBe(false);
   });
 });
