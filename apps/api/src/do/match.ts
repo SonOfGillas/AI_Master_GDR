@@ -119,7 +119,7 @@ const OPENING_ACTION =
 /** The long term reads ~500k: besides its triggers (chapter, twist, front, deviation), every 30 turns of story. */
 const PLAN_EVERY_TURNS = 30;
 /** Pokérole: the jobs somebody at the table is waiting for. */
-const PK_LIVE = ["pk_turn", "pk_battle_tell", "pk_evolution", "pk_oog", "intro"];
+const PK_LIVE = ["pk_turn", "pk_battle_tell", "pk_battle_try", "pk_battle_moment", "pk_evolution", "pk_oog", "intro"];
 /** The same in every game, while a player talks with the Master before playing. */
 const LIVE = ["run_turn", "archive_turn", "oog_answer", "character_entry", ...PK_LIVE];
 
@@ -1748,6 +1748,8 @@ export class MatchDO extends DurableObject<Env> {
         // Pokérole (games/pokerole/story.ts)
         pk_turn: (p) => this.story.runTurn(Number(p.turn_id)),
         pk_battle_tell: (p) => this.story.tellRounds(String(p.trainer), String(p.battle)),
+        pk_battle_try: (p) => this.story.judgeTry(String(p.trainer), String(p.battle), Number(p.at)),
+        pk_battle_moment: (p) => this.story.speakUp(String(p.trainer), String(p.battle), (p.facts as string[] | undefined) ?? [], !!p.worn),
         pk_evolution: (p) => this.story.tellEvolution(Number(p.message_id), String(p.trainer), String(p.pokemon), String(p.from)),
         // Nobody at the table waits for these: the turns go on meanwhile.
         pk_plan: (_p, _job, slice) => this.jobs.alongside(this.story.director.runPlan(), PK_LIVE, slice),
@@ -6294,6 +6296,7 @@ export class MatchDO extends DurableObject<Env> {
       case "fight": await this.story.fight(mine(), act); break;
       case "join": this.story.join(mine(), act.encounter); break;
       case "auto": this.story.auto(act.trainer, act.on); break;
+      case "steadfast": this.story.setSteadfast(act.name, act.on); break;
       case "center": await this.story.center(mine()); break;
       case "treat": await this.story.treat(mine(), act.item, act.pokemon); break;
       case "trade": await this.story.trade(mine(), act); break;
@@ -6333,9 +6336,15 @@ export class MatchDO extends DurableObject<Env> {
     await this.pkSettings();
     const id = this.pkMine(keyHash)!;
     switch (act.do) {
-      case "choose": this.story.choose(id, act.seq, act.choice); break;
+      case "choose": this.story.choose(id, act.seq, act.choice, act.line); break;
       case "book": this.story.book(id, act.mon, act.choices); break;
-      case "undo": this.fights.undo(id, act.seq); break;
+      case "undo": this.story.undoStep(id, act.seq); break;
+      case "line": this.story.line(id, act.text); break;
+      case "propose": this.story.propose(id, act.text); break;
+      case "try": this.story.tryIt(id); break;
+      case "yield": this.story.giveUp(id, act.line); break;
+      case "forget": this.story.forgetTry(id); break;
+      case "offer": this.story.answerOffer(id, act.yes); break;
       case "react": this.story.react(id, act.reactions); break;
       case "ball": this.story.ballAfter(id, act.seq, act.item, act.target); break;
       case "auto": this.story.auto(id, act.on); break;

@@ -10,6 +10,7 @@ import { MOST_SLOTS } from "../games/pokerole/arena";
 import { CHALLENGE_IDS, SOFT } from "../games/pokerole/battle";
 import type { Pack } from "../games/pokerole/table";
 import { ORDERS } from "../games/pokerole/opponent";
+import { LINE_CHARS, TRY_CHARS } from "../games/pokerole/banter";
 import { RANKS } from "../games/pokerole/settings";
 import { LASTING } from "../games/pokerole/story";
 import { badRequest, notFound, parseBody, unauthorized } from "../http";
@@ -120,10 +121,14 @@ const StoryBody = z.union([
   z.object({ do: z.literal("trade"), action: z.enum(["buy", "sell"]), item: Id, qty: z.number().int().min(1).max(99), pocket: Pocket.optional() }),
 ]);
 const AdminBody = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("steadfast"), name: z.string().trim().min(1).max(80), on: z.boolean() }),
   z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("stop"), trainer: Id }), z.object({ do: z.literal("auto"), trainer: Id, on: z.boolean() }), z.object({ do: z.literal("direct"), text: Said.max(600) }), z.object({ do: z.literal("god"), text: Said }), ...TurnActs,
 ]);
 const BattleBody = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("choose"), seq: Seq, choice: Chosen }), z.object({ do: z.literal("book"), mon: Id, choices: z.array(Choice).max(5) }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),
+  // Words beside a move, an idea that is not one, its dice, an answer to who would stop (banter.ts).
+  z.object({ do: z.literal("line"), text: z.string().trim().min(1).max(LINE_CHARS) }), z.object({ do: z.literal("propose"), text: z.string().trim().min(3).max(TRY_CHARS) }),
+  z.object({ do: z.literal("try") }), z.object({ do: z.literal("forget") }), z.object({ do: z.literal("yield"), line: z.string().trim().max(LINE_CHARS).optional() }), z.object({ do: z.literal("offer"), yes: z.boolean() }),
+  z.object({ do: z.literal("choose"), seq: Seq, choice: Chosen, line: z.string().trim().max(LINE_CHARS).optional() }), z.object({ do: z.literal("book"), mon: Id, choices: z.array(Choice).max(5) }), z.object({ do: z.literal("undo"), seq: Seq }), z.object({ do: z.literal("react"), reactions: Order }),
   z.object({ do: z.literal("ball"), seq: Seq, item: Id, target: Id.optional() }), z.object({ do: z.literal("auto"), on: z.boolean() }), z.object({ do: z.literal("close"), seq: Seq }),
 ]);
 /** The last message the page already has. */

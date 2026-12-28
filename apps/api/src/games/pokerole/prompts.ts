@@ -19,7 +19,7 @@ GLI ANIMALI COMUNI NON ESISTONO: ogni creatura è un Pokémon, anche sullo sfond
 
 /** The whole adventure, once: written by the Master, or the admin's own text put in order (direction.ts). */
 export const SCENARIO: Prompt = {
-  version: "PK_SCENARIO_V5",
+  version: "PK_SCENARIO_V6",
   text: `${TONE}
 
 COMPITO: prepara lo scenario segreto di tutta l'avventura, dall'inizio al finale, a capitoli. È solo per te: i giocatori non lo leggeranno.
@@ -36,12 +36,12 @@ Rispondi SOLO con un oggetto JSON, in italiano:
  "inizio":{"luogo":"","momento":"","situazione":"che cosa sta succedendo quando si comincia","gancio":"perché riguarda gli allenatori"},
  "capitoli":[{"titolo":"","luogo":"","cosa_succede":"che cosa c'è in ballo e che cosa accade se nessuno interviene","situazioni":["2-5 situazioni da vivere, non esiti"],"indizi":["che cosa si può scoprire qui, e come"],"incontri":["Pokémon selvatici adatti al posto, sfidanti, prove"],"passaggio":"che cosa porta al capitolo dopo"}],
  "luoghi":[{"nome":"","tipo":"","cosa_c_e":"","segreto":""}],
- "persone":[{"nome":"","ruolo":"","vuole":"","nasconde":"","voce":"come parla"}],
+ "persone":[{"nome":"","ruolo":"","vuole":"","nasconde":"","voce":"come parla","mai_resa":false}],
  "gruppi":[{"nome":"","vuole":"","come":"come agisce"}],
  "palestre":[{"luogo":"","capo":"","tipo":"","medaglia":"il nome della medaglia","prova":"il tema del posto, che cosa chiede oltre alla lotta e la strategia del capo da scoprire"}],
  "sorprese":["2-5 cose che possono ribaltare la situazione"],
  "finale":"la situazione finale e che cosa la può cambiare"}
-Da 4 a 7 capitoli (con <testo_scenario>, quelli del testo, uno per ogni sua sessione o atto, senza saltarne né unirne, al massimo 16), fino a 10 luoghi, 12 persone, 3 gruppi. Frasi brevi e concrete.`,
+Da 4 a 7 capitoli (con <testo_scenario>, quelli del testo, uno per ogni sua sessione o atto, senza saltarne né unirne, al massimo 16), fino a 10 luoghi, 12 persone, 3 gruppi. "mai_resa": true solo per i pochi personaggi fondamentali che in una lotta non si arrenderebbero mai. Frasi brevi e concrete.`,
 };
 
 const LEVELS_OF_PLAN = `Ci sono tre livelli. Il master plan (lungo termine) decide dove va la storia e che cosa fa il mondo. La preparazione della sessione (medio termine) sceglie le prossime scene. Il turno (breve termine) decide che cosa succede adesso.`;
@@ -137,7 +137,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V14",
+  version: "PK_PLANNER_V15",
   text: `${TONE}
 
 ${TABLE}
@@ -209,7 +209,7 @@ I CONCORSI
 
 GLI INCONTRI E LE LOTTE
 - "incontro": solo Pokémon selvatici, che non sono di nessuno, davanti a uno o più allenatori. Il Pokémon di una persona non è mai un incontro: quella lotta va in "lotta". Non a ogni turno: quando serve alla storia, quando lo cercano o quando il posto lo vuole. "specie": 1-3 nomi adatti a luogo, regione e ora, dal più adatto; il server prende il primo che va bene, o un altro.
-- "lotta": un'altra persona sfida uno o più allenatori. "specie": i Pokémon che ha davvero, con i nomi già visti nella storia; "quanti" sono. "presentazione": chi è, com'è fatto, come si muove e perché sfida, in 1-2 frasi. "battuta": la sua frase di sfida, con la sua voce; è l'unica cosa che dice, quindi nei "fatti" non farlo parlare. Nessuno sfida senza presentarsi. Chi sfida un allenatore va sempre messo qui, nel turno in cui lo sfida: senza, la lotta non può cominciare.
+- "lotta": un'altra persona sfida uno o più allenatori. "specie": i Pokémon che ha davvero, con i nomi già visti nella storia; "quanti" sono. "presentazione": chi è, com'è fatto, come si muove e perché sfida, in 1-2 frasi. "battuta": la sua frase di sfida, con la sua voce; è l'unica cosa che dice, quindi nei "fatti" non farlo parlare. Nessuno sfida senza presentarsi. Chi sfida un allenatore va sempre messo qui, nel turno in cui lo sfida: senza, la lotta non può cominciare. "mai_resa": true solo se è un personaggio fondamentale della trama, che lotterebbe fino in fondo.
 - Se in <scena> c'è già una sfida aperta, lascia vuoti "incontro" e "lotta". Comincia quando il giocatore preme il pulsante: fino ad allora si raccontano parole e gesti di chi sta per lottare, mai il primo colpo. L'invito chiede se è pronto, mai quale mossa usare: le mosse si scelgono nel riquadro della lotta.
 - "chi": un nome, più nomi con la virgola, o "tutti". Se gli allenatori sono insieme, di solito lottano insieme: metti tutti quelli presenti. "doppia": true solo se si lotta a due Pokémon per parte. "gara", "medaglia", "tipo": solo per le sfide ufficiali, come dice <sfide>. "quanti" in "incontro": 1, o un branco se la storia lo vuole; il server lo adatta alla squadra.
 - "quanti" in "lotta": quanti Pokémon ha davvero. Contro tre o più allenatori può averne anche uno o due: saranno molto forti. Un selvatico solo davanti a tre o più allenatori è un esemplare eccezionale.
@@ -254,7 +254,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "missioni":[{"titolo":"","stato":"presa|compiuta|fallita"}],
  "minuti":10, "fino_a":"",
  "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"campo":""},
- "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false},
+ "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"mai_resa":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false},
  "secondo_fronte":null, oppure {"chi":"","avversario":"","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"campo":""},
  "concorso":{"chi":"","nome":"","categoria":"","livello":"normale","rivali":[""]},
  "fuori":[{"chi":"","pokemon":[""]}],
@@ -301,13 +301,42 @@ Restituisci solo il racconto.`,
 
 /** One round of a battle. Small on purpose (Riccardo, 23/12/2026: "per le lotte usa un contesto piccolo"). */
 export const BATTLE: Prompt = {
-  version: "PK_BATTLE_V1",
-  text: `Racconti un round di una lotta Pokémon, come un cronista che sta a bordo campo. Hai solo <campo> e <fatti>: è già tutto deciso.
+  version: "PK_BATTLE_V2",
+  text: `Racconti un round di una lotta Pokémon, come un cronista che sta a bordo campo. Hai solo <campo>, <fatti> e <parole>: è già tutto deciso.
 - 2-4 frasi in italiano, al presente, vivaci e concrete. Nomina i Pokémon, senza articolo, e le mosse; fai vedere il colpo, lo scarto, la fatica.
-- Solo ciò che è in <fatti>. Chi non è scritto che «non può più lottare» è ancora in piedi. Niente esiti futuri.
-- Niente numeri, dadi, successi o PS. Non far parlare gli allenatori.
+- Solo ciò che è in <fatti> e <parole>. Chi non è scritto che «non può più lottare» è ancora in piedi. Niente esiti futuri.
+- Niente numeri, dadi, successi o PS.
+- <parole>, se c'è: ciò che gli allenatori dicono e fanno mentre si lotta. Mettilo tutto nel racconto, al suo posto fra i colpi: le parole come sono scritte, i gesti raccontati da te. Fa vedere chi sono, non cambia l'esito di niente. Nessun'altra battuta: gli allenatori non dicono altro.
 - Non ricominciare come in <prima>.
 Restituisci solo il racconto.`,
+};
+
+/** A trainer's own idea in the middle of a battle, turned into a roll with stakes (banter.ts). */
+export const TRY: Prompt = {
+  version: "PK_TRY_V1",
+  text: `Un allenatore, nel mezzo di una lotta Pokémon, tenta qualcosa che non è una mossa. Decidi quale tiro serve e che cosa c'è in gioco, prima dei dadi. Non sai come andrà.
+- "possibile": false solo se una persona comune non può farlo, se lì non c'è ciò che serve, o se il giocatore decide da sé l'esito o vuole ferire qualcuno senza usare una mossa. Allora "perche" lo dice al giocatore in una frase, e il resto resta vuoto. Un'idea strana ma fattibile è possibile.
+- Tira sempre l'allenatore, anche quando chiede al suo Pokémon qualcosa che non è una mossa. "attributo" e "abilita": quelli delle liste più vicini a ciò che fa davvero.
+- "difficolta": 1 facile, 2 normale, 3 difficile, 4 quasi impossibile. Un'idea che sfrutta bene il luogo, il carattere dell'avversario o le parole già dette vale 1 in meno.
+- "effetto": uno solo di quelli in <effetti>, quello che segue davvero dal gesto; se nessuno c'entra, "scena". "su" e "contro": i nomi in <campo>.
+- "rischio", se fallisce: "scoperto" (il suo Pokémon resta esposto), "ira" (l'avversario ci mette più rabbia) o "niente" (tempo perso).
+- "scopo": che cosa vuole ottenere, comincia con «per».
+- "se_riesce" e "se_fallisce": una frase per uno, al presente, su ciò che succede nella scena; l'avversario reagisce secondo il suo carattere. Devono andare d'accordo con effetto e rischio. Niente numeri, dadi o PS; nessuno sviene, viene catturato o usa una mossa. Non svelare ciò che l'avversario sa o nasconde: se la domanda è quella, si vede solo che lo ha colpito.
+Rispondi solo con JSON: {"possibile":true,"perche":"","attributo":"","abilita":"","difficolta":2,"scopo":"per ","effetto":"","su":"","contro":"","rischio":"","se_riesce":"","se_fallisce":""}`,
+};
+
+/** The opponents, when it matters: someone falls or comes in, a terrible blow, words of the players, defeat at hand. */
+export const MOMENT: Prompt = {
+  version: "PK_MOMENT_V2",
+  text: `Dai voce a chi lotta contro i giocatori in una lotta Pokémon: reagisce a ciò che è appena successo in <momento>.
+- Prima di tutto è una persona: parla e agisce secondo <carattere>. Lo spaccone, il timido, il gentile e il freddo reagiscono in modi diversi allo stesso colpo: può vantarsi, preoccuparsi per il suo Pokémon, fare i complimenti, arrabbiarsi, scherzare, restare quasi muto. Resta coerente con ciò che ha già detto in <parole>, anche se il suo umore cambia con la lotta.
+- È un dialogo: si rivolge ai giocatori per nome o al suo Pokémon. Se in <parole> un giocatore gli ha parlato e non ha ancora avuto risposta, risponde proprio a quello.
+- "battuta": al massimo 25 parole, in prima persona. Mai una frase, un'esclamazione, una minaccia o un'idea già in <parole>, nemmeno con altre parole; mai la cronaca del colpo: i giocatori l'hanno visto. Può essere vuota se per lui parla il gesto.
+- "gesto": al massimo 12 parole, in terza persona. Uno nuovo: se in <parole> l'ha già fatto, scegline un altro o lascialo vuoto.
+- "voci": di norma una. Due solo se <avversari> nomina più persone e la seconda ha davvero qualcosa da dire, anche all'altra. "chi": il nome com'è in <avversari>.
+- "scelta": una di quelle in <scelte>, secondo il carattere: "continua", "attacca" (rischia di più), "difende" (più prudente), "resa" (propone di smettere: lo dice nella battuta).
+- Non rivela segreti, piani o cose che i giocatori non sanno: al massimo si vede che c'è qualcosa di cui non vuole parlare. Niente numeri, nessuna mossa annunciata, nessun Pokémon richiamato o mandato in campo.
+Rispondi solo con JSON: {"voci":[{"chi":"","battuta":"","gesto":""}],"scelta":"continua"}`,
 };
 
 /** A Pokémon has just evolved, by its player's choice: the page already shows it. As small as a round of battle. */
@@ -376,7 +405,7 @@ Come funziona: i tiri sono Attributo + Abilità, ogni dado da 4 in su è un succ
 
 /** God mode (Riccardo, 26/12/2026): the admin's words become checked operations on the whole match (god.ts). */
 export const GOD: Prompt = {
-  version: "PK_GOD_V1",
+  version: "PK_GOD_V2",
   text: `Sei lo strumento di correzione di una partita di ruolo nel mondo dei Pokémon, gestita da un Master LLM. L'amministratore ti scrive in <istruzione>, a parole sue, che cosa cambiare: di solito corregge un errore del Master. Puoi cambiare tutto. Non narrare e non far avanzare la storia.
 Rispondi SOLO con un oggetto JSON:
 {"risposta":"in italiano, breve: che cosa cambi, o che cosa non puoi fare e perché","operazioni":[ ... ]}
@@ -394,7 +423,7 @@ LOTTE, INCONTRI, TIRI
 - {"tipo":"in_lotta","chi":"un Pokémon in <lotte>, anche avversario","ps":4,"volonta":2,"stato":[]}: solo durante una lotta.
 - {"tipo":"ferma_lotta","chi":"allenatore"}: finisce senza vincitori.
 - {"tipo":"incontro","chi":"allenatori, o tutti","specie":[""],"quanti":1,"livello":"facile|normale|impegnativo|difficile|estremo","obbligata":false}: Pokémon selvatici davanti a loro, da adesso.
-- {"tipo":"sfida","chi":"","avversario":"nome","presentazione":"chi è e perché sfida","battuta":"la sua frase","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"gara":"palestra|torneo|superquattro|campione, o niente","medaglia":"","tipo_palestra":"","doppia":false}
+- {"tipo":"sfida","chi":"","avversario":"nome","presentazione":"chi è e perché sfida","battuta":"la sua frase","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"mai_resa":false,"gara":"palestra|torneo|superquattro|campione, o niente","medaglia":"","tipo_palestra":"","doppia":false}
 - {"tipo":"togli_incontro","chi":""}; {"tipo":"togli_tiri","chi":"vuoto = tutti"}; {"tipo":"prova_palestra","capo":"","superata":true}
 - {"tipo":"concorso","chi":"","nome":"","categoria":"grinta|classe|bellezza|grazia|acume","livello":"normale","rivali":["nome con Pokémon"]}; {"tipo":"togli_concorso"}
 
@@ -402,7 +431,7 @@ LA SCENA E LA MEMORIA
 - {"tipo":"scena","luogo":"","meteo":"","presenti":["tutti, senza gli allenatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":true,"negozio":false}: "centro" = lì c'è un Centro Pokémon.
 - {"tipo":"ora","giorno":3,"ora":"07:30"}
 - {"tipo":"fatto","testo":""}: una cosa vera da ricordare; {"tipo":"togli_fatto","numero":4}: il numero è in <fatti>. {"tipo":"riassunto","testo":"tutto il riassunto, riscritto"}
-- {"tipo":"persona","nome":"","scheda":"chi è, com'è fatto, come parla, che cosa pensa degli allenatori"}; {"tipo":"togli_persona","nome":""}
+- {"tipo":"persona","nome":"","scheda":"chi è, com'è fatto, come parla, che cosa pensa degli allenatori"}; {"tipo":"togli_persona","nome":""}; {"tipo":"mai_resa","nome":"","attivo":true}: in lotta non si arrende mai (false: può farlo)
 - {"tipo":"area","nome":"in <mappa>","nuovo_nome":"","qui":true,"elimina":false}; {"tipo":"missione","titolo":"","stato":"nascosta|presa|compiuta|fallita"}
 
 IL RACCONTO

@@ -1,4 +1,5 @@
 import { expected } from "./opponent";
+import type { Effect, Risk } from "./banter";
 import { seal, sealBonus, sealDice, sealNeed, type Seal } from "./capture";
 import { TYPES, type ItemEntry, type MoveEntry, type SpeciesEntry } from "./data";
 import { coverage, abilityFx, heldFx, moveFx, remedy, SCENE, type Coverage, type FieldKind, type Hazard, type MoveFx, type Op, type Passive, type Remedy, type Special, type Stat, type Trait, type Status, type Terrain, type Weather } from "./effects";
@@ -399,7 +400,7 @@ export interface Booking {
 
 export interface Event {
   round: number;
-  kind: "round" | "roll" | "hit" | "heal" | "faint" | "enter" | "status" | "info" | "over";
+  kind: "round" | "roll" | "hit" | "heal" | "faint" | "enter" | "status" | "info" | "over" | "said";
   text: string;
   side?: Side;
   mon?: string;
@@ -407,6 +408,8 @@ export interface Event {
   /** Of a hit or a cure: how many HP, and the type of the move. The page shows them on whoever they fall. */
   n?: number;
   type?: string;
+  /** Words of a player: the place of their team. */
+  by?: number;
   /** A line only this side may read. */
   only?: Side;
 }
@@ -433,6 +436,14 @@ export interface Battle {
   falls?: { mon: string; side: Side; round: number; avenged?: boolean }[];
   /** Items used up so far. */
   spent?: { item: string; side: Side }[];
+  /** The round in which each trainer last tried something of their own (banter.ts). */
+  tried?: Record<number, number>;
+  /** The other side would stop here: who has already said yes. */
+  /** Someone the story needs: they never give up. */
+  steadfast?: boolean;
+  offer?: { text: string; yes: number[] };
+  /** How its trainer goes on, after what has happened. */
+  mood?: "attacca" | "difende";
   /** Actions chosen ahead, by Pokémon (arena.ts plays them). An empty list: taken back. */
   booked?: Record<string, Booking>;
   /** Of this round: those who have played before a companion who came first, and are skipped when it is their turn. */
@@ -1301,6 +1312,108 @@ export class Engine {
     e.askAct(m);
     return e.b.ask;
   }
+  /** Something said or done that no rule needs to know of. */
+  speak(text: string, more: Partial<Event> = {}) {
+    this.say("said", text, more);
+  }
+  /** Enough of the other side is down for them to think of stopping; never where a medal is at stake. */
+  yielding(): boolean {
+    const theirs = Object.values(this.b.mons).filter((m) => m.side === 1 && !m.gone && !m.human);
+    const sum = (f: (m: Mon) => number) => theirs.reduce((n, m) => n + f(m), 0);
+    return !this.b.over && !this.b.steadfast && !this.b.place?.official && this.b.round >= 2 && sum((m) => m.hp) <= sum((m) => m.max) / 2;
+  }
+  /** Actions a trainer has used in this round, or why they cannot try anything now. */
+  mayTry(team: number): { spent: number; why: string | null } {
+    const t = this.b.teams[team]!;
+    const spent = this.spent(team);
+    const why = this.b.over || t.gone ? "la lotta è finita" : this.b.tried?.[team] === this.b.round ? "hai già tentato qualcosa in questo round" : spent >= MAX_ACTIONS ? "hai finito le azioni di questo round"
+      : this.b.ask?.kind !== "act" || this.b.ambushed ? "aspetta che finisca questo scambio di colpi" : null;
+    return { spent, why };
+  }
+  /** A trainer's own idea: it costs one of their actions, and does one of a few small things (rulebook pp. 24, 68). */
+  attempt(team: number, t: { who: string; label: string; dice: number; minus: number; need: number; purpose: string; effect: Effect; on: string; risk: Risk; own: string; foe: string; win: string; lose: string }): boolean {
+    const { spent, why } = this.mayTry(team);
+    if (why) throw new Error(`bad_request: ${why}`);
+    const a = this.b.ask!;
+    const on = this.b.mons[t.on];
+    const ready = (id: string) => (this.b.mons[id] && this.inField(this.mon(id)) && this.mon(id).hp > 0 ? this.mon(id) : null);
+    if (!["resa", "scena"].includes(t.effect) && !ready(t.on)) throw new Error(`bad_request: ${on ? `${on.name} non è più in campo` : "le cose sono cambiate"}: prova qualcos'altro`);
+    if (t.effect === "resa" && !this.yielding()) throw new Error("bad_request: adesso non smetterebbero mai: prova qualcos'altro");
+    const need = t.need + spent;
+    const rolled = this.dice.dice(t.dice);
+    const net = Math.max(0, rolled.filter((x) => x >= 4).length - t.minus);
+    const ok = net >= need;
+    this.spend(team);
+    (this.b.tried ??= {})[team] = this.b.round;
+    this.say("roll", `${t.who}${t.purpose ? `, ${t.purpose}` : ""}. ${t.label}: ${plural(net, "successo", "successi")} su ${need}${ok ? ": ci riesce" : ": non ci riesce"}.`, { dice: rolled, side: 0 });
+    const told = ok ? t.win : t.lose;
+    if (told) this.speak(told, { side: 0 });
+    if (ok) this.gain(t.effect, on);
+    else {
+      const m = t.risk === "scoperto" ? ready(t.own) : t.risk === "ira" ? ready(t.foe) : null;
+      if (m) this.lend(m, t.risk === "ira" ? 1 : -1);
+    }
+    this.b.ask = null;
+    this.again(a);
+    return ok;
+  }
+  private lend(m: Mon, n: number) {
+    m.helped = Math.max(-2, Math.min(6, (m.helped ?? 0) + n));
+    if (!m.helped) delete m.helped;
+    this.say("info", `${this.who(m)}: ${plural(Math.abs(n), "dado", "dadi")} in ${n > 0 ? "più" : "meno"} alla prossima Precisione.`, { side: m.side, mon: m.id });
+  }
+  private gain(effect: Effect, on: Mon | undefined) {
+    if (effect === "resa") this.b.offer ??= { text: "", yes: [] };
+    if (!on || effect === "resa" || effect === "scena") return;
+    const at = { side: on.side, mon: on.id };
+    if (effect === "slancio") this.lend(on, 2);
+    else if (effect === "disturbo") this.lend(on, -2);
+    else if (effect === "attira") {
+      on.marks.lure = 1;
+      this.say("info", `${this.who(on)} attira i colpi su di sé.`, at);
+    } else if (effect === "riparo") {
+      on.cover ??= { level: 1, hp: 3 };
+      this.say("info", `${this.who(on)} è al riparo: difese +${on.cover.level}.`, at);
+    } else {
+      delete on.status.confusione;
+      delete on.status.infatuazione;
+      this.say("status", `${this.who(on)} torna in sé.`, at);
+    }
+  }
+  /** One side's answer to those who would stop: all of `needed` have to agree. */
+  /** Why this player cannot give up right now: never, but in the middle of an exchange of blows. */
+  mayYield(team: number): string | null {
+    return this.b.over || this.b.teams[team]!.gone ? "la lotta è finita" : ["act", "send"].includes(this.b.ask?.kind ?? "") && !this.b.ambushed ? null : "aspetta che finisca questo scambio di colpi";
+  }
+  /** A player gives up, on anyone's turn: the companions, if any, fight on; with nobody left it is lost. */
+  giveUp(team: number) {
+    const why = this.mayYield(team);
+    if (why) throw new Error(`bad_request: ${why}`);
+    const a = this.b.ask!;
+    const wild = this.b.kind === "wild";
+    this.speak(`${this.b.teams[team]!.name} ${wild ? "si ritira" : "si arrende"} e richiama i suoi Pokémon.`, { side: 0 });
+    this.b.ask = null;
+    const names = [...this.b.teams.filter((t) => t.side === 0 && t.gone).map((t) => t.name), this.b.teams[team]!.name];
+    this.depart(team, 1, `${names.join(" e ")} ${names.length > 1 ? (wild ? "si ritirano" : "si arrendono") : wild ? "si ritira" : "si arrende"}`, true);
+    if (this.b.over) return;
+    if (a.team === team) this.run();
+    else if (a.kind === "act") this.again(a);
+    else this.b.ask = a;
+  }
+  settleOffer(team: number, yes: boolean, needed: number[]) {
+    const o = this.b.offer;
+    if (!o || this.b.over) throw new Error("stale: la proposta non c'è più");
+    const name = this.b.teams[team]!.name;
+    if (!yes) {
+      delete this.b.offer;
+      this.speak(`${name} rifiuta la resa: si continua.`, { side: 0 });
+      return;
+    }
+    if (!o.yes.includes(team)) o.yes.push(team);
+    if (needed.some((t) => !o.yes.includes(t))) return this.speak(`${name} accetterebbe la resa.`, { side: 0 });
+    this.b.ask = null;
+    this.finish(0, this.b.kind === "wild" ? "gli avversari si ritirano" : `${this.b.teams[1]!.name} si arrende`);
+  }
   /** Companions who may play before the one who has to choose: nobody of the other side comes in between. */
   beside(): Mon[] {
     const a = this.b.ask;
@@ -1806,7 +1919,7 @@ export class Engine {
     const modes = why ? [] : this.modes(m, move);
     const first = foe && on(foe);
     return {
-      type: "move", move: move.id, dice: a ? a.dice + (m.helped ?? 0) : 0, minus: a?.minus ?? 0, need: m.acts + 1, damage: first?.damage ?? null, eff: first ? first.eff : 0,
+      type: "move", move: move.id, dice: a ? Math.max(1, a.dice + (m.helped ?? 0)) : 0, minus: a?.minus ?? 0, need: m.acts + 1, damage: first?.damage ?? null, eff: first ? first.eff : 0,
       hits: Math.min(move.fx.repeat, MAX_ACTIONS - m.acts), coverage: move.coverage, ...(level ? { level } : {}), ...(why ? { why } : {}),
       ...(can.length > 1 ? { targets: can.map(on), max: this.most(m, move) } : {}),
       ...(modes.length ? { modes } : {}),
@@ -2283,7 +2396,7 @@ export class Engine {
       }
     }
     if (m.helped) {
-      a.dice += m.helped;
+      a.dice = Math.max(1, a.dice + m.helped);
       delete m.helped;
     }
     const need = m.acts;
@@ -3453,14 +3566,14 @@ export class Engine {
     else this.finish(winner, why);
   }
   /** A trainer leaves with the whole team: the companions, if any, fight on. */
-  private depart(team: number, winner: Side | null, why: string) {
+  private depart(team: number, winner: Side | null, why: string, said = false) {
     const t = this.b.teams[team]!;
     for (const m of t.active.map((id) => this.mon(id))) if (m.origin) this.home(m, true);
     t.gone = true;
     for (const id of t.active) rest(this.mon(id));
     t.active = [];
-    if (this.stands(t.side)) this.say("info", `${why}.`, { side: t.side });
-    else this.finish(winner, why);
+    if (!this.stands(t.side)) this.finish(winner, why);
+    else if (!said) this.say("info", `${why}.`, { side: t.side });
   }
 
   /** Stopped from outside. */

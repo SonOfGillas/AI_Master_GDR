@@ -32,13 +32,13 @@ export default function Direction({ matchId, table, fail }) {
       {view === "piano" && secrets.plan_error && <p className="danger-text">Ultimo aggiornamento non riuscito: {secrets.plan_error}</p>}
       {view === "sessione" && <SessionPrep mem={mem} fail={fail} />}
       {view === "piano" && <Plan mem={mem} fail={fail} />}
-      {view === "scenario" && <Scenario s={secrets.scenario} script={secrets.script} archive={secrets.archive} />}
+      {view === "scenario" && <Scenario s={secrets.scenario} script={secrets.script} archive={secrets.archive} steadfast={secrets.steadfast ?? {}} onSteadfast={(name, on) => table.storyAdmin({ do: "steadfast", name, on }).then(load, fail)} />}
       {view === "memoria" && <Memory s={secrets} />}
     </section>
   );
 }
 
-function Scenario({ s, script, archive }) {
+function Scenario({ s, script, archive, steadfast, onSteadfast }) {
   return (
     <div className="pk-secrets">
       <h3>{s.titolo}</h3>
@@ -56,7 +56,20 @@ function Scenario({ s, script, archive }) {
         </details>
       ))}
       {s.finale && <p><strong>Finale.</strong> {s.finale}</p>}
-      <Points title="Persone" xs={s.persone.map((p) => `${p.nome}, ${p.ruolo}. Vuole: ${p.vuole}. Nasconde: ${p.nasconde}`)} />
+      {s.persone.length > 0 && (
+        <div>
+          <strong>Persone</strong>
+          <p className="muted">Chi non si arrende mai lotta fino all&apos;ultimo Pokémon, qualunque cosa gli si dica. Puoi cambiarlo anche a lotta iniziata.</p>
+          <ul>
+            {s.persone.map((p) => (
+              <li key={p.nome}>
+                {p.nome}, {p.ruolo}. Vuole: {p.vuole}. Nasconde: {p.nasconde}
+                <label className="check"><input type="checkbox" checked={!!steadfast[p.nome]} onChange={(e) => onSteadfast(p.nome, e.target.checked)} /> Non si arrende mai</label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <Points title="Gruppi" xs={s.gruppi.map((g) => `${g.nome}. Vuole: ${g.vuole}. ${g.come}`)} />
       <Points title="Luoghi" xs={s.luoghi.map((l) => `${l.nome}. ${l.cosa_c_e} Segreto: ${l.segreto}`)} />
       <Points title="Palestre" xs={s.palestre.map((g) => `${g.luogo}, ${g.capo}, ${g.tipo}. ${g.prova}`)} />

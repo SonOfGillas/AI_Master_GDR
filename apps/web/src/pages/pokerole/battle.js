@@ -87,6 +87,21 @@ export function byRound(log) {
   return out;
 }
 
+/** What the chat shows: the round under way and the one before, each with the Master's telling. The rest is in the diary. */
+export function chat(b) {
+  const from = b.round - 1;
+  const lines = b.log.map((x, i) => ({ ...x, i })).filter((x) => x.kind !== "round" && x.round >= from);
+  const tells = (b.tells ?? []).filter((t) => t.round >= from);
+  return [...new Set([...lines.map((x) => x.round), ...tells.map((t) => t.round)])].sort((x, y) => x - y)
+    .map((round) => ({ round, lines: lines.filter((x) => x.round === round), tell: tells.find((t) => t.round === round)?.text ?? null }));
+}
+/** A line of the log: someone's words (mine, a companion's, the opponent's), what came of an idea, or a fact of the battle. */
+export function entry(x, team) {
+  if (x.kind !== "said") return { look: "fact" };
+  const words = x.by !== undefined || x.side === 1 ? /^([^:]{1,60}): (.+)$/s.exec(x.text) : null;
+  return words ? { look: "words", from: x.side === 1 ? "foe" : x.by === team ? "me" : "ally", who: words[1], text: words[2] } : { look: "deed", text: x.text };
+}
+
 /** What has happened since the last choice: with companions, since one's own. */
 export const latest = (log, seq) => log.filter((x) => x.step >= seq && x.kind !== "round");
 

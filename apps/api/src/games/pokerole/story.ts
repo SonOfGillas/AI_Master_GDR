@@ -25,9 +25,10 @@ import { ends, missions, roadSecrets, RoadSchema, roadsText, roadView, settle, u
 import { evolutionNote, gapOf, HARDEST, SESSION_HOURS, trainTogether, trainerStep, type Machine } from "./growth";
 import { alike, goalDue, GoalsSchema, measureText, wrongGoal } from "./goals";
 import { calledBalls, freshen, inWords, onlyFacts, PlanSchema, staysDown, SummarySchema, wantsContest, whole, withoutAnimals, wrong, type Plan } from "./plan";
-import { BATTLE, EVOLUTION, GOALS, GOD, NARRATOR, OOG, PLANNER, ROAD, SUMMARY } from "./prompts";
+import { BATTLE, EVOLUTION, GOALS, GOD, MOMENT, NARRATOR, OOG, PLANNER, ROAD, SUMMARY, TRY } from "./prompts";
 import { abilityOf, knownMoves, label, pokemonStats, rankIndex, trainerStats, type Pokemon, type Spread, type Trainer } from "./rules";
 import { lastsText, movesNamed, outsideOf, shown, useText, type Use } from "./outside";
+import { ASK_MS, ASKS_A_ROUND, EFFECT_HELP, EFFECTS, effectText, LINE_CHARS, LINES_A_ROUND, MomentSchema, noTalk, riskText, salient, TrySchema, VOICES_A_BATTLE, voicesOf, type Attempt, type Effect, type Talk } from "./banter";
 import { Scale, tooHard, tune, type Tuned } from "./balance";
 import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
 import { aimless, idleRoll, mainName, purposesText, sameOne, settled, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
@@ -62,6 +63,8 @@ export const LIMITS = {
   roads: 550,
   /** A battle call: what happened in the round. */
   battleFacts: 650,
+  /** What was said and tried in the round. */
+  battleWords: 450,
   /** The moves used outside a battle in this turn: what each does there. */
   moves: 500,
   /** The Pokémon of the others, with their moves. */
@@ -73,7 +76,7 @@ export const LIMITS = {
   /** What the admin has asked for at every turn. */
   rules: 900,
 } as const;
-export const OUT = { planner: 1_800, narrator: 750, battle: 220, battleMany: 320, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
+export const OUT = { planner: 1_800, narrator: 750, battle: 300, battleMany: 480, try: 420, moment: 220, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
 /** What a leader gives with some medals: a machine for one use, then one for ever. */
 const GYM_PRIZES = ["dt-mossa-base", "mt-mossa-base"] as const;
 /** The script for the talk before playing, when a provider refuses it whole. */
@@ -157,6 +160,8 @@ interface Encounter {
   /** An official challenge, and two at a time. */
   official?: Official;
   double?: boolean;
+  /** Too important to the story to give up. */
+  steadfast?: boolean;
   /** Much fewer than three or more players: each will be worth several of theirs. */
   boss?: boolean;
   /** Why it is meant to be this hard, and how the opponents were made for it when it started (balance.ts). For the admin. */
@@ -194,6 +199,8 @@ interface State {
   faced: Record<string, Faced>;
   /** The one-of-a-kind who already travel with somebody: they are not met again. */
   legends: string[];
+  /** Who never gives up a battle, or may after all: the admin's word, over the scenario's. */
+  steadfast: Record<string, boolean>;
   /** The last turn a rare gift was made. */
   gifted: number;
   /** The areas known so far (map.ts). */
@@ -221,7 +228,7 @@ interface State {
 const EMPTY: State = {
   notes: "", memory: { summary: "", episodes: [], facts: [], people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
 };
 
 /** What a correction keeps with its turn: the admin's words, and the messages it took out of the chat. */
@@ -1097,9 +1104,15 @@ export class PokeroleStory {
     const snap = this.sql.exec<{ data_json: string; battles_json: string | null }>("SELECT data_json, battles_json FROM pk_snapshots WHERE turn_id = ?", t.id).toArray()[0];
     if (!snap && restore) throw bad("non si può tornare più indietro di così");
     if (snap && restore) {
+      const steadfast = this.get("steadfast");
       for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
       this.h.table.restore(snap.data_json);
       if (snap.battles_json) this.h.fights.load(snap.battles_json);
+      // The admin's word on who never gives up is not part of a turn, unless it was that very correction.
+      if (t.mode !== "god") {
+        this.set("steadfast", steadfast);
+        this.heedSteadfast();
+      }
     }
     const said = this.sql.exec<{ id: number }>("SELECT id FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 ORDER BY id", t.id).toArray().map((r) => r.id);
     const later = this.saidSince().map((m) => m.id);
@@ -1230,6 +1243,7 @@ export class PokeroleStory {
    * the Master answers it again. 0 = before the story. The admin's own word, `rules` and `course`, stays.
    */
   private rewind(to: number, godId: number): { said: number[]; text: string } {
+    const steadfast = this.get("steadfast");
     const [rules, course, corrected] = [this.get("rules"), this.get("course"), this.get("corrected")];
     const telling = (t: TurnRow) => this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE turn_id = ? AND role = 'master' AND hidden = 0 ORDER BY id", t.id).toArray().find((m) => !metaOf(m).asks)?.id ?? null;
     const past = this.sql.exec<TurnRow>("SELECT * FROM turns WHERE status <> 'undone' AND id < ? ORDER BY id DESC", godId).toArray();
@@ -1251,6 +1265,7 @@ export class PokeroleStory {
     for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
     this.h.table.restore(text);
     this.set("rules", rules);
+    this.set("steadfast", steadfast);
     this.set("course", course);
     this.set("corrected", corrected);
     // Undoing the correction goes back to here: what was taken away does not return.
@@ -1478,6 +1493,11 @@ export class PokeroleStory {
         const old = Object.keys(memory.people).find((n) => samePerson(n, op.nome)) ?? op.nome;
         this.set("memory", { ...memory, people: { ...memory.people, [old]: op.scheda } });
         return did(`${old}: ${op.scheda}`);
+      }
+      case "mai_resa": {
+        if (this.isPlayer(players, op.nome)) throw bad(`${op.nome} è di un giocatore: decide da sé`);
+        this.setSteadfast(op.nome, op.attivo);
+        return did(`${op.nome} ${op.attivo ? "non si arrende mai" : "può arrendersi"}`);
       }
       case "togli_persona": {
         const name = Object.keys(memory.people).find((n) => same(n, op.nome)) ?? Object.keys(memory.people).find((n) => samePerson(n, op.nome));
@@ -2131,7 +2151,7 @@ export class PokeroleStory {
       return !!e;
     };
     const mentioned = (name: string) => new RegExp(`(?<![\\p{L}])${name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "iu").test(`${known}\n${script}`);
-    const add = async (o: { chi: string; specie: string[]; livello: Level; obbligata: boolean; campo?: Challenge | null; presentazione?: string; battuta?: string; gara?: Cup | null; medaglia?: string; tipo?: string; doppia?: boolean; perche_livello?: string }, opponent: string | null, asked: number, not: string[] = []) => {
+    const add = async (o: { chi: string; specie: string[]; livello: Level; obbligata: boolean; mai_resa?: boolean; campo?: Challenge | null; presentazione?: string; battuta?: string; gara?: Cup | null; medaglia?: string; tipo?: string; doppia?: boolean; perche_livello?: string }, opponent: string | null, asked: number, not: string[] = []) => {
       const fit = (p: Party) => p.team.filter((x) => x.pokemon.hp > 0).length;
       // Nobody can fight: no battle is thrown at them.
       const all = this.several(players, o.chi).filter((p) => !busy.has(p.id) && !not.includes(p.id) && fit(p));
@@ -2157,7 +2177,7 @@ export class PokeroleStory {
       for (let i = 0; ids.length < n && !opponent; i++) ids.push(ids[i]!);
       const { species } = await this.h.data({ species: ids });
       const names = ids.map((id) => species[id]?.full_name ?? id);
-      const e: Encounter = { id: newId(), trainer: p.id, kind: opponent ? "trainer" : "wild", species: ids, names, rank, level: o.livello, opponent, forced: o.obbligata, status: "aperto", age: 0, ...(all.length > 2 && n * 2 <= all.length ? { boss: true } : {}), ...(o.perche_livello ? { why: o.perche_livello } : {}), ...(all.length > 1 ? { party: all.slice(1).map((x) => x.id) } : {}), ...(o.campo ? { challenge: o.campo } : {}), ...(face?.face ? { face: face.face } : {}), ...(official ? { official } : {}), ...(opponent && o.doppia && n >= 2 * all.length ? { double: true } : {}) };
+      const e: Encounter = { id: newId(), trainer: p.id, kind: opponent ? "trainer" : "wild", species: ids, names, rank, level: o.livello, opponent, forced: o.obbligata, status: "aperto", age: 0, ...(opponent && o.mai_resa ? { steadfast: true } : {}), ...(all.length > 2 && n * 2 <= all.length ? { boss: true } : {}), ...(o.perche_livello ? { why: o.perche_livello } : {}), ...(all.length > 1 ? { party: all.slice(1).map((x) => x.id) } : {}), ...(o.campo ? { challenge: o.campo } : {}), ...(face?.face ? { face: face.face } : {}), ...(official ? { official } : {}), ...(opponent && o.doppia && n >= 2 * all.length ? { double: true } : {}) };
       encounters.push(e);
       for (const x of all) busy.add(x.id);
       const s = species[ids[0]!];
@@ -2669,6 +2689,7 @@ export class PokeroleStory {
       this.set("encounters", this.get("encounters").map((x) => (x.id === e.id ? { ...x, trainer: ids[0]!, party: ids.slice(1), going: undefined, species: e.species, names: e.names, rank: e.rank, tuned, status: "lotta" as const } : x)));
       if (away) this.note([away === 1 ? "Uno del branco si tiene lontano dalla lotta." : `${away} del branco si tengono lontani dalla lotta.`], null);
       this.toBattle(ids, e.opponent);
+      if (this.steadfast(e.opponent, e.steadfast)) this.h.fights.touch(trainerId, (x) => { x.b.steadfast = true; });
       const fight = this.h.fights.open(trainerId);
       // Before the first round: who is on the other side.
       if (fight && e.kind === "trainer") this.h.fights.tell(fight.id, 0, 1, `${capital(e.opponent ?? "")} manda in campo ${e.names.slice(0, people.length).join(" e ")}.${e.intro ? ` ${e.intro}` : ""}`);
@@ -2718,7 +2739,8 @@ export class PokeroleStory {
     this.set("encounters", this.get("encounters").map((x) => (x.id === e.id ? { ...x, party: [...(x.party ?? []), trainerId] } : x)));
   }
 
-  choose(trainerId: string, seq: number, choice: Choice | { type: "let" }) {
+  choose(trainerId: string, seq: number, choice: Choice | { type: "let" }, line?: string) {
+    if (line?.trim()) this.line(trainerId, line, true);
     this.move(trainerId, () => this.h.fights.choose(trainerId, seq, choice));
   }
   ballAfter(trainerId: string, seq: number, item: string, target?: string) {
@@ -2742,9 +2764,285 @@ export class PokeroleStory {
   }
   private after(trainerId: string, before: string[]) {
     this.tellLater(trainerId);
+    this.momentLater(trainerId);
     const f = this.h.fights.open(trainerId);
     if (!f || f.engine.b.over) return;
     for (const id of this.h.fights.waiting(trainerId)) if (id !== trainerId && !before.includes(id)) this.h.turnOf(id, f.engine.b.round);
+  }
+
+  // ---------- words and deeds in a battle (banter.ts) ----------
+
+  private fighting(trainerId: string) {
+    const f = this.inBattle(trainerId) ? this.h.fights.open(trainerId) : null;
+    if (!f || f.engine.b.over || f.engine.b.teams[f.team]!.gone) throw new Error("stale: la lotta è finita");
+    return { ...f, talk: { ...noTalk(), ...(f.meta.talk as Partial<Talk> | undefined) } };
+  }
+  private linesLeft(battleId: string, team: number, round: number): number {
+    return LINES_A_ROUND - this.h.fights.eventsSince(battleId, 0).filter((x) => x.by === team && x.round === round).length;
+  }
+  /** Words or a gesture: they change nothing in the numbers, and the telling of the round has them. */
+  line(trainerId: string, text: string, withMove = false) {
+    const f = this.fighting(trainerId);
+    const words = text.replace(/\s+/g, " ").trim().slice(0, LINE_CHARS);
+    if (!words) throw bad("scrivi che cosa dici o fai");
+    if (this.linesLeft(f.id, f.team, f.engine.b.round) < 1) throw bad("per questo round hai già detto abbastanza: aspetta il prossimo");
+    this.h.fights.touch(trainerId, (e, team) => e.speak(`${e.b.teams[team]!.name}: ${words}`, { side: 0, by: team }));
+    if (!withMove) this.momentLater(trainerId);
+  }
+  /** What was said and tried, for the story that goes on. */
+  private saidIn(battleId: string): string[] {
+    const said = this.h.fights.eventsSince(battleId, 0).filter((x) => x.kind === "said").map((x) => x.text).slice(-6);
+    return said.length ? [`Detto e fatto durante la lotta: ${said.join(" / ").slice(0, 900)}`] : [];
+  }
+
+  /** An idea that is not a move: the Master says what roll it takes and what is at stake. The battle goes on meanwhile. */
+  propose(trainerId: string, text: string) {
+    const f = this.fighting(trainerId);
+    const { round } = f.engine.b;
+    const { why } = f.engine.mayTry(f.team);
+    if (why && !why.startsWith("aspetta")) throw bad(why);
+    const old = f.talk.tries[trainerId];
+    if (old?.status === "asking" && Date.now() - old.at < ASK_MS) throw bad("il Master ci sta già pensando");
+    const n = f.talk.asked[trainerId]?.round === round ? f.talk.asked[trainerId]!.n : 0;
+    if (n >= ASKS_A_ROUND) throw bad("per questo round basta idee: riprova al prossimo");
+    const at = Date.now();
+    this.saveTry(trainerId, { text, at, status: "asking" }, { round, n: n + 1 });
+    this.h.enqueue("pk_battle_try", { trainer: trainerId, battle: f.id, at });
+  }
+  private saveTry(trainerId: string, t: Attempt | null, asked?: { round: number; n: number }) {
+    const f = this.h.fights.open(trainerId);
+    if (!f) return;
+    const talk: Talk = { ...noTalk(), ...(f.meta.talk as Partial<Talk> | undefined) };
+    const tries = { ...talk.tries };
+    if (t) tries[trainerId] = t;
+    else delete tries[trainerId];
+    this.h.fights.setMeta(f.id, { talk: { ...talk, tries, ...(asked ? { asked: { ...talk.asked, [trainerId]: asked } } : {}) } });
+  }
+  /** What anyone sees of who is fighting, in words: for the small calls of a battle. */
+  private ring(e: Engine): string[] {
+    const s = this.get("scene");
+    const how = (m: Mon) => (m.hp >= m.max ? "fresco" : m.hp > m.max / 2 ? "un po' provato" : m.hp > 1 ? "ferito" : "allo stremo");
+    return [
+      `${s.luogo || "All'aperto"}${s.momento ? `, ${s.momento}` : ""}. Round ${e.b.round}.${e.b.place?.official ? " Lotta ufficiale: gli allenatori restano ai bordi, possono solo parlare e farsi vedere." : ""}`,
+      ...([0, 1] as const).flatMap((side) => e.field(side).filter((m) => m.hp > 0).map((m) => `- ${m.name}, ${m.human ? "allenatore in campo" : `${side === 0 ? `di ${e.team(m).name}` : e.b.kind === "wild" ? "selvatico" : `di ${e.b.teams[1]!.name}`}, ${m.types.join("/")}, Natura ${m.nature}`}: ${how(m)}${m.status.confusione ? ", confuso" : ""}${m.status.infatuazione ? ", infatuato" : ""}`)),
+    ];
+  }
+  private lately(battleId: string, n: number): string[] {
+    return this.h.fights.eventsSince(battleId, 0).filter((x) => x.kind === "said").slice(-n).map((x) => `- ${x.text}`);
+  }
+  private spoils(text: string, known: string): boolean {
+    return leaks(text, [...this.director.hidden(), ...roadSecrets(this.get("map"))], known);
+  }
+
+  async judgeTry(trainerId: string, battleId: string, at: number): Promise<void> {
+    const mine = () => {
+      const f = this.h.fights.open(trainerId);
+      const t = (f?.meta.talk as Talk | undefined)?.tries?.[trainerId];
+      return f && f.id === battleId && t?.status === "asking" && t.at === at ? { f, t } : null;
+    };
+    const start = mine();
+    if (!start) return;
+    const no = (note: string) => mine() && this.saveTry(trainerId, { ...start.t, status: "no", note });
+    try {
+      const settings = await this.h.settings();
+      const e = start.f.engine;
+      const enc = this.encounter(trainerId);
+      const { trainer } = this.h.table.fighters(trainerId);
+      const own = e.b.teams[start.f.team]!.active.map((id) => e.mon(id)).filter((m) => m.hp > 0 && !m.human);
+      const friends = e.field(0).filter((m) => m.hp > 0 && !m.human);
+      const foes = e.field(1).filter((m) => m.hp > 0 && !m.human);
+      if (!own.length || !foes.length) return void no("in questo momento non c'è nessuno in campo: riprova fra poco");
+      const open: Record<Effect, boolean> = {
+        slancio: true, disturbo: true, scena: true, attira: friends.length > 1, riparo: !e.b.place?.official && friends.some((m) => !m.cover),
+        scuote: friends.some((m) => m.status.confusione || m.status.infatuazione), resa: e.yielding() && enc?.level !== "estremo" && !e.b.offer,
+      };
+      const st = trainerStats(trainer, settings);
+      const names = (l: Record<string, number>) => Object.keys(l).join(", ");
+      const user = render([
+        block("campo", this.ring(e).join("\n")),
+        ...(enc?.intro ? [block("avversario", `${enc.opponent}: ${enc.intro}${e.b.steadfast ? " Non si arrende mai, qualunque cosa gli dicano: chiederglielo può solo colpirlo o distrarlo." : ""}`)] : []),
+        block("parole", this.lately(battleId, 5).join("\n")),
+        block("effetti", EFFECTS.filter((x) => open[x]).map((x) => `- ${x}: ${EFFECT_HELP[x]}`).join("\n")),
+        block("liste", [`Attributi: ${names(st.attributes)}, ${names(st.social)}, volonta.`, `Abilità: ${names(st.skills)}.`].join("\n")),
+        block("tentativo", `${trainer.name}: ${start.t.text}`),
+      ]);
+      const key = (t: string) => keyOf(t);
+      const r = await askJson(this.h.llm, null, "pk_try", TRY, user, TrySchema, { maxTokens: OUT.try, temperature: 0.4 }, (v) =>
+        !v.possibile ? (v.perche ? null : "manca \"perche\"") : !trainerCheck(trainer, key(v.attributo), key(v.abilita), settings) ? "\"attributo\" e \"abilita\" vanno presi dalle liste" : !open[v.effetto] ? "\"effetto\" va preso da <effetti>"
+          : !v.se_riesce || !v.se_fallisce ? "servono \"se_riesce\" e \"se_fallisce\"" : this.spoils(`${v.se_riesce} ${v.se_fallisce}`, user) ? "\"se_riesce\" o \"se_fallisce\" svela qualcosa che i giocatori non sanno" : null);
+      const now_ = mine();
+      if (!now_) return;
+      if (!r.possibile) return void no(this.spoils(r.perche, user) || !r.perche ? "così non può funzionare: prova un altro modo" : r.perche);
+      const c = trainerCheck(trainer, key(r.attributo), key(r.abilita), settings) ?? trainerCheck(trainer, "percezione", "allerta", settings)!;
+      const called = (list: Mon[], name: string) => list.find((m) => samePerson(m.name, name)) ?? null;
+      const effect: Effect = open[r.effetto] ? r.effetto : "scena";
+      const foe = called(foes, r.contro) ?? foes[0]!;
+      const troubled = friends.find((m) => m.status.confusione || m.status.infatuazione);
+      const friend = effect === "scuote" ? troubled! : called(friends, r.su) ?? own[0]!;
+      const safe = (t: string, or: string) => (t && !this.spoils(t, user) ? t : or);
+      const on = effect === "disturbo" ? foe : friend;
+      this.saveTry(trainerId, {
+        ...start.t, status: "ready", label: c.label, dice: c.dice, minus: c.minus, need: r.difficolta, purpose: safe(r.scopo, "").replace(/^(?!per )/i, "per ").replace(/^per $/, ""),
+        effect, on: on.id, risk: r.rischio, own: own[0]!.id, foe: foe.id, win: safe(r.se_riesce, `${trainer.name} ci riesce.`), lose: safe(r.se_fallisce, `A ${trainer.name} non riesce.`),
+      });
+    } catch (err) {
+      console.error("pk_try", (err as Error).message);
+      no("il Master non ha risposto: riprova");
+    }
+  }
+  /** The dice, once the stakes are known. */
+  tryIt(trainerId: string) {
+    const f = this.fighting(trainerId);
+    const t = f.talk.tries[trainerId];
+    if (t?.status !== "ready" || t.done) throw new Error("stale: questo tentativo non c'è più");
+    const before = this.h.fights.waiting(trainerId);
+    const seq = this.h.fights.act(trainerId, (e, team) => void e.attempt(team, { who: e.b.teams[team]!.name, label: t.label!, dice: t.dice!, minus: t.minus!, need: t.need!, purpose: t.purpose ?? "", effect: t.effect!, on: t.on!, risk: t.risk!, own: t.own!, foe: t.foe!, win: t.win!, lose: t.lose! }));
+    this.saveTry(trainerId, { ...t, done: seq });
+    this.after(trainerId, before);
+  }
+  forgetTry(trainerId: string) {
+    this.saveTry(trainerId, null);
+  }
+  /** Taken back: the idea is there again, still to be rolled. */
+  undoStep(trainerId: string, seq: number) {
+    this.h.fights.undo(trainerId, seq);
+    const f = this.h.fights.open(trainerId);
+    const t = (f?.meta.talk as Talk | undefined)?.tries?.[trainerId];
+    if (t?.done && t.done >= seq) this.saveTry(trainerId, { ...t, done: undefined });
+    // What is played again is new.
+    const now_ = this.h.fights.open(trainerId);
+    const talk = now_?.meta.talk as Talk | undefined;
+    if (now_ && talk && talk.heard > now_.seq) this.h.fights.setMeta(now_.id, { talk: { ...talk, heard: now_.seq, worn: false, voices: noTalk().voices } });
+  }
+  /** Giving up: one's own choice, at any moment between one blow and the next, with a last word if one likes. */
+  giveUp(trainerId: string, line?: string) {
+    const f = this.fighting(trainerId);
+    const why = f.engine.mayYield(f.team);
+    if (why) throw bad(why);
+    const words = line?.replace(/\s+/g, " ").trim().slice(0, LINE_CHARS);
+    const before = this.h.fights.waiting(trainerId);
+    this.h.fights.act(trainerId, (e, team) => {
+      if (words) e.speak(`${e.b.teams[team]!.name}: ${words}`, { side: 0, by: team });
+      e.giveUp(team);
+    });
+    this.after(trainerId, before);
+  }
+  answerOffer(trainerId: string, yes: boolean) {
+    this.fighting(trainerId);
+    const before = this.h.fights.waiting(trainerId);
+    this.h.fights.act(trainerId, (e, team, needed) => e.settleOffer(team, yes, needed));
+    this.after(trainerId, before);
+  }
+
+  /** One of them never gives up: what the admin says, then the scenario, then the Master when it opened the challenge. */
+  private steadfast(opponent: string | null, meant = false): boolean {
+    const said = Object.entries(this.get("steadfast"));
+    const cast = this.director.scenario()?.persone ?? [];
+    return voicesOf(opponent ?? "").some((n) => said.find(([x]) => samePerson(x, n))?.[1] ?? ((cast.find((p) => samePerson(p.nome, n))?.mai_resa ?? false) || meant));
+  }
+  setSteadfast(name: string, on: boolean) {
+    const others = Object.entries(this.get("steadfast")).filter(([x]) => !samePerson(x, name));
+    this.set("steadfast", Object.fromEntries([...others, [name, on]]));
+    this.heedSteadfast();
+  }
+  /** A battle under way hears of it at once. */
+  private heedSteadfast() {
+    for (const e of this.get("encounters")) if (e.kind === "trainer" && this.inBattle(e.trainer) && !this.h.fights.open(e.trainer)?.engine.b.over) this.h.fights.touch(e.trainer, (x) => {
+      x.b.steadfast = this.steadfast(e.opponent, e.steadfast);
+      if (x.b.steadfast) delete x.b.offer;
+    });
+  }
+
+  /** Something worth a word from the opponent: a fall, someone new, a terrible blow, words said to them, defeat at hand. */
+  private momentLater(trainerId: string) {
+    const f = this.h.fights.open(trainerId);
+    const enc = this.encounter(trainerId);
+    if (!f || enc?.kind !== "trainer" || !enc.opponent) return;
+    const { b } = f.engine;
+    const talk: Talk = { ...noTalk(), ...(f.meta.talk as Partial<Talk> | undefined) };
+    const all = this.h.fights.eventsSince(f.id, 0);
+    // The first step is only everyone coming in.
+    const from = Math.max(talk.heard, all[0]?.step ?? 0);
+    const facts = salient(all.filter((x) => x.step > from), b);
+    const theirs = Object.values(b.mons).filter((m) => m.side === 1 && !m.human);
+    const sum = (g: (m: Mon) => number) => theirs.reduce((n, m) => n + g(m), 0);
+    // The last word, once: won, lost, or someone gave up.
+    const over = !!b.over && f.seq > talk.heard;
+    if (b.over && !over) return;
+    const worn = !b.over && !talk.worn && sum((m) => m.hp) <= sum((m) => m.max) * 0.35;
+    const said = all.filter((x) => x.kind === "said" && (x.side === 1 || x.by !== undefined)).at(-1);
+    const asked = said?.by !== undefined && said.round === b.round;
+    const voices = talk.voices.round === b.round ? { ...talk.voices } : { round: b.round, replies: 0, own: 0 };
+    // One word a round on their own, one more if someone falls; and one answer.
+    const own = (over || worn || facts.length > 0) && (over || worn || voices.own < (facts.some((x) => x.kind === "faint") ? 2 : 1));
+    const speaks = (own || (asked && !voices.replies)) && talk.spoken < VOICES_A_BATTLE + (over || worn ? 6 : 0);
+    if (speaks) voices[own ? "own" : "replies"]++;
+    this.h.fights.setMeta(f.id, { talk: { ...talk, heard: f.seq, voices, spoken: talk.spoken + (speaks ? 1 : 0), worn: talk.worn || worn } });
+    if (speaks) this.h.enqueue("pk_battle_moment", { trainer: trainerId, battle: f.id, facts: facts.map((x) => x.text), worn, n: talk.spoken });
+  }
+  /** Who they are, for their voice: only what the players may see or hear of them. */
+  private async characters(names: string[], intro: string): Promise<string[]> {
+    const settings = await this.h.settings();
+    const cast = await this.h.cast(names.map((name) => ({ name, about: intro })), this.asking(this.players(), settings, this.lastTurn()?.id ?? 0));
+    return names.flatMap((name, i) => {
+      const plot = this.director.scenario()?.persone.find((p) => samePerson(p.nome, name));
+      const sheet = Object.entries(this.get("memory").people).find(([n]) => samePerson(n, name))?.[1];
+      const person = cast[i]?.person;
+      return [plot ? `- ${name}: ${plot.ruolo}. Parla così: ${plot.voce}.` : person ? voiceOf(person) : "", sheet ? `- ${name}: ${sheet}` : ""].filter((x) => x && !this.spoils(x, "")).map((x) => x.slice(0, 500));
+    });
+  }
+  async speakUp(trainerId: string, battleId: string, facts: string[], worn: boolean): Promise<void> {
+    const f = this.h.fights.open(trainerId);
+    const enc = this.encounter(trainerId);
+    if (!f || f.id !== battleId || !enc?.opponent) return;
+    const e = f.engine;
+    const ended = !!e.b.over;
+    const yields = (x: Engine) => worn && x.yielding() && enc.level !== "estremo" && !x.b.offer;
+    const names = voicesOf(enc.opponent);
+    try {
+      const nature = await this.characters(names, enc.intro ?? "");
+      const user = render([
+        block("avversari", `${names.join(", ")}${e.b.steadfast ? ". Non si arrende mai: anche allo stremo lotta fino in fondo, e non propone né accetta di smettere." : ""}`),
+        block("carattere", [enc.intro ? `Com'è arrivato: ${enc.intro}` : "", ...nature].filter(Boolean).join("\n") || "Nessuno l'ha ancora descritto: dagli un carattere riconoscibile, adatto al luogo."),
+        block("campo", this.ring(e).join("\n")),
+        block("momento", [...facts, worn ? "La sua squadra è allo stremo: sta per perdere." : "", ended ? `La lotta è finita: ${e.b.over!.why}. ${e.b.over!.winner === 0 ? "Ha perso" : e.b.over!.winner === 1 ? "Ha vinto" : "Nessuno ha vinto"}. È la sua ultima battuta, non promette e non dà niente.` : "", !facts.length && !worn && !ended ? "Un giocatore ha appena detto o fatto l'ultima cosa in <parole>." : ""].filter(Boolean).join("\n")),
+        block("parole", this.lately(battleId, 8).join("\n")),
+        block("scelte", ["continua", ...(ended ? [] : ["attacca", "difende"]), ...(yields(e) ? ["resa"] : [])].join(", ")),
+      ]);
+      const all = (v: { voci: { battuta: string; gesto: string }[] }) => v.voci.map((x) => `${x.battuta} ${x.gesto}`).join(" ");
+      const r = await askJson(this.h.llm, null, "pk_moment", MOMENT, user, MomentSchema, { maxTokens: OUT.moment, temperature: 0.9 }, (v) => (!v.voci.length ? "manca una voce in \"voci\"" : this.spoils(all(v), user) ? "svela qualcosa che i giocatori non sanno" : null));
+      if (!r.voci.length || this.spoils(all(r), user)) return;
+      const after = this.h.fights.open(trainerId);
+      if (!after || after.id !== battleId || !!after.engine.b.over !== ended) return;
+      const clean = (t: string) => t.replace(/^[«"“]+|[»"”]+$/g, "");
+      this.h.fights.touch(trainerId, (x) => {
+        for (const v of names.length > 1 ? r.voci : r.voci.slice(0, 1)) {
+          const deed = v.gesto.replace(/[.\s]+$/, "");
+          const who = names.find((n) => samePerson(n, v.chi)) ?? names[0]!;
+          x.speak(`${who}: ${[v.battuta ? `«${clean(v.battuta)}»` : "", deed ? `${capital(deed)}.` : ""].filter(Boolean).join(" ")}`, { side: 1 });
+        }
+        if (r.scelta === "attacca" || r.scelta === "difende") x.b.mood = r.scelta;
+        if (r.scelta === "resa" && yields(x)) x.b.offer = { text: clean(r.voci[0]!.battuta), yes: [] };
+      }, ended);
+    } catch (err) {
+      // Nobody was waiting for it: the battle goes on without.
+      console.error("pk_moment", (err as Error).message);
+    }
+  }
+
+  private talkView(trainerId: string) {
+    const f = this.h.fights.open(trainerId);
+    if (!f || f.engine.b.over) return null;
+    const { b } = f.engine;
+    const t = (f.meta.talk as Talk | undefined)?.tries?.[trainerId];
+    const { spent, why } = f.engine.mayTry(f.team);
+    const name = (id?: string) => b.mons[id ?? ""]?.name ?? "";
+    return {
+      lines: Math.max(0, this.linesLeft(f.id, f.team, b.round)), why, yield: { wild: b.kind === "wild", why: f.engine.mayYield(f.team), others: b.teams.filter((x, i) => x.side === 0 && i !== f.team && !x.gone && Object.values(b.mons).some((m) => m.team === i && m.hp > 0)).map((x) => x.name) },
+      attempt: !t || t.done ? null : t.status !== "ready" ? { status: t.status === "asking" && Date.now() - t.at >= ASK_MS ? "no" : t.status, text: t.text, note: t.note ?? null }
+        : { status: t.status, text: t.text, label: t.label, dice: t.dice, minus: t.minus, need: t.need! + spent, purpose: t.purpose, win: t.win, lose: t.lose, gives: effectText(t.effect!, name(t.on)), risks: riskText(t.risk!, name(t.own), name(t.foe)) },
+      offer: b.offer ? { said: b.offer.yes.includes(f.team), waits: b.teams.filter((x, i) => x.side === 0 && !x.gone && i !== f.team && !b.offer!.yes.includes(i)).map((x) => x.name) } : null,
+    };
   }
 
   /** A round just finished is told in the background: the battle never waits for it. */
@@ -2781,7 +3079,8 @@ export class PokeroleStory {
     const s = this.get("scene");
     const before = this.h.fights.tells(battleId).at(-1)?.text ?? "";
     const line = (x: Event) => `- ${inWords(x.text)}`;
-    const all = events.filter((x) => x.kind !== "round" && x.only === undefined && !/^Iniziativa/.test(x.text));
+    const words = events.filter((x) => x.kind === "said").map((x) => `- ${x.text}`);
+    const all = events.filter((x) => x.kind !== "round" && x.kind !== "said" && x.only === undefined && !/^Iniziativa/.test(x.text));
     // With many in the field: what happened stays, the tries go first.
     const facts = (estimateTokens(all.map(line).join("\n")) > LIMITS.battleFacts ? all.filter((x) => x.kind !== "roll" && x.kind !== "info") : all).map(line);
     const fallen = seen.filter((m) => m.hp <= 0).map((m) => m.name);
@@ -2789,6 +3088,7 @@ export class PokeroleStory {
       block("campo", [`${s.luogo || "All'aperto"}${s.momento ? `, ${s.momento}` : ""}.`, ...seen.map((m) => (m.human ? `${m.name}, in campo di persona: ${bar(m)}` : `${m.name}${m.name === m.species || seen.length > 4 ? "" : `, un ${m.species}`} ${owner(m)}: ${m.types.join("/")}${seen.length > 4 ? "" : `, Natura ${m.nature}`}, ${bar(m)}`))].join("\n")),
       block("prima", before.split(/(?<=[.!?…])\s/)[0] ?? ""),
       block("fatti", lastLines([...facts, ...fallen.map((n) => `- Alla fine ${n} è a terra e non si rialza.`)], LIMITS.battleFacts)),
+      ...(words.length ? [block("parole", lastLines(words, LIMITS.battleWords))] : []),
     ]);
     const text = await this.h.llm("pk_battle", BATTLE.version, BATTLE.text, user, { maxTokens: seen.length > 2 ? OUT.battleMany : OUT.battle, temperature: 0.9 });
     return staysDown(onlyFacts(whole(text).replace(/\*\*/g, "").trim(), Object.values(e.b.mons).filter((m) => m.hp > 0).map((m) => m.name), !!e.b.caught?.length), fallen);
@@ -2884,7 +3184,7 @@ export class PokeroleStory {
         const hurt = mine.filter((m) => m.hp > 0 && m.since > 0 && m.hp <= m.max / 2).map((m) => m.name);
         const of = seats.length > 1 ? ` di ${team.name}` : "";
         told.push(
-          caught.length ? `${caught.map((c) => b.mons[c.mon]!.name).join(" e ")} ${caught.length > 1 ? "sono catturati e ora sono" : "è catturato e ora è"} con ${team.name}.` : "", team.gone ? `${team.name} ha lasciato la lotta prima della fine.` : "",
+          caught.length ? `${caught.map((c) => b.mons[c.mon]!.name).join(" e ")} ${caught.length > 1 ? "sono catturati e ora sono" : "è catturato e ora è"} con ${team.name}.` : "", team.gone ? `${team.name} ha scelto di ${enc.kind === "trainer" ? "arrendersi" : "ritirarsi"} prima della fine.` : "",
           down.length ? `Esausti${of}: ${down.join(", ")}.` : "", hurt.length ? `Feriti${of}: ${hurt.join(", ")}.` : "", mine.every((m) => m.hp <= 0) ? `Tutta la squadra${of} è esausta.` : "",
           human && human.hp <= 0 ? `${team.name} ha perso i sensi.` : human && human.hp <= human.max / 2 ? `${team.name} è ferito.` : "",
         );
@@ -2901,7 +3201,7 @@ export class PokeroleStory {
         ...(enc.kind === "trainer" ? { won } : {}), trainer: enc.trainer, trainers: seats.map((x) => x.id),
         text: [
           `${names} contro ${opponent}: ${won ? (many ? `hanno vinto ${names}` : `ha vinto ${names}`) : lost ? `${names} ${many ? "hanno" : "ha"} perso` : `nessun vincitore, ${b.over!.why}`}, dopo ${b.round} round.`,
-          ...told, tells.length ? `Com'è finita: ${tells.at(-1)!.text}` : "",
+          ...told, ...this.saidIn(f.id), tells.length ? `Com'è finita: ${tells.at(-1)!.text}` : "",
         ].filter(Boolean).join(" "),
       }]);
       this.set("encounters", this.get("encounters").filter((x) => x.id !== enc.id));
@@ -3000,7 +3300,7 @@ export class PokeroleStory {
   battle(trainerId: string, viewer: string | null) {
     const v = this.inBattle(trainerId) ? this.h.fights.view(trainerId) : null;
     if (!v) return v;
-    if (viewer === trainerId) return v;
+    if (viewer === trainerId) return { ...v, talk: this.talkView(trainerId) };
     return { ...v, ask: null, can_undo: false, log: v.log.filter((x) => x.only === undefined) };
   }
 
@@ -3013,7 +3313,8 @@ export class PokeroleStory {
     const read = this.sql.exec<{ context_json: string | null }>("SELECT context_json FROM turns WHERE status = 'done' AND context_json IS NOT NULL ORDER BY id DESC LIMIT 1").toArray()[0]?.context_json;
     const archive = { ...this.director.archive.size(), read: read ? ((JSON.parse(read) as { archive?: string[] }).archive ?? []) : [] };
     const purposes = this.get("purposes").map((p) => ({ ...p, turns: this.turnsSince(p.since) }));
-    return { purposes, scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
+    const steadfast = Object.fromEntries((scenario?.persone ?? []).map((p) => [p.nome, this.steadfast(p.nome)]));
+    return { steadfast, purposes, scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
   }
 }
 
@@ -3059,8 +3360,8 @@ export type ContestAct = { act: "enter"; pokemon: string } | { act: "leave" } | 
 export type StoryAct =
   | { do: "start"; notes: string; script: string } | { do: "say"; text: string } | { do: "pass" } | { do: "ask"; text: string } | { do: "roll"; check: string; will: boolean } | { do: "will"; check: string; use: "luck" | "pain" }
   | { do: "ball"; pokemon: string; out: boolean } | ({ do: "contest" } & ContestAct)
-  | { do: "proceed" } | { do: "stop"; trainer: string } | { do: "direct"; text: string } | { do: "god"; text: string } | { do: "undo" } | { do: "again" } | { do: "retry" }
+  | { do: "steadfast"; name: string; on: boolean } | { do: "proceed" } | { do: "stop"; trainer: string } | { do: "direct"; text: string } | { do: "god"; text: string } | { do: "undo" } | { do: "again" } | { do: "retry" }
   | ({ do: "train" } & TrainAct) | ({ do: "move" } & MoveAct)
   | ({ do: "fight"; now?: boolean } & Going) | { do: "join"; encounter: string } | { do: "auto"; trainer: string; on: boolean } | { do: "center" } | { do: "treat"; item: string; pokemon: string } | { do: "trade"; action: "buy" | "sell"; item: string; qty: number; pocket?: Pocket };
 export type BattleAct =
-  | { do: "book"; mon: string; choices: Choice[] } | { do: "choose"; seq: number; choice: Choice | { type: "let" } } | { do: "undo"; seq: number } | { do: "react"; reactions: Order } | { do: "ball"; seq: number; item: string; target?: string } | { do: "auto"; on: boolean } | { do: "close"; seq: number };
+  | { do: "book"; mon: string; choices: Choice[] } | { do: "choose"; seq: number; choice: Choice | { type: "let" }; line?: string } | { do: "line" | "propose"; text: string } | { do: "try" | "forget" } | { do: "yield"; line?: string } | { do: "offer"; yes: boolean } | { do: "undo"; seq: number } | { do: "react"; reactions: Order } | { do: "ball"; seq: number; item: string; target?: string } | { do: "auto"; on: boolean } | { do: "close"; seq: number };

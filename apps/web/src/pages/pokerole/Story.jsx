@@ -61,7 +61,7 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
   useEffect(() => {
     load().catch(fail);
   }, [load, fail]);
-  const pace = running || telling ? FAST_MS : battle?.waits ? SHARED_MS : SLOW_MS;
+  const pace = running || telling || battle?.talk?.attempt?.status === "asking" ? FAST_MS : battle?.waits ? SHARED_MS : SLOW_MS;
   useEffect(() => {
     const t = setInterval(() => document.visibilityState === "visible" && !working.current && load().catch(() => {}), pace);
     return () => clearInterval(t);
@@ -103,7 +103,13 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
   if (!v.begun) return <Begin trainers={trainers} talking={talking} me={me} isAdmin={isAdmin} busy={busy} notice={notice} onStart={(notes, script) => admin({ do: "start", notes, script })} {...{ table, campaignId, adventure, onChange }} />;
 
   const fighting = {
-    arenaChoose: async (seq, choice) => setBattle((await table.storyBattleDo({ do: "choose", seq, choice })).battle),
+    arenaChoose: async (seq, choice, line) => setBattle((await table.storyBattleDo({ do: "choose", seq, choice, ...(line ? { line } : {}) })).battle),
+    say: async (text) => setBattle((await table.storyBattleDo({ do: "line", text })).battle),
+    propose: async (text) => setBattle((await table.storyBattleDo({ do: "propose", text })).battle),
+    tryIt: async () => setBattle((await table.storyBattleDo({ do: "try" })).battle),
+    giveUp: async (line) => setBattle((await table.storyBattleDo({ do: "yield", ...(line ? { line } : {}) })).battle),
+    forgetTry: async () => setBattle((await table.storyBattleDo({ do: "forget" })).battle),
+    answerOffer: async (yes) => setBattle((await table.storyBattleDo({ do: "offer", yes })).battle),
     arenaUndo: async (seq) => setBattle((await table.storyBattleDo({ do: "undo", seq })).battle),
     arenaReactions: async (reactions) => setBattle((await table.storyBattleDo({ do: "react", reactions })).battle),
     ballAfter: async (seq, item, target) => setBattle((await table.storyBattleDo({ do: "ball", seq, item, ...(target ? { target } : {}) })).battle),

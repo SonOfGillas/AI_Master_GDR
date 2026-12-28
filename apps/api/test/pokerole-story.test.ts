@@ -77,7 +77,7 @@ async function game(more: Record<string, { id: string }[]> = {}) {
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
-type Role = "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals" | "research" | "intro" | "intro_sheet" | "intro_read" | "intro_check";
+type Role = "try" | "moment" | "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals" | "research" | "intro" | "intro_sheet" | "intro_read" | "intro_check";
 interface Asked { role: Role; system: string; user: string }
 const SCENARIO = {
   titolo: "La nebbia di Punta Nera", premessa: "Qualcuno spegne i fari.", verita: "SEGRETO-VERITA", inizio: { luogo: "Molo di Punta Nera", momento: "mattina", situazione: "Il faro è spento.", gancio: "Ada ne è la guardiana." },
@@ -119,10 +119,11 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const [system, user] = (JSON.parse(String(init?.body)).messages as { content: string }[]).map((m) => m.content) as [string, string];
-    const role: Role = system.includes("a tu per tu con un giocatore") ? "intro" : system.includes("dietro le quinte") ? (user.includes("SCRIVI LA SCHEDA") ? "intro_sheet" : user.includes("CONTROLLA LA SCHEDA") ? "intro_read" : "intro_check") : system.includes("strumento di correzione") ? "god" : system.includes("Sei l'archivista del Master") ? "research" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
+    const role: Role = system.includes("tenta qualcosa che non è una mossa") ? "try" : system.includes("Dai voce a chi lotta contro") ? "moment" : system.includes("a tu per tu con un giocatore") ? "intro" : system.includes("dietro le quinte") ? (user.includes("SCRIVI LA SCHEDA") ? "intro_sheet" : user.includes("CONTROLLA LA SCHEDA") ? "intro_read" : "intro_check") : system.includes("strumento di correzione") ? "god" : system.includes("Sei l'archivista del Master") ? "research" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
     const a = { role, system, user };
     asked.push(a);
     const def: Record<Role, () => unknown> = {
+      try: () => ({ possibile: true, attributo: "Grinta", abilita: "Intimidire", difficolta: 1, scopo: "per farla arrabbiare", effetto: "disturbo", contro: "Granchione", rischio: "scoperto", se_riesce: "Mirta stringe i pugni e perde il filo.", se_fallisce: "Mirta ride." }), moment: () => ({ voci: [{ chi: "Mirta", battuta: "Ancora in piedi? Bene.", gesto: "si rimbocca le maniche" }], scelta: "attacca" }),
       scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.", evolution: () => "Una luce avvolge Fumo.",
       summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD, goals: () => ({ proposte: [] }), research: () => ({ sezioni: [], cerca: [] }), intro: () => talk(), intro_sheet: () => SHEET, intro_read: () => ({ righe: verdicts(user) }), intro_check: () => ({ righe: verdicts(user), trama: user.split("<da_controllare>").at(-1)!.includes("[inizio]") ? "SEGRETO-TRAMA" : "" }),
     };
@@ -467,6 +468,177 @@ describe("the story in a match", () => {
     expect(next.status, JSON.stringify(next.data)).toBe(200);
     // Nobody waited for the other: the round is over.
     expect(next.data.battle.round, `kept ${kept}`).toBe(2);
+  });
+
+  const DUEL = { chi: "tutti", avversario: "Mirta, una barcaiola", presentazione: "Mirta ha le maniche arrotolate.", battuta: "Avanti.", specie: ["Granchione", "Nebulone"], quanti: 2, livello: "facile" };
+  const duel = async (over: Parameters<typeof story>[0] = {}, lotta: object = {}) => {
+    const both = ["Ada Ferri", "Bruno Neri"];
+    const s = await story({ planner: ({ user }) => plan(user.includes("Sfido Mirta") ? { lotta: { ...DUEL, ...lotta } } : {}, both), ...over }, true);
+    await s.act({ do: "say", text: "Con Ada" }, s.b);
+    await s.turn("Sfido Mirta");
+    for (const k of [s.a, s.b]) expect((await s.act({ do: "fight", team: [], reactions: "incassa" }, k)).status).toBe(200);
+    const see = async (key: string) => (await call("GET", `${s.base}/story/battle`, undefined, key)).data.battle;
+    const go = (key: string, x: object) => call("POST", `${s.base}/story/battle`, x, key);
+    /** The state as it is, changed by hand. */
+    const set = (f: (b: any) => void) => runInDurableObject(s.stub, (_i: MatchDO, state) => {
+      const row = state.storage.sql.exec("SELECT battle_id, seq, state_json FROM pk_battle_steps ORDER BY seq DESC LIMIT 1").one() as any;
+      const st = JSON.parse(row.state_json);
+      f(st);
+      state.storage.sql.exec("UPDATE pk_battle_steps SET state_json = ? WHERE battle_id = ? AND seq = ?", JSON.stringify(st), row.battle_id, row.seq);
+    });
+    return { ...s, see, go, set };
+  };
+
+  it("words in a battle: nobody waits for them, the telling has them, a move carries them", async () => {
+    const s = await duel();
+    const before = await s.see(s.a);
+    expect((await s.go(s.b, { do: "line", text: "  Resisti,   ci sono io! " })).status).toBe(200);
+    const [a, b] = [await s.see(s.a), await s.see(s.b)];
+    expect([a.seq, b.talk.lines]).toEqual([before.seq, 1]);
+    expect(a.log).toContainEqual(expect.objectContaining({ kind: "said", side: 0, text: "Bruno Neri: Resisti, ci sono io!" }));
+    await s.go(s.b, { do: "line", text: "Dai!" });
+    expect((await s.go(s.b, { do: "line", text: "Ancora!" })).status).toBe(400);
+    const [key, now] = a.ask ? [s.a, a] : [s.b, b];
+    if (key === s.a) {
+      const r = (await s.go(key, { do: "choose", seq: now.seq, choice: { type: "finish" }, line: "Adesso basta" })).data.battle;
+      expect(r.log.map((x: any) => x.text)).toContain("Ada Ferri: Adesso basta");
+    }
+    for (let i = 0; i < 30 && (await s.see(s.a)).round < 2; i++) for (const k of [s.a, s.b]) {
+      const v = await s.see(k);
+      if (v.ask) await s.go(k, { do: "choose", seq: v.seq, choice: { type: v.ask.options.some((o: any) => o.type === "finish") ? "finish" : "take" } });
+    }
+    await s.drain();
+    expect(s.asked.filter((x) => x.role === "battle").map((x) => x.user).join()).toMatch(/<parole>[\s\S]*Resisti, ci sono io!/);
+  });
+
+  it("an idea that is not a move: stakes first, then the dice; it costs an action, once a round, and can be taken back", async () => {
+    const s = await duel();
+    expect((await s.go(s.a, { do: "propose", text: "La provoco: «Tutto qui?»" })).data.battle.talk.attempt.status).toBe("asking");
+    await s.drain();
+    const v = await s.see(s.a);
+    expect(v.talk.attempt).toMatchObject({ status: "ready", need: 1, gives: expect.stringContaining("2 dadi in meno"), risks: expect.stringContaining("1 dado in meno"), win: "Mirta stringe i pugni e perde il filo." });
+    expect((await s.see(s.b)).talk.attempt).toBeNull();
+    const done = (await s.go(s.a, { do: "try" })).data.battle;
+    expect(done.seq).toBe(v.seq + 1);
+    expect(done.log.map((x: any) => x.text).join("\n")).toMatch(/Ada Ferri, per farla arrabbiare\. Grinta \+ Intimidire: \d+ success\w+ su 1: ci riesce\.\nMirta stringe i pugni[\s\S]*2 dadi in meno/);
+    expect([done.talk.attempt, done.talk.why]).toEqual([null, "hai già tentato qualcosa in questo round"]);
+    const back = (await s.go(s.a, { do: "undo", seq: done.seq })).data.battle;
+    expect([back.seq, back.talk.attempt?.status, back.talk.why]).toEqual([v.seq, "ready", null]);
+    expect((await s.go(s.a, { do: "forget" })).data.battle.talk.attempt).toBeNull();
+  });
+
+  it("what cannot be done is said, and a surrender out of place is not on offer", async () => {
+    let asked = 0;
+    const s = await duel({ try: () => (++asked === 1 ? { possibile: false, perche: "Le persone non volano." } : { possibile: true, attributo: "classe", abilita: "empatia", scopo: "per farla smettere", effetto: "resa", rischio: "niente", se_riesce: "Mirta ci pensa.", se_fallisce: "Mirta scuote la testa." }) });
+    await s.go(s.a, { do: "propose", text: "Mi alzo in aria senza ali" });
+    await s.drain();
+    expect((await s.see(s.a)).talk.attempt).toMatchObject({ status: "no", note: "Le persone non volano." });
+    await s.go(s.a, { do: "propose", text: "Le chiedo di smettere" });
+    await s.drain();
+    // First round, everyone fresh: the idea is allowed, not what it would win.
+    expect(s.asked.filter((x) => x.role === "try").at(-1)!.user).not.toContain("- resa:");
+    expect((await s.see(s.a)).talk.attempt).toMatchObject({ status: "ready", gives: "cambia la scena, non i numeri della lotta" });
+  });
+
+  it("the opponent answers the players, once a round, and offers to stop when losing; who stops, stops for everyone", async () => {
+    let n = 0;
+    const s = await duel({ moment: () => (++n === 1 ? { voci: [{ chi: "Mirta", battuta: "«Non male!»", gesto: "si rimbocca le maniche." }, { chi: "Altri", battuta: "Io no." }], scelta: "difende" } : { voci: [{ chi: "", battuta: "Basta così, avete vinto." }], scelta: "resa" }) });
+    await s.set((b) => { b.round = 3; });
+    await s.go(s.b, { do: "line", text: "Sei brava!" });
+    await s.drain();
+    let v = await s.see(s.a);
+    const said = (x: any) => x.log.filter((y: any) => y.kind === "said").map((y: any) => y.text);
+    expect(said(v)).toEqual(["Bruno Neri: Sei brava!", "Mirta: «Non male!» Si rimbocca le maniche."]);
+    expect(s.asked.find((x) => x.role === "moment")!.user).toMatch(/<carattere>[\s\S]*maniche arrotolate[\s\S]*<parole>[\s\S]*Sei brava!/);
+    // One answer a round.
+    await s.go(s.b, { do: "line", text: "Davvero!" });
+    await s.drain();
+    expect([n, v.talk.offer]).toEqual([1, null]);
+    // The next round she answers again.
+    await s.set((b) => { b.round = 4; });
+    await s.go(s.b, { do: "line", text: "E adesso?" });
+    await s.drain();
+    expect(n).toBe(2);
+    n = 1;
+    await s.set((b) => { b.mons.foe0.hp = 1; b.mons.foe1.hp = 0; });
+    await s.go(s.b, { do: "react", reactions: "incassa" });
+    await s.go(s.a, { do: "line", text: "Ci fermiamo?" });
+    await s.drain();
+    v = await s.see(s.a);
+    expect([n, v.talk.offer]).toEqual([2, { said: false, waits: ["Bruno Neri"] }]);
+    v = (await s.go(s.a, { do: "offer", yes: true })).data.battle;
+    expect([v.over, v.talk.offer.said]).toEqual([null, true]);
+    v = (await s.go(s.b, { do: "offer", yes: true })).data.battle;
+    expect(v.over).toMatchObject({ result: "won", why: "Mirta si arrende" });
+    // The last word is hers, and it can no longer change anything; taken back, it was never said.
+    await s.drain();
+    v = await s.see(s.a);
+    expect([n, v.over.result, said(v).at(-1)]).toEqual([3, "won", "Mirta: «Basta così, avete vinto.»"]);
+    expect(s.asked.filter((x) => x.role === "moment").at(-1)!.user).toContain("La lotta è finita: Mirta si arrende. Ha perso.");
+    const lasts = (x: any) => said(x).filter((y: string) => y.includes("Basta così")).length;
+    expect(lasts(v)).toBe(3);
+    const undone = (await s.go(s.b, { do: "undo", seq: v.seq })).data.battle;
+    expect([undone.over, lasts(undone)]).toEqual([null, 2]);
+    v = (await s.go(s.b, { do: "offer", yes: true })).data.battle;
+    expect(v.over.result).toBe("won");
+    await s.go(s.b, { do: "close", seq: v.seq });
+    await s.drain();
+    expect(s.asked.filter((x) => x.role === "planner").at(-1)!.user).toContain("Detto e fatto durante la lotta");
+  });
+
+  it("someone the story needs never gives up: said by the Master, by the scenario, or by the admin even halfway", async () => {
+    const s = await duel({ moment: () => ({ voci: [{ chi: "Mirta", battuta: "Mai." }], scelta: "resa" }) }, { mai_resa: true });
+    const worn = () => s.set((b) => { b.round += 3; b.mons.foe0.hp = 1; b.mons.foe1.hp = 0; });
+    const speak = async () => { await s.go(s.b, { do: "line", text: "Ci fermiamo?" }); await s.drain(); return (await s.see(s.a)).talk.offer; };
+    const heard = () => s.asked.filter((x) => x.role === "moment").at(-1)!.user;
+    await worn();
+    // The model says so anyway: nothing comes of it.
+    expect(await speak()).toBeNull();
+    expect(heard()).toContain("Non si arrende mai");
+    expect(heard()).not.toMatch(/<scelte>[^<]*resa/);
+    await s.go(s.a, { do: "propose", text: "Le chiedo di smettere" });
+    await s.drain();
+    const tried = s.asked.filter((x) => x.role === "try").at(-1)!.user;
+    expect([tried.includes("- resa:"), tried.includes("Non si arrende mai")]).toEqual([false, true]);
+    // The admin's word comes first, both ways, and holds for the battle under way.
+    expect((await s.admin({ do: "steadfast", name: "Mirta", on: false })).status).toBe(200);
+    await s.go(s.a, { do: "forget" });
+    await s.go(s.a, { do: "propose", text: "Le chiedo ancora di smettere" });
+    await s.drain();
+    expect(s.asked.filter((x) => x.role === "try").at(-1)!.user).toContain("- resa:");
+    await s.set((b) => { b.offer = { text: "Basta", yes: [] }; });
+    expect((await s.see(s.a)).talk.offer).not.toBeNull();
+    await s.admin({ do: "steadfast", name: "Mirta", on: true });
+    expect((await s.see(s.a)).talk.offer).toBeNull();
+    // The page of the Master shows who; a player never sees it.
+    await s.admin({ do: "steadfast", name: "Orsola", on: true });
+    expect((await call("GET", `/admin${s.base}/story`)).data.steadfast).toEqual({ Orsola: true });
+    expect(JSON.stringify(await s.see(s.a))).not.toContain("steadfast");
+    expect((await call("POST", `${s.base}/story`, { do: "steadfast", name: "Mirta", on: false }, s.a)).status).toBe(400);
+  });
+
+  it("a player may give up on anyone's turn: the companion fights on, and with nobody left it is lost", async () => {
+    const s = await duel();
+    const a = await s.see(s.a);
+    const [on, off, first, second] = a.ask ? [s.a, s.b, "Bruno Neri", "Ada Ferri"] : [s.b, s.a, "Ada Ferri", "Bruno Neri"];
+    // Whoever is not being asked.
+    let v = await s.see(off);
+    expect([v.ask, v.talk.yield]).toEqual([null, { wild: false, why: null, others: [second] }]);
+    v = (await s.go(off, { do: "yield", line: "Basta così, per oggi" })).data.battle;
+    expect(v.over).toBeNull();
+    expect(v.log.map((x: any) => x.text)).toEqual(expect.arrayContaining([`${first}: Basta così, per oggi`, `${first} si arrende e richiama i suoi Pokémon.`]));
+    expect((await s.go(off, { do: "yield" })).status).toBeGreaterThanOrEqual(400);
+    // Taken back, it is all as before.
+    v = (await s.go(off, { do: "undo", seq: v.seq })).data.battle;
+    expect(v.talk.yield.why).toBeNull();
+    await s.go(off, { do: "yield" });
+    v = await s.see(on);
+    expect([!!v.ask, v.talk.yield.others]).toEqual([true, []]);
+    v = (await s.go(on, { do: "yield" })).data.battle;
+    expect(v.over).toMatchObject({ result: "lost", why: `${first} e ${second} si arrendono` });
+    await s.go(on, { do: "close", seq: v.seq });
+    await s.drain();
+    expect(s.asked.filter((x) => x.role === "planner").at(-1)!.user).toContain(`${first} ha scelto di arrendersi prima della fine.`);
   });
 
   it("a pack that would be far too much: some keep away, and it is said", async () => {

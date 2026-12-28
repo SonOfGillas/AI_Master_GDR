@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { aimOf, aheadText, bookedText, choiceOf, unbooked, powerGroups, byRound, chance, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
+import { aimOf, aheadText, bookedText, chat, choiceOf, entry, unbooked, powerGroups, byRound, chance, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
 import { capital, TYPE_COLORS } from "./data.js";
 import { Dice } from "./dice.jsx";
 import { Face } from "./faces.jsx";
@@ -205,11 +205,13 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
   const [picked, setPicked] = useState(null);
   const aim = foes.some((f) => f.id === picked) ? picked : (foes[0]?.id ?? null);
   const mine = ours.find((m) => m.id === b.ask?.mon) ?? ours[0] ?? null;
-  const news = latest(b.log, b.since ?? b.seq);
   const now = latest(b.log, b.seq);
   const near = ours.length + (human ? 1 : 0) + allies.reduce((n, a) => n + a.mons.length, 0);
   const foeTitle = b.foe.trainer ? `${b.foe.name} · ancora in piedi ${b.foe.left} su ${b.foe.total}` : foes.length > 1 ? "" : "Selvatico";
-  const send = (choice) => act(() => table.arenaChoose(b.seq, choice));
+  // Words beside the move: they leave with it.
+  const [line, setLine] = useState("");
+  const say = async (f) => (await act(f)) !== false && setLine("");
+  const send = (choice) => (line.trim() && b.talk?.lines ? say(() => table.arenaChoose(b.seq, choice, line.trim())) : act(() => table.arenaChoose(b.seq, choice)));
   return (
     <div className={`pk-battle ${effects ? "lively" : ""}`} aria-busy={busy}>
       <div className={`pk-stage pk-place ${placeClass(scene)}`} ref={top} tabIndex={-1} aria-label={`Round ${b.round}`}>
@@ -242,10 +244,8 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
       {b.official && <p className="pk-note official">Lotta ufficiale: niente strumenti dalla borsa. Valgono solo quelli che i Pokémon tengono e le mosse che curano.</p>}
       <Roster b={b} />
       {b.place?.map((p) => <p key={p.id} className="pk-note">{p.text}.</p>)}
-      {story && <Tale key={b.tells.at(-1)?.round ?? 0} t={b.tells.at(-1)} over={!!b.over} />}
-      <section className="pk-news" aria-live="polite" aria-label="Cosa è successo">
-        {news.length ? news.map((x, i) => <Line key={`${b.seq}/${i}`} x={x} fresh={effects} wait={news.slice(0, i).filter((y) => y.dice?.length).length * 350} />) : <p className="muted">La lotta comincia.</p>}
-      </section>
+      <Feed b={b} campaignId={campaignId} rival={rival} fresh={effects} />
+      {!watching && !b.over && b.talk && <Talk t={b.talk} busy={busy} line={line} setLine={setLine} moving={b.ask?.kind === "act"} onLine={() => say(() => table.say(line.trim()))} propose={(text) => act(() => table.propose(text))} roll={() => act(table.tryIt)} forget={() => act(table.forgetTry)} answer={(yes) => act(() => table.answerOffer(yes))} giveUp={() => say(() => table.giveUp(line.trim()))} />}
       {b.over ? (
         <div className={`pk-over ${b.over.result}`}>
           <h3>{b.over.caught ? "Catturato!" : { won: "Hai vinto!", lost: "Hai perso", even: "Nessun vincitore" }[b.over.result]}</h3>
@@ -274,7 +274,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
       {ours.map((m) => <Details key={m.id} m={m} />)}
       <details className="pk-log">
         <summary>Diario della lotta</summary>
-        {byRound(b.log).map((r) => <div key={r.round}><h4>Round {r.round}</h4>{b.tells?.some((t) => t.round === r.round) && <p><em>{b.tells.find((t) => t.round === r.round).text}</em></p>}{r.lines.map((x, i) => <Line key={i} x={x} />)}</div>)}
+        {byRound(b.log).map((r) => <div key={r.round} className="pk-chat-round"><h4><span>Round {r.round}</span></h4>{r.lines.map((x, i) => <Entry key={i} x={x} b={b} campaignId={campaignId} rival={rival} />)}{b.tells?.some((t) => t.round === r.round) && <Told text={b.tells.find((t) => t.round === r.round).text} />}</div>)}
       </details>
     </div>
   );
@@ -284,25 +284,48 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
  * The Master's telling of the last round. Until the battle is over it always takes the same room: it arrives
  * while one is choosing, and the buttons must not move under the finger.
  */
-function Tale({ t, over }) {
-  const [open, setOpen] = useState(false);
-  const all = open || over;
-  if (!t && over) return null;
+const LOOKS = { hit: "hit", heal: "heal", faint: "down", over: "down", status: "status", roll: "roll" };
+
+/** The battle as a chat: words in bubbles, blows with what they cost, the Master's telling at the end of each round. */
+function Feed({ b, campaignId, rival, fresh }) {
+  const box = useRef(null);
+  const rounds = chat(b);
+  const size = b.log.length + (b.tells?.length ?? 0);
+  // Only the chat goes down to its last line: the page stays where it is.
+  useEffect(() => {
+    box.current?.scrollTo({ top: box.current.scrollHeight });
+  }, [size]);
+  const first = b.log.findIndex((x) => x.step >= (b.since ?? b.seq));
   return (
-    <blockquote className={`pk-tell ${all ? "" : "short"}`} aria-live="polite">
-      <small className="muted">{t ? (t.round ? `Round ${t.round}` : "La sfida") : "Il Master racconta ogni round qui."}</small>
-      {t && <span>{t.text}</span>}
-      {t && !over && t.text.length > 150 && <button type="button" className="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Chiudi" : "Leggi tutto"}</button>}
-    </blockquote>
+    <section className="pk-chat" ref={box} tabIndex={0} aria-live="polite" aria-label="Cosa è successo">
+      {rounds.length ? rounds.map((r) => (
+        <div key={r.round} className="pk-chat-round">
+          <h4><span>{r.round ? `Round ${r.round}` : "La sfida"}</span></h4>
+          {r.lines.map((x) => <Entry key={x.i} x={x} b={b} campaignId={campaignId} rival={rival} fresh={fresh && x.step >= b.seq} wait={b.log.slice(Math.max(0, first), x.i).filter((y) => y.step >= b.seq && y.dice?.length).length * 350} isNew={x.i >= first && first >= 0} />)}
+          {r.tell && <Told text={r.tell} />}
+        </div>
+      )) : <p className="muted">La lotta comincia.</p>}
+    </section>
   );
 }
 
-function Line({ x, fresh = false, wait = 0 }) {
+const Told = ({ text }) => <blockquote className="pk-told"><small>Il Master</small>{text}</blockquote>;
+
+function Entry({ x, b, campaignId, rival, fresh = false, wait = 0, isNew = false }) {
+  const e = entry(x, b.team);
+  if (e.look === "words") return (
+    <div className={`pk-bubble ${e.from} ${isNew ? "new" : ""}`}>
+      {e.from === "foe" && rival ? <Face campaignId={campaignId} face={rival} name={e.who} className="tiny" /> : <i className="pk-initial" aria-hidden="true">{e.who.charAt(0)}</i>}
+      <p><strong>{e.who}</strong>{e.text}</p>
+    </div>
+  );
+  if (e.look === "deed") return <p className={`pk-deed ${isNew ? "new" : ""}`}>{e.text}</p>;
   return (
-    <p className={`pk-line ${x.kind} ${x.side === 0 ? "ours" : x.side === 1 ? "theirs" : ""}`}>
-      {x.text}
+    <div className={`pk-fact ${LOOKS[x.kind] ?? ""} ${x.side === 0 ? "ours" : x.side === 1 ? "theirs" : ""} ${isNew ? "new" : ""}`}>
+      <p>{x.text}</p>
+      {x.n > 0 && (x.kind === "hit" || x.kind === "heal") && <b className="pk-cost" aria-hidden="true">{x.kind === "hit" ? "−" : "+"}{x.n} PS</b>}
       <Dice rolled={x.dice} fresh={fresh} wait={wait} plain={/^Iniziativa/.test(x.text)} />
-    </p>
+    </div>
   );
 }
 
@@ -378,6 +401,8 @@ const TITLES = { act: (m) => `Cosa fa ${m?.name}?`, react: (m) => `Come risponde
 function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
   const { ask } = b;
   const g = groupOptions(ask);
+  // In the story giving up has its own button, always there.
+  const exits = b.talk ? g.exits.filter((o) => o.type !== "leave") : g.exits;
   const [panel, setPanel] = useState(null);
   const [leaving, setLeaving] = useState(false);
   const who = [...b.me.mons, b.me.human].find((m) => m && m.id === ask.mon) ?? mine;
@@ -429,7 +454,7 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
             {tool("will", "Volontà", g.wills)}
             {shapes.length > 0 && <button aria-expanded={panel === "form"} onClick={() => setPanel(panel === "form" ? null : "form")}>Trasformazione</button>}
             {powers.length > 0 && <button className="pk-power" aria-expanded={panel === "power"} onClick={() => setPanel(panel === "power" ? null : "power")}>Poteri</button>}
-            {tool("exit", "Fuga o resa", g.exits)}
+            {tool("exit", b.talk ? "Fuga" : "Fuga o resa", exits)}
           </div>
           {g.pace.some((o) => o.type === "hold") && <p className="muted"><strong>Trattieni l&apos;azione:</strong> passi la mano e la usi dopo, appena l&apos;altro ha fatto la sua mossa. Se la trattenete tutti, il round finisce. Se stavi difendendo qualcuno, continui. <strong>Finisci il round:</strong> non attacca più fino al prossimo, ma può ancora difendersi.</p>}
         </>
@@ -475,7 +500,7 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
       )}
       {panel === "exit" && (
         <div className="pk-moves">
-          {g.exits.map((o) => (
+          {exits.map((o) => (
             <button key={o.type} className="pk-choice" disabled={busy || !!o.why} onClick={() => (o.type === "leave" && !leaving ? setLeaving(true) : send(choiceOf(o)))}>
               <strong>{o.type === "flee" ? "Scappa" : leaving ? "Sì, abbandona" : "Abbandona la lotta"}</strong>
               <small>{o.why ? capital(o.why) : o.type === "flee" ? "A fine round, con una prova di velocità" : leaving ? "Tocca ancora per confermare" : "La lotta finisce subito"}</small>
@@ -483,6 +508,72 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+/** Playing a part in a battle: words that go into the telling, ideas that are not moves, an opponent who would stop. */
+function Talk({ t, busy, line, setLine, moving, onLine, propose, roll, forget, answer, giveUp }) {
+  const [quitting, setQuitting] = useState(false);
+  const quit = t.yield.wild ? "Ritirati" : "Arrenditi";
+  const [open, setOpen] = useState(false);
+  const [idea, setIdea] = useState("");
+  const a = t.attempt;
+  const put = async () => (await propose(idea.trim())) !== false && setIdea("");
+  return (
+    <section className="pk-talk" aria-label="Parole e azioni">
+      {t.offer && (
+        <div className="pk-incoming" role="status">
+          <p><strong>L&apos;altra parte si offre di smettere.</strong> Se accettate, avete vinto.{t.offer.said && t.offer.waits.length > 0 && ` Tu hai accettato: si aspetta ${t.offer.waits.join(", ")}.`}</p>
+          <div className="row-actions">
+            {!t.offer.said && <button className="primary" disabled={busy} onClick={() => answer(true)}>Accetta la resa</button>}
+            <button disabled={busy} onClick={() => answer(false)}>Continua a lottare</button>
+          </div>
+        </div>
+      )}
+      <form className="pk-say" onSubmit={(e) => { e.preventDefault(); if (line.trim()) onLine(); }}>
+        <input aria-label="Che cosa dici o fai intanto" value={line} maxLength={200} disabled={!t.lines} placeholder={t.lines ? "Di' o fa' qualcosa: Resisti, ci sono io!" : "Per questo round hai già detto abbastanza"} onChange={(e) => setLine(e.target.value)} />
+        <button type="submit" disabled={busy || !line.trim() || !t.lines}>Dillo</button>
+        {!a || a.status === "no" ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Tenta qualcosa</button> : null}
+        <button type="button" className="danger" aria-expanded={quitting} onClick={() => setQuitting(!quitting)}>{quit}</button>
+      </form>
+      {quitting && (
+        <div className="pk-stakes" role="group" aria-label={quit}>
+          <p><strong>{t.yield.wild ? "Vuoi ritirarti?" : "Vuoi arrenderti?"}</strong></p>
+          <p>{t.yield.others.length ? `Richiami i tuoi Pokémon ed esci dalla lotta. ${t.yield.others.join(" e ")} ${t.yield.others.length > 1 ? "continuano" : "continua"} senza di te.` : "La lotta finisce subito e risulta persa. La storia va avanti da qui."}{line.trim() ? " Le parole che hai scritto sono le tue ultime." : ""}</p>
+          {t.yield.why && <p className="muted">{capital(t.yield.why)}.</p>}
+          <div className="row-actions">
+            <button className="danger" disabled={busy || !!t.yield.why} onClick={giveUp}>{t.yield.wild ? "Sì, mi ritiro" : "Sì, mi arrendo"}</button>
+            <button disabled={busy} onClick={() => setQuitting(false)}>Continua a lottare</button>
+          </div>
+        </div>
+      )}
+      {line.trim() && <p className="muted">Entra nel racconto, non cambia i dadi.{moving ? " Se scegli una mossa parte insieme a lei." : ""}</p>}
+      {a?.status === "asking" ? <p className="pk-note" role="status">Il Master pensa a «{a.text}»… La lotta intanto va avanti.</p>
+        : a?.status === "ready" ? (
+          <div className="pk-stakes">
+            <p><strong>{capital(a.purpose || a.text)}</strong></p>
+            <p>{a.label}: {a.dice} {a.dice === 1 ? "dado" : "dadi"}, {a.need === 1 ? "serve 1 successo" : `servono ${a.need} successi`}{a.minus ? `, ${a.minus} ${a.minus === 1 ? "tolto" : "tolti"} dal dolore` : ""}. Costa un&apos;azione tua.</p>
+            <p className="good"><strong>Se riesce:</strong> {a.win} <small>({a.gives})</small></p>
+            <p className="bad"><strong>Se fallisce:</strong> {a.lose} <small>({a.risks})</small></p>
+            {t.why && <p className="muted">{capital(t.why)}.</p>}
+            <div className="row-actions">
+              <button className="primary" disabled={busy || !!t.why} onClick={roll}>Tira i dadi</button>
+              <button disabled={busy} onClick={forget}>Lascia perdere</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {a?.status === "no" && <p className="pk-note" role="status">«{a.text}»: {a.note ?? "il Master non ha risposto, riprova"}</p>}
+            {open && (
+              <form className="pk-say idea" onSubmit={(e) => { e.preventDefault(); if (idea.trim().length > 2) put(); }}>
+                <textarea aria-label="Che cosa tenti" rows={2} value={idea} maxLength={300} placeholder="Lo provoco: «Tutto qui?», così se la prende con me" onChange={(e) => setIdea(e.target.value)} />
+                <button type="submit" disabled={busy || idea.trim().length < 3}>Chiedi al Master</button>
+                <p className="muted">Provocare, distrarre, incoraggiare, usare ciò che c&apos;è intorno, trattare. Il Master dice che tiro serve e che cosa rischi, poi decidi tu. Una volta a round.</p>
+              </form>
+            )}
+          </>
+        )}
     </section>
   );
 }

@@ -148,6 +148,19 @@ describe("several in the field", () => {
     expect(f.e.b.over).toMatchObject({ winner: 1 });
   });
 
+  it("giving up waits for the blow under way, and works on a companion's turn", () => {
+    const f = fight([ada([mon("a", "Brumotto", ["spallata"], { quick: 4 })]), wild([mon("w1", "Granchione", ["spallata"])]), bruno([mon("b", "Fumello", ["spallata"], { quick: 2 })])]);
+    f.e.giveUp(2);
+    expect([f.e.b.over, f.ask.mon, f.e.field(0).map((m) => m.id)]).toEqual([null, "a", ["a"]]);
+    f.do({ type: "move", move: "spallata", at: ["w1"] }, ones(4, 4));
+    expect(f.ask.kind).toBe("react");
+    expect(f.e.mayYield(0)).toContain("scambio di colpi");
+    expect(() => f.e.giveUp(0)).toThrow();
+    f.do({ type: "take" }, ones(0, 5));
+    f.e.giveUp(0);
+    expect(f.e.b.over).toMatchObject({ winner: 1, why: "Bruno e Ada si ritirano" });
+  });
+
   it("opens a battle saved when there was one for each side", () => {
     const f = fight([ada([mon("a", "Brumotto", ["spallata"], { quick: 4 })]), wild([mon("w1", "Granchione", ["spallata"])])]);
     const now = JSON.parse(JSON.stringify(f.e.b)) as Battle;

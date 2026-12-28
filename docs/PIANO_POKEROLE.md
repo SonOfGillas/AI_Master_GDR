@@ -550,3 +550,76 @@ La formula viene da 1.768 lotte giocate dal motore, 952 delle quali con tre gioc
 | estremo | 30% | 36% | 203 |
 
 Sono due serie sommate. In queste lotte sceglie il computer per entrambe le parti, senza strumenti; l'errore è di circa sei punti. Con quattro giocatori le prove sono poche (84 in tutto): 85, 78, 57 e 14%.
+
+## 27. Interpretare durante la lotta
+
+Richiesta di Riccardo del 28/12/2026. Fra quattro piani ha scelto A, B e C; la scena libera fra un round e l'altro resta da parte.
+
+### A. Battute e gesti
+
+- Due per round, fino a 200 caratteri, da soli o insieme alla mossa, anche mentre si aspetta.
+- Non cambiano i dadi e non fermano nessuno. Il racconto del round li riprende con le parole del giocatore, e il Master li ritrova quando la storia continua.
+
+### B. Tentare qualcosa che non è una mossa
+
+- Il giocatore scrive l'idea. Il Master dice, prima dei dadi, che tiro serve, che cosa succede se riesce e se fallisce. Il giocatore tira o lascia perdere.
+- Tira sempre l'allenatore. Costa una delle sue azioni del round; un tentativo per round, fino a tre idee proposte. Aspetta solo chi scrive.
+- Se riesce, un effetto solo, da una lista chiusa applicata dal server:
+
+| Effetto | Che cosa fa |
+| --- | --- |
+| slancio | dadi in più alla prossima mossa di un compagno |
+| disturbo | 2 dadi in meno alla prossima mossa di un avversario |
+| attira | gli avversari se la prendono con un Pokémon scelto |
+| riparo | un riparo; non nelle lotte ufficiali |
+| scuote | toglie confusione o infatuazione |
+| resa | l'altra parte si offre di smettere |
+| scena | cambia la scena, non i numeri |
+
+- Se fallisce: il proprio Pokémon ha un dado in meno, l'avversario ne ha uno in più, oppure si perde solo l'azione.
+- La resa si può ottenere dal secondo round, quando gli avversari hanno al massimo metà dei PS, mai in uno scontro estremo e mai nelle lotte ufficiali.
+- Annullare il tiro rimette il tentativo com'era, da tirare di nuovo.
+
+### C. L'avversario dialoga
+
+- Reagisce a ciò che conta: un Pokémon va a terra, ne entra uno nuovo, un colpo toglie almeno il 40% dei PS, la sua squadra è allo stremo (35% dei PS), la lotta finisce. Vale per i Pokémon di entrambe le parti.
+- Risponde a ciò che i giocatori gli dicono, una volta per round.
+- Parla secondo il suo carattere: la presentazione con cui è arrivato, la scheda della trama (ruolo e voce, mai ciò che nasconde), quella che il Master ha scritto giocando, o quella del personaggio canonico.
+- Se gli avversari sono più persone («Ivo e Mirta»), possono parlare in due, anche fra loro. Con due fronti ogni lotta ha la sua voce.
+- Limiti: da solo una volta per round, due se qualcuno cade; in tutto 12 per lotta, più quella allo stremo e l'ultima.
+- Può diventare più aggressivo, più prudente o, allo stremo, offrire la resa. La resa vale se accettano tutti i giocatori in campo; se uno rifiuta, si continua.
+- Se il modello non risponde, la lotta va avanti senza la battuta. Nessuno aspetta mai. I Pokémon selvatici non parlano.
+- Chi annulla una mossa cancella anche le reazioni dell'avversario a quella mossa.
+
+### Chi non si arrende mai
+
+- I personaggi fondamentali della trama hanno il flag `mai_resa`: lottano fino all'ultimo Pokémon. Non offrono la resa, un tentativo di convincerli può solo colpirli o distrarli, e la loro voce ne tiene conto.
+- Lo mette il Master quando scrive lo scenario o quando apre la sfida. L'admin lo cambia in Regia → Scenario → Persone, anche a lotta iniziata, o con la God mode per chiunque altro. La parola dell'admin vince su tutto e resta anche se si annulla un turno.
+- Se sfidano in due e uno non si arrende mai, non si arrende nessuno dei due.
+- I giocatori non vedono il flag. Loro possono sempre arrendersi.
+
+### Anche i giocatori possono arrendersi
+
+- C'è un pulsante sempre visibile, anche nel turno degli altri, con una conferma. Contro i selvatici si chiama «Ritirati». Nel mezzo di uno scambio di colpi si aspetta che finisca.
+- Ognuno decide per sé: richiama i suoi Pokémon ed esce, i compagni continuano. Se non resta nessuno, la lotta è persa.
+- Si può scrivere un'ultima frase. Il Master sa chi si è arreso e continua la storia da lì. Si può annullare come ogni altra scelta.
+- Nessuna chiamata in più al modello.
+
+Battute, esiti e motivi passano dal controllo sui segreti, come il resto del racconto.
+
+### Equilibrio
+
+Simulazione con tre giocatori contro un PNG, 493 lotte. In quelle «con» ogni giocatore tenta qualcosa in ogni round:
+
+| Livello | Senza | Con |
+| --- | --- | --- |
+| normale | 89% | 87% |
+| impegnativo | 67% | 71% |
+| difficile | 59% | 64% |
+| estremo | 40% | 53% |
+
+Sono circa 60 lotte per casella, quindi l'errore è di circa 12 punti: i tentativi aiutano, ma quanto di preciso non si può dire. La taratura non cambia.
+
+### La chat della lotta
+
+Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra, l'avversario con il suo sprite), esiti dei tentativi al centro, colpi con i PS persi e i dadi, racconto del Master a fine round. Il resto è nel diario.

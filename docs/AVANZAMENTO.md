@@ -1839,7 +1839,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## Pokérole: lotte in tre o quattro, e difficoltà decisa prima
 
-**Stato:** fatto e provato in locale. Regole nel capitolo 26 di `PIANO_POKEROLE.md`. API da pubblicare.
+**Stato:** fatto e provato in locale. Regole nel capitolo 26 di `PIANO_POKEROLE.md`. API pubblicata il 28/12/2026 (versione `6fae45aa`).
 
 - Mosse prenotate, ordine libero fra compagni vicini nell'iniziativa, due fronti in parallelo, boss.
 - Nuovo modulo `balance.ts`: stima della vittoria prima della lotta e taratura degli avversari sul livello deciso dal Master. `PK_PLANNER_V14`, con `perche_livello` e `secondo_fronte`. Le chiamate durante la lotta non cambiano.
@@ -1848,3 +1848,15 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - Prove con il modello vero: tre contro un PNG, giocata fino in fondo; quattro giocatori divisi in due lotte nello stesso turno, entrambe finite; una sfida rifiutata dal PNG per ragioni sue.
 - Corretto durante le prove: con tre giocatori un PNG riceveva più Pokémon di quelli decisi dal Master; tre selvatici «facili» restavano troppo forti per una squadra al rango minimo.
 - Non visto dal vivo: un PNG con un solo Pokémon contro tre e il branco alleggerito, coperti dai test.
+
+## Pokérole: interpretare durante la lotta e chat nuova (28/12/2026)
+
+**Stato:** fatto e provato in locale. Regole nel capitolo 27 di `PIANO_POKEROLE.md`. API da pubblicare.
+
+- Battute e gesti che entrano nel racconto del round.
+- Tentativi che non sono mosse, con la posta detta prima dei dadi.
+- L'avversario dialoga secondo il suo carattere: cadute, nuovi ingressi, colpi durissimi, risposte ai giocatori, ultima battuta. Allo stremo può arrendersi, tranne i personaggi fondamentali con il flag `mai_resa` (`PK_SCENARIO_V6`, `PK_PLANNER_V15`, `PK_GOD_V2`).
+- Anche ogni giocatore può arrendersi, in qualsiasi momento fra un colpo e l'altro.
+- La chat della lotta è ridisegnata.
+
+**Verifiche:** test dell'API e della pagina superati. Dal vivo, in una lotta a due contro un PNG: battuta, tentativo riuscito, idea impossibile rifiutata, richiesta di resa valutata, un'intera lotta di tre round con le reazioni e le risposte dell'avversario, racconto del round. La resa accettata è coperta dai test, non provata dal vivo.

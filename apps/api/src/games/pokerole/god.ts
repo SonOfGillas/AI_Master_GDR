@@ -44,7 +44,7 @@ const GodOpSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("incontro"), chi: Name, specie: z.array(Name).min(1).max(3), quanti: z.coerce.number().int().min(1).max(6).default(1), livello: z.enum(LEVELS).catch("normale"), obbligata: z.boolean().default(false) }),
   z.object({
     tipo: z.literal("sfida"), chi: Name, avversario: Name, presentazione: Words(300).default(""), battuta: Words(200).default(""), specie: z.array(Name).max(6).default([]), quanti: z.coerce.number().int().min(1).max(6).default(1),
-    livello: z.enum(LEVELS).catch("normale"), obbligata: z.boolean().default(false), gara: z.enum(CUPS).nullable().catch(null).default(null), medaglia: Words(80).default(""), tipo_palestra: Words(40).default(""), doppia: z.boolean().default(false),
+    livello: z.enum(LEVELS).catch("normale"), obbligata: z.boolean().default(false), mai_resa: z.boolean().default(false), gara: z.enum(CUPS).nullable().catch(null).default(null), medaglia: Words(80).default(""), tipo_palestra: Words(40).default(""), doppia: z.boolean().default(false),
   }),
   z.object({ tipo: z.literal("togli_incontro"), chi: Name }),
   z.object({ tipo: z.literal("concorso"), chi: Name, nome: Words(80).default(""), categoria: z.enum(CATEGORIES), livello: z.enum(LEVELS).catch("normale"), rivali: z.array(Name).max(3).default([]) }),
@@ -63,6 +63,8 @@ const GodOpSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("riassunto"), testo: Words(3_500).min(20) }),
   z.object({ tipo: z.literal("persona"), nome: Name.max(60), scheda: Words(400).min(3) }),
   z.object({ tipo: z.literal("togli_persona"), nome: Name }),
+  // Whether they may ever give up a battle.
+  z.object({ tipo: z.literal("mai_resa"), nome: Name, attivo: z.boolean().default(true) }),
   z.object({ tipo: z.literal("area"), nome: Name, nuovo_nome: Words(60).min(1).optional(), qui: z.boolean().optional(), elimina: z.boolean().optional() }),
   z.object({ tipo: z.literal("missione"), titolo: Name, stato: z.enum(["nascosta", "presa", "compiuta", "fallita"]) }),
   z.object({ tipo: z.literal("nascondi_messaggio"), id: z.coerce.number().int() }),

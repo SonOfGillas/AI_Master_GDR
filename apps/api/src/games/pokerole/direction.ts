@@ -499,7 +499,7 @@ const chapterLines = (c: Scenario["capitoli"][number], n: number) => [
   list("Situazioni", c.situazioni), list("Indizi", c.indizi), list("Incontri", c.incontri),
   c.passaggio ? `Si passa oltre quando: ${c.passaggio}` : "",
 ];
-const person = (p: Scenario["persone"][number]) => `Persona: ${p.nome}, ${p.ruolo}. Vuole: ${p.vuole}. Nasconde: ${p.nasconde}. Voce: ${p.voce}`;
+const person = (p: Scenario["persone"][number]) => `Persona: ${p.nome}, ${p.ruolo}. Vuole: ${p.vuole}. Nasconde: ${p.nasconde}. Voce: ${p.voce}${p.mai_resa ? ". Non si arrende mai in una lotta" : ""}`;
 const place = (l: Scenario["luoghi"][number]) => `Luogo: ${l.nome} (${l.tipo}). ${l.cosa_c_e} Segreto: ${l.segreto}`;
 
 /** The whole scenario, line by line, the most important first. */

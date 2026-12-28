@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { aheadText, aimOf, bookedText, byRound, choiceOf, effect, extraText, field, groupOptions, latest, rollText, unbooked } from "../src/pages/pokerole/battle.js";
+import { aheadText, aimOf, bookedText, chat, entry, byRound, choiceOf, effect, extraText, field, groupOptions, latest, rollText, unbooked } from "../src/pages/pokerole/battle.js";
 
 assert.equal(rollText({ dice: 5, need: 1, minus: 0 }), "5 dadi · serve 1 successo");
 assert.equal(rollText({ dice: 1, need: 2, minus: 1 }), "1 dado · servono 2 successi · −1 successo di penalità");
@@ -46,3 +46,9 @@ assert.deepEqual(unbooked({ type: "move", move: "a", at: ["f1"], name: "Spallata
 const called = (id) => ({ f1: "Granchione", b: "Cenere" })[id];
 assert.deepEqual([{ type: "move", move: "a", at: ["f1"], name: "Spallata" }, { type: "move", move: "a", name: "Spallata", hits: 2 }, { type: "finish" }, { type: "switch", to: "b", when: "end" }, { type: "help", target: "b" }].map((c) => bookedText(c, called)), ["Spallata su Granchione", "Spallata, 2 colpi", "Finisce il round", "Lascia il posto a Cenere a fine round", "Aiuta Cenere"]);
 assert.equal(aheadText({ choices: [], round: 3 }, 2, "Fumo"), "Scegli in anticipo per Fumo, per il prossimo round");
+
+// The chat: words apart from facts, the last two rounds, each with its telling.
+assert.deepEqual(entry({ kind: "said", side: 0, by: 2, text: "Ada: Resisti: ci sono io!" }, 2), { look: "words", from: "me", who: "Ada", text: "Resisti: ci sono io!" });
+assert.deepEqual([entry({ kind: "said", side: 0, by: 0, text: "Ada: Via!" }, 2).from, entry({ kind: "said", side: 1, text: "Orsola: «No.»" }, 2).from, entry({ kind: "said", side: 0, text: "Orsola abbassa gli occhi: ha capito." }, 2).look, entry({ kind: "hit", text: "Spallata: 2 danni" }, 2).look], ["ally", "foe", "deed", "fact"]);
+const talked = chat({ round: 3, log: [{ round: 1, kind: "hit", text: "a" }, { round: 2, kind: "hit", text: "b" }, { round: 3, kind: "round", text: "Round 3" }], tells: [{ round: 1, text: "uno" }, { round: 2, text: "due" }] });
+assert.deepEqual(talked.map((r) => [r.round, r.lines.length, r.tell]), [[2, 1, "due"]]);

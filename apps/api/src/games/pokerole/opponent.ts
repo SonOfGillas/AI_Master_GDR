@@ -193,7 +193,8 @@ export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
 
   // Who defends a medal has a plan and keeps to it.
   const wild = noise(me) * (b.place?.official ? 0.4 : 1);
-  const care = CAREFUL.has(me.nature) ? 0.25 : BOLD.has(me.nature) ? -0.15 : 0;
+  const mood = me.side === 1 ? b.mood : undefined;
+  const care = (CAREFUL.has(me.nature) ? 0.25 : BOLD.has(me.nature) ? -0.15 : 0) + (mood === "difende" ? 0.25 : mood === "attacca" ? -0.2 : 0);
   const rated = usable.flatMap((o) => (o.type === "move" ? [{ o, ...aimed(engine, me, foe, o) }] : []))
     .map((x) => ({ ...x, value: x.value * (1 + (rng() * 2 - 1) * wild) })).sort((x, y) => y.value - x.value);
   const best = rated[0];
@@ -205,7 +206,7 @@ export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
     const to = usable.find((o) => o.type === "switch" && o.when === "end" && able.some((m) => m.id === o.to));
     if (to?.type === "switch" && rng() > wild * 0.5) return { type: "switch", to: to.to, when: "end" };
     if (b.round > 3 && usable.some((o) => o.type === "flee") && b.kind === "wild" && me.side === 1) return { type: "flee" };
-    if (b.round > 15 && me.side === 1 && usable.some((o) => o.type === "leave")) return { type: "leave" };
+    if (b.round > 15 && me.side === 1 && !b.steadfast && usable.some((o) => o.type === "leave")) return { type: "leave" };
   }
   // Pain takes successes away: while there is Will, better not to listen to it.
   if (usable.some((o) => o.type === "will" && o.use === "pain") && (me.will > 2 || engine.pain(me) > 1) && rng() > wild * 0.5) return { type: "will", use: "pain" };

@@ -372,12 +372,46 @@ export class PokeroleArena {
     const back = JSON.parse(before.state_json) as Battle;
     const later = (JSON.parse(step.state_json!) as Battle).booked ?? {};
     for (const [id, x] of Object.entries(later)) if (back.mons[id]?.team !== row.team && (x.choices.length || !x.dropped) && x.round >= back.round && !back.booked?.[id]?.choices.length) (back.booked ??= {})[id] = x;
+    back.steadfast = (JSON.parse(step.state_json!) as Battle).steadfast;
+    // Nor are the others' words unsaid. The opponent's are: they were about what has not happened any more.
+    const said = (JSON.parse(step.events_json) as Event[]).filter((x) => x.kind === "said" && x.by !== undefined && x.by !== row.team);
     this.tx(() => {
+      if (said.length) this.sql.exec("UPDATE pk_battle_steps SET events_json = ? WHERE battle_id = ? AND seq = ?", JSON.stringify([...(JSON.parse(before.events_json) as Event[]), ...said]), row.id, seq - 1);
       this.sql.exec("UPDATE pk_battle_steps SET state_json = ? WHERE battle_id = ? AND seq = ?", JSON.stringify(back), row.id, seq - 1);
       this.sql.exec("DELETE FROM pk_battle_steps WHERE battle_id = ? AND seq = ?", row.id, seq);
       this.sql.exec("DELETE FROM pk_battle_tells WHERE battle_id = ? AND seq >= ?", row.id, seq);
       this.sql.exec("UPDATE pk_battles SET ended_at = NULL WHERE id = ?", row.id);
     });
+  }
+
+  /** Something small added to the last step: words, a mood, an offer. Nobody's page grows old for it. */
+  touch(trainerId: string, f: (e: Engine, team: number) => void, ended = false) {
+    const row = this.battle(trainerId);
+    if (!row || (row.ended_at && !ended)) throw new Error("stale: la lotta è finita");
+    const step = this.step(row.id);
+    const e = this.engine(row, step);
+    f(e, row.team);
+    this.sql.exec("UPDATE pk_battle_steps SET state_json = ?, events_json = ? WHERE battle_id = ? AND seq = ?", JSON.stringify(e.b), JSON.stringify([...(JSON.parse(step.events_json) as Event[]), ...e.events]), row.id, step.seq);
+  }
+  /** One more step that is not a choice for a Pokémon. Returns its number. */
+  act(trainerId: string, f: (e: Engine, team: number, needed: number[]) => void): number {
+    const row = this.battle(trainerId);
+    if (!row) throw new Error("not_found: non c'è nessuna lotta");
+    if (row.ended_at) throw new Error("stale: la lotta è finita");
+    const step = this.step(row.id);
+    const e = this.engine(row, step);
+    const seats = this.players(row.id);
+    f(e, row.team, seats.filter((x) => !x.auto && !e.b.teams[x.team]!.gone).map((x) => x.team));
+    if (!e.b.over) this.advance(e, seats);
+    this.tx(() => {
+      this.save(row.id, step.seq + 1, e, trainerId);
+      if (e.b.over) this.sql.exec("UPDATE pk_battles SET ended_at = ? WHERE id = ?", now(), row.id);
+    });
+    return step.seq + 1;
+  }
+  setMeta(battleId: string, patch: Record<string, unknown>) {
+    const old = this.sql.exec<{ m: string | null }>("SELECT meta_json AS m FROM pk_battles WHERE id = ?", battleId).toArray()[0];
+    if (old) this.sql.exec("UPDATE pk_battles SET meta_json = ? WHERE id = ?", JSON.stringify({ ...(JSON.parse(old.m ?? "{}") as object), ...patch }), battleId);
   }
 
   /** How its Pokémon reacts by itself: counts from now, also for a question already on the table. */
