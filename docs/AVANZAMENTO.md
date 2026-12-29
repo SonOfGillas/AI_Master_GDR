@@ -1925,7 +1925,7 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 
 ### Fase 4: lo stato di Call of Cthulhu per ID
 
-**Stato:** fatta e provata in locale. Va online insieme alla fase 5.
+**Stato:** online dal 29/12/2026, insieme alla fase 5.
 
 - Salvati per ID: posizioni, orologio, presenti, chi c'è intorno, oggetti, munizioni dei personaggi, agende dei PNG, scopi, relazioni. I nomi diventano ID quando una riga si scrive e tornano nomi quando si legge, in un solo punto (`match/ids.ts`). Il resto del codice, il God mode e la pagina continuano a usare i nomi.
 - Una persona ha una sola voce, comunque sia chiamata. Quando si scopre il nome intero, tutto ciò che era già scritto lo mostra; l'annulla lo riporta indietro.
@@ -1949,7 +1949,10 @@ Nessun prompt cambia. Token stimati sulla stessa partita di prova:
 
 ### Fase 5: scontri e inseguimenti di Call of Cthulhu per ID
 
-**Stato:** fatta e provata in locale. Si pubblica insieme alla 4.
+**Stato:** API pubblicata il 29/12/2026 con le fasi 4 e 5 (versione `a52fbb4e`).
+
+- Le due partite vere di Call of Cthulhu si sono convertite al primo accesso: relazioni, fatti e schede tutti presenti, nessun ID perso, cambiano solo i nomi scritti in modo diverso dalla scheda. Per un paio di minuti dopo la pubblicazione una partita può girare ancora con il codice di prima.
+- Unite con l'approvazione di Riccardo tre coppie di voci della stessa persona. Una quarta non serviva: uno dei due nomi compare solo in un fatto. Quella di Pokérole aspetta la fase 6.
 
 - Salvati per ID: nemici e loro PF, munizioni dei nemici, fiamme, ordine di scontri e inseguimenti (chi si aspetta, chi ha già agito, chi si è difeso), attacchi, colpi subiti, contrattacchi, cure, bersagli degli incantesimi.
 - Chi combatte è una persona anche con un nome generico («Cultista 1»). Un nemico con il nome di un personaggio resta un'altra persona.
