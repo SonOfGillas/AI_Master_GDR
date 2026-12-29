@@ -1925,7 +1925,7 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 
 ### Fase 4: lo stato di Call of Cthulhu per ID
 
-**Stato:** fatta e provata in locale. Non si pubblica da sola: va online con la fase 5.
+**Stato:** fatta e provata in locale. Va online insieme alla fase 5.
 
 - Salvati per ID: posizioni, orologio, presenti, chi c'è intorno, oggetti, munizioni dei personaggi, agende dei PNG, scopi, relazioni. I nomi diventano ID quando una riga si scrive e tornano nomi quando si legge, in un solo punto (`match/ids.ts`). Il resto del codice, il God mode e la pagina continuano a usare i nomi.
 - Una persona ha una sola voce, comunque sia chiamata. Quando si scopre il nome intero, tutto ciò che era già scritto lo mostra; l'annulla lo riporta indietro.
@@ -1947,9 +1947,23 @@ Nessun prompt cambia. Token stimati sulla stessa partita di prova:
 | God mode | 3.133 | 3.133 |
 | Master plan | 1.745 | 1.745 |
 
+### Fase 5: scontri e inseguimenti di Call of Cthulhu per ID
+
+**Stato:** fatta e provata in locale. Si pubblica insieme alla 4.
+
+- Salvati per ID: nemici e loro PF, munizioni dei nemici, fiamme, ordine di scontri e inseguimenti (chi si aspetta, chi ha già agito, chi si è difeso), attacchi, colpi subiti, contrattacchi, cure, bersagli degli incantesimi.
+- Chi combatte è una persona anche con un nome generico («Cultista 1»). Un nemico con il nome di un personaggio resta un'altra persona.
+- I nomi scritti dal pianificatore per chi combatte o fugge diventano subito quelli attuali: «Bassi» colpisce Guido Bassi invece di creare un nemico nuovo con 10 PF. Se di un nemico si scopre il nome intero, PF e munizioni restano suoi.
+- Corretto un difetto che c'era già: bastava la prima parola uguale per essere la stessa persona. Di «Cultista 1» e «Cultista 2» solo il primo entrava nell'ordine, e un colpo a «Bruno Volpe» poteva finire su Bruno Neri. Il confronto più preciso vale anche per i tiri chiesti ai giocatori.
+- Un bersaglio che è una cosa («la porta della cantina») resta scritto com'è.
+- Una partita convertita a metà scontro riprende dallo stesso punto, e l'annulla funziona.
+- Due voci non si possono unire mentre sono avversari nello stesso scontro o inseguimento.
+- Provata sulle copie delle due partite vere. Oggi non hanno scontri aperti: ne è stato aggiunto uno finto alla copia, e i PF sono rimasti a chi li aveva.
+
+Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi inviati al modello sono uguali a quelli di prima, tranne le righe di ritmo e le parole a caso. Non sono state fatte prove con il modello vero.
+
 ### Fasi seguenti
 
-5. Call of Cthulhu, scontri e inseguimenti. Si pubblica insieme alla 4.
 6. Pokérole, con la conversione delle copie per l'annulla.
 7. Pulizia dei vecchi confronti tra nomi, dopo conferma, e nomi rivelati in Pokérole.
 

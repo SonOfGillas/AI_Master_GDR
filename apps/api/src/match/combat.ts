@@ -31,7 +31,13 @@ export interface CombatState {
 }
 
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-export const sameName = (a: string, b: string) => norm(a) === norm(b) || norm(a).split(" ")[0] === norm(b).split(" ")[0];
+/** "Ada" is Ada Ferri; "Cultista 1" is not Cultista 2, nor is Bruno Volpe Bruno Neri. */
+export function sameName(a: string, b: string): boolean {
+  if (norm(a) === norm(b)) return true;
+  const [x, y] = [a, b].map((s) => norm(s.replace(/\([^)]*\)?/g, " ").split(",")[0]!).split(" ")).sort((p, q) => p.length - q.length) as [string[], string[]];
+  if (x[0] !== y[0]) return false;
+  return x.every((w) => y.includes(w)) || (x.length > 1 && x.at(-1) === y.at(-1) && !/^\d+$/.test(x.at(-1)!));
+}
 
 /** DEX order, highest first; on a tie the PCs act before the others (they hold initiative in the rules' spirit). */
 export function startCombat(list: Combatant[]): CombatState {

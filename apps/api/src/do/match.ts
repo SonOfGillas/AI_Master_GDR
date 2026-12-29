@@ -69,7 +69,7 @@ import {
 import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
 import { conversionReport, moveToIds, type ConversionReport } from "../match/conversion";
-import { calledNow, everybody, joinPeople, keepById, keptById, keptSince, undoTurnPeople } from "../match/ids";
+import { calledNow, everybody, joinPeople, keepById, foeNow, keptById, keptSince, undoTurnPeople } from "../match/ids";
 import { currentId, idsIn, loadPeople, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
 import { cureSkill, isRescue, patientOf } from "../match/cures";
 import { applyDefenses, asEnemy, specialsOf, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
@@ -263,7 +263,7 @@ function meant<T extends { id: string; name: string }>(list: T[], said: string):
 
 function findByName<T extends { name: string }>(list: T[], name: string): T | undefined {
   const who = normName(name);
-  return list.find((x) => normName(x.name) === who) ?? list.find((x) => normName(x.name).split(" ")[0] === who.split(" ")[0]);
+  return list.find((x) => normName(x.name) === who) ?? list.find((x) => sameName(x.name, name));
 }
 
 /** "Listen difficile bonus 1" → the skill name, difficulty and bonus/penalty dice. */
@@ -2639,6 +2639,8 @@ export class MatchDO extends DurableObject<Env> {
       return null;
     }
 
+    this.callFighters(plan, [...ctx.seated, ...ctx.npcs]);
+
     // How long it would take, before it is done (busy.ts): nothing happens until who wants it says yes.
     const slow = slowIn(plan);
     if (slow.length) {
@@ -2754,7 +2756,7 @@ export class MatchDO extends DurableObject<Env> {
     // Enemies entering the fight: the server keeps their hit points (Riccardo, 20/12/2026).
     const worldNow = loadWorld(this.sql);
     for (const en of plan.nemici) {
-      const k = enemyKey(en.nome);
+      const k = this.foeKey(en.nome);
       // Armour from the creature's card when the planner left it out (live test 17).
       const card = `${en.note} ${findEntity(this.sql, en.nome)?.card ?? ""}`;
       const armour = en.armatura || Number(/\b(?:armatura|armor|armour)\s*:?\s*(\d{1,2})/i.exec(card)?.[1] ?? 0);
@@ -2770,7 +2772,7 @@ export class MatchDO extends DurableObject<Env> {
     }
     this.reloads(plan.ricariche, turnId, diceLines);
     for (const n of plan.spegne) {
-      const k = `in_fiamme.${enemyKey(n).slice("nemici.".length)}`;
+      const k = `in_fiamme.${this.foeKey(n).slice("nemici.".length)}`;
       if (!loadWorld(this.sql)[k]) continue;
       setWorld(this.sql, k, null, turnId, "archivist");
       this.systemEvent(`Le fiamme su ${n} si spengono.`, null, { kind: "fire", who: n, out: true }, turnId);
@@ -2812,7 +2814,7 @@ export class MatchDO extends DurableObject<Env> {
       [...(ctx.attackLines ?? []), turn.mode === "roll" ? action : ""].some((l) => l.toLowerCase().includes(name.toLowerCase())));
     const isHp = (e: TurnPlan["effetti"][number]) => {
       const party = findByName([...ctx.seated, ...ctx.npcs], e.chi) ?? [...ctx.seated, ...ctx.npcs].find((x) => x.id === e.chi);
-      return party ? /(^|\.)(hp|pf|punti_ferita|hit_points)$/i.test(e.campo) : e.campo === "pf" || !!loadWorld(this.sql)[enemyKey(e.chi)];
+      return party ? /(^|\.)(hp|pf|punti_ferita|hit_points)$/i.test(e.campo) : e.campo === "pf" || !!loadWorld(this.sql)[this.foeKey(e.chi)];
     };
     const negative = (e: TurnPlan["effetti"][number]) => typeof e.valore === "number" ? e.valore < 0 : String(e.valore).trim().startsWith("-");
     for (const e of plan.effetti) {
@@ -3149,7 +3151,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** A damage or cure to an enemy tracked in the world state ("nemici.<slug>"). */
   private applyEnemyEffect(e: TurnPlan["effetti"][number], turnId: number): string {
-    const k = enemyKey(e.chi);
+    const k = this.foeKey(e.chi);
     const en = loadWorld(this.sql)[k] as Enemy | undefined;
     if (!en) return `effetto non applicato: ${e.chi} non è nel party né tra i nemici`;
     let amount: number;
@@ -3399,7 +3401,7 @@ export class MatchDO extends DurableObject<Env> {
       const c = await this.playable(id).catch(() => null);
       if (c && sameName(c.name, name)) return this.powOf(c)?.value ?? 50;
     }
-    const e = loadWorld(this.sql)[enemyKey(name)] as Enemy | undefined;
+    const e = loadWorld(this.sql)[this.foeKey(name)] as Enemy | undefined;
     const text = `${typeof e === "object" ? `${e?.note ?? ""} ${JSON.stringify(e)}` : ""} ${findEntity(this.sql, name)?.card ?? ""}`;
     const v = Number(/\b(?:POW|POT|Potere)\b\s*:?\s*(\d{1,3})/i.exec(text)?.[1] ?? 0);
     return v > 0 ? v : 50;
@@ -3494,18 +3496,44 @@ export class MatchDO extends DurableObject<Env> {
 
   /** The rounds in a combatant's firearm: full the first time it shoots (capacity from the planner or the weapon). */
   private ammoOf(who: string, arma: string, automatic: boolean, capacity: number | undefined, turnId: number | null): Ammo {
-    const stored = loadWorld(this.sql)[ammoKey(who)] as Ammo | undefined;
+    const stored = loadWorld(this.sql)[this.ammoAt(who)] as Ammo | undefined;
     if (stored && typeof stored === "object") return stored;
     const d = defaultAmmo(arma, automatic);
     const a: Ammo = { arma, colpi: capacity ?? d.capienza, capienza: capacity ?? d.capienza, caricatore: d.caricatore, ...(d.nastro && !capacity ? { nastro: true } : {}) };
-    setWorld(this.sql, ammoKey(who), a, turnId, "archivist");
+    setWorld(this.sql, this.ammoAt(who), a, turnId, "archivist");
     return a;
   }
 
   private spendAmmo(who: string, a: Ammo, n: number, turnId: number | null) {
     const next = { ...a, colpi: Math.max(0, a.colpi - n) };
-    setWorld(this.sql, ammoKey(who), next, turnId, "archivist");
+    setWorld(this.sql, this.ammoAt(who), next, turnId, "archivist");
     if (next.colpi === 0) this.systemEvent(`${who} ha sparato l'ultimo colpo (${a.arma}: ${ammoText(next)}).`, null, { kind: "ammo", who, weapon: a.arma, rounds: 0, capacity: a.capienza }, turnId);
+  }
+
+  /** Where an opponent's points are, however they are called: a name from a plan or an old message may not be the one of now. */
+  private foeKey(name: string): string {
+    return enemyKey(foeNow(this.sql)(name));
+  }
+  private ammoAt(name: string): string {
+    return ammoKey(foeNow(this.sql)(name));
+  }
+
+  /**
+   * The names a plan gives to who fights or flees become those of now, once: from here on whoever compares two names
+   * compares two people.
+   */
+  private callFighters(plan: TurnPlan, party: { id: string; name: string }[]) {
+    if (!keptById(this.sql)) return;
+    const foe = foeNow(this.sql, plan.nemici.map((n) => n.nome));
+    const now = (n: string) => (n ? party.find((p) => p.id === n)?.id ?? findByName(party, n)?.name ?? foe(n) : n);
+    for (const n of plan.nemici) n.nome = foe(n.nome);
+    for (const a of plan.attacchi) (a.attaccante = now(a.attaccante)), (a.bersaglio = now(a.bersaglio));
+    for (const r of plan.reazioni) (r.chi = now(r.chi)), (r.attaccante = now(r.attaccante));
+    for (const x of [...plan.azioni_nemici, ...plan.effetti, ...plan.movimenti]) x.chi = now(x.chi);
+    for (const x of [...plan.combattimento.combattenti, ...plan.inseguimento.partecipanti]) x.nome = now(x.nome);
+    plan.combattimento.escono = plan.combattimento.escono.map(now);
+    plan.ricariche = plan.ricariche.map(now);
+    plan.spegne = plan.spegne.map(now);
   }
 
   /** The rounds of every combatant with a firearm, for the planner and the narrator. */
@@ -3521,7 +3549,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** The target catches fire (rulebook p. 123: one round of being burned is one incident). */
   private ignite(target: string, damage: string, source: string, turnId: number): string {
-    const k = `in_fiamme.${enemyKey(target).slice("nemici.".length)}`;
+    const k = `in_fiamme.${this.foeKey(target).slice("nemici.".length)}`;
     const t = `${target} prende fuoco (${source}): ${damage} a ogni round finché le fiamme non si spengono.`;
     setWorld(this.sql, k, { chi: target, danno: damage, fonte: source }, turnId, "archivist");
     this.systemEvent(t, null, { kind: "fire", who: target, damage, source }, turnId);
@@ -3553,10 +3581,10 @@ export class MatchDO extends DurableObject<Env> {
   /** Who reloads in this turn (rulebook p. 113): a clip in one round, two shells a round otherwise. */
   private reloads(names: string[], turnId: number, diceLines: string[]) {
     for (const n of names) {
-      const a = loadWorld(this.sql)[ammoKey(n)] as Ammo | undefined;
+      const a = loadWorld(this.sql)[this.ammoAt(n)] as Ammo | undefined;
       if (!a || typeof a !== "object") continue;
       const next = reloaded(a);
-      setWorld(this.sql, ammoKey(n), next, turnId, "archivist");
+      setWorld(this.sql, this.ammoAt(n), next, turnId, "archivist");
       const line = `${n} ricarica ${a.arma}: ${ammoText(next)} (${reloadText(a, next)}).`;
       this.systemEvent(line, null, { kind: "ammo", who: n, weapon: a.arma, rounds: next.colpi, capacity: next.capienza, reload: true }, turnId);
       diceLines.push(line);
@@ -3677,9 +3705,9 @@ export class MatchDO extends DurableObject<Env> {
     });
     // Every attacker or target outside the party is an enemy with hit points (estimated when unknown).
     for (const n of plan.attacchi.flatMap((a) => [a.attaccante, a.bersaglio])) {
-      if (findByName(party, n) || world[enemyKey(n)] || plan.nemici.some((e) => sameName(e.nome, n))) continue;
-      setWorld(this.sql, enemyKey(n), { nome: n, pf: 10, pf_max: 10, stato: "illeso", note: "PF stimati" } satisfies Enemy, turnId, "archivist");
-      world[enemyKey(n)] = true;
+      if (findByName(party, n) || world[this.foeKey(n)] || plan.nemici.some((e) => sameName(e.nome, n))) continue;
+      setWorld(this.sql, this.foeKey(n), { nome: n, pf: 10, pf_max: 10, stato: "illeso", note: "PF stimati" } satisfies Enemy, turnId, "archivist");
+      world[this.foeKey(n)] = true;
     }
     // Nobody attacks or is attacked once out of the fight (live test 14: Melissa, at 0 HP after a
     // counter-attack in the same turn, was still asked to dodge Silas).
@@ -3724,7 +3752,7 @@ export class MatchDO extends DurableObject<Env> {
         if (pcEmpty) plan.richieste_tiro = plan.richieste_tiro.filter((r) => !sameName(r.chi, pcEmpty.name));
         if (!pcEmpty && !npc) {
           const full = reloaded(ammo);
-          setWorld(this.sql, ammoKey(a.attaccante), full, turnId, "archivist");
+          setWorld(this.sql, this.ammoAt(a.attaccante), full, turnId, "archivist");
           this.systemEvent(`${a.attaccante} ha l'arma scarica e ricarica (${ammo.arma}: ${ammoText(full)}, ${reloadText(ammo, full)}).`, null, { kind: "ammo", who: a.attaccante, weapon: ammo.arma, rounds: full.colpi, capacity: full.capienza, reload: true }, turnId);
           diceLines.push(`${a.attaccante} non spara: l'arma è scarica e usa il turno per ricaricare (${ammoText(full)}). Raccontalo così.`);
         } else {
@@ -3788,9 +3816,9 @@ export class MatchDO extends DurableObject<Env> {
       // An enemy attacks; its weapon is remembered for the turns the planner forgets it.
       const targetPc = findByName(ctx.seated, a.bersaglio);
       const targetNpc = findByName(ctx.npcs, a.bersaglio);
-      const enemy = loadWorld(this.sql)[enemyKey(a.attaccante)] as Enemy | undefined;
+      const enemy = loadWorld(this.sql)[this.foeKey(a.attaccante)] as Enemy | undefined;
       if (enemy && typeof enemy === "object" && a.arma !== "attacco" && kind !== "ambiente") {
-        setWorld(this.sql, enemyKey(a.attaccante), { ...enemy, arma: { arma: a.arma, danno: a.danno, tipo: kind as "mischia" | "fuoco" | "manovra", valore: a.valore ?? enemy.arma?.valore ?? 40 } } satisfies Enemy, turnId, "archivist");
+        setWorld(this.sql, this.foeKey(a.attaccante), { ...enemy, arma: { arma: a.arma, danno: a.danno, tipo: kind as "mischia" | "fuoco" | "manovra", valore: a.valore ?? enemy.arma?.valore ?? 40 } } satisfies Enemy, turnId, "archivist");
       }
       this.dice(base, kind, false, 0, 0);
       if (enemy && typeof enemy === "object" && enemy.penalita) (base.penalty++, base.notes.push(`${a.attaccante} è ${enemy.condizione ?? "in svantaggio"}: un dado penalità`));
@@ -4023,7 +4051,7 @@ export class MatchDO extends DurableObject<Env> {
           value = findRollable(tc.template, tc.data, this.loadState(tc.id), "Dodge")?.value ?? 30;
           defense = "schiva";
         }
-        const en = loadWorld(this.sql)[enemyKey(p.bersaglio)] as Enemy | undefined;
+        const en = loadWorld(this.sql)[this.foeKey(p.bersaglio)] as Enemy | undefined;
         if (defense === "schiva" || defense === "contrattacca") {
           defRes = d100Check(this.rng, value, { penalty: en?.penalita ? 1 : 0 });
           this.markDefended(p.bersaglio, turnId);
@@ -4133,7 +4161,7 @@ export class MatchDO extends DurableObject<Env> {
     const who = party.find((x) => sameName(x.name, target));
     if (who) setWorld(this.sql, `condizioni.${who.id}`, { chi: who.name, stato: eff.state, penalita: eff.penalty }, turnId, "archivist");
     else {
-      const k = enemyKey(target);
+      const k = this.foeKey(target);
       const en = loadWorld(this.sql)[k] as Enemy | undefined;
       if (en) setWorld(this.sql, k, { ...en, condizione: eff.state, penalita: eff.penalty } satisfies Enemy, turnId, "archivist");
     }
@@ -4169,7 +4197,7 @@ export class MatchDO extends DurableObject<Env> {
     // An enemy's armour, immunities and weaknesses (rulebook p. 108; Riccardo, 20/12/2026).
     const rolledTotal = total;
     let reduced: string[] = [];
-    const foe = !who ? (loadWorld(this.sql)[enemyKey(target)] as Enemy | undefined) : undefined;
+    const foe = !who ? (loadWorld(this.sql)[this.foeKey(target)] as Enemy | undefined) : undefined;
     if (foe && typeof foe === "object" && (foe.armatura || specialsOf(foe).length)) {
       const min = Math.max(0, rollDice(exp, { die: () => 1 }).total);
       const d = applyDefenses(total, Math.min(total, min), damageTags(kind, weapon, impales(kind, weapon)), foe, weapon);
@@ -4189,8 +4217,8 @@ export class MatchDO extends DurableObject<Env> {
       const aim = loadWorld(this.sql)[`attacchi.${who.id}`] as PendingAttack | undefined;
       if (aim?.mira !== undefined && total > 0) setWorld(this.sql, `attacchi.${who.id}`, { ...aim, mira: undefined }, turnId, "archivist");
     } else {
-      if (!loadWorld(this.sql)[enemyKey(target)]) {
-        setWorld(this.sql, enemyKey(target), { nome: target, pf: 10, pf_max: 10, stato: "illeso", note: "PF stimati" } satisfies Enemy, turnId, "archivist");
+      if (!loadWorld(this.sql)[this.foeKey(target)]) {
+        setWorld(this.sql, this.foeKey(target), { nome: target, pf: 10, pf_max: 10, stato: "illeso", note: "PF stimati" } satisfies Enemy, turnId, "archivist");
       }
       applied = this.applyEnemyEffect({ chi: target, campo: "pf", op: "delta", valore: -total, condizione: "sempre", motivo: `colpo di ${attacker}` } as TurnPlan["effetti"][number], turnId);
     }
@@ -4512,7 +4540,7 @@ export class MatchDO extends DurableObject<Env> {
     // A fight starts when the planner says so, and also when an enemy enters or is hit: the live test
     // (20/12/2026) had a dog with HP and a blow, and no turns, because "inizia" never came.
     const world0 = loadWorld(this.sql);
-    const hitEnemies = plan.effetti.map((e) => world0[enemyKey(e.chi)] as Enemy | undefined).filter((e): e is Enemy => !!e && e.pf > 0);
+    const hitEnemies = plan.effetti.map((e) => world0[this.foeKey(e.chi)] as Enemy | undefined).filter((e): e is Enemy => !!e && e.pf > 0);
     // Not when a chase is on or starts now: an enemy who pursues is declared too (live chase test, 20/12/2026).
     const chasing = !!world0[CHASE_KEY] || plan.inseguimento.azione === "inizia";
     const implied = plan.combattimento.azione === "nessuna" && !chasing && (plan.nemici.length > 0 || hitEnemies.length > 0 || plan.attacchi.length > 0);
@@ -6144,7 +6172,7 @@ export class MatchDO extends DurableObject<Env> {
           const hp = hpField(c.template);
           const max = hp ? hpMax(c.template, c.data, this.loadState(c.id), hp.path, hp.max) : null;
           ordine.push({ nome: c.name, id: c.id, des: e.des ?? this.dexOf(c) ?? 50, tipo: seated.has(c.id) ? "pg" : "png", ...(hp ? { hp_key: hp.path } : {}), ...(max ? { hp_max: max } : {}) });
-        } else ordine.push({ nome: e.nome, des: e.des ?? 50, tipo: "nemico" });
+        } else ordine.push({ nome: foeNow(this.sql)(e.nome), des: e.des ?? 50, tipo: "nemico" });
       }
       base.ordine = ordine;
       base.indice = 0;
@@ -6217,6 +6245,7 @@ export class MatchDO extends DurableObject<Env> {
           if (loadWorld(this.sql)[op.chiave] !== undefined) setWorld(this.sql, op.chiave, null, turnId, "admin");
           return `tolti ${under.length} valori di ${op.chiave}: ${under.map((k) => k.slice(op.chiave.length + 1)).join(", ").slice(0, 200)}`;
         }
+        if (/^nemici\../.test(op.chiave) && loadWorld(this.sql)[op.chiave] === undefined) op.chiave = this.foeKey(op.chiave.slice("nemici.".length).replace(/_/g, " "));
         const value = op.chiave.startsWith("nemici.") ? asEnemy(op.chiave.slice("nemici.".length).replace(/_/g, " "), op.valore) : op.valore;
         if (empty && loadWorld(this.sql)[op.chiave] === undefined) throw new Error(`${op.chiave} non c'è`);
         this.setPlaced(op.chiave, empty ? null : value, turnId, "admin");
@@ -6240,7 +6269,7 @@ export class MatchDO extends DurableObject<Env> {
             }
             const seatedPc = r ? this.pcIds().includes(r.id) : false;
             parts.push({
-              nome: r?.name ?? x.nome, ...(r ? { id: r.id } : {}), tipo: r ? (seatedPc ? "pg" : "png") : "nemico", ruolo,
+              nome: r?.name ?? foeNow(this.sql)(x.nome), ...(r ? { id: r.id } : {}), tipo: r ? (seatedPc ? "pg" : "png") : "nemico", ruolo,
               des: (c ? this.dexOf(c) : null) ?? x.des ?? 50, mov_base: (c ? this.movOf(c) : null) ?? x.mov ?? 8, ...(x.veicolo ? { veicolo: x.veicolo } : {}),
             });
           }

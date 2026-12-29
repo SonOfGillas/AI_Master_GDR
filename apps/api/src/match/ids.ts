@@ -1,10 +1,10 @@
 // The state of a Call of Cthulhu match, kept by the id of each person (docs/AVANZAMENTO.md, "ID stabili per le
-// persone", phase 4). Names become ids where a row is written (memory.ts setWorld, relations.ts) and names again where
+// persone", phases 4 and 5). Names become ids where a row is written (memory.ts setWorld, relations.ts) and names again where
 // it is read: everybody else goes on reading and writing names, always the same one for the same person.
 // Who cannot be told stays written by name, as before: nothing is lost, and nobody is taken for somebody else.
 
 import { getMeta, setMeta } from "../db/migrate";
-import { addCharacter, addNpc, currentId, howNamed, learnName, loadPeople, mergePeople, undoPeople, whoIs, type Person } from "./registry";
+import { addCharacter, addNpc, currentId, howNamed, learnName, loadPeople, isIdGroup, mergePeople, undoPeople, whoIs, type Person } from "./registry";
 
 const ON = "people_ids";
 /** Matches kept by id: the Call of Cthulhu ones. */
@@ -19,7 +19,12 @@ const slugOf = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
 const spaced = (s: string) => s.replace(/_/g, " ");
 
 /** Groups with one key for each person; the field of the value that says the name. */
-const KEYED: Record<string, string | null> = { posizione: "chi", piani_png: "nome", oggetti: null, munizioni: null };
+const KEYED: Record<string, string | null> = { posizione: "chi", piani_png: "nome", oggetti: null, munizioni: null, nemici: "nome", in_fiamme: "chi" };
+/** Kept by a character's id already: here only the fields that name somebody. */
+const NAMES = ["chi", "bersaglio", "attaccante", "paziente"];
+const FIGHTS = ["combattimento.stato", "inseguimento.stato"];
+/** wounds.ts enemyKey cuts there. */
+const FOE_KEY = 60;
 const isRef = (id: string) => /^npc_\d+$/.test(id);
 
 // ======================= one row, from names to ids and back =======================
@@ -27,7 +32,11 @@ const isRef = (id: string) => /^npc_\d+$/.test(id);
 /** Who is meant; undefined = nobody can tell. `create`: somebody not known yet is a new person. */
 export type Find = (said: string, create: boolean) => string | undefined;
 /** `key`: of whom this key of the world is; `name`: what the value says, if it does. */
-export interface Finder { name: Find; key: (group: string, slug: string, name: string | undefined, create: boolean) => string | undefined }
+export interface Finder { name: Find; key: (group: string, slug: string, name: string | undefined, create: boolean) => string | undefined;
+  /** An opponent, somebody new if need be: never a character, whatever the name. */
+  foe: (said: string) => string | undefined;
+  /** Who has exactly this name: the field may also hold a thing, or more than one ("Orsola e i cani"). */
+  exact: (said: string) => string | undefined }
 
 const later = (a: unknown, b: unknown) => (String(a) > String(b) ? a : b);
 
@@ -56,13 +65,46 @@ export function toIds(key: string, value: unknown, f: Finder): { key: string; va
     }
     return { key, value: { ...value, chi } };
   }
+  if (isIdGroup(group) && isObject(value)) return { key, value: eachName(value, (x) => f.exact(x) ?? x) };
+  if (key === "scena.ordine_iniziativa" && Array.isArray(value)) return { key, value: [...new Set(value.map((x) => (typeof x === "string" ? f.exact(x) ?? x : x)))] };
+  if (FIGHTS.includes(key) && isObject(value) && Array.isArray(value.ordine)) {
+    // Who has acted or defended is somebody of the order.
+    const here = new Map<string, string>();
+    const ordine = value.ordine.map((c: unknown) => {
+      if (!isObject(c) || typeof c.nome !== "string") return c;
+      const id = c.tipo === "nemico" ? f.foe(c.nome) : (typeof c.id === "string" ? f.name(c.id, false) : undefined) ?? f.name(c.nome, false);
+      if (!id) return c;
+      if (!here.has(c.nome.toLowerCase())) here.set(c.nome.toLowerCase(), id);
+      return { ...c, nome: id };
+    });
+    return { key, value: inFight({ ...value, ordine }, (x) => here.get(x.toLowerCase()) ?? f.name(x, false) ?? x) };
+  }
   // Before `kind` was there nobody knows whether it is a person: only if it is one already known.
   if ((key === "scopi" || key === "usciti_di_scena") && Array.isArray(value)) return { key, value: value.map(named("name", (x) => (x.kind === "persona" ? true : x.kind === undefined ? false : null))) };
   return { key, value };
 }
 
-/** How people are called now, and how each one is written in a key. Two of the same name are told apart by a number. */
-export interface Names { name: Map<string, string>; slug: Map<string, string> }
+function eachName(v: Obj, to: (x: string) => string): Obj {
+  const out = { ...v };
+  for (const k of NAMES) if (typeof out[k] === "string" && out[k]) out[k] = to(out[k]);
+  if (Array.isArray(out.raffiche)) out.raffiche = out.raffiche.map((x: unknown) => (isObject(x) ? eachName(x, to) : x));
+  return out;
+}
+/** Who is waited for, who has acted already, who has defended. */
+function inFight(v: Obj, to: (x: string) => string): Obj {
+  return {
+    ...v, ...(typeof v.attesa === "string" ? { attesa: to(v.attesa) } : {}),
+    ...(Array.isArray(v.agito) ? { agito: v.agito.map((x: unknown) => (typeof x === "string" ? to(x) : x)) } : {}),
+    ...(isObject(v.difese) ? { difese: Object.fromEntries(Object.entries(v.difese).map(([k, n]) => [to(k), n])) } : {}),
+  };
+}
+
+/**
+ * How people are called now, and how each one is written in a key. Two of the same name are told apart by a number; opponents
+ * only among themselves: their points are looked for by name, also when a character has the same one. */
+export interface Names { name: Map<string, string>; slug: Map<string, string>; foe: Map<string, string> }
+
+const keyIn = (n: Names, group: string, id: string) => (group === "nemici" ? n.foe.get(id) : group === "in_fiamme" ? n.slug.get(id)?.slice(0, FOE_KEY) : n.slug.get(id));
 
 function toNames(key: string, value: unknown, n: Names): { key: string; value: unknown } {
   const say = (x: unknown) => (typeof x === "string" ? n.name.get(x) ?? (isRef(x) ? "persona sconosciuta" : x) : x);
@@ -70,7 +112,7 @@ function toNames(key: string, value: unknown, n: Names): { key: string; value: u
   const [group, rest] = at < 0 ? [key, ""] : [key.slice(0, at), key.slice(at + 1)];
   if (rest && group in KEYED) {
     const field = KEYED[group];
-    return { key: `${group}.${n.slug.get(rest) ?? rest}`, value: field && isObject(value) && field in value ? { ...value, [field]: say(value[field]) } : value };
+    return { key: `${group}.${keyIn(n, group, rest) ?? rest}`, value: field && isObject(value) && field in value ? { ...value, [field]: say(value[field]) } : value };
   }
   const named = (field: string) => (x: unknown) => (isObject(x) && field in x ? { ...x, [field]: say(x[field]) } : x);
   if (group === "intorno" && Array.isArray(value)) return { key, value: value.map(named("nome")) };
@@ -84,6 +126,14 @@ function toNames(key: string, value: unknown, n: Names): { key: string; value: u
     return { key, value: { ...value, chi } };
   }
   if ((key === "scopi" || key === "usciti_di_scena") && Array.isArray(value)) return { key, value: value.map(named("name")) };
+  const word = (x: string) => String(say(x));
+  if (isIdGroup(group) && isObject(value)) return { key, value: eachName(value, word) };
+  if (key === "scena.ordine_iniziativa" && Array.isArray(value)) return { key, value: value.map(say) };
+  if (FIGHTS.includes(key) && isObject(value) && Array.isArray(value.ordine)) {
+    const v = inFight({ ...value, ordine: value.ordine.map(named("nome")) }, word);
+    // The fight looks for who has defended in small letters.
+    return { key, value: isObject(v.difese) ? { ...v, difese: Object.fromEntries(Object.entries(v.difese).map(([k, r]) => [k.toLowerCase(), r])) } : v };
+  }
   return { key, value };
 }
 
@@ -104,41 +154,64 @@ export function everybody(sql: SqlStorage): Person[] {
 
 function namesOf(sql: SqlStorage, people: Person[]): Names {
   const name = new Map<string, string>();
-  const slug = new Map<string, string>();
-  const taken = new Set<string>();
-  for (const p of people) {
-    name.set(p.id, p.name);
-    const base = slugOf(p.name) || "persona";
-    let s = base;
-    for (let i = 2; taken.has(s); i++) s = `${base}_${i}`;
-    taken.add(s);
-    slug.set(p.id, s);
-  }
+  const keys = (list: Person[], cut?: number) => {
+    const out = new Map<string, string>();
+    const taken = new Set<string>();
+    for (const p of list) {
+      const base = slugOf(p.name).slice(0, cut) || "persona";
+      let s = base;
+      for (let i = 2; taken.has(s); i++) s = `${base}_${i}`;
+      taken.add(s);
+      out.set(p.id, s);
+    }
+    return out;
+  };
+  for (const p of people) name.set(p.id, p.name);
+  const slug = keys(people);
+  const foes = foesOf(sql);
+  const foe = keys(people.filter((p) => foes.has(p.id)), FOE_KEY);
   // Somebody found to be somebody else: what was written under the old id is of the other one.
   for (const r of sql.exec<{ id: string }>("SELECT from_id AS id FROM people_merges")) {
     const to = currentId(sql, r.id);
     if (name.has(to)) name.set(r.id, name.get(to)!), slug.set(r.id, slug.get(to)!);
+    if (foe.has(to)) foe.set(r.id, foe.get(to)!);
   }
-  return { name, slug };
+  return { name, slug, foe };
 }
 
-/** The ids of those on stage, for whoever is named in few words. */
+/** The ids of the opponents: those with points of their own, and those in the fight or in the chase now. */
+function foesOf(sql: SqlStorage): Set<string> {
+  const tracked = sql.exec<{ key: string }>("SELECT key FROM world_state WHERE key LIKE 'nemici.%'").toArray().map((r) => r.key.slice("nemici.".length));
+  return new Set([...tracked, ...fightsNow(sql).flat()].map((id) => currentId(sql, id)));
+}
+/** The opponents of the fight and of the chase in course. */
+const fightsNow = (sql: SqlStorage) => sql.exec<{ value_json: string }>("SELECT value_json FROM world_state WHERE key IN ('combattimento.stato', 'inseguimento.stato')").toArray().map((r) => foesIn(r.value_json));
+function foesIn(json: string): string[] {
+  const v: unknown = JSON.parse(json);
+  return (isObject(v) && Array.isArray(v.ordine) ? v.ordine : []).flatMap((c: unknown) => (isObject(c) && c.tipo === "nemico" && typeof c.nome === "string" ? [c.nome] : []));
+}
+
+/** The ids of those on stage, for whoever is named in few words. Who is fighting is there. */
 function onScene(sql: SqlStorage): string[] {
   return sql.exec<{ key: string; value_json: string }>("SELECT key, value_json FROM world_state WHERE key = 'scena.presenti' OR key LIKE 'intorno.%'").toArray()
     .flatMap((r) => { const v: unknown = JSON.parse(r.value_json); return Array.isArray(v) ? v.map((x) => (isObject(x) ? x.nome : x)) : []; })
-    .filter((x): x is string => typeof x === "string");
+    .filter((x): x is string => typeof x === "string").concat(fightsNow(sql).flat().map((id) => currentId(sql, id)));
 }
 
 const whole = (s: string) => howNamed(s).whole;
 const described = (s: string) => howNamed(s).described;
+/** "Lupo" and "Lupo 2" are two. */
+const numbers = (s: string) => (whole(s).match(/(?<![\p{L}\p{N}])\p{N}+(?![\p{L}\p{N}])/gu) ?? []).join(" ");
 
 /** One write: who there is is read once. */
 class Desk implements Finder {
   people: Person[];
   private scene: string[];
+  private foes: Set<string>;
   constructor(private sql: SqlStorage, private turnId: number | null) {
     this.people = everybody(sql);
     this.scene = onScene(sql);
+    this.foes = foesOf(sql);
   }
   /** Null: it may be more than one. */
   look(said: string): Person | null | undefined {
@@ -160,12 +233,62 @@ class Desk implements Finder {
   };
   key = (group: string, slug: string, said: string | undefined, create: boolean): string | undefined => {
     if (this.people.some((p) => p.id === slug)) return slug;
-    const byKey = [...namesOf(this.sql, this.people).slug].find(([, s]) => s === slug)?.[0];
+    const names = namesOf(this.sql, this.people);
+    const byKey = this.people.find((p) => keyIn(names, group, p.id) === slug)?.id;
     const mine = byKey === undefined ? undefined : this.people.find((p) => p.id === currentId(this.sql, byKey));
     if (mine && (said === undefined || whole(said) === whole(mine.name))) return mine.id;
+    if (group === "in_fiamme") return this.exact(said ?? spaced(slug)) ?? this.opponent(said ?? spaced(slug))?.id;
+    if (group === "nemici") {
+      const words = said ?? spaced(slug);
+      if (!create || this.opponent(words) || !mine) return create ? this.foe(words) : this.opponent(words)?.id;
+      // The admin has written another name in the entry of this one.
+      learnName(this.sql, mine.id, words, this.turnId, { main: true });
+      return mine.id;
+    }
     // Items and rounds are looked for by the whole name: under any other they would not be found again.
     if (KEYED[group] === null) return undefined;
     return (said !== undefined ? this.look(said)?.id : undefined) ?? mine?.id ?? this.name(said ?? spaced(slug), create);
+  };
+  /** Who has exactly this name: a character, else an opponent, else anybody; undefined when it could be two. */
+  exact = (said: string): string | undefined => {
+    const w = whole(said);
+    const byId = this.people.find((p) => p.id === said);
+    if (byId || !w) return byId?.id;
+    const has = this.people.filter((p) => whole(p.name) === w || p.aliases.some((a) => whole(a) === w));
+    const now = has.filter((p) => whole(p.name) === w);
+    for (const some of [now.filter((p) => p.kind === "character"), now.filter((p) => this.foes.has(p.id)), has.filter((p) => this.foes.has(p.id)), now, has]) if (some.length) return some.length === 1 ? some[0]!.id : undefined;
+    return undefined;
+  };
+  /** The opponent, or the NPC who becomes one, that is meant. */
+  opponent(said: string): Person | undefined {
+    const npcs = this.people.filter((p) => p.kind === "npc");
+    const id = currentId(this.sql, said.trim());
+    const w = whole(said);
+    const byId = npcs.find((p) => p.id === id);
+    if (byId || !w) return byId;
+    const foes = npcs.filter((p) => this.foes.has(p.id));
+    for (const list of [foes, npcs]) {
+      const now = list.filter((p) => whole(p.name) === w);
+      const same = now.length ? now : list.filter((p) => p.aliases.some((a) => whole(a) === w));
+      if (same.length) return same[0];
+    }
+    if (this.people.some((p) => p.kind === "character" && whole(p.name) === w)) return undefined;
+    for (const [list, here] of [[foes, foes.map((p) => p.id)], [npcs, this.scene]] as const) {
+      const m = whoIs(list, said, here);
+      const p = m.is === "known" ? list.find((x) => x.id === m.id)! : undefined;
+      if (p && [p.name, ...p.aliases].some((n) => numbers(n) === numbers(said))) return p;
+      if (m.is === "ambiguous") return undefined;
+    }
+    return undefined;
+  }
+  foe = (said: string): string | undefined => {
+    if (!said.trim()) return undefined;
+    const p = this.opponent(said);
+    if (p) this.better(p, said.trim());
+    const id = p?.id ?? addNpc(this.sql, said, this.turnId);
+    if (!p) this.people.push({ id, kind: "npc", name: said.trim(), aliases: [] });
+    this.foes.add(id);
+    return id;
   };
   /** "Neri" is Bruno Neri, and the man in the grey coat has a name: from now on they are called so. */
   private better(p: Person, said: string) {
@@ -187,7 +310,7 @@ export function oldRows(sql: SqlStorage, key: string): string[] {
   return sql.exec<{ id: string }>("SELECT from_id AS id FROM people_merges").toArray().filter((r) => currentId(sql, r.id) === id).map((r) => `${group}.${r.id}`);
 }
 /** Whether a key may say who: the others are written as they are, without looking anybody up. */
-export const saysWho = (key: string) => key.split(".")[0]! in KEYED || key.startsWith("intorno.") || ["scena.presenti", "orologio", "scopi", "usciti_di_scena"].includes(key);
+export const saysWho = (key: string) => key.split(".")[0]! in KEYED || key.startsWith("intorno.") || isIdGroup(key.split(".")[0]!) || FIGHTS.includes(key) || ["scena.presenti", "scena.ordine_iniziativa", "orologio", "scopi", "usciti_di_scena"].includes(key);
 
 /** The rows of the world as everybody reads them. */
 export function readRows(sql: SqlStorage, rows: { key: string; value: unknown }[]): Record<string, unknown> {
@@ -209,6 +332,23 @@ export function calledNow(sql: SqlStorage, turnId: number | null = null): (said:
   if (!keptById(sql)) return (said) => said;
   const desk = new Desk(sql, turnId);
   return (said) => desk.look(said)?.name ?? said;
+}
+
+/**
+ * The name an opponent goes by, for whoever looks for their points. `declared`: those this turn brings in, not written
+ * yet: "Crane", of a plan that brings in Silas Crane, is him.
+ */
+export function foeNow(sql: SqlStorage, declared: string[] = []): (said: string) => string {
+  if (!keptById(sql)) return (said) => said;
+  const desk = new Desk(sql, null);
+  const coming = declared.map((name, i): Person => ({ id: `coming_${i}`, kind: "npc", name, aliases: [] }));
+  return (said) => {
+    const p = desk.opponent(said);
+    if (p) return p.name;
+    const m = whoIs(coming, said, coming.map((x) => x.id));
+    const c = m.is === "known" ? coming.find((x) => x.id === m.id)!.name : said;
+    return numbers(c) === numbers(said) ? c : said;
+  };
 }
 
 /** For a relation. `doubt`: it may be of two people. */
@@ -274,6 +414,7 @@ export function together(group: string, kept: unknown, other: unknown): unknown 
 export function joinPeople(sql: SqlStorage, from: string, into: string, put: (key: string, value: unknown) => void) {
   const [a, b] = [currentId(sql, from), currentId(sql, into)];
   if (a === b) throw new Error("bad_request: sono già la stessa persona");
+  if (fightsNow(sql).some((ids) => ids.includes(a) && ids.includes(b))) throw new Error("bad_request: combattono uno accanto all'altro: si uniscono quando lo scontro è finito");
   mergePeople(sql, a, b, null);
   const rows = new Map(sql.exec<{ key: string; value_json: string }>("SELECT key, value_json FROM world_state").toArray().map((r) => [r.key, JSON.parse(r.value_json) as unknown]));
   for (const group of Object.keys(KEYED)) {

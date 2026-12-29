@@ -54,7 +54,9 @@ function worldMentions(key: string, value: unknown, add: Add) {
   const v = object(value);
   if (isIdGroup(group) && rest.length) {
     add(group, rest.join("."), { as: "id" });
-    for (const f of NAMES) add(group, v[f]);
+    // What is hit may be a thing, and the target of a spell anything.
+    for (const f of NAMES) add(group, v[f], f === "bersaglio" ? { as: "perhaps" } : {});
+    for (const x of list(v.raffiche)) add(group, object(x).bersaglio, { as: "perhaps" });
   } else if (group === "oggetti" || group === "munizioni") add(group, slug, { slot: key });
   else if (group === "posizione") add(group, v.chi || slug, { slot: key });
   else if (group === "piani_png") add(group, v.nome || slug, { slot: key });
@@ -350,10 +352,13 @@ export function moveToIds(sql: SqlStorage, cast: { id: string; name: string }[])
   const find: Finder = {
     name: (said) => of(said),
     key: (group, slug, said) => {
+      if (group === "nemici") return of(said ?? spaced(slug), true);
       const id = (said === undefined ? undefined : of(said)) ?? of(spaced(slug));
-      // Items and rounds are looked for by the whole name of who has them: a character's is known, the others stay.
-      return (group === "oggetti" || group === "munizioni") && !isCharacter(id) ? undefined : id;
+      // Items are looked for by the whole name of who has them: a character's is known, the others stay.
+      return group === "oggetti" && !isCharacter(id) ? undefined : id;
     },
+    foe: (said) => of(said, true),
+    exact: (said) => of(said),
   };
 
   // The last touched first: of two entries for one person it is the one that counts.

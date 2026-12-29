@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sameName } from "../src/match/combat";
 import { resolveSlots } from "../src/match/combat";
 import { digestFor, offPhase } from "../src/match/turn";
 import { applySpeed, chaseOver, establish, moveParticipant, movementActions, renderChase, speedPending, startChase } from "../src/match/chase";
@@ -65,5 +66,12 @@ describe("each phase its own rules (Riccardo, 20/12/2026)", () => {
     expect(offPhase("6. Combat › The Combat Round", { combat: false, chase: true })).toBe(true);
     // A spell about combat is in the grimoire, not in the combat chapter.
     expect(offPhase("12. Grimoire › Casting Time and Spells in Combat", { combat: false, chase: false })).toBe(false);
+  });
+});
+
+describe("one name and another (combat.ts)", () => {
+  it("a short name is the same person, a different number or surname is not", () => {
+    for (const [a, b] of [["Ada", "Ada Ferri"], ["Ada Ferri", "Ada “La Volpe” Ferri"], ["Ada M. Ferri", "Ada Maria Ferri"], ["Silas (ferito)", "Silas"], ["Cultista", "Cultista 1"]]) expect([a, b, sameName(a!, b!), sameName(b!, a!)]).toEqual([a, b, true, true]);
+    for (const [a, b] of [["Cultista 1", "Cultista 2"], ["Bruno Neri", "Bruno Volpe"], ["Dottor Conti", "Dottor Riva"], ["Il cane", "Il guardiano"], ["Cultista rosso 1", "Cultista nero 1"]]) expect([a, b, sameName(a!, b!), sameName(b!, a!)]).toEqual([a, b, false, false]);
   });
 });

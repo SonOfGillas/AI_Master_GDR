@@ -2221,6 +2221,138 @@ describe("the state kept by the id of each person (match/ids.ts)", () => {
     expect(d.report.clashes).toMatchObject([{ person: "Ada Ferri", group: "oggetti" }]);
   });
 
+  const foe = (nome: string, pf = 12) => ({ nome, pf, pf_max: 12, stato: pf ? "illeso" : "a terra" });
+  const order = (ada: string, bruno: string) => [{ nome: "Ada Ferri", id: ada, des: 60, tipo: "pg" }, { nome: "Cultista 1", des: 55, tipo: "nemico" }, { nome: "Cultista 2", des: 50, tipo: "nemico" }, { nome: "Bruno Neri", id: bruno, des: 40, tipo: "pg" }];
+
+  it("a fight and a chase are kept by id: opponents, order, defences, blows, rounds and flames", async () => {
+    const { ada, bruno, stub } = await setup();
+    await inside(stub, (sql) => {
+      const put = (k: string, v: unknown, turn: number | null = null) => setWorld(sql, k, v, turn, "archivist");
+      put("nemici.cultista_1", foe("Cultista 1"));
+      put("nemici.cultista_2", foe("Cultista 2", 5));
+      put("combattimento.stato", { round: 2, indice: 1, ordine: order(ada, bruno), attesa: "Ada Ferri", agito: ["Bruno Neri"], difese: { "cultista 2": 2, "ada ferri": 1 } });
+      put("munizioni.cultista_1", { arma: "pistola", colpi: 3, capienza: 6 });
+      put("in_fiamme.cultista_2", { chi: "Cultista 2", danno: "1d6", fonte: "olio" });
+      put(`attacchi.${ada}`, { bersaglio: "Cultista 2", raffiche: [{ bersaglio: "Cultista 1", colpi: 3 }, { bersaglio: "la porta", colpi: 2 }] });
+      put(`colpi_subiti.${bruno}`, { attaccante: "Cultista 1", danno: "1d4" });
+      put(`cura.${bruno}`, { paziente: "Ada Ferri", abilita: "First Aid" });
+      put("scena.ordine_iniziativa", ["Ada Ferri", "Cultista 1"]);
+      const kept = raw(sql);
+      expect(kept).toMatchObject({
+        "nemici.npc_1": { nome: "npc_1", pf: 12 }, "nemici.npc_2": { nome: "npc_2", pf: 5 }, "munizioni.npc_1": { colpi: 3 }, "in_fiamme.npc_2": { chi: "npc_2" },
+        "combattimento.stato": { ordine: [{ nome: ada, id: ada }, { nome: "npc_1" }, { nome: "npc_2" }, { nome: bruno }], attesa: ada, agito: [bruno], difese: { npc_2: 2, [ada]: 1 } },
+        [`attacchi.${ada}`]: { bersaglio: "npc_2", raffiche: [{ bersaglio: "npc_1" }, { bersaglio: "la porta" }] }, [`colpi_subiti.${bruno}`]: { attaccante: "npc_1" }, [`cura.${bruno}`]: { paziente: ada }, "scena.ordine_iniziativa": [ada, "npc_1"],
+      });
+      const seen = loadWorld(sql);
+      expect(seen).toMatchObject({
+        "nemici.cultista_1": foe("Cultista 1"), "munizioni.cultista_1": { colpi: 3 }, "in_fiamme.cultista_2": { chi: "Cultista 2" },
+        "combattimento.stato": { ordine: order(ada, bruno), attesa: "Ada Ferri", agito: ["Bruno Neri"], difese: { "cultista 2": 2, "ada ferri": 1 } },
+        [`attacchi.${ada}`]: { bersaglio: "Cultista 2" }, [`colpi_subiti.${bruno}`]: { attaccante: "Cultista 1" }, "scena.ordine_iniziativa": ["Ada Ferri", "Cultista 1"],
+      });
+      // What is read is what is written again.
+      for (const [k, v] of Object.entries(seen)) put(k, v);
+      expect(raw(sql)).toEqual(kept);
+      put("combattimento.stato", null);
+      put("inseguimento.stato", { round: 1, indice: 0, fase: "in_corso", luoghi: [], ordine: [{ nome: "Ada Ferri", id: ada, tipo: "pg", ruolo: "fugge" }, { nome: "Cultista 1", tipo: "nemico", ruolo: "insegue" }, { nome: "Guido Bassi", tipo: "nemico", ruolo: "insegue" }] });
+      expect(raw(sql)["inseguimento.stato"].ordine.map((x: any) => x.nome)).toEqual([ada, "npc_1", "npc_3"]);
+      expect(loadWorld(sql)["inseguimento.stato"]).toMatchObject({ ordine: [{ nome: "Ada Ferri" }, { nome: "Cultista 1" }, { nome: "Guido Bassi" }] });
+    });
+  });
+
+  it("an opponent whose name is learnt keeps the points; one with the name of a character is somebody else", async () => {
+    const { ada, stub } = await setup();
+    await inside(stub, (sql, i) => {
+      const put = (k: string, v: unknown, turn: number | null = null) => setWorld(sql, k, v, turn, "archivist");
+      put("nemici.guido", foe("Guido", 4), 1);
+      put("munizioni.guido", { arma: "pistola", colpi: 2, capienza: 6 }, 1);
+      put("combattimento.stato", { round: 1, indice: 0, ordine: [{ nome: "Ada Ferri", id: ada, des: 60, tipo: "pg" }, { nome: "Guido", des: 40, tipo: "nemico" }] }, 1);
+      put("scena.presenti", ["Guido Bassi"], 2);
+      expect(loadWorld(sql)).toMatchObject({ "nemici.guido_bassi": foe("Guido Bassi", 4), "munizioni.guido_bassi": { colpi: 2 } });
+      expect([i.foeKey("Guido"), i.foeKey("Bassi"), i.ammoAt("Guido"), i.foeKey("Lupo")]).toEqual(["nemici.guido_bassi", "nemici.guido_bassi", "munizioni.guido_bassi", "nemici.lupo"]);
+      put("nemici.lupo_2", foe("Lupo 2", 3), 3);
+      put("nemici.lupo", foe("Lupo"), 3);
+      expect(loadWorld(sql)).toMatchObject({ "nemici.lupo": { pf: 12 }, "nemici.lupo_2": { pf: 3 } });
+      put("nemici.ada_ferri", foe("Ada Ferri", 7), 3);
+      expect(raw(sql)[`nemici.${ada}`]).toBeUndefined();
+      expect(loadWorld(sql)["nemici.ada_ferri"]).toMatchObject({ nome: "Ada Ferri", pf: 7 });
+      put("nemici.ada_ferri", foe("Ada Ferri", 2), 3);
+      expect(Object.keys(raw(sql)).filter((k) => k.startsWith("nemici."))).toHaveLength(4);
+      put("scena.presenti", ["Ada Ferri"], 3);
+      expect(raw(sql)["scena.presenti"]).toEqual([ada]);
+      for (const t of [3, 2]) undoTurnRows(sql, t), undoTurnPeople(sql, t);
+      expect(Object.entries(loadWorld(sql)).filter(([k]) => k.startsWith("nemici."))).toEqual([["nemici.guido", foe("Guido", 4)]]);
+      undoTurnRows(sql, 1);
+      undoTurnPeople(sql, 1);
+      expect(sql.exec("SELECT * FROM people WHERE kind = 'npc'").toArray()).toEqual([]);
+    });
+  });
+
+  it("two of the same kind fight as two, and a short name hits who it means", async () => {
+    const { m, stub } = await setup("always");
+    const wait = (...who: string[]) => who.map((chi) => ({ chi, cosa: "aspetta" }));
+    let plan: Record<string, unknown> = {
+      ...PLAN, richieste_tiro: [], nemici: [{ nome: "Cultista 1", pf_max: 12, des: 20 }, { nome: "Cultista 2", pf_max: 12, des: 10 }, { nome: "Guido Bassi", pf_max: 12, des: 5 }],
+      combattimento: { azione: "inizia", combattenti: [] }, azioni_nemici: wait("Cultista 1", "Cultista 2", "Guido Bassi"),
+      effetti: [{ chi: "Cultista 2", campo: "pf", op: "delta", valore: -12, motivo: "caduta" }, { chi: "Bassi", campo: "pf", op: "delta", valore: -5, motivo: "caduta" }],
+    };
+    const calls = mockLlm({ planner: () => plan, archivist: quiet });
+    await say(m, "Rovescio la scala addosso a loro");
+    await drainJobs(stub);
+    let d = await log(m);
+    expect(d.combat.order.filter((x: any) => x.tipo === "nemico").map((x: any) => [x.nome, x.out, x.vita])).toEqual([["Cultista 1", false, 100], ["Cultista 2", true, 0], ["Guido Bassi", false, 60]]);
+    // One leaves: the other does not.
+    plan = { ...PLAN, richieste_tiro: [], azioni_nemici: wait("Cultista 1", "Guido Bassi"), effetti: [{ chi: "Guido", campo: "pf", op: "delta", valore: -4, motivo: "urto" }], combattimento: { azione: "nessuna", combattenti: [], escono: ["Cultista 1"] } };
+    await say(m, "Spingo Guido contro il muro", d.combat.waiting === "Ada Ferri" ? KEY_A : KEY_B);
+    await drainJobs(stub);
+    d = await log(m);
+    expect(d.combat.order.filter((x: any) => x.tipo === "nemico").map((x: any) => [x.nome, x.out, x.vita])).toEqual([["Cultista 1", true, 100], ["Cultista 2", true, 0], ["Guido Bassi", false, 30]]);
+    await inside(stub, (sql) => expect(Object.keys(raw(sql)).filter((k) => k.startsWith("nemici.")).sort()).toEqual(["nemici.npc_1", "nemici.npc_2", "nemici.npc_3"]));
+    // The model reads names, and the undo gives the points back.
+    for (const c of calls) expect(c.user).not.toMatch(/npc_\d/);
+    expect((await call("POST", `/matches/${m}/turns/last/undo`)).status).toBeLessThan(300);
+    expect((await log(m)).combat.order.find((x: any) => x.nome === "Guido Bassi")).toMatchObject({ vita: 60 });
+  });
+
+  it("a match converted in the middle of a fight goes on from there", async () => {
+    const { m, ada, bruno, stub } = await setup();
+    await inside(stub, (sql, i) => {
+      byName(sql);
+      const put = (k: string, v: unknown, turn: number | null = null) => setWorld(sql, k, v, turn, "archivist");
+      put("nemici.cultista_1", foe("Cultista 1"), 1);
+      put("nemici.cultista_1", foe("Cultista 1", 5), 2);
+      put("nemici.cultista_2", foe("Cultista 2"), 2);
+      put("nemici.ada_ferri", foe("Ada Ferri", 9), 2);
+      put("munizioni.cultista_1", { arma: "pistola", colpi: 3, capienza: 6 }, 2);
+      put("in_fiamme.cultista_2", { chi: "Cultista 2", danno: "1d6", fonte: "olio" }, 2);
+      put(`attacchi.${ada}`, { bersaglio: "Cultista 2" }, 2);
+      put(`attacchi.${bruno}`, { bersaglio: "la porta della cantina" }, 2);
+      put("combattimento.stato", { round: 3, indice: 0, ordine: order(ada, bruno), attesa: "Ada Ferri", difese: { "cultista 1": 3 } }, 2);
+      const before = loadWorld(sql);
+      i.moveToIds();
+      expect(getMeta(sql, "people_error")).toBeNull();
+      expect(loadWorld(sql)).toEqual(before);
+      expect(JSON.stringify(raw(sql))).not.toContain("Cultista");
+      expect(raw(sql)[`attacchi.${bruno}`]).toEqual({ bersaglio: "la porta della cantina" });
+      expect(raw(sql)[`nemici.${ada}`]).toBeUndefined();
+      undoTurnRows(sql, 2);
+      expect(loadWorld(sql)).toEqual({ "nemici.cultista_1": foe("Cultista 1") });
+    });
+    const d = (await call("GET", `/admin/matches/${m}/people`)).data;
+    expect(d.report.lost_ids).toEqual([]);
+  });
+
+  it("two in the same fight are not joined until it is over", async () => {
+    const { m, ada, bruno, stub } = await setup();
+    const fight = (v: unknown) => inside(stub, (sql) => setWorld(sql, "combattimento.stato", v, 5, "archivist"));
+    await inside(stub, (sql) => { for (const n of [1, 2]) setWorld(sql, `nemici.cultista_${n}`, foe(`Cultista ${n}`, 6 + n), 5, "archivist"); });
+    await fight({ round: 1, indice: 0, ordine: order(ada, bruno) });
+    const join = () => call("POST", `/admin/matches/${m}/people/join`, { from: "npc_2", into: "npc_1" });
+    expect((await join()).status).toBe(400);
+    await fight(null);
+    expect((await join()).status).toBe(200);
+    await inside(stub, (sql) => expect(Object.entries(loadWorld(sql)).filter(([k]) => k.startsWith("nemici."))).toEqual([["nemici.cultista_1", foe("Cultista 1", 7)]]));
+  });
+
   it("a conversion that fails changes nothing, and the match goes on by name", async () => {
     const { stub } = await setup();
     await inside(stub, (sql, i) => {
@@ -2279,7 +2411,7 @@ describe("god mode (Riccardo, 20/12/2026): the admin changes anything with words
     const after = await dump(stub);
     expect(after.state).toContainEqual({ character_id: ada, key: "derivati.hp", value_json: "5" });
     expect((await sheetOf(ada)).abilita.some((x: { name: string }) => x.name === "Firearms (Rifle)")).toBe(true);
-    const world = Object.fromEntries(after.world.map((w: any) => [w.key, JSON.parse(w.value_json)]));
+    const world: any = await runInDurableObject(stub as DurableObjectStub, async (_: unknown, st: DurableObjectState) => loadWorld(st.storage.sql));
     expect(world["nemici.la_cosa_del_pozzo"]).toMatchObject({ armatura: 2 });
     expect(world["combattimento.stato"]).toMatchObject({ round: 3, indice: 1 });
     expect(world["scena.combattimento"]).toBe(true);
