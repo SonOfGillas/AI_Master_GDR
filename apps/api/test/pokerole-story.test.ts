@@ -2335,3 +2335,38 @@ describe("God mode", () => {
     expect(s.asked.filter((a) => a.role === "plan").at(-1)!.user).toContain("Il faro resta spento.");
   });
 });
+
+describe("what moving to ids would do (match/conversion.ts)", () => {
+  it("reads the story and the copies for the undo, leaves the Pokémon out, and writes nothing", async () => {
+    const g = await story({}, true);
+    await g.turn("Guardo il molo");
+    const all = () => runInDurableObject(g.stub, (_i: MatchDO, s: DurableObjectState) =>
+      JSON.stringify(["pk_story", "pk_snapshots", "pk_trainers", "people", "people_names", "meta"].map((t) => s.storage.sql.exec(`SELECT * FROM ${t}`).toArray())));
+    await runInDurableObject(g.stub, (_i: MatchDO, s: DurableObjectState) => {
+      const sql = s.storage.sql;
+      const put = (k: string, v: unknown) => sql.exec("INSERT OR REPLACE INTO pk_story (key, value_json) VALUES (?, ?)", k, JSON.stringify(v));
+      const scene = JSON.parse(sql.exec<{ value_json: string }>("SELECT value_json FROM pk_story WHERE key = 'scene'").one().value_json);
+      put("scene", { ...scene, presenti: ["Orsola", "Granchione", "Fumo", "Bruno"] });
+      put("faces", { "Orsola Riva": { key: "x", artist: null }, Orsola: { key: "x", artist: null } });
+      put("shown", { "altri:orsola-riva/granchione": ["testata"], "altri:/granchione": ["testata"] });
+      put("trials", { "?": { tries: 1, ok: false }, "carla rossi": { tries: 1, ok: true } });
+      put("busy", { nessuno: { what: "pesca", where: "", until: 9 } });
+      const id = sql.exec<{ id: number }>("SELECT max(turn_id) AS id FROM pk_snapshots").one().id;
+      sql.exec("UPDATE pk_snapshots SET after_json = ? WHERE turn_id = ?", JSON.stringify({ pk_pokemon: [], pk_story: [{ key: "faces", value_json: JSON.stringify({ "Elio Conti": {} }) }] }), id);
+    });
+    const before = await all();
+    const r = await call("GET", `/admin/matches/${g.m}/people`);
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    expect(await all()).toBe(before);
+    const names = r.data.people.map((p: any) => p.name);
+    expect(names.slice(0, 2)).toEqual(["Ada Ferri", "Bruno Neri"]);
+    expect(names.filter((n: string) => /orsola/i.test(n))).toEqual(["Orsola Riva"]);
+    expect(names).toContain("carla rossi");
+    expect(r.data.people.find((p: any) => p.name === "Elio Conti").past_only).toBe(true);
+    expect(r.data.left_alone).toEqual(expect.arrayContaining(["Granchione", "Fumo"]));
+    expect(names).not.toContain("Granchione");
+    expect(r.data.lost_ids).toEqual([{ id: "nessuno", where: { busy: 1 } }]);
+    expect(r.data.clashes).toEqual([{ person: "Orsola Riva", group: "faces", slots: ["Orsola Riva", "Orsola"] }]);
+    expect(r.data.read.snapshots).toBeGreaterThan(0);
+  });
+});

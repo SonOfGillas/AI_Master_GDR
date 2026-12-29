@@ -411,6 +411,8 @@ const adminMemory: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.editMemory(await parseBody(request, MemoryEditSchema)));
 };
 
+const adminPeople: Handler = async ({ env, caller, params }) => json(await (await requireMatchAccess(env, caller, params[0]!)).peopleReport());
+
 const adminProposal: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
   const body = await parseBody(request, z.object({ approve: z.boolean() }));
@@ -723,6 +725,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/admin/matches/${SEG}/god$`), adminGod],
   ["GET", new RegExp(`^/admin/matches/${SEG}/memory$`), adminMemory],
   ["POST", new RegExp(`^/admin/matches/${SEG}/memory$`), adminMemory],
+  ["GET", new RegExp(`^/admin/matches/${SEG}/people$`), adminPeople],
   ["POST", new RegExp(`^/admin/matches/${SEG}/proposals/(\\d+)$`), adminProposal],
   ["GET", new RegExp(`^/admin/matches/${SEG}/turns/(\\d+)/(backstage)$`), adminTurn],
   ["POST", new RegExp(`^/admin/matches/${SEG}/turns/(\\d+)/(archive)$`), adminTurn],

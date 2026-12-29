@@ -1885,6 +1885,67 @@ describe("people by name, never by id (Riccardo, 29/12/2026)", () => {
   });
 });
 
+describe("what moving to ids would do (match/conversion.ts)", () => {
+  const all = (stub: DurableObjectStub) => runInDurableObject(stub, async (_i: unknown, s: DurableObjectState) => {
+    const tables = s.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%fts%' AND name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY name").toArray();
+    return JSON.stringify(tables.map((t) => [t.name, s.storage.sql.exec(`SELECT * FROM "${t.name}"`).toArray()]));
+  });
+  it("tells who is whom, what is in doubt and what would clash, and writes nothing", async () => {
+    const { m, ada, bruno, stub } = await setup();
+    await runInDurableObject(stub, async (_i: unknown, s: DurableObjectState) => {
+      const sql = s.storage.sql;
+      const put = (k: string, v: unknown) => setWorld(sql, k, v, null, "admin");
+      put("scena.presenti", ["Ada", "Ferri", "Dottor Conti", "Carla Conti", "Elio Conti", "l'uomo", "Cultista 1"]);
+      put(`condizioni.${bruno}`, { chi: "Bruno Neri", stato: "morente" });
+      put("condizioni.x7Kp-2mQvB9a", { stato: "morente" });
+      put("oggetti.ada_ferri", []);
+      put("oggetti.ada", []);
+      put("posizione.bruno_neri", { chi: "Bruno Neri", luogo: "molo" });
+      put("combattimento.stato", { round: 1, indice: 0, ordine: [{ nome: "Ada Ferri", id: ada, des: 60, tipo: "pg" }, { nome: "Cultista 1", des: 50, tipo: "nemico" }, { nome: "Cultista 2", des: 50, tipo: "nemico" }, { nome: "Bruno Neri", des: 40, tipo: "nemico" }] });
+      put("scopi", [{ name: "Orsola", kind: "persona" }, { name: "Lanterna", kind: "oggetto" }, { name: "La campana" }]);
+      put("scena.luogo", "Casa di Mario Verdi");
+      put("piani_png.guido_bassi", { nome: "Guido Bassi" });
+      put("piani_png.guido_bassi", null);
+      sql.exec("INSERT INTO world_state_history (key, old_json, new_json) VALUES ('scopi', '[{', NULL)");
+      sql.exec("INSERT INTO entities (id, kind, name, aliases_json, card, visibility) VALUES ('orsola_riva', 'npc', 'Orsola Riva', '[\"la guardiana del faro\"]', '', 'party'), ('orsola', 'npc', 'Orsola', '[]', '', 'party'), ('faro', 'place', 'Il faro', '[]', '', 'party')");
+      for (const [a, b] of [["Ada Ferri", "Orsola"], ["Ada", "Orsola Riva"], ["Orsola", "Orsola Riva"]]) sql.exec("INSERT INTO relations (from_key, to_key, from_name, to_name, livello, impressione) VALUES (?, ?, ?, ?, 'neutro', '')", a!.toLowerCase(), b!.toLowerCase(), a!, b!);
+    });
+    const before = await all(stub);
+    const r = await call("GET", `/admin/matches/${m}/people`);
+    expect(r.status).toBe(200);
+    expect(await all(stub)).toBe(before);
+    const d = r.data;
+    const of = (name: string) => d.people.filter((p: any) => p.name === name);
+    expect(of("Ada Ferri")).toMatchObject([{ id: ada, kind: "character", aliases: ["Ada", "Ferri"], past_only: false }]);
+    // The player's Bruno, and an opponent of the same name.
+    expect(of("Bruno Neri").map((p: any) => p.kind)).toEqual(["character", "npc"]);
+    expect(of("Bruno Neri")[1].may_be).toEqual(["Bruno Neri"]);
+    expect(of("Bruno Neri")[0].where).toMatchObject({ condizioni: 2, posizione: 1 });
+    expect(of("Cultista 1")).toMatchObject([{ where: { combattimento: 1, "scena.presenti": 1 } }]);
+    expect(of("Cultista 2")).toHaveLength(1);
+    expect(of("Orsola Riva")).toMatchObject([{ aliases: ["Orsola", "la guardiana del faro"] }]);
+    expect(of("Dottor Conti")[0].may_be.sort()).toEqual(["Carla Conti", "Elio Conti"]);
+    expect(of("Guido Bassi")).toMatchObject([{ past_only: true, where: { annulla: 2 } }]);
+    expect(d.people.some((p: any) => /Mario|Lanterna|campana|faro$/i.test(p.name))).toBe(false);
+    expect(d.left_alone).toEqual(["La campana"]);
+    expect(d.generic).toEqual([{ name: "l'uomo", where: { "scena.presenti": 1, annulla: 1 } }]);
+    expect(d.lost_ids.map((x: any) => x.id)).toEqual(["x7Kp-2mQvB9a"]);
+    expect(d.clashes).toEqual(expect.arrayContaining([
+      { person: "Ada Ferri", group: "oggetti", slots: ["oggetti.ada", "oggetti.ada_ferri"] },
+      { person: "Orsola Riva", group: "schede", slots: ["orsola", "orsola_riva"] },
+      { person: "Ada Ferri", group: "relazioni", slots: ["Ada Ferri → Orsola", "Ada → Orsola Riva"] },
+      { person: "Orsola Riva", group: "relazioni", slots: ["Orsola → Orsola Riva"] },
+    ].map((x) => ({ ...x, slots: expect.arrayContaining(x.slots) }))));
+    expect(d.clashes).toHaveLength(4);
+    expect(d.unreadable).toHaveLength(1);
+  });
+
+  it("is for the admin alone", async () => {
+    const { m } = await setup();
+    expect((await call("GET", `/admin/matches/${m}/people`, undefined, as(KEY_A))).status).toBe(401);
+  });
+});
+
 describe("god mode (Riccardo, 20/12/2026): the admin changes anything with words", () => {
   it("applies state, sheet, world, facts, deaths and the fight; undo takes it all back", async () => {
     const { m, ada, bruno, stub } = await setup();

@@ -66,8 +66,8 @@ describe("who is meant by a name", () => {
     expect(whoIs(people, "x7Kp_2mQvB9a")).toEqual({ is: "bad_id" });
     for (const n of ["Massimiliano", "MASSIMILIANO", "Pier-Augusta"]) expect(whoIs(people, n), n).toEqual({ is: "unknown" });
     expect(whoIs([npc("m", "Angus MacAllistair")], "MacAllistair")).toEqual(known("m"));
-    // Twelve random characters: practically all of them must be caught.
-    expect(Array.from({ length: 500 }, newId).filter((id) => whoIs([], id).is !== "bad_id")).toEqual([]);
+    // Twelve random characters: all caught but the one in fifty thousand that is all small letters, like a name.
+    expect(Array.from({ length: 500 }, newId).filter((id) => whoIs([], id).is !== "bad_id").length).toBeLessThan(4);
   });
 });
 

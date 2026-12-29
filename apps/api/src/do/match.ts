@@ -68,6 +68,7 @@ import {
 } from "../match/attack";
 import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
+import { conversionReport } from "../match/conversion";
 import { idsIn, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
 import { applyDefenses, asEnemy, specialsOf, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
@@ -6779,6 +6780,12 @@ export class MatchDO extends DurableObject<Env> {
     if (facts.length) parts.push("## Fatti", "", ...facts.map((f) => `- (turno ${f.turn_id ?? "-"}) ${f.text}`), "");
     if (d.entities.length) parts.push("## Personaggi, luoghi e oggetti", "", ...d.entities.map((e) => `- **${e.name}**: ${e.card}`), "");
     return parts.join("\n");
+  }
+
+  /** What moving this match to ids would do (match/conversion.ts). Nothing is written. */
+  peopleReport() {
+    const species = async (names: string[]) => (names.length ? (await this.campaign().pkNamed("species", names)).map(Boolean) : []);
+    return conversionReport(this.sql, this.cast(), this.game(), species);
   }
 
   memoryView() {

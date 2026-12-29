@@ -44,6 +44,12 @@ function takeApart(name: string): Called {
   };
 }
 
+/** For who has to put many names in order (conversion.ts): the fuller first, and those that anybody may have apart. */
+export const howNamed = (name: string): { whole: string; words: number; own: boolean } => {
+  const c = takeApart(name);
+  return { whole: c.whole, words: c.words.length, own: c.own };
+};
+
 /** Every word of `a` in `b`. "Moglie di Bruno Neri" is not Bruno Neri: with a "di" the first word counts too. */
 const inside = (a: Called, b: Called) => a.words.length > 0 && a.words.every((w) => b.words.includes(w)) && (!b.linked || a.words.includes(b.words[0]!));
 
@@ -112,6 +118,8 @@ const BY_ID = new Set(["attacchi", "colpi_subiti", "condizioni", "contrattacco",
 /** World values with ids inside: the fight, the chase, who is at something long and who has been asked about it. */
 const WITH_IDS = new Set(["combattimento.stato", "inseguimento.stato", "attivita_in_sospeso"]);
 const BUSY = "impegni";
+
+export const isIdGroup = (group: string) => BY_ID.has(group);
 
 type Named = { id: string; name: string };
 /** How each one is written in a key; two with the same name are told apart by a number. */

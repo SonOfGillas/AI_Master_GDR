@@ -1883,7 +1883,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** fasi 1 e 2 fatte in locale, da pubblicare.
+**Stato:** fasi 1, 2 e 3 fatte in locale, da pubblicare.
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1913,9 +1913,15 @@ I testi fissi delle altre chiamate e le uscite massime non cambiano.
 
 Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi inventati, gli stessi casi prima e dopo): nessun cambiamento alla persona sbagliata né perso da archivista e God mode, nessun ID nella narrazione. L'archivista ha dovuto rifare il JSON 4 volte prima e nessuna dopo. Il pianificatore dimentica spesso "cure" quando un PG soccorre un morente, prima (2 risposte su 10 la indicano) come dopo (1 su 9): da guardare a parte.
 
+### Fase 3: rapporto di conversione, in sola lettura
+
+- `GET /admin/matches/:id/people` (`match/conversion.ts`), nei due giochi: chi diventerebbe chi, con i nomi e dove compaiono; i nomi dubbi, che restano persone a parte; i nomi generici, senza ID; le voci doppie da unire; gli ID di nessuno; le copie per l'annulla illeggibili.
+- Legge anche la storia delle modifiche e, in Pokérole, le copie per l'annulla. Prima i nomi più completi, così «Neri» trova «Bruno Neri». Le specie e i soprannomi dei Pokémon restano fuori.
+- Non scrive niente: i test confrontano la partita prima e dopo. Nessuna chiamata al modello. Non c'è ancora una pagina: è solo una risposta dell'API.
+- Da fare: pubblicare e leggere il rapporto delle partite vere, prima della fase 4.
+
 ### Fasi seguenti
 
-3. Rapporto di conversione in sola lettura, per l'admin.
 4. Call of Cthulhu, stato della partita, con la conversione e il God mode.
 5. Call of Cthulhu, scontri e inseguimenti. Si pubblica insieme alla 4.
 6. Pokérole, con la conversione delle copie per l'annulla.
