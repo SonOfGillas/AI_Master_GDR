@@ -4,6 +4,7 @@
 
 import { KINDS, kindOf } from "./onstage";
 import { ROLES, roleOf } from "./stakes";
+import { likeness } from "./whereabouts";
 import { LongSchema } from "./busy";
 import { PlotSchema } from "./hooks";
 import { z } from "zod";
@@ -356,7 +357,7 @@ export function renderPresence(world: Record<string, unknown>, party: { name: st
   }
   // With the story's clock the time is the server's, not the archivist's words.
   const clock = readClock(world);
-  const posOf = (name: string) => positions.find((p) => norm(p.chi) === norm(name)) ?? positions.find((p) => norm(p.chi).split(" ")[0] === norm(name).split(" ")[0]);
+  const posOf = (name: string) => positions.find((p) => norm(p.chi) === norm(name)) ?? positions.find((p) => likeness(p.chi, name) > 0) ?? positions.find((p) => norm(p.chi).split(" ")[0] === norm(name).split(" ")[0]);
   // One group per place. Two wordings of the same place ("tunnel sotto la cantina" and "Tunnel sotto la
   // cantina, presso il foro nel muro") are one group: the words of the shorter all appear in the longer
   // (live test, 20/12/2026: the party showed as split). The time does not split the party: when the

@@ -1,4 +1,6 @@
 // API client for the v2 Worker. Base URL comes from VITE_API_URL at build time.
+import { since, STEP } from "./pages/tableNow.js";
+
 const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:8787").replace(/\/$/, "");
 
 const PLAYER_KEY = "aimaster.player_key";
@@ -157,7 +159,8 @@ export const api = {
       arenaReactions: (reactions) => request("PUT", `${base}/arena/reactions`, { body: { reactions }, asPlayer: true }),
       arenaClose: () => request("DELETE", `${base}/arena`, { asPlayer: true }),
       // The story (phase 5). The admin's own actions answer with the admin's view: the page then reads its own again.
-      story: (after = 0) => request("GET", `${base}/story?after=${after}`, as),
+      story: (after = 0) => request("GET", `${base}/story?${since(after)}`, as),
+      older: (before) => request("GET", `/matches/${matchId}/messages?before=${before}&limit=${STEP}`, as),
       storyDo: (body, after = 0) => request("POST", `${base}/story?after=${after}`, { body, asPlayer: true }),
       storyAdmin: (body) => request("POST", `/admin${base}/story`, { body }),
       storySecrets: () => request("GET", `/admin${base}/story`),
@@ -193,8 +196,9 @@ export const api = {
     request("POST", `/matches/${matchId}/seats/${characterId}/claim`, { body: { display_name: displayName, switch: switchSeat }, asPlayer: true }),
   releaseSeat: (matchId, characterId, asAdmin = false) =>
     request("POST", `/matches/${matchId}/seats/${characterId}/release`, { asPlayer: !asAdmin }),
-  messages: (matchId, after = 0, rollsRev = 0) => request("GET", `/matches/${matchId}/messages?after=${after}&rolls_rev=${rollsRev}`, { asPlayer: true }),
-  messagesAsAdmin: (matchId, after = 0, rollsRev = 0) => request("GET", `/matches/${matchId}/messages?after=${after}&rolls_rev=${rollsRev}`),
+  messages: (matchId, after = 0, rollsRev = 0) => request("GET", `/matches/${matchId}/messages?${since(after)}&rolls_rev=${rollsRev}`, { asPlayer: true }),
+  messagesAsAdmin: (matchId, after = 0, rollsRev = 0) => request("GET", `/matches/${matchId}/messages?${since(after)}&rolls_rev=${rollsRev}`),
+  older: (matchId, before, asPlayer) => request("GET", `/matches/${matchId}/messages?before=${before}&limit=${STEP}`, { asPlayer }),
   // Luck and pushed rolls: { choice: accept | luck | push | push_confirm | push_cancel, level?, reason? }.
   decideRoll: (matchId, rollId, body) => request("POST", `/matches/${matchId}/rolls/${rollId}`, { body, asPlayer: true }),
   // Phase 4: mode "oog" asks the Master out of game (no lock, no memory).

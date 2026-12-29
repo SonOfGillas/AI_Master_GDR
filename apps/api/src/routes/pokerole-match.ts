@@ -138,6 +138,7 @@ const BattleBody = z.discriminatedUnion("do", [
   z.object({ do: z.literal("ball"), seq: Seq, item: Id, target: Id.optional() }), z.object({ do: z.literal("auto"), on: z.boolean() }), z.object({ do: z.literal("close"), seq: Seq }),
 ]);
 /** The last message the page already has. */
+const last = (request: Request) => Math.max(0, Number(new URL(request.url).searchParams.get("last")) || 0);
 const after = (request: Request) => Math.max(0, Number(new URL(request.url).searchParams.get("after")) || 0);
 
 /** The tables of creation: the page does its sums with these, and the server checks them again. */
@@ -264,7 +265,7 @@ export const pokeroleMatchRoutes: [string, string, PokeroleMatchHandler][] = [
   ],
   ["POST", "/matches/:id/pokerole/arena/undo", async ({ request, stub, keyHash }) => text(await stub.pkArenaUndo(player(keyHash), (await parseBody(request, z.object({ seq: Seq }))).seq))],
   ["PUT", "/matches/:id/pokerole/arena/reactions", async ({ request, stub, keyHash }) => text(await stub.pkArenaReact(player(keyHash), (await parseBody(request, z.object({ reactions: z.enum(ORDERS) }))).reactions))],
-  ["GET", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStory(keyHash, after(request), keyHash === null))],
+  ["GET", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStory(keyHash, after(request), keyHash === null, last(request)))],
   ["POST", "/matches/:id/pokerole/story", async ({ request, stub, keyHash }) => text(await stub.pkStoryDo(player(keyHash), await parseBody(request, StoryBody), after(request), false))],
   // What one may show in the contest under way, with its dice.
   ["GET", "/matches/:id/pokerole/story/contest", async ({ stub, keyHash }) => text(await stub.pkContest(player(keyHash)))],

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../api.js";
-import { groupsOf } from "../tableNow.js";
+import { groupsOf, stillBefore } from "../tableNow.js";
 import { BusyNote, GroupBar, LongAsk, ModeSwitch, PassButton, useRecent } from "../TableNow.jsx";
 import { Battle, ReactionSelect, SlotsFields } from "./Arena.jsx";
 import { chance, diceText, luckyChance, needText } from "./battle.js";
@@ -41,13 +41,32 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
   const [god, setGod] = useState(false);
   const working = useRef(false);
   const last = useRef(0);
+  const [before, setBefore] = useState(0); // older messages still on the server
+  const listed = useRef([]);
   const reading = useRef(0);
 
+  /** An answer that says how many come before it: at the opening, and with each older block. */
+  const place = useCallback((res) => {
+    const had = listed.current;
+    setBefore((n) => stillBefore(n, had, res));
+    listed.current = merge(had, res);
+    setMessages(listed.current);
+  }, []);
+  const older = useCallback(async (id) => {
+    const res = await table.older(id);
+    return () => place({ hidden: [], ...res });
+  }, [table, place]);
+  // An undo may take away all that was here: what comes before it is asked for.
+  const first = messages[0]?.id;
+  const told = messages.some((m) => m.role === "master");
+  useEffect(() => {
+    if (before && !told) older(first ?? last.current + 1).then((put) => put(), () => {});
+  }, [before, told, first, older]);
   const take = useCallback((next) => {
     setV(next);
-    setMessages((old) => merge(old, next));
+    place(next);
     if (next.messages.length) last.current = Math.max(last.current, next.messages.at(-1).id);
-  }, []);
+  }, [place]);
   const load = useCallback(async () => {
     // An answer older than the last action would bring the page back in time.
     const mine = ++reading.current;
@@ -130,7 +149,7 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
 
   return (
     <div className="pk-story">
-      <Messages list={messages} running={running} campaignId={campaignId} trainers={trainers} />
+      <Messages list={messages} before={before} older={older} fail={fail} running={running} campaignId={campaignId} trainers={trainers} />
       {!v.fight && <SceneBar scene={v.scene} climb={v.climb} me={me} out={me && v.out?.[me.id]} others={trainers.filter((t) => !t.mine && v.out?.[t.id]?.length).map((t) => ({ name: t.name, out: t.team.filter((p) => v.out[t.id].includes(p.id)).map((p) => p.name) }))} campaignId={campaignId} open={open} busy={busy || !canPlay} onBall={(pokemon, isOut) => send({ do: "ball", pokemon, out: isOut })} />}
       <GroupBar groups={groupsOf(v.groups)} running={running} />
       {!v.fight && <StillOn active={v.active} stretch={v.stretch} />}
@@ -252,8 +271,8 @@ function SceneBar({ scene, climb, me, campaignId, open, out, others, busy, onBal
   );
 }
 
-function Messages({ list, running, campaignId, trainers }) {
-  const { shown, earlier } = useRecent(list);
+function Messages({ list, before, older, fail, running, campaignId, trainers }) {
+  const { shown, earlier } = useRecent(list, before, older, fail);
   // What was already there when the page opened is not acted out again.
   const [opened] = useState(() => list.at(-1)?.id ?? 0);
   const newest = useRef(null);

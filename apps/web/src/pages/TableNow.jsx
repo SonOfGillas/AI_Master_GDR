@@ -1,12 +1,53 @@
 import { useState } from "react";
+import { flushSync } from "react-dom";
 
-import { firstShown, groupNames, groupState, lightOf } from "./tableNow.js";
+import { firstShown, groupNames, groupState, lightOf, STEP } from "./tableNow.js";
 
-/** The old messages stay closed (Riccardo, 29/12/2026): thirty more at each click. */
-export function useRecent(messages) {
+/**
+ * The page asks the server only for the last messages (Riccardo, 29/12/2026: "serve proprio per ottimizzare il
+ * caricamento della pagina e l'uso delle API"), then for one block at each click. `before`: how many are still on the
+ * server; `older(id)`: asks for the block before that message, and gives back what puts it in the page.
+ */
+export function useRecent(messages, before, older, fail) {
   const [more, setMore] = useState(0);
+  const [asking, setAsking] = useState(false);
+  // Those that came while the page was open are closed too, and open again without asking anybody.
   const from = firstShown(messages, more);
-  return { shown: from ? messages.slice(from) : messages, earlier: from ? <button type="button" className="earlier" onClick={() => setMore(more + 30)}>Mostra i messaggi precedenti ({from})</button> : null };
+  const hidden = from + before;
+  const open = async (e) => {
+    let box = e.currentTarget.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    box ??= document.scrollingElement;
+    let put = null;
+    if (!from) {
+      setAsking(true);
+      try {
+        put = await older(messages[0].id);
+      } catch (err) {
+        fail(err);
+        return;
+      } finally {
+        setAsking(false);
+      }
+    }
+    // What was being read stays where it is: the old ones come in above it.
+    const below = box.scrollHeight - box.scrollTop;
+    flushSync(() => {
+      put?.();
+      setMore((n) => n + STEP);
+    });
+    box.scrollTop = box.scrollHeight - below;
+  };
+  const earlier = hidden > 0 && messages.length ? (
+    <div className="earlier">
+      <button type="button" onClick={open} disabled={asking} aria-label={`Mostra altri messaggi precedenti: ${hidden} nascosti`}>
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 10 8 5.5l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        {asking ? "Carico…" : "Messaggi precedenti"}
+        <span>{hidden}</span>
+      </button>
+    </div>
+  ) : null;
+  return { shown: from ? messages.slice(from) : messages, earlier };
 }
 
 /** Where and when the story is. */

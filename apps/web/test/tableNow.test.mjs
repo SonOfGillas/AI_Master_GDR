@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { firstShown, groupNames, groupsOf, groupState, lightOf, ownGroup, RECENT } from "../src/pages/tableNow.js";
+import { firstShown, groupNames, groupsOf, groupState, lightOf, ownGroup, RECENT, since, STEP, stillBefore } from "../src/pages/tableNow.js";
 
 test("only the last messages, and never without the Master's last one", () => {
   const list = Array.from({ length: 50 }, (_, i) => ({ id: i, role: i === 20 ? "master" : "player" }));
@@ -10,6 +10,22 @@ test("only the last messages, and never without the Master's last one", () => {
   assert.equal(firstShown(list, 30), 0);
   assert.equal(firstShown(list.slice(0, 5)), 0);
   assert.equal(firstShown([]), 0);
+});
+
+test("the old ones come back a few at a time, never all at once", () => {
+  const list = Array.from({ length: 123 }, (_, i) => ({ id: i, role: "master" }));
+  assert.deepEqual([0, 1, 2, 3, 4].map((n) => firstShown(list, n * STEP)), [108, 78, 48, 18, 0]);
+});
+
+test("the page asks only for the last ones, and knows how many are left", () => {
+  assert.equal(since(0), `last=${RECENT}`);
+  assert.equal(since(40), "after=40");
+  const at = (...ids) => ids.map((id) => ({ id }));
+  assert.equal(stillBefore(0, [], { messages: at(109, 110), earlier: 108 }), 108);
+  assert.equal(stillBefore(108, at(109, 110), { messages: at(79, 80), earlier: 78 }), 78);
+  // The usual poll says nothing of it, and a late opening does not bring it back up.
+  assert.equal(stillBefore(78, at(79, 110), { messages: at(111) }), 78);
+  assert.equal(stillBefore(78, at(79, 110), { messages: at(109, 110), earlier: 108 }), 78);
 });
 
 test("the hour gives the light", () => {

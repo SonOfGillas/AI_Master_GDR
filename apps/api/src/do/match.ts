@@ -54,6 +54,7 @@ import { addMinutes, advance, CLOCK_KEY, minutesBetween, readClock, renderClock,
 import { Intro, startText, type IntroAct, type IntroHost, type Sources } from "../match/intro";
 import { AGENDA, agendasDue, agendasToWorld, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, leaks, type AgendaKind, type NpcPlan } from "../match/npcs";
 import { addForgotten, askAgain, inOrder, ownerOf, untold } from "../match/ladder";
+import { filePosition, positionIn, positionKey } from "../match/whereabouts";
 import { backgroundOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../match/onstage";
 import { aimless, idleRoll, purposesText, settled, updatePurposes, type Purpose, unprompted } from "../match/stakes";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
@@ -842,7 +843,7 @@ export class MatchDO extends DurableObject<Env> {
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE entries SET status = 'done', context_json = ?, error = NULL WHERE character_id = ?", JSON.stringify(j), characterId);
         if (typeof j.luogo === "string" && j.luogo) {
-          setWorld(this.sql, `posizione.${slug(c.name).replace(/-/g, "_")}`, { chi: c.name, luogo: j.luogo, momento: typeof j.momento === "string" ? j.momento : "" }, null, "prep");
+          this.setPlaced(positionKey(c.name), { chi: c.name, luogo: j.luogo, momento: typeof j.momento === "string" ? j.momento : "" }, null, "prep");
         }
         this.sql.exec(
           "INSERT INTO messages (role, character_id, display_name, content, created_at, meta_json) VALUES ('master', ?, 'Master', ?, ?, ?)",
@@ -1389,6 +1390,44 @@ export class MatchDO extends DurableObject<Env> {
     return base === undefined ? undefined : { ref: `base.${slug(skill.nome)}`, label: `${skill.nome} (base)`, value: base };
   }
 
+  /** What the page shows: in Pokérole a message taken back is closed, in Call of Cthulhu it stays. */
+  private onPage = () => (this.game() === "pokerole3" ? "hidden = 0 AND closed = 0" : "hidden = 0");
+  /** Where the page begins: the last `n` messages, and never without the Master's last one (Riccardo, 29/12/2026). */
+  private startOf(n: number): number {
+    const nth = this.sql.exec<{ id: number }>(`SELECT id FROM messages WHERE ${this.onPage()} ORDER BY id DESC LIMIT 1 OFFSET ?`, Math.min(Math.max(Math.trunc(n), 1), 100) - 1).toArray()[0]?.id ?? 0;
+    const master = this.sql.exec<{ id: number }>(`SELECT id FROM messages WHERE role = 'master' AND ${this.onPage()} ORDER BY id DESC LIMIT 1`).toArray()[0]?.id;
+    return master === undefined ? nth : Math.min(nth, master);
+  }
+  /** How many are before a message: what "Messaggi precedenti" says. */
+  private countBefore(id: number): number {
+    return this.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM messages WHERE id < ? AND ${this.onPage()}`, id).one().n;
+  }
+  /** Opening the page: only the last ones. Their rolls come with them, so the changed ones are not sent again. */
+  latestMessages(n: number) {
+    const from = this.startOf(n);
+    return { ...this.messages(Math.max(0, from - 1), 500, Number.MAX_SAFE_INTEGER), earlier: this.countBefore(from) };
+  }
+  /** One block of older messages, in both games: light, with nothing of how things stand now. */
+  olderMessages(before: number, limit: number) {
+    const rows = this.sql.exec<MessageRow & { meta_json: string | null }>(
+      `SELECT id, turn_id, role, character_id, display_name, content, created_at, meta_json FROM messages WHERE id < ? AND ${this.onPage()} ORDER BY id DESC LIMIT ?`,
+      before, Math.min(Math.max(Math.trunc(limit), 1), 100),
+    ).toArray().reverse();
+    return { messages: this.withRolls(rows), earlier: rows.length ? this.countBefore(rows[0]!.id) : 0 };
+  }
+  private withRolls(rows: (MessageRow & { meta_json: string | null })[]): (MessageRow & { roll?: RollInfo })[] {
+    const byMessage = new Map<number, RollInfo>();
+    if (rows.length) {
+      for (const r of this.sql.exec<RollRow>("SELECT * FROM rolls WHERE message_id BETWEEN ? AND ?", rows[0]!.id, rows.at(-1)!.id)) {
+        byMessage.set(r.message_id!, this.rollInfo(r));
+      }
+    }
+    return rows.map(({ meta_json, ...m }) => {
+      const meta = meta_json ? (JSON.parse(meta_json) as Record<string, unknown>) : null;
+      return { ...m, ...(meta ? { meta } : {}), ...(byMessage.has(m.id) ? { roll: byMessage.get(m.id)! } : {}) };
+    });
+  }
+
   /**
    * Messages after `after`, each with its roll if it has one, and the rolls whose state changed after
    * `rollsRev` (a choice made on an older message: polling only fetches new messages).
@@ -1402,12 +1441,6 @@ export class MatchDO extends DurableObject<Env> {
         after, Math.min(Math.max(limit, 1), 500),
       )
       .toArray();
-    const byMessage = new Map<number, RollInfo>();
-    if (rows.length) {
-      for (const r of this.sql.exec<RollRow>("SELECT * FROM rolls WHERE message_id BETWEEN ? AND ?", rows[0]!.id, rows.at(-1)!.id)) {
-        byMessage.set(r.message_id!, this.rollInfo(r));
-      }
-    }
     // A round already under way when the reminders arrived (23/12/2026): set the first one when the page reads it.
     if (getMeta(this.sql, "remind_at") === null && this.roundInfo()?.some((r) => r.declared.length)) void this.armReminder(false);
     const changed = this.sql.exec<RollRow>("SELECT * FROM rolls WHERE rev > ? ORDER BY rev", rollsRev).toArray();
@@ -1417,10 +1450,7 @@ export class MatchDO extends DurableObject<Env> {
       .toArray()
       .map((r) => r.id);
     return {
-      messages: rows.map(({ meta_json, ...m }) => {
-        const meta = meta_json ? (JSON.parse(meta_json) as Record<string, unknown>) : null;
-        return { ...m, ...(meta ? { meta } : {}), ...(byMessage.has(m.id) ? { roll: byMessage.get(m.id)! } : {}) };
-      }),
+      messages: this.withRolls(rows),
       rolls: changed.map((r) => this.rollInfo(r)),
       rolls_rev: this.sql.exec<{ v: number }>("SELECT coalesce(max(rev), 0) AS v FROM rolls").one().v,
       combat: this.combatInfo(),
@@ -1965,13 +1995,19 @@ export class MatchDO extends DurableObject<Env> {
     return this.pcIds().filter((id) => !fallen.has(id) && !entering.has(id));
   }
 
+  /** The world changes: a position always goes under the one key of who it is of (whereabouts.ts). */
+  private setPlaced(key: string, value: unknown, turnId: number | null, source: Parameters<typeof setWorld>[4]) {
+    if (!key.startsWith("posizione.")) return setWorld(this.sql, key, value, turnId, source);
+    const party = [...this.playingPcIds(), ...this.partyNpcIds()].flatMap((id) => this.characterName(id) ?? []);
+    const at = filePosition(loadWorld(this.sql), key, value, party);
+    for (const k of at.drop) setWorld(this.sql, k, null, turnId, source);
+    setWorld(this.sql, at.key, value, turnId, source);
+  }
   /** Where a PC is (the archivist's posizione.<name>), normalized; null when unknown. */
   private placeOf(id: string, world: Record<string, unknown>): string | null {
     const name = this.characterName(id);
     if (!name) return null;
-    const p = world[`posizione.${slug(name).replace(/-/g, "_")}`] as { luogo?: unknown } | undefined;
-    const l = typeof p?.luogo === "string" ? p.luogo : "";
-    return l.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim() || null;
+    return positionIn(world, name).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim() || null;
   }
 
   /**
@@ -2166,8 +2202,7 @@ export class MatchDO extends DurableObject<Env> {
     const name = (id: string) => this.characterName(id) ?? "?";
     const at = (names: string[]) => (clock ? sayTime(timeOf(clock, names)) : "");
     const where = (id: string) => {
-      const p = world[`posizione.${slug(name(id)).replace(/-/g, "_")}`] as { luogo?: unknown } | undefined;
-      return typeof p?.luogo === "string" && p.luogo ? p.luogo : typeof world["scena.luogo"] === "string" ? String(world["scena.luogo"]) : "";
+      return positionIn(world, name(id)) || (typeof world["scena.luogo"] === "string" ? String(world["scena.luogo"]) : "");
     };
     const running = this.runningTurn();
     const seen = new Set<string>();
@@ -2331,7 +2366,7 @@ export class MatchDO extends DurableObject<Env> {
             ? JSON.stringify({ ...out.meta, ...(requests.length ? { roll_requests: requests } : {}), ...(reactions.length ? { reaction_requests: reactions } : {}) })
             : null,
         );
-        for (const [k, v] of later) setWorld(this.sql, k, v, turnId, "archivist");
+        for (const [k, v] of later) this.setPlaced(k, v, turnId, "archivist");
         for (const o of out.outcomes ?? []) this.systemEvent(o.text, o.character_id, { kind: "outcome", ok: o.ok }, turnId);
         const sentences = text.replace(/\s+/g, " ").match(/[^.!?…»]+[.!?…»]+/g) ?? [text];
         this.sql.exec(
@@ -2589,7 +2624,7 @@ export class MatchDO extends DurableObject<Env> {
     const worldAfter: [string, unknown][] = time ? [[CLOCK_KEY, time.clock]] : [];
     if (calm && plan.valutazione.esito !== "rifiuta") {
       if (commits.length) worldAfter.push([BUSY_KEY, going.length ? Object.fromEntries(going.map((c) => [c.id, { name: c.name, what: c.what, where: c.where, until: c.until }])) : null]);
-      for (const c of started) if (c.fresh && c.where) worldAfter.push([`posizione.${slug(c.name).replace(/-/g, "_")}`, { chi: c.name, luogo: c.where, momento: "" }]);
+      for (const c of started) if (c.fresh && c.where) worldAfter.push([positionKey(c.name), { chi: c.name, luogo: c.where, momento: "" }]);
       if (pending) {
         const rest = this.asks().filter((a) => !sharesAsk(a, group));
         if (dice && agreed.length) rest.push({ asks: agreed, others: [], kept: [] });
@@ -4885,7 +4920,7 @@ export class MatchDO extends DurableObject<Env> {
       // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
       for (const op of a.operazioni_stato) {
         if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|orologio|(scopi|usciti_di_scena|impegni|attivita_in_sospeso|agganci)$|piani_png\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
-        setWorld(this.sql, op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
+        this.setPlaced(op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
       }
       // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).
       const pn = this.prepNow();
@@ -6027,7 +6062,7 @@ export class MatchDO extends DurableObject<Env> {
         }
         const value = op.chiave.startsWith("nemici.") ? asEnemy(op.chiave.slice("nemici.".length).replace(/_/g, " "), op.valore) : op.valore;
         if (empty && loadWorld(this.sql)[op.chiave] === undefined) throw new Error(`${op.chiave} non c'è`);
-        setWorld(this.sql, op.chiave, empty ? null : value, turnId, "admin");
+        this.setPlaced(op.chiave, empty ? null : value, turnId, "admin");
         if (op.chiave === COMBAT_KEY && empty) setWorld(this.sql, "scena.combattimento", false, turnId, "admin");
         op.valore = empty ? undefined : value;
         return op.valore === undefined || op.valore === null ? `tolto ${op.chiave}` : `${op.chiave} = ${JSON.stringify(op.valore).slice(0, 200)}`;
@@ -6544,9 +6579,10 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   /** The page's poll. A companion without a trainer, and the admin, look on. */
-  async pkStory(keyHash: string | null, after: number, admin: boolean): Promise<string> {
+  async pkStory(keyHash: string | null, after: number, admin: boolean, last = 0): Promise<string> {
     await this.pkSettings();
-    return JSON.stringify(this.story.view(keyHash === null ? null : this.pk.trainerOf(keyHash), after, admin));
+    const from = last && !after ? this.startOf(last) : 0;
+    return JSON.stringify({ ...this.story.view(keyHash === null ? null : this.pk.trainerOf(keyHash), from ? from - 1 : after, admin), ...(last && !after ? { earlier: this.countBefore(from) } : {}) });
   }
 
   async pkStoryDo(keyHash: string | null, act: StoryAct, after: number, admin: boolean): Promise<string> {

@@ -98,7 +98,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 button { min-height: 40px; }
 .link-btn, .danger-text, .tabs button, .mode-switch button { min-height: 0; }
 .primary, .send-btn { background: var(--accent); color: white; border: 0; border-radius: 8px; padding: 10px 18px; }
-.panel button:not(.link-btn):not(.danger-text):not(.card-btn):not(.primary):not(.roll-item):not(:where(.mode-switch *, .pass-btn)),
+.panel button:not(.link-btn):not(.danger-text):not(.card-btn):not(.primary):not(.roll-item):not(:where(.mode-switch *, .pass-btn, .earlier *)),
 .modal button:not(.card-btn):not(.primary),
 .side-panel button:not(.danger-text):not(.link-btn):not(.primary),
 .panel-head button:not(.link-btn):not(.danger-text) {
@@ -814,8 +814,13 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .roll-outcome.bad { border-color: #c8553d; background: rgb(200 85 61 / .12); color: #f5cfc6; }
 
 /* ---------------------------------------------------------------- the table now (both games) */
-.earlier { align-self: center; background: none; border: 1px solid var(--field-border); color: var(--accent-text); border-radius: 999px; padding: 6px 16px; font-size: 13px; }
-.earlier:hover { border-color: var(--accent); }
+/* A line across the chat with the button in the middle; it never shrinks in the column of the messages. */
+.earlier { flex: none; display: flex; align-items: center; gap: 14px; width: 100%; margin: 2px 0 6px; }
+.earlier::before, .earlier::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.earlier.earlier button { flex: none; display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 36px; margin: 0; padding: 0 8px 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel, transparent); color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; transition: color .15s, border-color .15s; }
+.earlier.earlier button:hover, .earlier.earlier button:focus-visible { color: var(--accent-text); border-color: var(--accent); }
+.earlier.earlier button span { min-width: 24px; padding: 4px 7px; border-radius: 999px; background: var(--line); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
+@media (pointer: coarse) { .earlier.earlier button { min-height: 44px; } }
 .story-banner { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; padding: 10px var(--pad); color: #fff; border-bottom: 1px solid var(--line); background: linear-gradient(100deg, #2a2540, #3b3357); }
 .story-banner strong { font-size: 16px; overflow-wrap: anywhere; }
 .story-banner small { font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -838,7 +843,6 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .long-ask .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pk-story .group-bar, .pk-story .long-ask { margin: 0; }
 .pk-story .group-bar { padding: 0; border: 0; }
-.pk-story .earlier { display: block; margin: 0 auto; }
 .pk-composer-extra { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .hooks { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--field-border); border-radius: 12px; }
 .hooks h4 { margin: 0 0 6px; }

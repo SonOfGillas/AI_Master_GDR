@@ -458,6 +458,11 @@ const listMessages: Handler = async ({ request, env, caller, params }) => {
   const u = new URL(request.url).searchParams;
   const after = Math.max(0, Number(u.get("after") ?? 0) || 0);
   const rollsRev = Math.max(0, Number(u.get("rolls_rev") ?? 0) || 0);
+  // A block of the older ones, and nothing else: both games.
+  const before = Math.max(0, Number(u.get("before") ?? 0) || 0);
+  if (before) return json(await stub.olderMessages(before, Number(u.get("limit") ?? 30) || 30));
+  const last = Math.max(0, Number(u.get("last") ?? 0) || 0);
+  if (last && !after) return json(await stub.latestMessages(last));
   return json(await stub.messages(after, Number(u.get("limit") ?? 100) || 100, rollsRev));
 };
 

@@ -2,11 +2,22 @@
 
 /** The last messages, and never without the Master's last one, where the dice and the questions are. */
 export const RECENT = 15;
+/** How many more at each click on "Messaggi precedenti": never all of them at once. */
+export const STEP = 30;
 export function firstShown(messages, more = 0) {
   const master = messages.findLastIndex((m) => m.role === "master");
   const last = Math.max(0, messages.length - RECENT);
   return Math.max(0, (master < 0 ? last : Math.min(last, master)) - more);
 }
+
+/** What to ask the server for: at the opening only the last ones, then what is new. */
+export const since = (after) => (after ? `after=${after}` : `last=${RECENT}`);
+/**
+ * How many are still on the server before the ones the page has. `res.earlier` counts those before its own first
+ * message: an answer that goes less far back than what is already here says nothing new.
+ */
+export const stillBefore = (now, list, res) =>
+  res.earlier === undefined || (list.length && res.messages.length && res.messages[0].id > list[0].id) ? now : res.earlier;
 
 /** Night, dawn, day or dusk, from "sabato 13 ottobre 1923, ore 17:45". */
 export function lightOf(time) {

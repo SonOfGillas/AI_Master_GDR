@@ -2296,6 +2296,24 @@ describe("God mode", () => {
     expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).not.toContain("<regia>");
   });
 
+  it("the page opens with the last messages only, even where more than two hundred have been written", async () => {
+    const s = await story();
+    await runInDurableObject(s.stub, (_i: MatchDO, st) => {
+      for (let n = 0; n < 230; n++) st.storage.sql.exec("INSERT INTO messages (role, display_name, content, created_at, closed) VALUES (?, 'Ada Ferri', ?, '2026-12-29T10:00:00Z', ?)", n % 2 ? "player" : "master", `Riga ${n}`, n === 225 ? 1 : 0);
+    });
+    const v = (await call("GET", `/matches/${s.m}/pokerole/story?last=15`, undefined, s.a)).data;
+    expect([v.messages.length, v.messages.at(-1).content, v.messages.some((m: any) => m.content === "Riga 225")]).toEqual([15, "Riga 229", false]);
+    expect(v.scene).toBeTruthy();
+    let [left, first, got] = [v.earlier, v.messages[0].id, 15];
+    const total = left + 15;
+    while (left) {
+      const b = (await call("GET", `/matches/${s.m}/messages?before=${first}&limit=100`, undefined, s.a)).data;
+      expect(b.messages.at(-1).id).toBeLessThan(first);
+      [left, first, got] = [b.earlier, b.messages[0].id, got + b.messages.length];
+    }
+    expect([got, total >= 229]).toEqual([total, true]);
+  });
+
   it("is only the admin's; what is not understood can be tried again; plays of a failed turn are not lost", async () => {
     let broken = true;
     const s = await story({ god: () => (broken ? "boh" : ops({ tipo: "adesso", testo: "Si spegne il faro." }, { tipo: "piano", id: "faro", testo: "Il faro resta spento." })), planner: ({ user }) => (broken && user.includes("Busso") ? new Response("no", { status: 400 }) : plan()) });

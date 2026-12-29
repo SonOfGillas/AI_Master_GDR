@@ -9,7 +9,7 @@ import Diary from "./Diary.jsx";
 import Intro from "./Intro.jsx";
 import MemoryPanel from "./MemoryPanel.jsx";
 import RollCard from "./RollCard.jsx";
-import { groupsOf, ownGroup } from "./tableNow.js";
+import { groupsOf, ownGroup, stillBefore } from "./tableNow.js";
 import { BusyNote, GroupBar, LongAsk, PlaceBanner, useRecent } from "./TableNow.jsx";
 
 // Loaded only by who opens a Pokérole match.
@@ -46,25 +46,38 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [chase, setChase] = useState(null);
   const [round, setRound] = useState(null);
   const [now, setNow] = useState(null); // where and when each group is (tableNow.js)
+  const [before, setBefore] = useState(0); // older messages still on the server
+  const listed = useRef([]);
   const lastId = useRef(0);
   const rollsRev = useRef(0);
 
   /** New messages are appended; a roll whose choice changed replaces the one on its message. */
   const merge = useCallback((msgs = [], rolls = [], hidden = []) => {
     if (msgs.length) lastId.current = Math.max(lastId.current, ...msgs.map((m) => m.id));
-    setMessages((prev) => {
+    const join = (prev) => {
       const byMsg = new Map(rolls.map((r) => [r.message_id, r]));
       const gone = new Set(hidden);
       const next = prev.filter((m) => !gone.has(m.id)).map((m) => (byMsg.has(m.id) ? { ...m, roll: byMsg.get(m.id) } : m));
-      return [...next, ...msgs.filter((m) => !next.some((p) => p.id === m.id))];
-    });
+      const known = new Set(next.map((m) => m.id));
+      return [...next, ...msgs.filter((m) => !known.has(m.id))].sort((a, b) => a.id - b.id);
+    };
+    listed.current = join(listed.current);
+    setMessages(listed.current);
   }, []);
+  /** An answer that says how many come before it: at the opening, and with each older block. */
+  const place = useCallback((res) => {
+    const had = listed.current;
+    setBefore((n) => stillBefore(n, had, res));
+    merge(res.messages, res.rolls, res.hidden);
+  }, [merge]);
 
   useEffect(() => {
     setInfo(null);
     lastId.current = 0;
     rollsRev.current = 0;
+    listed.current = [];
     setMessages([]);
+    setBefore(0);
     setTurn(null);
     setCombat(null);
     setChase(null);
@@ -96,7 +109,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         ? await api.messagesAsAdmin(matchId, lastId.current, rollsRev.current)
         : await api.messages(matchId, lastId.current, rollsRev.current);
       rollsRev.current = Math.max(rollsRev.current, res.rolls_rev ?? 0);
-      merge(res.messages, res.rolls, res.hidden);
+      place(res);
       setTurn(res.turn ?? null);
       setCombat(res.combat ?? null);
       setChase(res.chase ?? null);
@@ -105,7 +118,11 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
     } catch {
       /* next poll retries */
     }
-  }, [matchId, spectator, merge]);
+  }, [matchId, spectator, place]);
+  const older = useCallback(async (id) => {
+    const res = await api.older(matchId, id, !spectator);
+    return () => place(res);
+  }, [matchId, spectator, place]);
 
   const mine = seats?.my_character_id ?? null;
   const loadSheet = useCallback(async () => {
@@ -128,19 +145,31 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   // Once the story has begun the Master asks for the rolls (the server refuses the others).
   const lastAsked = [...messages].reverse().find((m) => m.role === "master");
   const started = !!lastAsked;
+  // An undo may take away all that was here: what comes before it is asked for.
+  const first = messages[0]?.id;
+  useEffect(() => {
+    if (before && !started) older(first ?? lastId.current + 1).then((put) => put(), () => {});
+  }, [before, started, first, older]);
   useEffect(() => {
     if (!seats) return;
     poll();
     let n = 0;
+    // A page nobody is looking at asks for nothing; it catches up as soon as it is seen again.
+    const seen = () => document.visibilityState === "visible" && poll();
+    document.addEventListener("visibilitychange", seen);
     const t = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
       poll();
       if (++n % (running ? 4 : 1) === 0) loadSeats();
     }, running ? 1500 : 5000);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", seen);
+    };
   }, [seats === null, poll, running]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     loadSheet();
-  }, [loadSheet, messages.length]);
+  }, [loadSheet, messages.at(-1)?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (seats && !mine && !spectator) setPicking(true);
   }, [seats, mine, spectator]);
@@ -205,7 +234,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         {!spectator && myChar && !myChar.fallen && !picking && <Intro matchId={matchId} who={myChar.id} name={myChar.name} stamp={`${turn?.id ?? ""}/${myChar.entry ?? ""}/${info.match.scenario_id ?? ""}`} onSettled={loadSeats} fail={fail} />}
         {combat && <CombatBar combat={combat} me={myChar} colors={colors} />}
         {!combat && chase && <ChaseBar chase={chase} me={myChar} colors={colors} />}
-        <Transcript messages={messages} colors={colors} mine={spectator ? null : mine} myName={spectator ? null : myChar?.name} matchId={matchId} fail={fail}
+        <Transcript messages={messages} before={before} older={older} colors={colors} mine={spectator ? null : mine} myName={spectator ? null : myChar?.name} matchId={matchId} fail={fail}
           luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null}
           onDecided={(res) => { merge(res.messages, [res.roll]); loadSheet(); poll(); }}
           turn={turn} isAdmin={isAdmin} spectator={spectator}
@@ -287,12 +316,12 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   );
 }
 
-function Transcript({ messages: list, colors, mine, myName, luck, matchId, onDecided, fail, turn, isAdmin, spectator, onTurn }) {
+function Transcript({ messages: list, before, older, colors, mine, myName, luck, matchId, onDecided, fail, turn, isAdmin, spectator, onTurn }) {
   const end = useRef(null);
-  const { shown: messages, earlier } = useRecent(list);
+  const { shown: messages, earlier } = useRecent(list, before, older, fail);
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
-  }, [list.length]);
+  }, [list.at(-1)?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const lastMaster = [...messages].reverse().find((m) => m.role === "master");
   // Undo and regenerate: on the Master's last answer, for whoever played that turn or the admin.
   const canUndo = turn && turn.status === "done" && lastMaster?.turn_id === turn.id && (isAdmin || (!spectator && turn.actor_character_id === mine));

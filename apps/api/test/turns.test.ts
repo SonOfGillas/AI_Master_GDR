@@ -3,7 +3,7 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { scriptedRng } from "../src/dice/rng";
-import { setWorld } from "../src/match/memory";
+import { loadWorld, setWorld } from "../src/match/memory";
 import { startCombat } from "../src/match/combat";
 import type { MatchDO } from "../src/do/match";
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
@@ -2143,6 +2143,46 @@ describe("what takes long, and what the players miss (Riccardo, 29/12/2026)", ()
     expect(user.split("<giocate_in_sospeso>")[1]!.split("</giocate_in_sospeso>")[0]).not.toContain("Leggo tutto il diario");
     expect((await t.world()).impegni).toBeUndefined();
     expect((await t.world()).attivita_in_sospeso).toBeUndefined();
+  });
+
+  it("who has a nickname is where the archivist put them, not with everybody", async () => {
+    const t = await begin();
+    await runInDurableObject(t.stub, (_i: MatchDO, s) => {
+      s.storage.sql.exec("UPDATE messages SET display_name = 'Ada “La Volpe” Ferri' WHERE character_id = ?", t.ada);
+      s.storage.sql.exec("INSERT INTO messages (role, character_id, display_name, content, created_at, turn_id) VALUES ('player', ?, 'Ada “La Volpe” Ferri', 'Vado', '2026-12-29T10:00:00Z', 1)", t.ada);
+      for (const k of Object.keys(loadWorld(s.storage.sql))) if (k.startsWith("posizione.") || k === "scena.presenti") setWorld(s.storage.sql, k, null, null, "admin");
+      setWorld(s.storage.sql, "posizione.ada_ferri", { chi: "Ada “La Volpe” Ferri", luogo: "viale verso Punta Nera" }, null, "archivist");
+      setWorld(s.storage.sql, "posizione.bruno_neri", { chi: "Bruno Neri", luogo: "stazione di Punta Nera" }, null, "archivist");
+    });
+    const groups = (await log(t.m)).table.groups;
+    expect(groups.map((g: any) => [g.place, g.who.length])).toEqual(expect.arrayContaining([["viale verso Punta Nera", 1], ["stazione di Punta Nera", 1]]));
+    expect(groups).toHaveLength(2);
+  });
+
+  it("the page opens with the last messages only, and asks for the older ones a block at a time", async () => {
+    const t = await begin();
+    await runInDurableObject(t.stub, (_i: MatchDO, s) => {
+      for (let n = 0; n < 60; n++) s.storage.sql.exec("INSERT INTO messages (role, display_name, content, created_at, hidden) VALUES (?, 'Ada Ferri', ?, '2026-12-29T10:00:00Z', ?)", n % 3 ? "player" : "master", `Riga ${n}`, n === 50 ? 1 : 0);
+    });
+    const get = async (q: string) => (await call("GET", `/matches/${t.m}/messages?${q}`, undefined, as(KEY_A))).data;
+    const all = (await get("after=0&limit=500")).messages.map((m: any) => m.id);
+    const page = await get("last=15");
+    expect(page.messages.map((m: any) => m.id)).toEqual(all.slice(-15));
+    expect(page).toMatchObject({ earlier: all.length - 15, rolls: [] });
+    expect(page.table).toBeTruthy();
+    const block = await get(`before=${page.messages[0].id}&limit=30`);
+    expect(Object.keys(block).sort()).toEqual(["earlier", "messages"]);
+    expect(block.messages.map((m: any) => m.id)).toEqual(all.slice(-45, -15));
+    expect(block.earlier).toBe(all.length - 45);
+    // What the page has already is not sent again; the page of before still works.
+    expect((await get(`after=${all.at(-1)}&last=15`)).messages).toEqual([]);
+    expect((await get("after=0")).earlier).toBeUndefined();
+    // Never without the Master's last one.
+    await runInDurableObject(t.stub, (_i: MatchDO, s) => {
+      for (let n = 0; n < 20; n++) s.storage.sql.exec("INSERT INTO messages (role, display_name, content, created_at) VALUES ('player', 'Ada Ferri', 'Aspetto', '2026-12-29T10:00:00Z')");
+    });
+    expect((await get("last=15")).messages[0].role).toBe("master");
+    expect((await call("GET", `/matches/${t.m}/messages?before=99`, undefined, as("f".repeat(32)))).status).toBe(403);
   });
 
   it("the answer to one group does not forget what the other has already said", async () => {
