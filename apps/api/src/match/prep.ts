@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import { RescueSchema } from "./hooks";
+import { ROLES, roleOf } from "./stakes";
 
 /** How much of the scenario the preparation reads (tokens): far more than a turn, because it is rare. */
 export const PREP_BUDGET = {
@@ -74,7 +75,7 @@ export const SceneSchema = z.object({
   png: List(z.object({ nome: S(80), vuole: S(300).default(""), reazioni: S(400).default("") }).passthrough(), 6),
   segreti: List(S(300), 6),
   /** For whoever and whatever comes on stage: why, and what makes it fit there and then (onstage.ts). */
-  in_scena: List(z.object({ cosa: S(100), perche: S(200).default(""), coerenza: S(240).default("") }).passthrough(), 8).catch([]),
+  in_scena: List(z.object({ cosa: S(100), ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).default(""), coerenza: S(240).default("") }).passthrough(), 8).catch([]),
   /** Pokérole: wild Pokémon and challengers of the scene. Cthulhu's prompt never asks for them. */
   incontri: List(S(300), 6),
   tiri_probabili: List(S(120), 6),
@@ -130,7 +131,7 @@ export function currentScene(prep: Prep, marked: unknown): Scene {
 
 const bullets = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((x) => `- ${x}`)] : []);
 
-const onStage = (s: Scene) => bullets("Perché è in scena", (s.in_scena ?? []).map((x) => `${x.cosa}: ${[x.perche, x.coerenza].filter(Boolean).join(" Qui e allora: ")}`));
+const onStage = (s: Scene) => bullets("Perché è in scena", (s.in_scena ?? []).map((x) => `${x.cosa}${x.ruolo === "sfondo" ? " (solo sfondo)" : ""}: ${[x.perche, x.coerenza].filter(Boolean).join(" Qui e allora: ")}`));
 
 /** <preparazione> in the Master's prompt: the current scene in full, the others in a line, where to go. */
 export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolean } = {}): string {

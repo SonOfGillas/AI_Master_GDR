@@ -35,7 +35,7 @@ import { lastsText, movesNamed, outsideOf, shown, useText, type Use } from "./ou
 import { ASK_MS, ASKS_A_ROUND, EFFECT_HELP, EFFECTS, effectText, LINE_CHARS, LINES_A_ROUND, MomentSchema, noTalk, riskText, salient, TrySchema, VOICES_A_BATTLE, voicesOf, type Attempt, type Effect, type Talk } from "./banter";
 import { Scale, tooHard, tune, type Tuned } from "./balance";
 import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
-import { documentOf, groundless, outOfNowhere, updateStaged, type Staged } from "../../match/onstage";
+import { backgroundOf, documentOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../../match/onstage";
 import { aimless, idleRoll, mainName, purposesText, sameOne, settled, unprompted, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
 import { called, company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
 import { activeText, boostOf, endLines, leaves, NO_STRETCH, SCENE_HOURS, sceneOver, SHORT, untilText, type Active, type Ended, type Stretch, type Why } from "./scenes";
@@ -969,7 +969,7 @@ export class PokeroleStory {
     if (c) return `in "esiti" manca che cosa comporta il tiro di ${c.who} (${OUTCOME[c.done!.outcome]})${won(c) ? "" : ": un prezzo vero, che si vede nei fatti e resta"}`;
     const mons = players.flatMap((q) => q.team.flatMap((m) => [m.pokemon.nickname, dex.species[m.pokemon.species]?.full_name ?? ""])).filter(Boolean);
     const lost = aimless((p.scena?.presenti ?? []).filter((n) => !this.isPlayer(players, n) && !mons.some((m) => sameOne(m, n)) && !(p.lotta && sameOne(p.lotta.avversario, n))), [...this.get("purposes"), ...p.scopi.map((s) => ({ name: s.nome }))]);
-    return lost.length ? `in "scopi" manca perché ci sono ${lost.join(", ")} e a che cosa portano: scrivilo, o toglili da "presenti" e dai fatti` : null;
+    return lost.length ? `in "scopi" manca perché ci sono ${lost.join(", ")} e a che cosa portano: scrivilo (o "ruolo" "sfondo", se sono solo atmosfera), o toglili da "presenti" e dai fatti` : null;
   }
   private outcomeIn(p: Plan, c: CheckAsk): string {
     return p.esiti.find((e) => samePerson(e.chi, c.who) || samePerson(e.chi, this.nameOf(this.players(), c.trainer)))?.conseguenza ?? (p.esiti.length === 1 && this.get("checks").length === 1 ? p.esiti[0]!.conseguenza : "");
@@ -2024,6 +2024,8 @@ export class PokeroleStory {
     // Who has said something that may take long: not twice, nor while its dice are on the table.
     const able = rolled || resuming || turn.mode === "opening" ? [] : players.filter((p) => plays.some((m) => m.character_id === p.id && !metaOf(m).pass && !metaOf(m).train)).map((p) => ({ id: p.id, name: p.trainer.name }));
     const longIn = (p: Plan) => toAsk(p.attivita_lunga, able, (n) => this.find(players, n)?.id, long, players.filter((x) => !this.taken(x.id)).length);
+    /** Why the plan was asked for again: kept with the turn, for who looks into it. */
+    const again: string[] = [];
     const plan = await askJson(this.h.llm, turn.id, "pk_planner", PLANNER, render(blocks), PlanSchema, { maxTokens: OUT.planner + Math.min(600, Math.max(0, acting.length - 2) * 200), temperature: 0.5 }, (p) => {
       if (longIn(p).length) return null;
       const leader = p.lotta?.gara === "palestra" ? p.lotta.avversario : "";
@@ -2046,12 +2048,14 @@ export class PokeroleStory {
       }
       const done = from === null ? [] : over(endOf(p)).map((c) => c.name);
       const problem = wrong(p, [...new Set([...acting, ...done])], past, rolled) ?? this.badFront(p, players) ?? this.unsettled(p, checks, players, dex) ?? (turn.mode === "opening" ? null : unprompted(p.scopi, this.get("purposes"), p.fatti)) ?? groundless(p.scopi, this.get("purposes"))
+        ?? (turn.mode === "opening" ? null : upstaged(p.scopi, this.get("purposes"), p.fatti, p.invito, [action, ...p.giocate.map((g) => g.fa)].join("\n")))
         ?? (turn.mode === "opening" ? null : outOfNowhere(p.fatti, p.scopi, this.get("purposes"), [action, ...recent.slice(-6), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti.map((e) => e.conseguenza), ...names, ...present, p.lotta?.avversario ?? "", ...hooksForTurn(this.get("drift"))]));
+      if (problem) again.push(problem);
       if (problem || p.lotta || !/\b(accett\p{L}* la (sua )?sfida|pront[oaie] a(lla)? lott\p{L}*)/iu.test(p.invito) || this.get("encounters").some((e) => e.kind === "trainer")) return problem;
       return "qualcuno sfida un allenatore ma \"lotta\" è vuota: compilala, con \"presentazione\" e \"battuta\"";
     });
     if (plan.scena) plan.scena.luogo = onePlace(plan.scena.luogo, plan.dove_sono.flatMap((d) => (d.luogo && this.find(players, d.chi) ? [d.luogo] : [])));
-    this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })), archive: [...new Set(archive.cards.map((c) => c.path))] }), turn.id);
+    this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })), archive: [...new Set(archive.cards.map((c) => c.path))], ...(again.length ? { retried: again } : {}) }), turn.id);
 
     // How long it would take, before it is done: told to who wants it, and to who would be left without anything to do.
     const slow = longIn(plan);
@@ -2362,6 +2366,7 @@ export class PokeroleStory {
   }
 
   private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; acting: string[]; time: { from: number; to: number }; busy: string[]; apart: string[]; voices: Person[] }): Promise<string> {
+    const quiet = backgroundOf(plan.scopi, this.get("purposes"));
     const facts = [
       ...fx.outcomes.map((o) => `- TIRO di ${o.who}, ${o.word}. Questa è la conseguenza, e deve capirsi senza dubbi: ${o.text}`),
       ...plan.fatti.map((f) => `- ${fx.rename(f)}`),
@@ -2390,6 +2395,7 @@ export class PokeroleStory {
         ...(c.apart.length ? [`GRUPPI SEPARATI alla fine del turno. Nel luogo della scena ci sono gli altri; altrove ${c.apart.join("; ")}. Racconta un gruppo alla volta, ognuno nel suo capoverso, che dice subito dove siamo: chi è in un posto non vede e non sente l'altro. Dai a tutti lo stesso spazio e chiudi ogni parte su qualcosa a cui quel gruppo deve rispondere: nessuno resta senza niente da fare.`] : []),
         ...c.busy,
         ...plan.scopi.filter((s) => s.spunto && s.stato !== "via").map((s) => `- Se ${s.nome} parla ai giocatori è per questo, e si capisce da ciò che dice: ${s.spunto}`),
+        quiet.length ? `Solo sfondo (poche parole di passaggio, mai al centro, mai in chiusura): ${quiet.join(", ")}` : "",
         "Che cosa succede:", ...facts,
         plan.dettagli.length ? `Dettagli: ${plan.dettagli.join("; ")}` : "",
         plan.chiusura ? `Situazione aperta alla fine: ${fx.rename(plan.chiusura)}` : "",

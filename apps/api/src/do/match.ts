@@ -54,7 +54,7 @@ import { addMinutes, advance, CLOCK_KEY, minutesBetween, readClock, renderClock,
 import { Intro, startText, type IntroAct, type IntroHost, type Sources } from "../match/intro";
 import { AGENDA, agendasDue, agendasToWorld, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, leaks, type AgendaKind, type NpcPlan } from "../match/npcs";
 import { addForgotten, askAgain, inOrder, ownerOf, untold } from "../match/ladder";
-import { groundless, outOfNowhere, updateStaged, type Staged } from "../match/onstage";
+import { backgroundOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../match/onstage";
 import { aimless, idleRoll, purposesText, settled, updatePurposes, type Purpose, unprompted } from "../match/stakes";
 import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
@@ -2505,10 +2505,11 @@ export class MatchDO extends DurableObject<Env> {
         nothingNew(plan, past, turn.mode === "roll", [...players, ...finishers(plan)]) ?? nobodyActs(plan, npcsHere, npcDone, past),
         plan.valutazione.esito === "rifiuta" && players.length > 1 ? 'agisce più di un giocatore: non rifiutare tutto. "esito" è "procedi", e solo la giocata che non si può fare ha "impossibile" con il motivo; le altre succedono' : null,
         plan.valutazione.esito === "rifiuta" ? null : this.unpledged(plan, pledged),
-        attempt || plan.valutazione.esito === "rifiuta" ? null : ((lost) => (lost.length ? `in "scopi" manca perché ci sono ${lost.join(", ")} e a che cosa portano: scrivilo, o toglili dalla scena` : null))(
+        attempt || plan.valutazione.esito === "rifiuta" ? null : ((lost) => (lost.length ? `in "scopi" manca perché ci sono ${lost.join(", ")} e a che cosa portano: scrivilo (o "ruolo" "sfondo", se sono solo atmosfera), o toglili dalla scena` : null))(
           aimless([...secondary([...plan.png.map((x) => x.nome), ...plan.iniziative.map((x) => x.chi)]), ...arriving(plan)], [...purposes, ...plan.scopi.map((x) => ({ name: x.nome }))])),
         attempt || plan.valutazione.esito === "rifiuta" ? null : unprompted(plan.scopi, purposes, [...plan.battute.map((b) => b.testo), ...plan.iniziative.map((i) => `${i.chi}: ${i.fa}`)]),
         attempt || plan.valutazione.esito === "rifiuta" ? null : groundless(plan.scopi, purposes),
+        attempt || plan.valutazione.esito === "rifiuta" ? null : upstaged(plan.scopi, purposes, [...plan.battute.map((b) => b.testo), ...plan.iniziative.map((i) => `${i.chi}: ${i.fa}`)], plan.richieste_tiro.length ? "" : plan.invito, [action, ...plan.giocate.map((g) => g.fa)].join("\n")),
         attempt || plan.valutazione.esito === "rifiuta" ? null : outOfNowhere([...plan.battute.map((b) => b.testo), ...plan.iniziative.map((i) => `${i.chi}: ${i.fa}`)], plan.scopi, purposes,
           [action, this.recentLines(null, 3000), ...plan.giocate.map((g) => g.cosa_cambia), ...plan.richieste_tiro.flatMap((r) => [r.se_riesce ?? "", r.se_fallisce ?? ""]), ...left.map((x) => x.text), ...ctx.seated.map((x) => x.name), ...plot, ...partyNpcs, hooksForTurn(drift).join(" ")]),
       ].filter(Boolean).join("; ") || null : null;
@@ -2740,7 +2741,7 @@ export class MatchDO extends DurableObject<Env> {
     const showingText = showing.filter((x) => x.description).map((x) => `Testo di «${x.label}» (i giocatori lo leggono nell'immagine: non ricopiarlo, non riassumerlo per intero e non contraddirlo; al massimo cita una frase): ${x.description}`).join("\n");
     // Riccardo, 21/12/2026: the planner picks the length; a new scene always gets the long one.
     if (transition) plan.stile.lunghezza = Math.max(plan.stile.lunghezza, 8);
-    const narratorPlanText = [narratorPlan(plan, outcomes, [...new Set(later.map((g) => g.chi))]), ...stillBusyText(going, sayTime), ...over.map((c) => `- ${c.name} ha finito (${c.what}) e torna in gioco: racconta che cosa ne ha ottenuto.`), transition, showingText].filter(Boolean).join("\n");
+    const narratorPlanText = [narratorPlan(plan, outcomes, [...new Set(later.map((g) => g.chi))], calm ? backgroundOf(plan.scopi, purposes) : []), ...stillBusyText(going, sayTime), ...over.map((c) => `- ${c.name} ha finito (${c.what}) e torna in gioco: racconta che cosa ne ha ottenuto.`), transition, showingText].filter(Boolean).join("\n");
     // Riccardo, 20/12/2026: "TROPPI DIALOGHI durante il combattimento": in a fight the narration is short.
     const narratorUser = (combat.text ? `⚔ SCENA DI ${chaseScene ? "INSEGUIMENTO" : "COMBATTIMENTO"}: SII CONCISO. Una o due righe per ogni azione, di solito intorno alle 70 parole in tutto: una frase breve per ogni combattente che agisce, nell'ordine di <combattimento>. Se agiscono in tanti, una frase per ciascuno: non saltarne nessuno e chiudi sempre la frase. Evita i dialoghi il più possibile: i combattenti agiscono, non parlano. Una battuta breve solo se serve davvero (una resa, una trattativa, la risposta a un PG che parla). Niente descrizioni d'ambiente né di chi non agisce. Racconta colpi mancati e andati a segno e i danni solo come li riporta <dadi>. Se un attacco aspetta ancora il tiro o la reazione di un giocatore, fermati al gesto: non dire se va a segno, se manca o come reagisce il bersaglio. Se il PG che agisce deve ancora tirare, fermati prima dell'esito della sua azione: niente casse che colpiscono, niente parole che convincono. Chiudi con una frase che chiede a ${combat.meta?.waiting ?? "chi agisce"} cosa fa, e a nessun altro.\n\n` : "") + render([
       block(chaseScene ? "inseguimento" : "combattimento", combat.text),
@@ -5476,6 +5477,7 @@ export class MatchDO extends DurableObject<Env> {
 
   /** Admin: something the players have missed comes back, or does not; the next scenes follow (hooks.ts). */
   async decideHook(id: string, decision: "recupera" | "lascia", how: string) {
+    await this.playableGame();
     const next = decide((loadWorld(this.sql)[DRIFT_KEY] as Drift | undefined) ?? NO_DRIFT, id, decision, how);
     if (!next) throw new Error("bad_request: questo aggancio non c'è più");
     setWorld(this.sql, DRIFT_KEY, next, null, "admin");
@@ -5566,7 +5568,7 @@ export class MatchDO extends DurableObject<Env> {
         try {
           text = await this.llm("session_prep", SESSION_PREP_V1.version, SESSION_PREP_V1.text,
             attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Restituiscilo corretto e completo.\n</errore>`,
-            { maxTokens: 20_000, temperature: 0.6, json: true, turnId, reasoning: "medium" });
+            { maxTokens: 24_000, temperature: 0.6, json: true, turnId, reasoning: "medium" });
         } catch (err) {
           // A provider of the router with a smaller window refuses the 500k prompt: once more, with less scenario.
           if (err instanceof LlmError && (err.code === "provider_error" || err.code === "network") && sc.tokens > PREP_BUDGET.fallbackScenario) {

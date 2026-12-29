@@ -3,6 +3,7 @@
 // scene, and plays the party's NPCs. PCs' rolls stay buttons for their players (Luck and pushing).
 
 import { KINDS, kindOf } from "./onstage";
+import { ROLES, roleOf } from "./stakes";
 import { LongSchema } from "./busy";
 import { PlotSchema } from "./hooks";
 import { z } from "zod";
@@ -53,7 +54,7 @@ export const TurnPlanSchema = z.object({
     /** Decided before the dice (stakes.ts; Riccardo, 28/12/2026). `rischio` alone is for the player to read. */
     perche: S(200).optional().catch(undefined), se_riesce: S(300).optional().catch(undefined), se_fallisce: S(300).optional().catch(undefined), rischio: S(140).optional().catch(undefined) }), 8),
   /** Why each secondary person or thing is in the scene, and what it leads to (stakes.ts). For the Master only. */
-  scopi: Each(z.object({ nome: S(80).pipe(z.string().min(1)), tipo: z.preprocess(kindOf, z.enum(KINDS)), perche: S(200).catch("").default(""), /** Why it is here and now (onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players, if they do. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
+  scopi: Each(z.object({ nome: S(80).pipe(z.string().min(1)), tipo: z.preprocess(kindOf, z.enum(KINDS)), /** Of the story, or only background. */ ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).catch("").default(""), /** Why it is here and now (onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players, if they do. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
   /** What takes an hour or more is asked about before it is done (busy.ts). */
   attivita_lunga: LongSchema,
   /** Whether the story moves, and what the players have missed (hooks.ts). */
@@ -295,12 +296,13 @@ const holds = (cond: string, outcomes: CheckOutcomes) => {
 };
 
 /** 11.2: before the narrator, the beats of the branches that did not happen are removed. */
-export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes, later: string[] = []): string {
+export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes, later: string[] = [], background: string[] = []): string {
   const ladder = ladderText(plan.giocate);
   // While a roll is open, the Master's intent and what "may be revealed" would tell its outcome (23/12/2026).
   const waiting = plan.richieste_tiro.length > 0;
   const lines = [
     ...plan.scopi.filter((s) => s.spunto && s.stato !== "via").map((s) => `Se ${s.nome} parla ai PG è per questo, e si capisce da ciò che dice: ${s.spunto}`),
+    background.length ? `Solo sfondo (poche parole di passaggio, mai al centro, mai in chiusura): ${background.join(", ")}` : "",
     !waiting && plan.intento_scena && `Intento della scena: ${plan.intento_scena}`,
     plan.esiti_tiri.length ? `ESITI DEI TIRI (la novità di questo turno: racconta prima questi, chiaramente):\n${plan.esiti_tiri.map((e) => `  · ${e.chi}${e.prova ? `, ${e.prova}` : ""}${e.esito ? `: ${e.esito}` : ""}. Cosa cambia: ${e.cosa_cambia}`).join("\n")}` : "",
     ladder ? `SCALETTA DELLE GIOCATE (succedono in quest'ordine: raccontale tutte, nominando chi le fa, ognuna con la reazione che ottiene):\n${ladder}` : plan.giocate.length ? `COSA CAMBIA CON OGNI GIOCATA (deve vedersi nel racconto):\n${plan.giocate.map((g) => `  · ${g.chi}: ${g.cosa_cambia}`).join("\n")}` : "",

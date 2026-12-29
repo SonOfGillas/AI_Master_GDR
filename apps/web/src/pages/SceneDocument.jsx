@@ -8,11 +8,12 @@ function Entry({ p }) {
       <p className="scene-entry-head">
         <strong>{p.name}</strong>
         {p.kind && <span className="tag">{KIND[p.kind] ?? p.kind}</span>}
+        {p.role === "sfondo" && <span className="tag">Sfondo</span>}
         <small>{[p.place, p.end ? (p.end === "servito" ? "ha fatto la sua parte" : "è uscito di scena") : p.turns === undefined ? "" : p.turns === 0 ? "appena entrato" : p.turns === 1 ? "da 1 turno" : `da ${p.turns} turni`].filter(Boolean).join(" · ")}</small>
       </p>
       <dl>
         {p.why && <><dt>Perché</dt><dd>{end(p.why)}</dd></>}
-        {p.fits !== undefined && <><dt>Qui e adesso</dt><dd className={p.fits ? "" : "muted"}>{p.fits ? end(p.fits) : "Non ancora scritto: il Master deve spiegarlo o toglierlo."}</dd></>}
+        {p.fits !== undefined && (p.fits || p.role !== "sfondo") && <><dt>Qui e adesso</dt><dd className={p.fits ? "" : "muted"}>{p.fits ? end(p.fits) : "Non ancora scritto: il Master deve spiegarlo o toglierlo."}</dd></>}
         {p.cue && <><dt>Parla perché</dt><dd>{end(p.cue)}</dd></>}
         {p.leads && <><dt>Porta a</dt><dd>{end(p.leads)}</dd></>}
       </dl>

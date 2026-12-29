@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { groundless, kindOf, outOfNowhere, updateStaged } from "../src/match/onstage";
-import { purposesText, updatePurposes } from "../src/match/stakes";
+import { backgroundOf, groundless, kindOf, outOfNowhere, updateStaged, upstaged } from "../src/match/onstage";
+import { purposesText, roleOf, unprompted, updatePurposes } from "../src/match/stakes";
 
 const MIRTA = { nome: "Mirta", tipo: "persona" as const, perche: "cerca una lettera caduta in acqua", coerenza: "ogni mattina consegna la posta alle barche", porta_a: "ha visto chi portava le lampade", stato: "aperto" };
 
@@ -43,6 +43,54 @@ describe("the Master's document of the scene", () => {
     const staged = updateStaged([], list, scopi, 6, "Faro");
     expect(staged).toMatchObject([{ name: "Mirta", why: MIRTA.perche, place: "Molo", since: 3, until: 6, end: "servito" }, { name: "Fischio della nave", kind: "evento", place: "Faro", since: 6 }]);
     expect(updateStaged(staged, [], [{ ...scopi[1]! }], 7, "Faro")).toHaveLength(2);
+  });
+
+  describe("what is only background", () => {
+    const CROWD = { nome: "Folla del mercato", tipo: "persona" as const, ruolo: "sfondo" as const, perche: "atmosfera: è giorno di mercato", coerenza: "", porta_a: "", stato: "aperto" };
+    const list = updatePurposes([], { scopi: [CROWD, MIRTA] }, 2, "Piazza");
+
+    it("may be there for the mood, as long as it is written", () => {
+      expect(groundless([CROWD], [])).toBeNull();
+      expect(groundless([{ ...CROWD, perche: "" }], [])).toContain("Folla del mercato");
+      expect(list).toMatchObject([{ name: "Folla del mercato", role: "sfondo" }, { name: "Mirta" }]);
+      const text = purposesText(list, [], () => 9).join("\n");
+      expect(text).toContain("SOLO SFONDO, mai al centro: Folla del mercato (atmosfera: è giorno di mercato).");
+      expect(text).not.toMatch(/Folla[^\n]*(DA 9 TURNI|SENZA COERENZA)/);
+      expect(backgroundOf([], list)).toEqual(["Folla del mercato"]);
+      expect([roleOf("Sfondo"), roleOf("trama"), roleOf(""), roleOf(undefined)]).toEqual(["sfondo", "trama", undefined, undefined]);
+    });
+
+    it("never takes the centre, unless a player turns to it", () => {
+      const talk = ["La folla si apre e qualcuno dice: «Cercate le lampade?»", "Mirta alza la testa."];
+      expect(upstaged([CROWD], [], talk, "", "Guardo Mirta")).toContain("è di sfondo ma parla");
+      expect(upstaged([], list, talk, "", "Guardo Mirta")).toContain("parla");
+      expect(upstaged([CROWD], [], talk, "", "Chiedo alla folla delle lampade")).toBeNull();
+      expect(upstaged([CROWD], [], ["Mirta alza la testa."], "La folla ti guarda. Che cosa fai?", "Guardo Mirta")).toContain("chiude il turno");
+      expect(upstaged([CROWD], [], ["La folla spinge.", "La folla ride.", "Mirta tace."], "", "Guardo Mirta")).toContain("quasi tutto");
+      expect(upstaged([CROWD], [], ["Tra la folla Mirta alza la testa.", "«Era qui», dice al mercato.", "Conta le lettere."], "Mirta aspetta. Che cosa fai?", "Guardo Mirta")).toBeNull();
+      expect(unprompted([CROWD], [], talk)).toBeNull();
+    });
+
+    it("comes into the story only with the reasons of the story", () => {
+      const now = { ...CROWD, ruolo: "trama" as const, perche: "", coerenza: "" };
+      expect(groundless([now], list)).toContain("Folla del mercato");
+      const real = { ...now, perche: "ha visto passare le lampade", coerenza: "vende qui ogni giovedì mattina", porta_a: "indica la strada del molo" };
+      expect(groundless([real], list)).toBeNull();
+      const after = updatePurposes(list, { scopi: [real] }, 6).find((p) => p.name === "Folla del mercato")!;
+      expect(after).toMatchObject({ why: real.perche, fits: real.coerenza, since: 6 });
+      expect(after.role).toBeUndefined();
+    });
+
+    it("leads nowhere any more when it goes back to the background", () => {
+      const back = updatePurposes(list, { scopi: [{ ...MIRTA, ruolo: "sfondo", porta_a: "" }] }, 5).find((p) => p.name === "Mirta");
+      expect(back).toMatchObject({ role: "sfondo", leads: "", since: 2 });
+    });
+
+    it("does not push the story out", () => {
+      const many = updatePurposes(list, { scopi: ["Reti", "Barche", "Gradini", "Lampioni", "Panche"].map((nome) => ({ ...CROWD, nome })) }, 3);
+      expect(many.filter((p) => p.role === "sfondo")).toHaveLength(4);
+      expect(many.some((p) => p.name === "Mirta")).toBe(true);
+    });
   });
 
   it("reads the kind however it is written", () => {

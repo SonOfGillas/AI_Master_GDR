@@ -654,7 +654,11 @@ Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra,
 ### Il documento della scena, in entrambi i giochi
 
 - Il Master tiene un documento suo con tutto ciò che mette in scena: persone, Pokémon di altri, oggetti ed eventi. Per ognuno scrive perché l'ha messo, che cosa nel mondo lo fa trovare proprio lì e proprio in quel momento (`coerenza`), a che cosa porta e, se parla ai giocatori, lo spunto.
-- La domanda di controllo è: «e questo che ci fa qui, adesso?». Atmosfera, caso e «serve alla trama» non sono risposte. Se la risposta non regge, la cosa non entra in scena.
+- Ogni voce ha un `ruolo`: `trama` o `sfondo`.
+- Per ciò che è di trama la domanda di controllo è: «e questo che ci fa qui, adesso?». Atmosfera, caso e «serve alla trama» non sono risposte. Se la risposta non regge, la cosa non entra in scena.
+- Lo sfondo può esserci anche solo per atmosfera: basta scriverlo. Resta di passaggio: non parla per primo ai giocatori, non porta indizi, non chiude il turno. Se un giocatore si rivolge a lui, risponde con semplicità.
+- Una cosa di sfondo diventa di trama solo se il Master lo decide e scrive la voce intera. Non ha la scadenza dei 4 turni, e il documento tiene solo le ultime 4.
+- Il server fa riscrivere il piano se lo sfondo parla senza che nessuno l'abbia interpellato, chiude il turno o lo occupa quasi tutto (`upstaged`). Chi scrive il racconto riceve l'elenco di ciò che è solo sfondo.
 - Vale anche per i personaggi della trama, quando entrano. Restano fuori i dettagli di sfondo e, in Call of Cthulhu, i PNG del party.
 - Il server controlla il piano (`match/onstage.ts`): voci senza motivo o senza coerenza, eventi che arrivano dal nulla, figure viste ma mai spiegate. Se manca qualcosa il piano si riscrive, una volta sola. Ciò che resta senza coerenza viene richiesto al turno dopo, oppure esce di scena.
 - Anche la preparazione della sessione lo scrive in anticipo per ogni scena (`in_scena`).

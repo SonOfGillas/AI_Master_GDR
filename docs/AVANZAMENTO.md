@@ -1869,6 +1869,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - Gruppi separati: ognuno con scena, orologio e risposte sue, e la parola che passa dall'uno all'altro. In Pokérole prima c'era un solo orologio e un solo racconto.
 - Agganci persi, con la decisione del Master o dell'admin. Uno spunto per ogni PNG che parla ai giocatori.
 - Documento segreto della scena: motivo e coerenza di ogni persona, Pokémon, oggetto ed evento, controllati dal server e visibili solo all'admin.
+- Ruolo di sfondo: persone, oggetti ed eventi messi solo per atmosfera, dichiarati nel documento e mai al centro della scena.
 - Pagina: interruttore e «Non faccio nulla» uguali nei due giochi, fascia con luogo e ora in Call of Cthulhu, barra dei gruppi, messaggi vecchi nascosti.
 - `PLANNER_TAIL_V20`, `SESSION_PREP_V4`, `PK_PLANNER_V16`, `PK_NARRATOR_V9`, `PK_SESSION_PREP_V4`.
 - Corretto in Call of Cthulhu: la risposta a un gruppo faceva dimenticare la giocata o il tiro dell'altro; ciò che si otteneva da una cosa lunga poteva non essere raccontato.
