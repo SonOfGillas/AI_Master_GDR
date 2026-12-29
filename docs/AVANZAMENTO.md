@@ -1885,7 +1885,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** fasi da 1 a 6 fatte. Le prime cinque sono online dal 29/12/2026 (versioni `a0b655ba`, `fdf20a4f` con le descrizioni corrette, `a52fbb4e` con le fasi 4 e 5). La 6 non è online.
+**Stato:** fasi da 1 a 6 fatte e online dal 29/12/2026 (versioni `a0b655ba`, `fdf20a4f` con le descrizioni corrette, `a52fbb4e` con le fasi 4 e 5, `789d57c3` con la 6).
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1967,7 +1967,7 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 
 ### Fase 6: la storia di Pokérole per ID
 
-**Stato:** fatta e provata in locale. Non è online.
+**Stato:** API pubblicata il 29/12/2026 (versione `789d57c3`). La partita di Pokérole in corso si è convertita da sola con le 50 copie per l'annulla: storia e pagina identiche a prima, nessun ID perso; sulla mappa una persona scritta in due modi ora compare una volta sola.
 
 - Le persone della storia sono salvate per ID: schede dei PNG, volti, avversari già affrontati, chi non si arrende mai, presenti, scopi, sfidanti, gente vista sulla mappa, Pokémon altrui visti usare mosse. La traduzione sta in `games/pokerole/ids.ts` e passa dall'unica porta di lettura e scrittura della storia (`story.ts`): il resto del codice, la pagina, la God mode e i prompt leggono nomi.
 - Ciò che segue il nome resta: «Orsola, la guardiana» è l'ID di Orsola più la descrizione.
