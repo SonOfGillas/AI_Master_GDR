@@ -1863,7 +1863,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## Tempo, gruppi separati e agganci persi, in entrambi i giochi (29/12/2026)
 
-**Stato:** fatto e provato in locale. API pubblicata il 29/12/2026 (versioni `f79c5e2e` e, con messaggi a blocchi e gruppi corretti, `67dedf90`). La pagina arriva con il push. Regole nel capitolo 28 di `PIANO_POKEROLE.md`.
+**Stato:** fatto e provato in locale. API pubblicata il 29/12/2026 (versioni `f79c5e2e` e, con messaggi a blocchi e gruppi corretti, `67dedf90`; con le conseguenze dei tiri nascoste e la chat bloccata per chi non è in scena, `bc9f79e3`). La pagina arriva con il push. Regole nel capitolo 28 di `PIANO_POKEROLE.md`.
 
 - Cose lunghe: quanto durano, conferma, che cosa fanno gli altri intanto. Allenamenti diversi nella stessa seduta.
 - Gruppi separati: ognuno con scena, orologio e risposte sue, e la parola che passa dall'uno all'altro. In Pokérole prima c'era un solo orologio e un solo racconto.
