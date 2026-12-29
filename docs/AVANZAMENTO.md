@@ -1871,6 +1871,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - Documento segreto della scena: motivo e coerenza di ogni persona, Pokémon, oggetto ed evento, controllati dal server e visibili solo all'admin.
 - Messaggi a blocchi: la pagina chiede solo gli ultimi 15 e poi 30 per ogni clic su «Messaggi precedenti»; in Call of Cthulhu, se è nascosta, non chiede nulla.
 - Gruppi separati: la posizione di chi ha un soprannome nel nome si trova comunque (`match/whereabouts.ts`). Prima risultava sconosciuta e univa i gruppi.
+- Gruppi separati: gioca sempre un gruppo per volta. In parità (stessa ora, stesso ultimo turno) gioca quello a cui il Master ha appena fatto la domanda. Prima giocava chi scriveva per primo.
 - Ruolo di sfondo: persone, oggetti ed eventi messi solo per atmosfera, dichiarati nel documento e mai al centro della scena.
 - Pagina: interruttore e «Non faccio nulla» uguali nei due giochi, fascia con luogo e ora in Call of Cthulhu, barra dei gruppi, messaggi vecchi nascosti.
 - `PLANNER_TAIL_V20`, `SESSION_PREP_V4`, `PK_PLANNER_V16`, `PK_NARRATOR_V9`, `PK_SESSION_PREP_V4`.

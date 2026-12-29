@@ -2145,6 +2145,25 @@ describe("what takes long, and what the players miss (Riccardo, 29/12/2026)", ()
     expect((await t.world()).attivita_in_sospeso).toBeUndefined();
   });
 
+  it("divided at the same hour, the group the Master has just asked plays first; the other is kept for its turn", async () => {
+    const t = await begin();
+    await runInDurableObject(t.stub, (_i: MatchDO, s) => {
+      setWorld(s.storage.sql, "scena.presenti", null, null, "admin");
+      setWorld(s.storage.sql, "posizione.ada_ferri", { chi: "Ada Ferri", luogo: "Faro" }, null, "admin");
+      setWorld(s.storage.sql, "posizione.bruno_neri", { chi: "Bruno Neri", luogo: "Osteria" }, null, "admin");
+      s.storage.sql.exec("UPDATE messages SET content = 'Ada sale al faro.' || char(10) || char(10) || 'Bruno resta sulla porta. Che cosa fai?' WHERE role = 'master'");
+    });
+    expect((await log(t.m)).table.groups.map((g: any) => [g.place, g.playing])).toEqual([["Faro", false], ["Osteria", true]]);
+    const calls = mockLlm({ archivist: quiet, planner: none, narrator: "L'oste alza gli occhi. Che cosa fai?" });
+    expect((await say(t.m, "Salgo in cima")).data.turn?.status).not.toBe("running");
+    expect(calls).toHaveLength(0);
+    await say(t.m, "Entro nell'osteria", KEY_B);
+    await drainJobs(t.stub);
+    // Bruno's answer, and then Ada's own, that was waiting.
+    const told = (await log(t.m)).messages.filter((m: any) => m.role === "master").slice(-2);
+    expect(told.map((m: any) => m.meta.scene_for)).toEqual([["Bruno Neri"], ["Ada Ferri"]]);
+  });
+
   it("who has a nickname is where the archivist put them, not with everybody", async () => {
     const t = await begin();
     await runInDurableObject(t.stub, (_i: MatchDO, s) => {
@@ -2190,10 +2209,11 @@ describe("what takes long, and what the players miss (Riccardo, 29/12/2026)", ()
     await runInDurableObject(t.stub, (_i: MatchDO, s) => {
       setWorld(s.storage.sql, "posizione.ada_ferri", { chi: "Ada Ferri", luogo: "Faro" }, null, "admin");
       setWorld(s.storage.sql, "posizione.bruno_neri", { chi: "Bruno Neri", luogo: "Osteria" }, null, "admin");
+      s.storage.sql.exec("UPDATE messages SET content = 'Il faro è buio. Che cosa fa Bruno?' WHERE role = 'master'");
     });
     let p = await log(t.m);
-    expect(p.table.groups).toMatchObject([{ place: "Faro", playing: true }, { place: "Osteria", playing: true }]);
-    // Bruno's play waits for his dice: it is nobody else's business.
+    expect(p.table.groups).toMatchObject([{ place: "Faro", playing: false }, { place: "Osteria", playing: true }]);
+    // One group at a time: while Bruno has dice to throw, what Ada says is kept.
     const roll = { ...none, richieste_tiro: [{ chi: "Bruno Neri", prova: "Stealth", se_riesce: "ruba la chiave dal bancone", se_fallisce: "l'oste gli afferra il polso" }] };
     mockLlm({ archivist: quiet, planner: roll, narrator: "Bruno allunga la mano. Che cosa fai?" });
     await say(t.m, "Allungo la mano verso il bancone", KEY_B);
@@ -2203,15 +2223,31 @@ describe("what takes long, and what the players miss (Riccardo, 29/12/2026)", ()
     expect(p.messages.at(-1).meta.scene_for).toEqual(["Bruno Neri"]);
     await say(t.m, "Salgo in cima");
     await drainJobs(t.stub);
-    expect(planners(calls)).toHaveLength(1);
-    expect(planners(calls)[0]).toContain("Salgo in cima");
-    expect(planners(calls)[0]).not.toContain("(ha tirato: raccontala adesso");
-    // He rolls afterwards, and his play is still there.
-    const after = mockLlm({ archivist: quiet, planner: none, narrator: "Bruno ha la chiave. Che cosa fai?" });
+    expect(planners(calls)).toHaveLength(0);
+    expect((await log(t.m)).table.groups).toMatchObject([{ place: "Faro", playing: false }, { place: "Osteria", playing: true }]);
+    // He rolls: his answer first, with his play still there, and then hers.
+    const after = mockLlm({ archivist: quiet, planner: none, narrator: "Il vento gira. Che cosa fai?" });
     const dice = (await say(t.m, "/roll Stealth", KEY_B)).data.messages[0].roll;
     if (dice.status === "pending") await call("POST", `/matches/${t.m}/rolls/${dice.id}`, { choice: "accept" }, as(KEY_B));
     await drainJobs(t.stub);
     expect(planners(after)[0]).toMatch(/Bruno Neri: Allungo la mano verso il bancone\n {2}\(ha tirato/);
+    expect(planners(after).at(-1)).toContain("Salgo in cima");
+    expect(planners(after).at(-1)).not.toContain("(ha tirato: raccontala adesso");
+  });
+
+  it("a group that does nothing does not leave the other waiting for ever", async () => {
+    const t = await begin();
+    await runInDurableObject(t.stub, (_i: MatchDO, s) => {
+      setWorld(s.storage.sql, "posizione.ada_ferri", { chi: "Ada Ferri", luogo: "Faro" }, null, "admin");
+      setWorld(s.storage.sql, "posizione.bruno_neri", { chi: "Bruno Neri", luogo: "Osteria" }, null, "admin");
+    });
+    const calls = mockLlm({ archivist: quiet, planner: none, narrator: "Il vento gira. Che cosa fai?" });
+    await say(t.m, "Ordino da bere", KEY_B);
+    expect(planners(calls)).toHaveLength(0);
+    await call("POST", `/matches/${t.m}/messages`, { content: "", mode: "pass" }, as(KEY_A));
+    await drainJobs(t.stub);
+    const told = (await log(t.m)).messages.filter((m: any) => m.role === "master").slice(-2);
+    expect(told.map((m: any) => m.meta.scene_for)).toEqual([["Ada Ferri"], ["Bruno Neri"]]);
   });
 
   it("nobody starts talking without a reason; what is missed is flagged and decided by the admin too", async () => {

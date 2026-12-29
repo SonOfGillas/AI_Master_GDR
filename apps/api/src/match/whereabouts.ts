@@ -7,7 +7,7 @@ import { slug } from "../sheets/template";
 const PREFIX = "posizione.";
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 /** Without what is in quotes or brackets: a nickname is not always written. */
-const bare = (s: string) => norm(s.replace(/[“"«][^”"»]*[”"»]|\([^)]*\)/g, " "));
+export const bare = (s: string) => norm(s.replace(/[“"«][^”"»]*[”"»]|\([^)]*\)/g, " "));
 
 export const positionKey = (name: string) => `${PREFIX}${slug(name).replace(/-/g, "_")}`;
 

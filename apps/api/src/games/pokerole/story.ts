@@ -2,7 +2,7 @@ import { newId } from "../../auth";
 import { block, render, type Block } from "../../context/budget";
 import { andList, askText, busyText, readAnswer, sayLong, stillBusyText, toAsk, type Busy, type Commitment, type LongAsk } from "../../match/busy";
 import { hooksForTurn, afterTurn, decide, NO_DRIFT, type Drift } from "../../match/hooks";
-import { nextGroups, otherGroupsText } from "../../match/alternate";
+import { askedGroup, nextGroup, otherGroupsText } from "../../match/alternate";
 import { join, newScene, onePlace, sameSpot, type Scene, type Side, type Stage, type Word } from "./sides";
 import { startText, type Start } from "../../match/intro";
 import { leaks, safeInvite, withInvite } from "../../match/npcs";
@@ -357,8 +357,10 @@ export class PokeroleStory {
   private withWord() {
     const all = this.parties();
     if (all.length < 2) return all;
-    const next = nextGroups(all.map((g, i) => ({ key: String(i), time: g.time, last: g.last, row: g.row })));
-    return all.filter((_, i) => next.includes(String(i)));
+    const told = this.sql.exec<{ content: string; meta_json: string | null }>("SELECT content, meta_json FROM messages WHERE role = 'master' AND hidden = 0 AND closed = 0 ORDER BY id DESC LIMIT 1").toArray()[0];
+    const asked = askedGroup(told && { content: told.content, scene_for: told.meta_json ? (JSON.parse(told.meta_json) as Meta).scene_for : undefined }, all.map((g) => g.who.map((p) => p.trainer.name)));
+    const next = nextGroup(all.map((g, i) => ({ key: String(i), time: g.time, last: g.last, row: g.row, asked: i === asked })));
+    return all.filter((_, i) => next === String(i));
   }
 
   /** After a turn: who has gone elsewhere gets a scene, who has met is together again. `elsewhere`: by trainer. */

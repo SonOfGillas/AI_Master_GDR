@@ -640,7 +640,7 @@ Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra,
 ### Gruppi separati
 
 - Ogni gruppo ha la sua scena, il suo orologio e le sue risposte (`sides.ts`). Il turno in cui ci si divide li racconta tutti; da lì in poi ognuno ha turni suoi.
-- La parola va a chi è più indietro con l'ora. Fino a 10 minuti di differenza conta chi ha avuto risposta meno di recente. Nessun gruppo ha più di tre turni di fila (`match/alternate.ts`, la stessa regola di Call of Cthulhu).
+- La parola va a chi è più indietro con l'ora. Fino a 10 minuti di differenza conta chi ha avuto risposta meno di recente. Gioca sempre un gruppo solo. A parità, tocca a quello a cui il Master ha appena fatto la domanda. Chi deve ancora tirare i dadi finisce prima. Se tutto il gruppo passa, il suo tempo scorre e la parola va avanti. Nessun gruppo ha più di tre turni di fila (`match/alternate.ts`, la stessa regola di Call of Cthulhu).
 - Chi aspetta può già scrivere: riceve la risposta appena tocca al suo gruppo. «Non faccio nulla» porta il gruppo all'ora dell'altro e gli passa la parola.
 - Il Master non racconta a un gruppo ciò che fa o scopre l'altro. Chi si ritrova nello stesso posto torna insieme, all'ora di chi è più avanti.
 - Limite: durante i tiri, una lotta o un concorso di un gruppo, l'altro può scrivere ma aspetta che finiscano.

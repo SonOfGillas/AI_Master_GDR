@@ -47,7 +47,7 @@ import {
   LENGTH_LIMIT, NARRATOR, PLANNER, PLAN_MODES, autoNeedsPlanner, effectApplies, narratorPlan, parseTurnPlan, pickConstraints, placeWords, renderConstraints, renderPresence, samePlace,
   type CheckOutcomes, type Constraints, type PlanMode, type TurnPlan,
 } from "../match/planner";
-import { nextGroups, otherGroupsText } from "../match/alternate";
+import { askedGroup, nextGroup, otherGroupsText } from "../match/alternate";
 import { adrift, afterTurn, decide, hooksForPrep, hooksForTurn, NO_DRIFT, rescued, RESCUE_GAP, RESCUE_TASK, type Drift } from "../match/hooks";
 import { askText, busyText, readAnswer, sayLong, stillBusyText, toAsk, type Busy, type Commitment, type LongAsk } from "../match/busy";
 import { addMinutes, advance, CLOCK_KEY, minutesBetween, readClock, renderClock, renderSpan, sayPassed, sayTime, takeTimeLine, timeOf } from "../match/clock";
@@ -1952,8 +1952,12 @@ export class MatchDO extends DurableObject<Env> {
     });
   }
 
-  /** A divided party: whose word it is (alternate.ts). Everyone's, when there is one group. */
-  private withWord(parties: string[][]): string[][] {
+  /** A divided party: the one group whose word it is (alternate.ts). Everyone's, when there is one group. */
+  private withWord(all: string[][]): string[][] {
+    if (all.length < 2) return all;
+    // Whoever still has dice to throw ends that first: the others wait.
+    const dice = all.filter((g) => this.roundOf(g).asked);
+    const parties = dice.length ? dice : all;
     if (parties.length < 2) return parties;
     const clock = readClock(loadWorld(this.sql));
     // Who has played in each of the latest turns.
@@ -1962,13 +1966,16 @@ export class MatchDO extends DurableObject<Env> {
     ).toArray();
     const ids = [...new Set(turns.map((x) => x.t))];
     const played = (g: string[], t: number) => turns.some((x) => x.t === t && g.includes(x.c));
-    const next = nextGroups(parties.map((g, i) => {
+    const told = this.sql.exec<{ content: string; meta_json: string | null }>("SELECT content, meta_json FROM messages WHERE id = ?", this.lastMasterId()).toArray()[0];
+    const asked = askedGroup(told && { content: told.content, scene_for: told.meta_json ? (JSON.parse(told.meta_json) as { scene_for?: string[] }).scene_for : undefined },
+      parties.map((g) => g.map((id) => this.characterName(id) ?? "")));
+    const next = nextGroup(parties.map((g, i) => {
       // A turn they were in together belongs to nobody.
       const own = (t: number) => played(g, t) && !parties.some((o) => o !== g && played(o, t));
       const stop = ids.findIndex((t) => !own(t));
-      return { key: String(i), time: clock ? minutesBetween("1900-01-01T00:00", timeOf(clock, g.map((id) => this.characterName(id) ?? ""))) : 0, last: ids.find((t) => played(g, t)) ?? 0, row: stop < 0 ? ids.length : stop };
+      return { key: String(i), time: clock ? minutesBetween("1900-01-01T00:00", timeOf(clock, g.map((id) => this.characterName(id) ?? ""))) : 0, last: ids.find((t) => played(g, t)) ?? 0, row: stop < 0 ? ids.length : stop, asked: i === asked };
     }));
-    return parties.filter((_, i) => next.includes(String(i)));
+    return parties.filter((_, i) => next === String(i));
   }
 
   /** The word has passed: a group that had already said everything gets its answer. */
@@ -2123,7 +2130,9 @@ export class MatchDO extends DurableObject<Env> {
     // Everyone of the group chose "Non faccio nulla" (Riccardo, 20/12/2026): the story does not move, and
     // the Master is not called. The round starts again.
     // With somebody at something long, or a play that has had no answer yet, to wait is a play too: the time passes.
-    const goesOn = !!r.long?.asks.some((x) => x.yes) || !!r.long?.kept.length || this.playingPcIds().some((id) => this.busyNow(id));
+    const goesOn = !!r.long?.asks.some((x) => x.yes) || !!r.long?.kept.length || this.playingPcIds().some((id) => this.busyNow(id))
+      // With another group elsewhere too: their hour passes, and the word goes on.
+      || this.parties().length > 1;
     if (r.said.length && !r.rolled.length && !goesOn && r.said.every((m) => isPass(m.meta_json))) {
       for (const m of r.said) this.sql.exec("UPDATE messages SET closed = 1 WHERE id = ?", m.id);
       const names = [...new Set(r.said.map((m) => this.characterName(m.character_id) ?? "?"))];

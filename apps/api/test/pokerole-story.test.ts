@@ -1473,8 +1473,8 @@ describe("growing in a match", () => {
     expect(v.groups).toMatchObject([{ place: "Molo di Punta Nera" }, { place: "La grotta delle lampade", who: [{ name: "Bruno Neri", me: true }] }]);
     expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("GRUPPI SEPARATI");
     expect(v.scene.place).toBe("La grotta delle lampade");
-    // Either may go on. Ada does: her own answer, for her only, and only her time passes.
-    expect(v.round.waiting).toEqual(["Ada Ferri", "Bruno Neri"]);
+    // One at a time, even with nothing between them. Ada: her own answer, for her only, and only her time passes.
+    expect(v.round.waiting).toEqual(["Ada Ferri"]);
     const hour = v.scene.hour;
     who = ["Ada Ferri"];
     next = { minuti: 40 };
