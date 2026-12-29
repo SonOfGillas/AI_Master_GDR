@@ -334,11 +334,11 @@ export const SESSION_HOURS = 2;
 export const SESSION_WILL = 2;
 export const HARDEST = 5;
 
-export interface Drill { id: string; dice: number; minus: number; gap: 0 | 1 | 2 }
+/** Each has its own exercise and difficulty (Riccardo, 29/12/2026; rulebook p. 109 asks one task of each Pokémon). */
+export interface Drill { id: string; dice: number; minus: number; gap: 0 | 1 | 2; difficulty: number }
 export interface Session {
-  difficulty: number;
   /** Each one tries the task, twice at most. */
-  tries: { id: string; rolls: number[][]; ok: boolean; points: number }[];
+  tries: { id: string; difficulty: number; rolls: number[][]; ok: boolean; points: number }[];
   /** null: nobody made it, the session ends there. */
   coach: { rolled: number[]; net: number } | null;
 }
@@ -347,7 +347,8 @@ const good = (dice: number[]) => dice.filter((x) => x >= 4).length;
 /** Chance to do a task in one of its two tries. */
 export const drillChance = (d: Pick<Drill, "dice" | "minus">, difficulty: number) => 1 - (1 - atLeast(d.dice, difficulty + d.minus)) ** 2;
 
-export function trainTogether(drills: Drill[], coach: number, difficulty: number, rng: () => number): Session {
+/** All together, in the same two hours: the trainer rolls once for everybody, and each adds its own difficulty. */
+export function trainTogether(drills: Drill[], coach: number, rng: () => number): Session {
   const dice = (n: number) => Array.from({ length: Math.max(1, n) }, () => 1 + Math.floor(rng() * 6));
   const tries = drills.map((d) => {
     const rolls: number[][] = [];
@@ -355,15 +356,15 @@ export function trainTogether(drills: Drill[], coach: number, difficulty: number
     while (!ok && rolls.length < 2) {
       const r = dice(d.dice);
       rolls.push(r);
-      ok = Math.max(0, good(r) - d.minus) >= difficulty;
+      ok = Math.max(0, good(r) - d.minus) >= d.difficulty;
     }
-    return { id: d.id, rolls, ok, points: 0 };
+    return { id: d.id, difficulty: d.difficulty, rolls, ok, points: 0 };
   });
-  if (!tries.some((t) => t.ok)) return { difficulty, tries, coach: null };
+  if (!tries.some((t) => t.ok)) return { tries, coach: null };
   const rolled = dice(coach);
   const net = good(rolled);
-  for (const [i, t] of tries.entries()) if (t.ok) t.points = Math.floor((net + difficulty) / (drills[i]!.gap === 1 ? 2 : 1));
-  return { difficulty, tries, coach: { rolled, net } };
+  for (const [i, t] of tries.entries()) if (t.ok) t.points = Math.floor((net + t.difficulty) / (drills[i]!.gap === 1 ? 2 : 1));
+  return { tries, coach: { rolled, net } };
 }
 
 // ---------- the trainer ----------

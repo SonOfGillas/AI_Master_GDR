@@ -22,7 +22,11 @@ export function statusText(v) {
   if (r.phase === "tiri") return r.me ? "" : `Si aspetta il tiro di ${names}.`;
   if (r.phase === "concorso") return r.me ? "" : `La storia aspetta il concorso: manca ${names}.`;
   if (r.phase === "lotta") return r.me ? "" : `La storia aspetta la lotta di ${names}.`;
+  if (r.phase === "tempo") return r.me ? "" : `Si aspetta ${names}: è una cosa lunga.`;
   if (r.me) return r.waiting.length > 1 && r.declared.length ? `Tocca a te. Hanno già scritto: ${list(r.declared)}.` : "Tocca a te: che cosa fai?";
+  // Another group has the word: mine can write in the meantime.
+  if (v.busy) return `Si aspetta ${names}.`;
+  if (r.spoken === false) return `Adesso tocca a ${names}. Se vuoi, puoi già scrivere.`;
   return `Hai già scritto. Si aspetta ${names}.`;
 }
 

@@ -1,3 +1,4 @@
+import { SceneDocument } from "./SceneDocument.jsx";
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api.js";
@@ -87,7 +88,48 @@ const MEM_HINT = {
 };
 
 const TRIGGER_IT = { inizio: "inizio della partita", nuova_sessione: "nuova sessione", scene_finite: "scene preparate finite", fuori_piano: "giocatori fuori dal piano", admin: "a mano",
-  fronte: "un orologio è avanzato", periodico: "aggiornamento periodico", lungo_termine: "nuovo master plan" };
+  fronte: "un orologio è avanzato", periodico: "aggiornamento periodico", aggancio: "i giocatori perdevano il filo", lungo_termine: "nuovo master plan" };
+
+const HOOK_IT = { perso: "da decidere", recupera: "si recupera", lascia: "perso per sempre", recuperato: "recuperato" };
+
+/**
+ * What the players have missed (Riccardo, 29/12/2026: "devo decidere se fargliele recuperare e come"): the Master
+ * decides, and here the admin can decide otherwise. The next scenes follow.
+ */
+export function Hooks({ drift, onDecide }) {
+  const [edit, setEdit] = useState(null); // { id, how }
+  if (!drift || (!drift.hooks.length && !drift.still && !drift.push)) return null;
+  const decide = async (id, decision) => {
+    await onDecide(id, decision, edit.how);
+    setEdit(null);
+  };
+  return (
+    <section className="hooks" aria-label="Il filo della storia">
+      <h4>Il filo della storia</h4>
+      {drift.still > 0 && <p className="muted">La storia non fa un passo da {drift.still === 1 ? "un turno" : `${drift.still} turni`}. Dopo quattro il Master ripensa le scene da solo.</p>}
+      {drift.push && <p><strong>Sta per succedere:</strong> {drift.push}</p>}
+      {drift.hooks.length > 0 && <p className="muted">Che cosa hanno perso i giocatori. Decide il Master, ma puoi cambiare tu: le prossime scene ne tengono conto.</p>}
+      <ul>
+        {drift.hooks.map((h) => (
+          <li key={h.id}>
+            <p>{h.what} <span className={`tag ${h.state === "recuperato" ? "ok" : h.state === "perso" ? "warn" : ""}`}>{HOOK_IT[h.state]}{h.by === "admin" ? ", deciso da te" : ""}</span></p>
+            {h.how && <p className="muted">{h.state === "lascia" ? "Conseguenza" : "Come"}: {h.how}</p>}
+            {edit?.id === h.id ? (
+              <>
+                <textarea rows={2} maxLength={400} value={edit.how} aria-label="Come" onChange={(e) => setEdit({ ...edit, how: e.target.value })} placeholder="Facoltativo: come torna, o che cosa succede perché l'hanno perso" />
+                <div className="row-actions">
+                  <button className="primary" onClick={() => decide(h.id, "recupera")}>Fallo recuperare</button>
+                  <button onClick={() => decide(h.id, "lascia")}>Resta perso</button>
+                  <button className="link-btn" onClick={() => setEdit(null)}>Annulla</button>
+                </div>
+              </>
+            ) : h.state !== "recuperato" && <button className="link-btn" onClick={() => setEdit({ id: h.id, how: h.how })}>Decidi tu</button>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /**
  * Session preparation (Riccardo, 20/12/2026): the scenes the Master planned before the session, the one
@@ -123,6 +165,8 @@ export function SessionPrep({ mem, fail, refreshKey }) {
         dopo ore di pausa, quando le scene preparate finiscono o i giocatori escono dal piano; oppure qui, a mano.
       </p>
       {v.pending && <p className="prep-pending"><span className="dots"><i /><i /><i /></span> Il Master sta preparando la sessione ({TRIGGER_IT[v.pending] ?? v.pending})…</p>}
+      {/* In Pokérole the page has its own list, from the story. */}
+      <Hooks drift={v.drift} onDecide={(id, decision, how) => mem.decideHook(id, decision, how).then(setV, fail)} />
       {v.error && !v.pending && <p className="danger-text">Ultima preparazione non riuscita: {v.error}</p>}
       {p ? (
         <>
@@ -373,15 +417,10 @@ function World({ view, run, mem }) {
   };
   return (
     <div>
-      {view.world.scopi?.length > 0 && (
-        <>
-          <h4>Perché è in scena</h4>
-          <ul>{view.world.scopi.map((p) => <li key={p.name}><strong>{p.name}</strong>: {p.why} Porta a: {p.leads}</li>)}</ul>
-        </>
-      )}
+      <SceneDocument now={view.world.scopi ?? []} before={[...(view.world.usciti_di_scena ?? [])].reverse()} />
       <table className="kv">
         <tbody>
-          {Object.entries(view.world).filter(([k]) => k !== "scopi").map(([k, v]) => (
+          {Object.entries(view.world).filter(([k]) => !["scopi", "usciti_di_scena", "impegni", "attivita_in_sospeso", "agganci"].includes(k)).map(([k, v]) => (
             <tr key={k}>
               <td><code>{k}</code></td>
               <td>{typeof v === "string" ? v : JSON.stringify(v)}</td>

@@ -1,5 +1,9 @@
 import { newId } from "../../auth";
 import { block, render, type Block } from "../../context/budget";
+import { andList, askText, busyText, readAnswer, sayLong, stillBusyText, toAsk, type Busy, type Commitment, type LongAsk } from "../../match/busy";
+import { hooksForTurn, afterTurn, decide, NO_DRIFT, type Drift } from "../../match/hooks";
+import { nextGroups, otherGroupsText } from "../../match/alternate";
+import { join, newScene, onePlace, sameSpot, type Scene, type Side, type Stage, type Word } from "./sides";
 import { startText, type Start } from "../../match/intro";
 import { leaks, safeInvite, withInvite } from "../../match/npcs";
 import { cutRepeats, samePerson, told, wornWords } from "../../match/repeats";
@@ -31,13 +35,14 @@ import { lastsText, movesNamed, outsideOf, shown, useText, type Use } from "./ou
 import { ASK_MS, ASKS_A_ROUND, EFFECT_HELP, EFFECTS, effectText, LINE_CHARS, LINES_A_ROUND, MomentSchema, noTalk, riskText, salient, TrySchema, VOICES_A_BATTLE, voicesOf, type Attempt, type Effect, type Talk } from "./banter";
 import { Scale, tooHard, tune, type Tuned } from "./balance";
 import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
-import { aimless, idleRoll, mainName, purposesText, sameOne, settled, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
+import { documentOf, groundless, outOfNowhere, updateStaged, type Staged } from "../../match/onstage";
+import { aimless, idleRoll, mainName, purposesText, sameOne, settled, unprompted, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
 import { called, company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
 import { activeText, boostOf, endLines, leaves, NO_STRETCH, SCENE_HOURS, sceneOver, SHORT, untilText, type Active, type Ended, type Stretch, type Why } from "./scenes";
 import { fullSheet, shortSheet, voiceOf, type Around, type Face, type Known, type Person } from "./people";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
 import type { Dex, PokeroleTable, Pocket } from "./table";
-import { advance, dayOf, eightsIn, hourOf, lightOf, momentOf, readHour, sayPassed, saySpan, sayTime, startOf } from "./time";
+import { advance, dayOf, eightsIn, hourOf, lightOf, momentOf, readHour, sayPassed, saySpan, sayTime, sayUntil, startOf } from "./time";
 
 // The story of a Pokérole match (docs/PIANO_POKEROLE.md, phase 5): the round of declarations, the Master's turn
 // (plan → narrate), checks, encounters, battles, Center and shop. It lives inside the MatchDO, next to the Cthulhu
@@ -70,13 +75,13 @@ export const LIMITS = {
   /** The Pokémon of the others, with their moves. */
   others: 500,
   /** Why those in the scene are there. */
-  purposes: 700,
+  purposes: 1_000,
   /** The admin's corrections: teams in full, and the messages one can go back to. */
   godTeams: 4_500, godMessages: 5_000,
   /** What the admin has asked for at every turn. */
   rules: 900,
 } as const;
-export const OUT = { planner: 1_800, narrator: 750, battle: 300, battleMany: 480, try: 420, moment: 220, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
+export const OUT = { planner: 2_400, narrator: 750, battle: 300, battleMany: 480, try: 420, moment: 220, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
 /** What a leader gives with some medals: a machine for one use, then one for ever. */
 const GYM_PRIZES = ["dt-mossa-base", "mt-mossa-base"] as const;
 /** The script for the talk before playing, when a provider refuses it whole. */
@@ -128,7 +133,7 @@ export interface Host {
   untold(trainer: string): boolean;
 }
 
-interface Scene { luogo: string; momento: string; meteo: string; presenti: string[]; ambiente: string | null; centro: boolean; negozio: boolean; hours: number }
+
 interface Memory { summary: string; episodes: string[]; facts: string[]; people: Record<string, string> }
 interface CheckAsk {
   id: string; trainer: string; who: string; pokemon: string | null; label: string; dice: number; minus: number; need: number; purpose: string;
@@ -178,9 +183,10 @@ interface Training {
   trainer: string; label: string; coach: string; difficulty: number;
   /** The trainer's own roll; null = no one made it, nothing to guide. */
   net: number | null; rolled: number[]; food: string | null; meal: string | null;
-  results: { id: string; name: string; rolls: number[][]; ok: boolean; points: number }[];
+  /** `label`, `difficulty`: its own exercise; a session of before 29/12/2026 has one for all, above. */
+  results: { id: string; name: string; label?: string; difficulty?: number; rolls: number[][]; ok: boolean; points: number }[];
 }
-interface Meta { pass?: boolean; event?: string; asks?: unknown; check?: unknown; train?: Training; move?: Use }
+interface Meta { scene_for?: string[]; pass?: boolean; event?: string; asks?: unknown; check?: unknown; train?: Training; move?: Use }
 interface Fought { won?: boolean; trainer: string; text: string; trainers?: string[]; contest?: boolean }
 interface State {
   notes: string; memory: Memory; fronts: Fronts; where: Where | null; scene: Scene; checks: CheckAsk[]; encounters: Encounter[]; fought: Fought[]; direction: string[];
@@ -215,6 +221,18 @@ interface State {
   shown: Record<string, string[]>;
   /** Why each secondary person or thing is in the scene (stakes.ts). */
   purposes: Purpose[];
+  /** What has been on stage and is not any more (match/onstage.ts). */
+  staged: Staged[];
+  /** Something long somebody wants to do, waiting for a yes; who is at something long, and until when (match/busy.ts). */
+  long: LongAsk | null;
+  busy: Record<string, Busy<number>>;
+  /** Who is not where `scene` is, and where (Riccardo, 29/12/2026): by trainer. Only those at something long: who can play has a side. */
+  apart: Record<string, string>;
+  /** The other groups of a divided party, each with its own scene and hour (sides.ts); and the word of the one under way. */
+  sides: Side[];
+  word: Word;
+  /** What the players have missed of the story, and for how long it has not moved (match/hooks.ts). */
+  drift: Drift;
   /** Who walks outside the Ball, by trainer; one not here yet has the first of the team beside. */
   out: Record<string, string[]>;
   contest: (Contest & { age: number }) | null;
@@ -228,7 +246,7 @@ interface State {
 const EMPTY: State = {
   notes: "", memory: { summary: "", episodes: [], facts: [], people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], staged: [], long: null, busy: {}, apart: {}, sides: [], word: { last: 0, row: 0 }, drift: NO_DRIFT, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
 };
 
 /** What a correction keeps with its turn: the admin's words, and the messages it took out of the chat. */
@@ -269,6 +287,7 @@ export class PokeroleStory {
       },
       memory: () => this.get("memory"), recent: () => this.recent(new Set()), place: () => this.sceneText(this.players()),
       fronts: (next) => (next && this.set("fronts", next), next ?? this.get("fronts")),
+      drift: (next) => (next && this.set("drift", next), next ?? this.get("drift")),
       where: (next) => (next !== undefined && this.set("where", next), next === undefined ? this.get("where") : next),
       embedder: h.embedder,
     });
@@ -291,6 +310,177 @@ export class PokeroleStory {
   private clock(): number {
     const s = this.get("scene");
     return this.get("clock") ?? startOf(s.momento, s.hours);
+  }
+
+  // ---------- a divided party (sides.ts) ----------
+
+  private sideOf = (id: string | null) => this.get("sides").find((s) => id !== null && s.who.includes(id));
+  /** The hour of a trainer's group, and its scene. */
+  private clockOf = (id: string | null) => this.sideOf(id)?.clock ?? this.clock();
+  private sceneOf = (id: string | null) => this.sideOf(id)?.scene ?? this.get("scene");
+  /** Those of the group whose scene is under way. */
+  private activePlayers(): Party[] {
+    const away = new Set(this.get("sides").flatMap((s) => s.who));
+    return this.players().filter((p) => !away.has(p.id));
+  }
+  private stage(): Stage {
+    return { scene: this.get("scene"), clock: this.clock(), stretch: this.get("stretch"), purposes: this.get("purposes"), active: this.get("active"), here: this.get("map").here };
+  }
+  private setStage(s: Stage) {
+    this.set("scene", s.scene);
+    this.set("clock", s.clock);
+    this.set("stretch", s.stretch);
+    this.set("purposes", s.purposes);
+    this.set("active", s.active);
+    this.set("map", { ...this.get("map"), here: s.here });
+  }
+  /** The scene goes to the group of this trainer; the one under way waits. */
+  private focus(id: string) {
+    const to = this.sideOf(id);
+    if (!to) return;
+    const who = this.activePlayers().map((p) => p.id);
+    this.set("sides", [...this.get("sides").filter((s) => !s.who.includes(id)), ...(who.length ? [{ ...this.stage(), ...this.get("word"), who }] : [])]);
+    this.setStage(to);
+    this.set("word", { last: to.last, row: to.row });
+  }
+  /** The groups that can play, the one under way first; one, when they are together. */
+  private parties(): (Word & { who: Party[]; time: number })[] {
+    const all = this.players();
+    return [
+      { who: this.activePlayers(), time: this.clock(), ...this.get("word") },
+      ...this.get("sides").map((s) => ({ who: all.filter((p) => s.who.includes(p.id)), time: s.clock, last: s.last, row: s.row })),
+    ].filter((g) => g.who.length);
+  }
+  /** Something only the group under way can end: dice, a battle, a question of the Master's. */
+  private pending = () => this.get("checks").length > 0 || this.get("fought").length > 0 || !!this.get("long") || this.get("held").length > 0 || !!this.get("contest") || this.get("encounters").some((e) => e.status === "lotta");
+  /** Those whose word it is. */
+  private withWord() {
+    const all = this.parties();
+    if (all.length < 2) return all;
+    const next = nextGroups(all.map((g, i) => ({ key: String(i), time: g.time, last: g.last, row: g.row })));
+    return all.filter((_, i) => next.includes(String(i)));
+  }
+
+  /** After a turn: who has gone elsewhere gets a scene, who has met is together again. `elsewhere`: by trainer. */
+  private regroup(elsewhere: Record<string, string>, players: Party[], turnId: number) {
+    const was = this.get("sides");
+    const now = Math.max(this.get("word").last, 0, ...was.map((s) => s.last)) + 1;
+    let word: Word = { last: now, row: was.length ? this.get("word").row + 1 : 0 };
+    let sides: Side[] = was.map((s) => ({ ...s, row: 0 }));
+    let stage = this.stage();
+    const apart = { ...elsewhere };
+    const free = players.filter((p) => !this.taken(p.id));
+    // Nobody who can play is left there: the scene goes with them, and stays behind for who is busy.
+    if (free.length && free.every((p) => apart[p.id])) {
+      const left = stage.scene.luogo;
+      const place = apart[free[0]!.id]!;
+      stage = { ...stage, scene: newScene(stage.scene, place) };
+      for (const p of players) {
+        if (apart[p.id] && sameSpot(apart[p.id]!, place)) delete apart[p.id];
+        else if (!apart[p.id] && left) apart[p.id] = left;
+      }
+      delete apart[free[0]!.id];
+    }
+    for (const p of free) {
+      const place = apart[p.id];
+      if (!place) continue;
+      delete apart[p.id];
+      const with_ = sides.find((s) => s.clock === stage.clock && s.last === now && sameSpot(s.scene.luogo, place));
+      if (with_) with_.who.push(p.id);
+      else sides.push({ ...stage, scene: newScene(stage.scene, place), purposes: [], active: [], who: [p.id], last: now, row: 0 });
+      word = { last: now, row: 0 };
+    }
+    const names = new Map(this.players().map((p) => [p.id, p.trainer.name]));
+    const met = sides.filter((s) => sameSpot(s.scene.luogo, stage.scene.luogo));
+    for (const s of met) {
+      stage = join(stage, s);
+      this.message("system", `${andList([...players.map((p) => p.id), ...s.who].flatMap((id) => names.get(id) ?? []))} sono di nuovo insieme: ${sayTime(stage.clock)}.`, { turn: turnId, meta: { event: "note" } });
+    }
+    sides = sides.filter((s) => !met.includes(s)).reduce<Side[]>((out, s) => {
+      const i = out.findIndex((x) => sameSpot(x.scene.luogo, s.scene.luogo));
+      if (i < 0) return [...out, s];
+      out[i] = { ...join(out[i]!, s), who: [...out[i]!.who, ...s.who], last: Math.min(out[i]!.last, s.last) };
+      return out;
+    }, []);
+    this.setStage(stage);
+    this.set("sides", sides);
+    this.set("word", sides.length ? word : { last: 0, row: 0 });
+    this.set("apart", apart);
+  }
+
+  // ---------- who is at something long, who is elsewhere (match/busy.ts) ----------
+
+  /** What a trainer has to finish first; null = free to play. */
+  private taken(id: string): Busy<number> | null {
+    const b = this.get("busy")[id];
+    return b && this.told() && b.until > this.clockOf(id) ? b : null;
+  }
+  private notTaken(id: string) {
+    const b = this.taken(id);
+    if (b) throw bad(`hai ancora da fare${b.what ? ` (${b.what})` : ""} fino ${sayUntil(this.clockOf(id), b.until)}. Se vuoi, puoi smettere prima`);
+  }
+
+  /** The answer to "ci vogliono due ore: vuoi farlo davvero?". */
+  answerLong(trainerId: string, yes: boolean) {
+    this.mustTell();
+    const long = this.get("long");
+    const ask = long?.asks.find((a) => a.id === trainerId && !a.yes);
+    if (!long || !ask) throw bad("il Master non ti ha chiesto niente");
+    this.h.tx(() => {
+      if (yes) this.set("long", { ...long, asks: long.asks.map((a) => (a === ask ? { ...a, yes: true } : a)) });
+      else this.dropAsk(trainerId);
+      this.message("system", yes ? `${ask.name} conferma: ${ask.what}, ${sayLong(ask.minutes)}.` : `${ask.name} ci ripensa e fa altro.`, { who: trainerId, meta: { event: "long" } });
+      this.go();
+    });
+    this.h.remind();
+  }
+  /** They think better of it: that play is gone, and they are awaited for another one. */
+  private dropAsk(trainerId: string) {
+    const long = this.get("long");
+    if (!long) return;
+    this.set("long", { asks: long.asks.filter((a) => a.id !== trainerId), others: [...new Set([...long.others, trainerId])] });
+    this.set("held", this.get("held").filter((id) => this.sql.exec<{ c: string | null }>("SELECT character_id AS c FROM messages WHERE id = ?", id).toArray()[0]?.c !== trainerId));
+  }
+  /** Before its time: what was being done is not finished. */
+  stopLong(trainerId: string) {
+    this.mustTell();
+    const b = this.taken(trainerId);
+    if (!b) throw bad("non hai niente da interrompere");
+    const { [trainerId]: _gone, ...rest } = this.get("busy");
+    this.h.tx(() => {
+      this.set("busy", rest);
+      const { trainer } = this.h.table.fighters(trainerId);
+      this.message("system", `${trainer.name} smette prima del tempo${b.what ? `: ${b.what}` : ""}. Non è finito, e non ha ottenuto niente.${b.play && this.trainingIn(b.play) ? " Per oggi l'allenamento non dà punti." : ""}`, { who: trainerId, meta: { event: "long" } });
+    });
+    this.h.remind();
+  }
+  private trainingIn(message: number): Training | null {
+    const m = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE id = ?", message).toArray()[0];
+    return (m && metaOf(m).train) ?? null;
+  }
+  /** Who can play now: not those who are at something long. */
+  private freePlayers = () => this.activePlayers().filter((p) => !this.taken(p.id));
+
+  /** For the page: the groups, when the trainers are not all at the same thing in the same place; null = they are. */
+  private groups(trainerId: string | null, waiting: string[]) {
+    const players = this.players();
+    if (!this.told() || players.length < 2) return null;
+    const apart = this.get("apart");
+    const split = this.get("sides").length > 0;
+    const next = !split ? null : new Set((this.pending() ? [{ who: this.activePlayers() }] : this.withWord()).flatMap((g) => g.who.map((p) => p.id)));
+    const running = !!this.h.running();
+    const out: { place: string; time?: string; who: { name: string; me: boolean }[]; busy: { what: string; until: string } | null; playing: boolean; next?: boolean }[] = [];
+    for (const p of players) {
+      const b = this.taken(p.id);
+      const place = apart[p.id] ?? this.sceneOf(p.id).luogo;
+      const busy = b && { what: b.what, until: sayUntil(this.clockOf(p.id), b.until) };
+      const g = busy ? undefined : out.find((x) => !x.busy && (x.place === place || sameSpot(x.place, place)));
+      const who = { name: p.trainer.name, me: p.id === trainerId };
+      if (g) g.who.push(who);
+      else out.push({ place, who: [who], busy, playing: false, ...(split ? { time: sayTime(this.clockOf(p.id)) } : {}), ...(next && !next.has(p.id) && !running ? { next: false } : {}) });
+      if (running ? split && !this.sideOf(p.id) : waiting.includes(p.id)) (g ?? out.at(-1)!).playing = true;
+    }
+    return out.length > 1 ? out : null;
   }
 
   begun(): boolean {
@@ -356,8 +546,9 @@ export class PokeroleStory {
    * Who the story waits for, and why. Checks come first; then the battles under way; otherwise a word from everyone.
    * After a battle the Master goes on at once, with what the others have said in the meantime.
    */
-  private round(): { phase: "tiri" | "lotta" | "concorso" | "giocate"; waiting: string[]; declared: string[]; ready: boolean } {
-    const players = this.players();
+  private round(): { phase: "tiri" | "lotta" | "concorso" | "giocate" | "tempo"; waiting: string[]; declared: string[]; ready: boolean } {
+    const players = this.freePlayers();
+    const everyone = this.players().filter((p) => !this.taken(p.id));
     const said = this.saidSince();
     const declared = [...new Set(said.map((m) => m.character_id!))];
     const checks = this.get("checks");
@@ -366,7 +557,7 @@ export class PokeroleStory {
       return { phase: "tiri", waiting, declared, ready: !waiting.length };
     }
     const battles = this.get("encounters").filter((e) => e.status === "lotta");
-    const fighting = battles.flatMap(partyOf).filter((id) => players.some((p) => p.id === id));
+    const fighting = battles.flatMap(partyOf).filter((id) => everyone.some((p) => p.id === id));
     // Of a battle fought together only who has to choose is awaited.
     const choosing = battles.flatMap((e) => this.h.fights.waiting(e.trainer)).filter((id) => fighting.includes(id));
     const fought = this.get("fought").length > 0;
@@ -376,9 +567,30 @@ export class PokeroleStory {
     }
     if (fought) return { phase: "lotta", waiting: [], declared, ready: true };
     const c = this.get("contest");
-    if (c && Object.values(c.entries).some((e) => !e.out)) return { phase: "concorso", waiting: c.party.filter((id) => (!c.entries[id] || !finished(c.entries[id])) && players.some((p) => p.id === id)), declared, ready: false };
-    const waiting = players.filter((p) => !declared.includes(p.id)).map((p) => p.id);
-    return { phase: "giocate", waiting, declared, ready: !waiting.length && declared.length > 0 };
+    if (c && Object.values(c.entries).some((e) => !e.out)) return { phase: "concorso", waiting: c.party.filter((id) => (!c.entries[id] || !finished(c.entries[id])) && everyone.some((p) => p.id === id)), declared, ready: false };
+    // Something long was asked about: its yes or no, and what the others do in the meantime.
+    const long = this.get("long");
+    if (long) {
+      const waiting = [...new Set([...long.asks.filter((a) => !a.yes).map((a) => a.id), ...long.others.filter((id) => !declared.includes(id))])].filter((id) => players.some((p) => p.id === id));
+      return { phase: "tempo", waiting, declared, ready: !waiting.length };
+    }
+    // A divided party: only who has the word is awaited, and each group goes when its own have spoken.
+    const groups = this.get("sides").length && !this.get("held").length ? this.withWord().map((g) => g.who.filter((p) => !this.taken(p.id))) : [players];
+    const left = groups.map((g) => g.filter((p) => !declared.includes(p.id)).map((p) => p.id));
+    return { phase: "giocate", waiting: left.flat(), declared, ready: groups.some((g, i) => !left[i]!.length && (!g.length || g.some((p) => declared.includes(p.id)))) };
+  }
+
+  /** Before a turn: the scene goes to the group it is about. */
+  private giveWord() {
+    if (!this.get("sides").length) return;
+    const fought = this.get("fought")[0];
+    if (this.pending()) return fought && !this.get("checks").length ? this.focus(fought.trainer) : undefined;
+    const said = new Set(this.saidSince().map((m) => m.character_id));
+    const word = this.withWord();
+    const whole = (g: { who: Party[] }) => { const free = g.who.filter((p) => !this.taken(p.id)); return free.every((p) => said.has(p.id)); };
+    // Sent on by the admin as it is: whoever has said something.
+    const next = word.find(whole) ?? word.find((g) => g.who.some((p) => said.has(p.id))) ?? this.parties().find((g) => g.who.some((p) => said.has(p.id)));
+    if (next) this.focus(next.who[0]!.id);
   }
 
   /** For the daily reminder. */
@@ -391,23 +603,44 @@ export class PokeroleStory {
     if (this.h.running() || !this.told()) return false;
     const r = this.round();
     if (!r.ready && !force) return false;
-    const said = this.saidSince();
+    this.giveWord();
+    const own = this.activePlayers();
+    const others = this.get("sides");
+    // What the other groups have said waits for their turn.
+    const said = this.saidSince().filter((m) => !others.some((s) => s.who.includes(m.character_id!)));
     const checks = this.get("checks");
     if (r.phase === "lotta" && !r.ready) throw bad("c'è una lotta in corso: la storia aspetta che finisca");
     if (r.phase === "concorso") {
       if (force) throw bad("c'è un concorso in corso: la storia aspetta che finisca");
       return false;
     }
-    if (!said.length && !checks.length && !this.get("fought").length) {
+    // Sent on by the admin, who has not answered has thought better of it.
+    if (force) for (const a of this.get("long")?.asks ?? []) if (!a.yes) this.dropAsk(a.id);
+    const held = this.get("held");
+    // With somebody at something long, to wait is a play: the time passes until they have finished.
+    const taken = own.filter((p) => this.taken(p.id));
+    if (!said.length && !checks.length && !this.get("fought").length && !held.length && !(taken.length && r.ready)) {
       if (force) throw bad("nessuno ha ancora detto che cosa fa");
       return false;
     }
-    if (!checks.length && !this.get("fought").length && said.every((m) => metaOf(m).pass)) {
+    if (!checks.length && !this.get("fought").length && !held.length && !taken.length && said.every((m) => metaOf(m).pass)) {
+      this.set("long", null);
       for (const m of said) this.sql.exec("UPDATE messages SET closed = 1 WHERE id = ?", m.id);
+      // To wait, with another group elsewhere: their hour comes, and the word is theirs.
+      if (others.length) {
+        const until = Math.max(this.clock(), Math.min(...others.map((s) => s.clock)));
+        const word = Math.max(this.get("word").last, ...others.map((s) => s.last)) + 1;
+        this.set("clock", until);
+        this.set("scene", { ...this.get("scene"), momento: momentOf(until), hours: Math.floor(until / 60) });
+        this.set("word", { last: word, row: 0 });
+        this.message("system", `${andList(own.map((p) => p.trainer.name))}: nessuna azione. Il tempo passa fino ${sayUntil(until, until)}, e tocca all'altro gruppo.`, { meta: { event: "note" } });
+        this.go();
+        return false;
+      }
       this.message("system", "Nessuno fa niente: la storia resta ferma qui. Scrivete che cosa fanno i vostri allenatori.");
       return false;
     }
-    this.begin(checks.length ? "roll" : this.get("fought").length ? "battle" : "narrative", said[0]?.character_id ?? checks[0]?.trainer ?? this.get("fought")[0]!.trainer, said.map((m) => m.id));
+    this.begin(checks.length ? "roll" : this.get("fought").length ? "battle" : "narrative", said[0]?.character_id ?? checks[0]?.trainer ?? this.get("fought")[0]?.trainer ?? this.get("long")?.asks[0]?.id ?? taken[0]?.id ?? own[0]!.id, said.map((m) => m.id));
     return true;
   }
 
@@ -457,11 +690,24 @@ export class PokeroleStory {
     if (this.inBattle(trainerId)) throw bad("stai lottando: finisci la lotta, poi racconti che cosa fai");
     const entry = this.get("contest")?.entries[trainerId];
     if (entry && !finished(entry)) throw bad("sei in gara: finisci il concorso, poi racconti che cosa fai");
+    this.notTaken(trainerId);
+    const asked = this.get("long")?.asks.some((a) => a.id === trainerId && !a.yes);
+    const answer = asked && !meta ? readAnswer(content) : null;
+    if (answer !== null) return this.answerLong(trainerId, answer);
     const { trainer } = this.h.table.fighters(trainerId);
     this.h.tx(() => {
       if (this.get("checks").some((c) => c.trainer === trainerId && !c.done)) throw bad("prima fai il tiro che il Master ti ha chiesto");
+      // Something else instead of the long thing.
+      if (this.get("long")?.asks.some((a) => a.id === trainerId)) this.dropAsk(trainerId);
       this.message("player", content, { who: trainerId, name: trainer.name, ...(meta ? { meta } : {}) });
       if (meta?.move) this.comesOut(trainerId, [meta.move.pokemon]);
+      // The others know how long it takes before they say what they do.
+      const others = meta?.train ? (this.parties().find((g) => g.who.some((p) => p.id === trainerId))?.who ?? []).filter((p) => p.id !== trainerId && !this.taken(p.id)) : [];
+      if (others.length) {
+        const now = this.clockOf(trainerId);
+        for (const m of this.saidSince()) if (metaOf(m).pass && others.some((p) => p.id === m.character_id)) this.sql.exec("UPDATE messages SET closed = 1 WHERE id = ?", m.id);
+        this.message("system", `${trainer.name} allena la squadra: ci vogliono ${SESSION_HOURS} ore, fino ${sayUntil(now, now + SESSION_HOURS * 60)}. ${andList(others.map((p) => p.trainer.name))}: che cosa ${others.length > 1 ? "fate" : "fai"} nel frattempo? Chi non fa nulla aspetta che finisca.`, { who: trainerId, meta: { event: "long" } });
+      }
       this.go();
     });
     this.h.remind();
@@ -512,8 +758,9 @@ export class PokeroleStory {
   private noTraining(trainerId: string): string | null {
     const mine = (m: Msg) => m.character_id === trainerId && !!metaOf(m).train;
     const waiting = [...this.saidSince(), ...this.get("held").flatMap((id) => this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE id = ? AND hidden = 0", id).toArray())];
-    if (this.get("trained")[trainerId] === dayOf(this.clock()) || waiting.some(mine)) return "per oggi la squadra si è già allenata: si può una volta al giorno";
+    if (this.get("trained")[trainerId] === dayOf(this.clockOf(trainerId)) || waiting.some(mine)) return "per oggi la squadra si è già allenata: si può una volta al giorno";
     if (this.get("encounters").some((e) => partyOf(e).includes(trainerId))) return "non è il momento: hai qualcuno davanti";
+    if (this.taken(trainerId)) return "hai ancora altro da finire";
     return null;
   }
 
@@ -554,27 +801,27 @@ export class PokeroleStory {
     const meal = a.food ? items[a.food.item] : undefined;
     const extra = meal ? mealDice(meal) : 0;
     if (a.food && (!extra || ![...bag, ...big].some((b) => b.id === a.food!.item))) throw bad("questo cibo non è nella tua borsa");
-    const mons = [...new Set(a.pokemon)].map((id) => {
+    const mons = [...new Map(a.drills.map((d) => [d.pokemon, d])).values()].map(({ pokemon: id, attribute, skill, difficulty }) => {
       const x = team.find((y) => y.id === id);
       const s = x && species[x.pokemon.species];
       if (!x || !s) throw bad("si allena solo chi è in squadra");
       const name = x.pokemon.nickname || s.full_name;
       const gap = gapOf(trainer.rank, x.pokemon.rank);
       if (gap === 2) throw bad(`${name} è troppo più forte di te: si rifiuta di allenarsi`);
-      const c = pokemonCheck(x.pokemon, s, a.attribute, a.skill, settings);
+      const c = pokemonCheck(x.pokemon, s, attribute, skill, settings);
       if (!c) throw bad(x.pokemon.hp <= 0 ? `${name} è esausto: prima si riposa` : "questa prova non esiste per un Pokémon");
-      return { id, name, label: c.label, drill: { id, dice: c.dice + (a.food?.pokemon === id ? extra : 0), minus: c.minus, gap } };
+      return { id, name, label: c.label, drill: { id, dice: c.dice + (a.food?.pokemon === id ? extra : 0), minus: c.minus, gap, difficulty } };
     });
     if (!mons.length) throw bad("scegli almeno un Pokémon");
     if (a.food && !mons.some((m) => m.id === a.food!.pokemon)) throw bad("il cibo va a chi si allena");
     const coach = trainerCheck(trainer, a.coach.attribute, a.coach.skill, settings);
     if (!coach) throw bad("questa prova non esiste per un allenatore");
-    const s = trainTogether(mons.map((m) => m.drill), coach.dice, a.difficulty, this.h.rng);
+    const s = trainTogether(mons.map((m) => m.drill), coach.dice, this.h.rng);
     const train: Training = {
-      trainer: trainerId, label: mons[0]!.label, coach: coach.label, difficulty: a.difficulty, net: s.coach?.net ?? null, rolled: s.coach?.rolled ?? [], food: a.food?.item ?? null, meal: meal?.name ?? null,
-      results: s.tries.map((x, i) => ({ id: x.id, name: mons[i]!.name, rolls: x.rolls, ok: x.ok, points: x.points })),
+      trainer: trainerId, label: [...new Set(mons.map((m) => m.label))].join(", "), coach: coach.label, difficulty: Math.max(...s.tries.map((x) => x.difficulty)), net: s.coach?.net ?? null, rolled: s.coach?.rolled ?? [], food: a.food?.item ?? null, meal: meal?.name ?? null,
+      results: s.tries.map((x, i) => ({ id: x.id, name: mons[i]!.name, label: mons[i]!.label, difficulty: x.difficulty, rolls: x.rolls, ok: x.ok, points: x.points })),
     };
-    this.speak(trainerId, a.text || `Alleno ${mons.map((m) => m.name).join(" e ")}: ${mons[0]!.label}.`, { train });
+    this.speak(trainerId, a.text || `Alleno la squadra. ${mons.map((m) => `${m.name}: ${m.label}`).join("; ")}.`, { train });
   }
 
   // ---------- moves out of a battle (docs/PIANO_POKEROLE.md, chapter 23) ----------
@@ -1105,12 +1352,16 @@ export class PokeroleStory {
     if (!snap && restore) throw bad("non si può tornare più indietro di così");
     if (snap && restore) {
       const steadfast = this.get("steadfast");
+      const drift = this.get("drift");
       for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
       this.h.table.restore(snap.data_json);
       if (snap.battles_json) this.h.fights.load(snap.battles_json);
       // The admin's word on who never gives up is not part of a turn, unless it was that very correction.
       if (t.mode !== "god") {
         this.set("steadfast", steadfast);
+        // So is what has been decided of what they had missed before it.
+        const was = this.get("drift");
+        this.set("drift", { ...drift, still: was.still, hooks: drift.hooks.filter((h) => h.turn < t.id).map((h) => (h.state === "recuperato" ? was.hooks.find((x) => x.id === h.id) ?? h : h)) });
         this.heedSteadfast();
       }
     }
@@ -1141,6 +1392,9 @@ export class PokeroleStory {
       let t: TurnRow | undefined = first;
       while (t) {
         this.takeBack(t);
+        // A yes that was taken back with what came of it is asked again.
+        const long = this.get("long");
+        if (long) this.set("long", { ...long, asks: long.asks.map((a) => ({ ...a, yes: false })) });
         if (t.mode === "narrative" || t.mode === "opening" || t.mode === "god") break;
         t = this.lastTurn();
       }
@@ -1649,7 +1903,7 @@ export class PokeroleStory {
     try {
       if (turn.mode === "god") return await this.runGod(turn);
       const settings = await this.h.settings();
-      const players = this.players();
+      const players = this.activePlayers();
       const dex = await this.dexOf(players);
       if (turn.mode === "opening") await this.director.ready(turn.id, (name) => this.step(turn.id, name));
       await this.play(turn, players, dex, settings);
@@ -1657,6 +1911,8 @@ export class PokeroleStory {
       const text = err instanceof Error ? err.message : String(err);
       console.warn("pk_turn", turnId, text);
       this.h.fail(turnId, text);
+    } finally {
+      this.unreachable = new Set();
     }
   }
 
@@ -1675,15 +1931,33 @@ export class PokeroleStory {
 
   private async play(turn: TurnRow, players: Party[], dex: Dex, settings: PokeroleSettings) {
     const checks = this.get("checks");
-    const fought = this.get("fought");
-    const held = this.get("held");
+    const ours = (f: Fought) => (f.trainers ?? [f.trainer]).some((id) => players.some((p) => p.id === id));
+    const fought = this.get("fought").filter(ours);
+    /** With the party divided, whose scene this is. */
+    const sceneFor = this.get("sides").length ? { scene_for: players.map((p) => p.trainer.name) } : {};
+    const resuming = turn.mode === "resume";
+    /** null: it is the opening, and the plan says when the story begins. */
+    const from = turn.mode === "opening" ? null : this.clock();
+    // While the Master takes up a correction, what was asked about its length still waits for its answer.
+    const long = resuming ? null : this.get("long");
+    const held = resuming && this.get("long") ? [] : this.get("held");
     const said = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE role = 'player' AND hidden = 0 AND turn_id = ? ORDER BY id", turn.id).toArray();
     const before = held.flatMap((id) => this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE id = ? AND hidden = 0", id).toArray());
-    const plays = [...before, ...said];
-    const resuming = turn.mode === "resume";
+    const real = new Set([...before, ...said].filter((m) => !metaOf(m).pass).map((m) => m.character_id));
+    // Who had something to do and then waits for the others still does it.
+    const plays = [...before, ...said].filter((m) => !metaOf(m).pass || !real.has(m.character_id));
+    // Who is at something long, or begins it now: until when, and whether anybody else plays meanwhile.
+    const commits = from === null ? [] : this.commitments(players, plays, long, from);
+    this.unreachable = new Set(commits.map((c) => c.id));
+    const mine = (id: string | null) => commits.some((c) => c.id === id);
+    const alone = commits.length > 0 && !plays.some((m) => !metaOf(m).pass && !mine(m.character_id)) && !checks.some((c) => !mine(c.trainer)) && !fought.some((f) => !(f.trainers ?? [f.trainer]).every(mine)) && !(resuming && !plays.length);
+    const first = Math.min(...commits.map((c) => c.until));
+    /** When a plan ends: never past the hour somebody has finished and plays again. */
+    const endOf = (p: Plan) => (alone ? Math.max(from!, first) : Math.max(from!, Math.min(first, advance(from!, p))));
+    const over = (to: number) => commits.filter((c) => c.until <= to);
     const arriving = this.h.arriving(players.map((p) => p.id), turn.id);
     const starts = arriving.length ? `${turn.mode === "opening" ? "Punti di partenza decisi con i giocatori: rispettali. Ognuno comincia dal suo, e la scena li avvicina." : "Entra adesso nella storia chi non c'era: fallo arrivare in scena così, come deciso con il giocatore."}\n${arriving.map((a) => `- ${this.nameOf(players, a.who)}: ${startText(a.start, false)}`).join("\n")}` : "";
-    const action = [this.actionText(turn.mode, plays, checks, fought), starts].filter(Boolean).join("\n\n") || (resuming ? "Nessun allenatore ha ancora agito." : "");
+    const action = [this.actionText(turn.mode, plays, checks, fought, alone || !commits.length), starts].filter(Boolean).join("\n\n") || (resuming ? "Nessun allenatore ha ancora agito." : "");
     const correction = this.correctionText(resuming && !plays.length);
     // While the Master takes up a correction, who has already spoken waits: they are answered with the others.
     const recent = this.recent(new Set([...plays, ...(resuming ? this.saidSince() : [])].map((m) => m.id)));
@@ -1695,7 +1969,6 @@ export class PokeroleStory {
     const stage = this.get("contest") ? [] : players.filter((p) => plays.some((m) => m.character_id === p.id && wantsContest(m.content))).map((p) => p.trainer.name);
     const past = told(recent.filter((l) => l.startsWith("[Master]")).slice(-12));
     const acting = [...new Set(plays.filter((m) => !metaOf(m).pass).map((m) => m.display_name ?? ""))].filter(Boolean);
-    const trained = plays.flatMap((m) => metaOf(m).train ?? []);
     const uses = this.usesIn(plays, players, dex);
     const names = players.map((p) => p.trainer.name);
     const scene = this.sceneText(players);
@@ -1703,9 +1976,6 @@ export class PokeroleStory {
     const worn = wornWords(recent.filter((l) => l.startsWith("[Master]")).slice(-5), `${action} ${cards}`).join(", ");
     const memory = this.get("memory");
     const direction = this.get("direction");
-    /** null: it is the opening, and the plan says when the story begins. */
-    const from = turn.mode === "opening" ? null : this.clock();
-
     this.step(turn.id, "plan");
     // The well-known people of this world: who is here or spoken of, and a few this place could bring.
     const asking = this.asking(players, settings, turn.id);
@@ -1746,10 +2016,16 @@ export class PokeroleStory {
       block("scopi", firstLines(purposesText(this.get("purposes"), present, (since) => this.turnsSince(since)), LIMITS.purposes)),
       block("mosse_usate", firstLines(uses.map(({ use, sure }) => this.useLine(use, sure, players, dex, settings)), LIMITS.moves)),
       block("regia", [...firstLines(this.get("rules").map((r) => r.text), LIMITS.rules).split("\n").filter(Boolean), ...direction, ...(stage.length ? [`${stage.join(", ")}: vuole gareggiare. Se il concorso di bellezza è qui, si comincia adesso: compila "concorso" con chi partecipa.`] : [])].map((d) => `- ${d}`).join("\n")),
+      block("altri_gruppi", otherGroupsText(this.get("sides").map((s) => ({ names: s.who.flatMap((id) => this.players().find((p) => p.id === id)?.trainer.name ?? []), place: s.scene.luogo, at: `le ${hourOf(s.clock)}`, ahead: s.clock - (from ?? s.clock) })))),
       block("azione", [action, correction].filter(Boolean).join("\n\n")),
+      block("impegni", busyText(commits.map((c) => ({ ...c, outcome: alone && plays.some((m) => m.id === c.play) ? undefined : c.outcome })), alone, (t) => sayUntil(from ?? 0, t), (t) => Math.max(0, t - (from ?? 0))).join("\n")),
     ];
     const rolled = checks.length > 0;
+    // Who has said something that may take long: not twice, nor while its dice are on the table.
+    const able = rolled || resuming || turn.mode === "opening" ? [] : players.filter((p) => plays.some((m) => m.character_id === p.id && !metaOf(m).pass && !metaOf(m).train)).map((p) => ({ id: p.id, name: p.trainer.name }));
+    const longIn = (p: Plan) => toAsk(p.attivita_lunga, able, (n) => this.find(players, n)?.id, long, players.filter((x) => !this.taken(x.id)).length);
     const plan = await askJson(this.h.llm, turn.id, "pk_planner", PLANNER, render(blocks), PlanSchema, { maxTokens: OUT.planner + Math.min(600, Math.max(0, acting.length - 2) * 200), temperature: 0.5 }, (p) => {
+      if (longIn(p).length) return null;
       const leader = p.lotta?.gara === "palestra" ? p.lotta.avversario : "";
       const key = leader && gymKey(gyms.find((g) => g.capo && samePerson(g.capo, leader))?.capo);
       if (key && turn.mode !== "opening" && !passed(trials, key) && facedAs(this.get("faced"), shortName(leader)) === undefined) {
@@ -1768,11 +2044,33 @@ export class PokeroleStory {
         const o = x.esito !== "finisce" && this.byOther(x, players, dex) ? this.otherIn(others.list, x) : undefined;
         if (o && !others.dex.species[o.species]!.moves.some(([id]) => others.dex.moves[id]?.name.toLowerCase() === x.mossa.toLowerCase())) return `${o.who} non può conoscere ${x.mossa}: conosce ${o.moves.map((id) => others.dex.moves[id]!.name).join(", ")}. Cambia anche i fatti`;
       }
-      const problem = wrong(p, acting, past, rolled) ?? this.badFront(p, players) ?? this.unsettled(p, checks, players, dex);
+      const done = from === null ? [] : over(endOf(p)).map((c) => c.name);
+      const problem = wrong(p, [...new Set([...acting, ...done])], past, rolled) ?? this.badFront(p, players) ?? this.unsettled(p, checks, players, dex) ?? (turn.mode === "opening" ? null : unprompted(p.scopi, this.get("purposes"), p.fatti)) ?? groundless(p.scopi, this.get("purposes"))
+        ?? (turn.mode === "opening" ? null : outOfNowhere(p.fatti, p.scopi, this.get("purposes"), [action, ...recent.slice(-6), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti.map((e) => e.conseguenza), ...names, ...present, p.lotta?.avversario ?? "", ...hooksForTurn(this.get("drift"))]));
       if (problem || p.lotta || !/\b(accett\p{L}* la (sua )?sfida|pront[oaie] a(lla)? lott\p{L}*)/iu.test(p.invito) || this.get("encounters").some((e) => e.kind === "trainer")) return problem;
       return "qualcuno sfida un allenatore ma \"lotta\" è vuota: compilala, con \"presentazione\" e \"battuta\"";
     });
+    if (plan.scena) plan.scena.luogo = onePlace(plan.scena.luogo, plan.dove_sono.flatMap((d) => (d.luogo && this.find(players, d.chi) ? [d.luogo] : [])));
     this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })), archive: [...new Set(archive.cards.map((c) => c.path))] }), turn.id);
+
+    // How long it would take, before it is done: told to who wants it, and to who would be left without anything to do.
+    const slow = longIn(plan);
+    if (slow.length) {
+      const known = long?.asks.filter((a) => a.yes) ?? [];
+      const others = players.filter((p) => !this.taken(p.id) && !real.has(p.id) && ![...known, ...slow].some((a) => a.id === p.id));
+      const secrets = [...this.director.hidden(), ...roadSecrets(this.get("map"))];
+      const asks = slow.map((a) => ({ ...a, what: leaks(`${a.what} ${a.where}`, secrets, `${recent.join("\n")}\n${action}`) ? "" : a.what }));
+      const text = askText(asks, others.map((p) => p.trainer.name), (n) => sayUntil(from!, from! + n));
+      this.h.tx(() => {
+        this.stillOn(turn.id);
+        this.set("long", { asks: [...known, ...asks], others: others.map((p) => p.id) });
+        this.set("held", plays.filter((m) => !metaOf(m).pass).map((m) => m.id));
+        this.message("master", text, { name: "Master", turn: turn.id, meta: { ...sceneFor, asks: [], long: true, clock: { text: sayTime(from!), passed: "" } } });
+        this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ? WHERE id = ?", now(), turn.id);
+      });
+      this.h.notify("Il Master chiede se vuoi farlo davvero: ci vuole tempo.", [...slow.map((a) => a.id), ...others.map((p) => p.id)], []);
+      return;
+    }
 
     // The dice first: nothing is told until they are on the table.
     const asked = rolled || turn.mode === "opening" || (resuming && !plays.length) ? [] : this.checksOf(plan, players, dex, settings, `${recent.join("\n")}\n${action}`, acting);
@@ -1782,7 +2080,7 @@ export class PokeroleStory {
         this.set("checks", asked);
         for (const c of asked) if (c.pokemon) this.comesOut(c.trainer, [c.pokemon]);
         this.set("held", plays.map((m) => m.id));
-        this.message("master", asked.length === 1 ? `Serve un tiro a ${asked[0]!.who}${asked[0]!.purpose ? `, ${asked[0]!.purpose}` : ""}.` : `Servono dei tiri:\n${asked.map((c) => `- ${c.who}${c.purpose ? `, ${c.purpose}` : ""}`).join("\n")}`, { name: "Master", turn: turn.id, meta: { asks: asked.map((c) => c.id), clock: { text: sayTime(from!), passed: "" } } });
+        this.message("master", asked.length === 1 ? `Serve un tiro a ${asked[0]!.who}${asked[0]!.purpose ? `, ${asked[0]!.purpose}` : ""}.` : `Servono dei tiri:\n${asked.map((c) => `- ${c.who}${c.purpose ? `, ${c.purpose}` : ""}`).join("\n")}`, { name: "Master", turn: turn.id, meta: { ...sceneFor, asks: asked.map((c) => c.id), clock: { text: sayTime(from!), passed: "" } } });
         this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ? WHERE id = ?", now(), turn.id);
       });
       this.h.notify("Prima del racconto servono i dadi.", asked.map((c) => c.trainer), []);
@@ -1793,7 +2091,12 @@ export class PokeroleStory {
     const promised = this.get("map").areas.flatMap((a) => a.road?.mission?.item?.id ?? []);
     if (plan.missioni.some((m) => m.stato === "compiuta") && promised.length) this.prizes = await this.h.data({ items: promised });
     if (resuming && plan.minuti === null && !plan.fino_a) plan.minuti = 1;
-    const time = { from: begins, to: from === null ? begins : Math.max(advance(begins, plan), trained.length ? begins + SESSION_HOURS * 60 : 0) };
+    const time = { from: begins, to: from === null ? begins : commits.length ? endOf(plan) : advance(begins, plan) };
+    // Who has finished plays again, and is told with the others; the others go on with it.
+    const finishedNow = over(time.to);
+    const going = commits.filter((c) => !finishedNow.includes(c));
+    const trained = finishedNow.flatMap((c) => (c.play && this.trainingIn(c.play)) || []);
+    this.unreachable = new Set(going.map((c) => c.id));
     plan.ore = Math.floor((time.to - time.from) / 60);
     const cast = await this.casting(plan, players, dex, { ...asking, shown: [...world.here, ...world.near].map((p) => p.id) });
     const secrets = [...this.director.hidden(), ...this.director.hiddenIn(archive.cards), ...(plan.segreto_trovato ? [] : roadSecrets(this.get("map"))), ...[...world.here, ...cast.flatMap((c) => c.person ?? [])].flatMap((p) => p.secret ?? [])];
@@ -1824,11 +2127,13 @@ export class PokeroleStory {
       const hurt = c.done && !ok && c.stakes?.hurt ? Math.min(3, c.stakes.hurt + (c.done.outcome === "disastro" ? 1 : 0)) : 0;
       return text ? [{ id: c.id, trainer: c.trainer, pokemon: c.pokemon, who: c.who, ok, word: OUTCOME[c.done!.outcome], text: `${text.replace(/[.\s]+$/, "")}.`, hurt }] : [];
     });
+    acting.push(...finishedNow.map((c) => c.name).filter((n) => !acting.includes(n)));
     plan.giocate = inOrder(plan.giocate.filter((g) => ownerOf(g.chi, acting)));
+    const groups = this.apartAfter(plan, players, finishedNow, going, long);
     freshen(plan, past);
     plan.invito = effects.rename(safeInvite(plan.invito, secrets, [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n"), names));
     this.step(turn.id, "narrate");
-    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time, acting, voices: cast.flatMap((c) => c.person ?? []).slice(0, 2) });
+    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time, acting, busy: stillBusyText(going, (t) => sayUntil(time.to, t)), apart: players.flatMap((p) => (groups[p.id] && !going.some((c) => c.id === p.id) ? [`${p.trainer.name}: ${groups[p.id]}`] : [])), voices: cast.flatMap((c) => c.person ?? []).slice(0, 2) });
     // Not said again either: what the players wrote themselves. The last word goes back to them.
     const clean = cutRepeats(withoutAnimals(text), [...past, ...told(plays.map((m) => m.content))], true).text;
     const cut = withInvite(addForgotten(clean, acting, this.answers(plan).map((g) => ({ ...g, cosa_cambia: effects.rename(g.cosa_cambia) }))), names);
@@ -1837,7 +2142,7 @@ export class PokeroleStory {
     const silence = lastAt ? Date.parse(turn.started_at) - Date.parse(lastAt) : 0;
     this.h.tx(() => {
       this.stillOn(turn.id);
-      this.message("master", cut, { name: "Master", turn: turn.id, meta: { clock: { text: sayTime(time.to), passed: sayPassed(time.from, time.to) }, place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
+      this.message("master", cut, { name: "Master", turn: turn.id, meta: { ...sceneFor, clock: { text: sayTime(time.to), passed: sayPassed(time.from, time.to) }, place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
       this.apply(turn.id, plan, effects, players, dex, settings, time, trained);
       // Said plainly after the telling too: nobody has to ask what a roll was for.
       for (const o of effects.outcomes) {
@@ -1846,16 +2151,23 @@ export class PokeroleStory {
         if (!text && !lost) continue;
         this.message("system", `${o.who}, tiro ${o.word}${text ? `: ${text}` : "."}${lost ? ` ${o.who} perde ${lost} PS.` : ""}`, { who: o.trainer, meta: { event: o.ok ? "outcome" : "outcome bad" }, turn: turn.id });
       }
-      this.set("purposes", updatePurposes(this.get("purposes"), plan, turn.id));
+      const spot = plan.scena?.luogo || luogo;
+      this.set("staged", updateStaged(this.get("staged"), this.get("purposes"), plan.scopi, turn.id, spot));
+      this.set("purposes", updatePurposes(this.get("purposes"), plan, turn.id, spot));
+      this.set("busy", Object.fromEntries(going.map((c) => [c.id, { what: c.what, where: c.where, until: c.until, ...(c.play ? { play: c.play } : {}) }])));
+      for (const c of commits) if (c.fresh && c.play && this.trainingIn(c.play)) this.set("trained", { ...this.get("trained"), [c.id]: dayOf(time.from) });
+      if (turn.mode !== "opening" && !(resuming && !plays.length)) this.set("drift", afterTurn(this.get("drift"), plan.trama, turn.id));
+      if (!(resuming && this.get("long"))) this.set("long", null);
       this.meetFaces(cast, cut);
       this.chart(turn.id, plan, effects, players, [cut, ...recent].join("\n"), time.to);
       this.turnScene(turn.id, plan, effects, time, dex, settings);
       this.set("checks", []);
-      this.set("held", []);
-      this.set("fought", []);
+      if (!this.get("long")) this.set("held", []);
+      this.set("fought", this.get("fought").filter((f) => !ours(f)));
       this.set("trials", trials);
       this.set("direction", []);
       this.set("corrected", []);
+      this.regroup(groups, players, turn.id);
       const moved = this.director.apply(turn.mode === "opening" ? { ...plan, fronti: [] } : plan, turn.id);
       this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ? WHERE id = ?", now(), turn.id);
       if (turn.mode !== "opening") this.director.upkeep(moved, silence);
@@ -1864,14 +2176,49 @@ export class PokeroleStory {
     const eights = eightsIn(time.from, time.to);
     if (eights > 0) {
       const all = await this.h.data({ species: this.h.table.wanted(null).species });
-      this.h.table.rest(eights, nights, all, settings);
+      this.h.table.rest(eights, nights, all, settings, players.map((p) => p.id));
     }
     this.settled(turn.id);
     this.h.notify(cut, [], effects.encounters.flatMap((e) => partyOf(e).map((id) => ({ e, id }))).map(({ e, id }) => ({ id, attacker: e.opponent ?? `${e.names[0]} selvatico` })));
     const done = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM turns WHERE status = 'done' AND id > ?", this.summarized()).one().n;
     if (done >= (nights > 0 ? SUMMARY_AT_NIGHT : SUMMARY_EVERY)) this.h.enqueue("pk_summary", {});
     if (this.players().some((p) => goalDue(p.trainer, turn.id))) this.h.enqueue("pk_goals", {});
+    // The word has passed: who had already spoken is answered.
+    if (this.get("sides").length && !this.pending()) this.h.tx(() => { this.go(); });
   }
+
+  /** Those at something long: from before, agreed to just now, or a training session of this round. */
+  private commitments(players: Party[], plays: Msg[], long: LongAsk | null, from: number): Commitment<number>[] {
+    const busy = this.get("busy");
+    return players.flatMap((p): Commitment<number>[] => {
+      const base = { id: p.id, name: p.trainer.name };
+      const outcome = (t: Training | null | undefined) => (t ? { outcome: this.sessionText(p.trainer.name, t) } : {});
+      const was = busy[p.id];
+      if (was) return [{ ...base, what: was.what, where: was.where, until: was.until, fresh: false, ...(was.play ? { play: was.play, ...outcome(this.trainingIn(was.play)) } : {}) }];
+      const play = plays.find((m) => m.character_id === p.id && !metaOf(m).pass);
+      const train = play && metaOf(play).train;
+      if (train) return [{ ...base, what: "allenare la squadra", where: "", until: from + SESSION_HOURS * 60, fresh: true, play: play.id, ...outcome(train) }];
+      const yes = long?.asks.find((a) => a.id === p.id && a.yes);
+      return yes ? [{ ...base, what: yes.what, where: yes.where, until: from + yes.minutes, fresh: true, ...(play ? { play: play.id } : {}) }] : [];
+    });
+  }
+  /** Who will be elsewhere when this turn is over, and where. */
+  private apartAfter(plan: Plan, players: Party[], finished: Commitment<number>[], going: Commitment<number>[], long: LongAsk | null): Record<string, string> {
+    if (players.length < 2) return {};
+    const here = plan.scena?.luogo || this.get("scene").luogo;
+    const out = { ...this.get("apart") };
+    for (const c of [...finished, ...going]) if (c.where && long?.asks.some((a) => a.id === c.id)) out[c.id] = c.where;
+    for (const a of plan.dove_sono) {
+      const p = this.find(players, a.chi);
+      if (!p) continue;
+      if (a.luogo) out[p.id] = a.luogo;
+      else delete out[p.id];
+    }
+    for (const [id, place] of Object.entries(out)) if (sameSpot(place, here) || !players.some((p) => p.id === id)) delete out[id];
+    return out;
+  }
+  /** While a turn is being decided: who cannot be reached by what happens in it. */
+  private unreachable = new Set<string>();
 
   /** What the choice of the well-known people looks at. */
   private asking(players: Party[], settings: PokeroleSettings, turnId: number): Around {
@@ -2014,7 +2361,7 @@ export class PokeroleStory {
     };
   }
 
-  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; acting: string[]; time: { from: number; to: number }; voices: Person[] }): Promise<string> {
+  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; acting: string[]; time: { from: number; to: number }; busy: string[]; apart: string[]; voices: Person[] }): Promise<string> {
     const facts = [
       ...fx.outcomes.map((o) => `- TIRO di ${o.who}, ${o.word}. Questa è la conseguenza, e deve capirsi senza dubbi: ${o.text}`),
       ...plan.fatti.map((f) => `- ${fx.rename(f)}`),
@@ -2040,6 +2387,9 @@ export class PokeroleStory {
         saySpan(c.time.from, c.time.to),
         plan.scena?.luogo ? `Luogo: ${plan.scena.luogo}.${plan.scena.meteo ? ` ${plan.scena.meteo}` : ""}` : "",
         ...(ladder ? ["SCALETTA DELLE GIOCATE (succedono in quest'ordine: raccontale tutte, nominando chi le fa, ognuna con la reazione che ottiene):", ladder] : []),
+        ...(c.apart.length ? [`GRUPPI SEPARATI alla fine del turno. Nel luogo della scena ci sono gli altri; altrove ${c.apart.join("; ")}. Racconta un gruppo alla volta, ognuno nel suo capoverso, che dice subito dove siamo: chi è in un posto non vede e non sente l'altro. Dai a tutti lo stesso spazio e chiudi ogni parte su qualcosa a cui quel gruppo deve rispondere: nessuno resta senza niente da fare.`] : []),
+        ...c.busy,
+        ...plan.scopi.filter((s) => s.spunto && s.stato !== "via").map((s) => `- Se ${s.nome} parla ai giocatori è per questo, e si capisce da ciò che dice: ${s.spunto}`),
         "Che cosa succede:", ...facts,
         plan.dettagli.length ? `Dettagli: ${plan.dettagli.join("; ")}` : "",
         plan.chiusura ? `Situazione aperta alla fine: ${fx.rename(plan.chiusura)}` : "",
@@ -2075,7 +2425,8 @@ export class PokeroleStory {
     return p.team.find((m) => [m.pokemon.nickname, dex.species[m.pokemon.species]?.full_name].some((n) => n && samePerson(n, name))) ?? (p.team.length === 1 ? p.team[0] : undefined);
   }
   /** "Tutti", or several names: those who meet it together. */
-  private several(players: Party[], names: string): Party[] {
+  private several(everybody: Party[], names: string): Party[] {
+    const players = everybody.filter((p) => !this.unreachable.has(p.id));
     if (/^\s*(tutti|tutte|il gruppo|gruppo)\b/i.test(names)) return players;
     const parts = names.split(/,|;|\s+e\s+/).map((x) => x.trim()).filter(Boolean);
     return [...new Set((parts.length > 1 ? parts : [names]).flatMap((x) => this.find(players, x) ?? []))];
@@ -2083,7 +2434,7 @@ export class PokeroleStory {
   private isPlayer(players: Party[], name: string): boolean {
     // By the first name: a relative with the same surname is somebody else.
     const first = (x: string) => x.trim().toLowerCase().split(/[\s,(]+/)[0];
-    return players.some((p) => first(name) === first(p.trainer.name));
+    return [...players, ...(this.get("sides").length ? this.players() : [])].some((p) => first(name) === first(p.trainer.name));
   }
   private namesOf(players: Party[], e: Encounter) {
     return partyOf(e).map((id) => this.nameOf(players, id)).join(" e ");
@@ -2345,7 +2696,7 @@ export class PokeroleStory {
     this.set("clock", time.to);
     for (const x of trained) {
       this.h.table.trained(x.trainer, x.results.filter((m) => m.ok), x.food, dex, settings);
-      this.set("trained", { ...this.get("trained"), [x.trainer]: dayOf(time.from) });
+
     }
     for (const x of plan.evoluzioni) {
       const p = this.find(players, x.chi);
@@ -2358,7 +2709,7 @@ export class PokeroleStory {
     const closed = new Set(plan.chiudi_incontri.flatMap((c) => this.several(players, c.chi).map((p) => p.id)));
     const words = plan.fatti.join(" ").toLowerCase();
     const old = this.get("encounters").filter((e) => !partyOf(e).some((id) => closed.has(id)) && !fx.joins.some((j) => j.encounter.id === e.id) && !fx.encounters.some((x) => partyOf(x).some((id) => partyOf(e).includes(id))))
-      .map((e) => ({ ...e, age: fx.kept.has(e.id) || words.includes((e.opponent ?? e.names[0]!).toLowerCase()) ? 0 : e.age + 1 })).filter((e) => e.age < (e.forced ? 3 : 2));
+      .map((e) => ({ ...e, age: !partyOf(e).some((id) => players.some((p) => p.id === id)) ? e.age : fx.kept.has(e.id) || words.includes((e.opponent ?? e.names[0]!).toLowerCase()) ? 0 : e.age + 1 })).filter((e) => e.age < (e.forced ? 3 : 2));
     this.set("encounters", [...old, ...fx.encounters]);
     this.h.table.seen(fx.encounters.filter((e) => e.kind === "wild").flatMap((e) => e.species));
     const going = this.get("contest");
@@ -2398,7 +2749,7 @@ export class PokeroleStory {
 
   // ---------- what goes in the calls ----------
 
-  private actionText(mode: string, plays: Msg[], checks: CheckAsk[], fought: Fought[]): string {
+  private actionText(mode: string, plays: Msg[], checks: CheckAsk[], fought: Fought[], /** Training is told now: nobody else plays meanwhile. */ told = true): string {
     if (mode === "opening") {
       return `Apri la storia: ${this.director.openingText()}. Presenta il luogo e la situazione, e fai entrare in scena ogni allenatore con i suoi Pokémon, senza farli parlare né decidere.`;
     }
@@ -2408,7 +2759,7 @@ export class PokeroleStory {
       ...plays.flatMap((m, i) => {
         const { pass, train } = metaOf(m);
         if (pass) return [`${m.display_name} questa volta non fa e non dice niente: resta dov'è, non inventargli gesti né parole.`];
-        return [`${m.display_name}: ${said[i]}`, ...(train ? [this.sessionText(m.display_name ?? "", train)] : [])];
+        return [`${m.display_name}: ${said[i]}`, ...(train && told ? [`  ${this.sessionText(m.display_name ?? "", train)}`] : [])];
       }),
       ...(checks.length ? ["Tiri fatti:"] : []),
       ...checks.map((c) => `- ${c.who} ${c.purpose || c.label}: ${c.done ? `${OUTCOME[c.done.outcome]}${c.done.outcome === "disastro" ? " (succede qualcosa di peggio che non riuscire)" : c.done.outcome === "critico" ? " (ottiene qualcosa in più)" : ""}${this.decided(c)}` : "non ha tirato: va come va, senza danni"}`),
@@ -2428,14 +2779,14 @@ export class PokeroleStory {
 
   /** How a training session went, in words: the points are the server's. */
   private sessionText(who: string, t: Training): string {
-    const hard = ["un esercizio leggero", "un esercizio impegnativo", "un esercizio duro", "un esercizio durissimo", "un esercizio quasi impossibile"][t.difficulty - 1];
-    const went = t.results.map((x) => (x.ok ? `${x.name} ci riesce ${x.rolls.length === 1 ? "al primo tentativo" : "al secondo tentativo"}` : `${x.name} prova due volte e non ci riesce`)).join("; ");
-    return `  Allenamento di due ore, già fatto: ${hard} di ${t.label}${t.meal ? `, dopo ${t.meal}` : ""}. ${went}. ${t.net === null ? "" : t.net >= 2 ? `${who} sa come guidarli.` : `${who} fatica a farsi capire.`} Racconta come va, in poche righe, e che cosa cambia intorno.`;
+    const hard = (n: number) => ["un esercizio leggero", "un esercizio impegnativo", "un esercizio duro", "un esercizio durissimo", "un esercizio quasi impossibile"][n - 1];
+    const went = t.results.map((x) => `${x.name}, ${hard(x.difficulty ?? t.difficulty)} di ${x.label ?? t.label}: ${x.ok ? `ci riesce ${x.rolls.length === 1 ? "al primo tentativo" : "al secondo tentativo"}` : "prova due volte e non ci riesce"}`).join("; ");
+    return `Allenamento di due ore, tutti nello stesso tempo, i dadi hanno già deciso${t.meal ? `; prima ha mangiato ${t.meal}` : ""}. ${went}. ${t.net === null ? "" : t.net >= 2 ? `${who} sa come guidarli.` : `${who} fatica a farsi capire.`} Racconta come va, in poche righe, e che cosa cambia intorno.`;
   }
 
   private sceneText(players: Party[]): string {
     const s = this.get("scene");
-    const open = this.get("encounters").filter((e) => e.status === "aperto");
+    const open = this.get("encounters").filter((e) => e.status === "aperto" && partyOf(e).some((id) => !this.sideOf(id) || players.some((p) => p.id === id)));
     const at = this.told() ? this.clock() : null;
     return [
       at === null ? "" : `Adesso: ${sayTime(at)} (${momentOf(at)}).`,
@@ -2445,6 +2796,8 @@ export class PokeroleStory {
       players.length ? `Personaggi dei giocatori: ${players.map((p) => p.trainer.name).join(", ")}. Parlano e decidono solo i giocatori: nessuna battuta per loro.` : "",
       this.get("contest") ? `Concorso «${this.get("contest")!.name}» pronto: comincia quando i giocatori premono il pulsante. Non raccontare esibizioni né risultati.` : "",
       this.get("active").length ? `Mosse ancora attive (finiscono da sole, lo dice il gioco):\n${activeText(this.get("active"), this.clock())}` : "",
+      ...players.flatMap((p) => (this.get("apart")[p.id] ? [`ALTROVE: ${p.trainer.name} non è qui, è in un altro posto: ${this.get("apart")[p.id]}.`] : [])),
+      ...players.flatMap((p) => { const x = this.sideOf(p.id); return x ? [`ALTROVE: ${p.trainer.name} non è qui, è in un altro posto: ${x.scene.luogo}, dove sono le ${hourOf(x.clock)}.`] : []; }),
       s.centro ? "Qui c'è un Centro Pokémon." : "", s.negozio ? "Qui c'è un negozio aperto." : "",
       ...open.map((e) => `Incontro aperto: ${this.namesOf(players, e)} ${partyOf(e).length > 1 ? "hanno" : "ha"} davanti ${e.opponent ? `${e.opponent}, che vuole lottare e ha accanto ${e.names[0]}: la sfida è pronta, comincia quando il giocatore preme il pulsante` : e.species.length > 1 ? `${countNames(e.names)} selvatici` : `un ${e.names[0]} selvatico`}.`),
     ].filter(Boolean).join("\n");
@@ -2488,7 +2841,12 @@ export class PokeroleStory {
   /** The chat as the Master rereads it; system lines only when they say something of the story. */
   private recent(skip: Set<number>): string[] {
     const rows = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE hidden = 0 AND closed = 0 AND role IN ('player','master','system') ORDER BY id DESC LIMIT 80").toArray().reverse();
-    return rows.filter((m) => !skip.has(m.id)).flatMap((m) => {
+    // What happens to another group is not known here.
+    const sides = this.get("sides");
+    const here = sides.length ? this.activePlayers().map((p) => p.trainer.name) : [];
+    const theirs = new Set(rows.flatMap((m) => { const f = metaOf(m).scene_for; return sides.length && m.turn_id !== null && f && !f.some((n) => here.includes(n)) ? [m.turn_id] : []; }));
+    const waits = (m: Msg) => m.turn_id === null && !!this.sideOf(m.character_id);
+    return rows.filter((m) => !skip.has(m.id) && !(m.turn_id !== null && theirs.has(m.turn_id)) && !waits(m)).flatMap((m) => {
       const meta = metaOf(m);
       if (m.role === "master") return meta.asks ? [] : [`[Master] ${m.content}`];
       if (m.role === "player") return meta.pass ? [] : [`[${m.display_name}] ${m.content}`];
@@ -3226,13 +3584,21 @@ export class PokeroleStory {
     const dex = await this.h.data({ species: this.h.table.wanted(trainerId).species });
     this.free(trainerId);
     this.mustTell();
-    if (!this.get("scene").centro) throw bad("qui non c'è un Centro Pokémon: chiedi al Master di raggiungerne uno");
+    if (!this.sceneOf(trainerId).centro) throw bad("qui non c'è un Centro Pokémon: chiedi al Master di raggiungerne uno");
+    this.here(trainerId);
     this.message("system", this.h.table.center(trainerId, dex, settings), { who: trainerId, meta: { event: "center" } });
+  }
+
+  /** What the place offers is for who is there. */
+  private here(trainerId: string) {
+    this.notTaken(trainerId);
+    const place = this.get("apart")[trainerId];
+    if (place) throw bad(`non sei lì con gli altri: sei in un altro posto (${place})`);
   }
 
   async shop(): Promise<string> {
     const text = await this.h.shop();
-    if (!this.get("scene").negozio) throw bad("qui non c'è un negozio aperto: chiedi al Master di raggiungerne uno");
+    if (![this.get("scene"), ...this.get("sides").map((s) => s.scene)].some((s) => s.negozio)) throw bad("qui non c'è un negozio aperto: chiedi al Master di raggiungerne uno");
     return text;
   }
 
@@ -3248,7 +3614,8 @@ export class PokeroleStory {
     const dex = await this.h.data({ items: [o.item] });
     this.free(trainerId);
     this.mustTell();
-    if (!this.get("scene").negozio) throw bad("qui non c'è un negozio aperto: chiedi al Master di raggiungerne uno");
+    if (!this.sceneOf(trainerId).negozio) throw bad("qui non c'è un negozio aperto: chiedi al Master di raggiungerne uno");
+    this.here(trainerId);
     const text = o.action === "buy" ? this.h.table.buy(trainerId, o.item, o.qty, dex) : this.h.table.sell(trainerId, o.item, o.pocket ?? "piccola", o.qty, dex);
     this.message("system", text, { who: trainerId, meta: { event: "shop" } });
   }
@@ -3260,7 +3627,9 @@ export class PokeroleStory {
     const rows = this.sql.exec<Msg & { created_at: string }>("SELECT id, role, character_id, display_name, content, created_at, meta_json, turn_id FROM messages WHERE id > ? AND hidden = 0 AND closed = 0 ORDER BY id DESC LIMIT 200", after).toArray().reverse();
     const hidden = this.sql.exec<{ id: number }>("SELECT id FROM messages WHERE hidden = 1 OR closed = 1 ORDER BY id DESC LIMIT 200").toArray().map((r) => r.id);
     const names = new Map(this.players().map((p) => [p.id, p.trainer.name]));
-    const s = this.get("scene");
+    const side = this.sideOf(trainerId);
+    const { scene: s, stretch, active } = side ?? this.stage();
+    const at = this.clockOf(trainerId);
     const r = this.told() ? this.round() : null;
     const fight = trainerId ? this.encounter(trainerId) : undefined;
     const t = this.lastTurn();
@@ -3268,15 +3637,18 @@ export class PokeroleStory {
       begun: this.begun(), told: this.told(), turn: this.h.turnInfo(), step: t?.status === "running" ? t.step : null,
       messages: rows.map(({ meta_json, turn_id: _turn, ...m }) => ({ ...m, mine: m.character_id !== null && m.character_id === trainerId, meta: meta_json ? (JSON.parse(meta_json) as unknown) : null })),
       hidden,
-      scene: { place: s.luogo, moment: r ? momentOf(this.clock()) : "", weather: s.meteo, center: s.centro, shop: s.negozio, people: this.facesHere(s.presenti), habitat: s.ambiente, day: r ? dayOf(this.clock()) : 1, hour: r ? hourOf(this.clock()) : "" },
+      scene: { place: s.luogo, moment: r ? momentOf(at) : "", weather: s.meteo, center: s.centro, shop: s.negozio, people: this.facesHere(s.presenti), habitat: s.ambiente, day: r ? dayOf(at) : 1, hour: r ? hourOf(at) : "" },
       no_training: r && trainerId ? this.noTraining(trainerId) : null,
       checks: this.get("checks").map(({ id, trainer, who, label: l, dice, minus, need, purpose, done, pokemon, luck, eased, risk }) => ({ id, risk: risk ?? "", mine: trainer === trainerId, who, pokemon, label: l, dice, minus, need, purpose, done, luck: !!luck, eased: eased ?? 0 })),
       out: this.outside(),
-      stretch: r && this.get("stretch").n ? { since: sayTime(this.get("stretch").at), area: this.get("stretch").area } : null,
-      active: r ? this.get("active").map((a) => ({ id: a.id, mine: a.trainer === trainerId, who: a.who, move: a.move, text: a.text, until: untilText(a, this.clock()), ball: !a.stays })) : [],
+      stretch: r && stretch.n ? { since: sayTime(stretch.at), area: stretch.area } : null,
+      active: r ? active.map((a) => ({ id: a.id, mine: a.trainer === trainerId, who: a.who, move: a.move, text: a.text, until: untilText(a, at), ball: !a.stays })) : [],
       contest: this.contestNow(trainerId, Object.fromEntries(names)),
       encounters: this.get("encounters").map((e) => ({ id: e.id, mine: !!trainerId && partyOf(e).includes(trainerId), trainer_id: e.trainer, trainer: partyOf(e).map((id) => names.get(id) ?? "").filter(Boolean).join(" e "), party: partyOf(e).map((id) => ({ id, name: names.get(id) ?? "", ready: !!e.going?.[id], auto: e.status === "lotta" && !!this.h.fights.company(e.trainer).find((x) => x.id === id)?.auto })), can_join: !!trainerId && e.status === "aperto" && e.kind === "wild" && !fight && !partyOf(e).includes(trainerId), challenge: e.challenge ? CHALLENGES[e.challenge] : null, boss: !!e.boss, level: e.level, ...(admin && (e.why || e.tuned) ? { why: e.why ?? null, tuned: e.tuned ?? null } : {}), face: e.face ?? null, kind: e.kind, name: e.opponent ?? e.names[0]!, species: e.kind === "wild" ? e.species[0]! : null, look: e.look ?? null, official: e.official ? officialText(e.official) : null, double: !!e.double, intro: e.intro ?? null, count: e.species.length, forced: e.forced, fighting: e.status === "lotta" })),
       round: r && { phase: r.phase, waiting: r.waiting.map((id) => names.get(id) ?? ""), declared: r.declared.map((id) => names.get(id) ?? ""), me: !!trainerId && r.waiting.includes(trainerId), spoken: !!trainerId && r.declared.includes(trainerId) },
+      groups: this.groups(trainerId, r?.waiting ?? []),
+      long: r && this.get("long")?.asks.length ? { asks: this.get("long")!.asks.map((a) => ({ name: a.name, mine: a.id === trainerId, what: a.what, time: sayLong(a.minutes), until: sayUntil(this.clock(), this.clock() + a.minutes), yes: a.yes })) } : null,
+      busy: ((b) => b && { what: b.what, until: sayUntil(at, b.until) })(trainerId ? this.taken(trainerId) : null),
       fight: fight?.status === "lotta" ? fight.id : null,
       climb: trainerId ? climbText(this.get("climb")[trainerId]) : null,
       goal: trainerId ? this.h.table.goalOffer(trainerId) : null,
@@ -3306,6 +3678,14 @@ export class PokeroleStory {
 
   fronts = () => this.get("fronts");
 
+  /** Admin: something the players have missed comes back, or does not (match/hooks.ts). */
+  hook(id: string, decision: "recupera" | "lascia", how: string) {
+    const next = decide(this.get("drift"), id, decision, how);
+    if (!next) throw bad("questo aggancio non c'è più");
+    this.set("drift", next);
+    this.director.hookDecided();
+  }
+
   /** For the admin: the secret scenario and the memory. */
   secrets() {
     const { scenario, notes, memory, direction } = { scenario: this.director.scenario(), notes: this.get("notes"), memory: this.get("memory"), direction: this.get("direction") };
@@ -3313,8 +3693,10 @@ export class PokeroleStory {
     const read = this.sql.exec<{ context_json: string | null }>("SELECT context_json FROM turns WHERE status = 'done' AND context_json IS NOT NULL ORDER BY id DESC LIMIT 1").toArray()[0]?.context_json;
     const archive = { ...this.director.archive.size(), read: read ? ((JSON.parse(read) as { archive?: string[] }).archive ?? []) : [] };
     const purposes = this.get("purposes").map((p) => ({ ...p, turns: this.turnsSince(p.since) }));
+    const stage = documentOf([...this.get("purposes"), ...this.get("sides").flatMap((x) => x.purposes)], this.get("staged"), (n) => this.turnsSince(n));
     const steadfast = Object.fromEntries((scenario?.persone ?? []).map((p) => [p.nome, this.steadfast(p.nome)]));
-    return { steadfast, purposes, scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
+    const { hooks, still, push } = this.get("drift");
+    return { drift: { hooks, still, push: push?.what ?? null }, steadfast, purposes, stage, scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
   }
 }
 
@@ -3352,7 +3734,8 @@ interface Effects {
 }
 
 export interface TrainAct {
-  pokemon: string[]; attribute: string; skill: string; difficulty: number; coach: { attribute: string; skill: string };
+  /** One each, all in the same session. */
+  drills: { pokemon: string; attribute: string; skill: string; difficulty: number }[]; coach: { attribute: string; skill: string };
   food: { item: string; pokemon: string } | null; text: string;
 }
 export interface MoveAct { pokemon: string; move: string; target: string | null; text: string }
@@ -3361,6 +3744,7 @@ export type StoryAct =
   | { do: "start"; notes: string; script: string } | { do: "say"; text: string } | { do: "pass" } | { do: "ask"; text: string } | { do: "roll"; check: string; will: boolean } | { do: "will"; check: string; use: "luck" | "pain" }
   | { do: "ball"; pokemon: string; out: boolean } | ({ do: "contest" } & ContestAct)
   | { do: "steadfast"; name: string; on: boolean } | { do: "proceed" } | { do: "stop"; trainer: string } | { do: "direct"; text: string } | { do: "god"; text: string } | { do: "undo" } | { do: "again" } | { do: "retry" }
+  | { do: "long"; yes: boolean } | { do: "stop_long" } | { do: "hook"; id: string; decision: "recupera" | "lascia"; how: string }
   | ({ do: "train" } & TrainAct) | ({ do: "move" } & MoveAct)
   | ({ do: "fight"; now?: boolean } & Going) | { do: "join"; encounter: string } | { do: "auto"; trainer: string; on: boolean } | { do: "center" } | { do: "treat"; item: string; pokemon: string } | { do: "trade"; action: "buy" | "sell"; item: string; qty: number; pocket?: Pocket };
 export type BattleAct =

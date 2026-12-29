@@ -1368,25 +1368,184 @@ describe("growing in a match", () => {
     expect(last(v, "player")).toMatchObject({ content: "Fumo, su per gli scogli!", meta: { train: { difficulty: 2, net: 5, meal: "biscotto", results: [{ name: "Fumo", rolls: [[6, 6, 6, 6, 6, 6]], ok: true, points: 7 }] } } });
     expect((await s.table()).team[0].points).toBe(0);
     expect((await s.act(train)).data.message).toContain("una volta al giorno");
+    // The others are told how long it takes, and what they do takes its own time.
+    expect(last(v, "system").content).toMatch(/Ada Ferri allena la squadra: ci vogliono 2 ore, fino alle \d\d:\d\d\. Bruno Neri: che cosa fai nel frattempo\?/);
     v = await s.turn("Resto sul molo", s.b);
+    expect((await s.table()).team[0].points).toBe(0);
+    expect(last(v).meta.clock.passed).not.toContain("ore");
+    expect((await s.view()).busy).toMatchObject({ what: "allenare la squadra" });
+    expect(v.groups).toMatchObject([{ busy: { what: "allenare la squadra" }, playing: false }, { who: [{ name: "Bruno Neri", me: true }], playing: true }]);
+    expect((await s.act({ do: "say", text: "Vado al faro" })).data.message).toContain("fino");
+    // Bruno waits: straight to the hour Ada has finished.
+    expect((await s.act({ do: "pass" }, s.b)).status).toBe(200);
+    await s.drain();
     expect((await s.table()).team[0].points).toBe(7);
     expect((await s.table()).bag.some((b: any) => b.id === "biscotto")).toBe(false);
-    expect(last(v).meta.clock.passed).toBe("2 ore dopo");
     const asked = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
-    expect(asked).toContain("Allenamento di due ore, già fatto");
-    expect(asked).toContain("Fumo ci riesce al primo tentativo");
-    expect((await s.view()).no_training).toContain("una volta al giorno");
-    expect(v.no_training).toBeNull();
-    // Taken back, it never happened.
-    await s.act({ do: "undo" });
+    expect(asked).toContain("Nessun altro ha qualcosa da fare: il turno dura 115 minuti");
+    expect(asked).toContain("Forza + Rissa: ci riesce al primo tentativo");
+    v = await s.view();
+    expect(v).toMatchObject({ busy: null, groups: null, no_training: expect.stringContaining("una volta al giorno") });
+    // Taken back, the points were never given, and it is still going on.
+    await s.admin({ do: "undo" });
     expect((await s.table()).team[0].points).toBe(0);
-    expect((await s.view()).no_training).toBeNull();
-    await s.act(train);
-    await s.turn("Aspetto", s.b);
+    expect((await s.view()).busy).toMatchObject({ what: "allenare la squadra" });
+    await s.act({ do: "pass" }, s.b);
+    await s.drain();
     next = { fino_a: "08:00" };
     await s.act({ do: "say", text: "Dormo fino a domani" });
     await s.turn("Dormo anch'io", s.b);
     expect((await s.view()).no_training).toBeNull();
+  });
+
+  it("asks before something long: how long, whether they are sure, and what the others do meanwhile", async () => {
+    let next: object = {};
+    let who = ["Bruno Neri"];
+    const s = await story({ planner: () => plan(next, who) }, true);
+    next = { attivita_lunga: [{ chi: "Ada", cosa: "riparare la barca", minuti: 180, dove: "Il capanno" }], minuti: 5 };
+    await s.act({ do: "say", text: "Riparo la barca nel capanno" });
+    let v = await s.turn("Parlo con i pescatori", s.b);
+    // Nothing has happened yet: Bruno's play is kept, and only Ada is awaited.
+    expect(last(v).content).toMatch(/Ada Ferri, riparare la barca: ci vogliono circa 3 ore, fino alle \d\d:\d\d\. Vuoi farlo davvero\?$/);
+    expect(v.round).toMatchObject({ phase: "tempo", waiting: ["Ada Ferri"] });
+    v = await s.view();
+    expect(v.long.asks).toMatchObject([{ mine: true, what: "riparare la barca", time: "circa 3 ore", yes: false }]);
+    expect((await s.act({ do: "long", yes: true }, s.b)).status).toBe(400);
+    // Yes: she is at it, elsewhere, while Bruno's play is told.
+    expect((await s.act({ do: "long", yes: true })).status).toBe(200);
+    await s.drain();
+    v = await s.view();
+    const asked = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(asked).toContain("Il giocatore ha confermato: comincia adesso");
+    expect(asked).toContain("Parlo con i pescatori");
+    expect(v.busy).toMatchObject({ what: "riparare la barca" });
+    expect(v.groups).toMatchObject([{ place: "Il capanno", who: [{ me: true }] }, { place: "Molo di Punta Nera", playing: true }]);
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("Ada Ferri è ancora occupato (riparare la barca)");
+    // A play that would last past her hour ends there, and she plays again.
+    next = { minuti: 600, dove_sono: [{ chi: "Ada", luogo: "Molo di Punta Nera" }] };
+    who = ["Bruno Neri", "Ada Ferri"];
+    v = await s.turn("Esploro gli scogli", s.b);
+    expect(last(v).meta.clock.passed).toContain("2 ore");
+    expect((await s.view()).busy).toBeNull();
+    // Changing one's mind: the play is dropped and they are awaited for another one; to stop before the time gives nothing.
+    next = { attivita_lunga: [{ chi: "Ada", cosa: "dormire sul molo", minuti: 90 }] };
+    await s.act({ do: "say", text: "Dormo" });
+    await s.turn("Guardo il mare", s.b);
+    await s.act({ do: "say", text: "No" });
+    v = await s.view();
+    expect(v.long).toBeNull();
+    expect(v.round.waiting).toEqual(["Ada Ferri"]);
+    next = {};
+    await s.turn("Lancio un sasso");
+    const text = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(text).toContain("Lancio un sasso");
+    expect(text).toContain("Guardo il mare");
+    expect(text.split("<azione>").at(-1)).not.toContain("Dormo");
+  });
+
+  it("asks the one who had passed what they do meanwhile, and lets them stop before the time", async () => {
+    let next: object = { attivita_lunga: [{ chi: "Ada Ferri", cosa: "cercare conchiglie", minuti: 120 }] };
+    const s = await story({ planner: () => plan(next, ["Ada Ferri", "Bruno Neri"]) }, true);
+    await s.act({ do: "say", text: "Cerco conchiglie" });
+    await s.act({ do: "pass" }, s.b);
+    await s.drain();
+    let v = await s.view();
+    expect(last(v).content).toContain("Bruno Neri: che cosa fai nel frattempo?");
+    expect(v.round.waiting).toHaveLength(2);
+    next = { minuti: 10 };
+    await s.act({ do: "say", text: "Sì" });
+    v = await s.turn("Pesco", s.b);
+    expect((await s.view()).busy).toMatchObject({ what: "cercare conchiglie" });
+    expect((await s.act({ do: "stop_long" })).status).toBe(200);
+    expect((await s.view()).busy).toBeNull();
+    expect((await s.act({ do: "stop_long" })).status).toBe(400);
+  });
+
+  it("two groups in two places: each has its answers and its hour, and the word goes from one to the other", async () => {
+    let who = ["Ada Ferri", "Bruno Neri"];
+    let next: object = {};
+    const cave = { scena: { luogo: "La grotta delle lampade", area: "Punta Nera", ambiente: "grotta" } };
+    const s = await story({ planner: (a) => plan(a.user.includes("Entro nella grotta") && !a.user.includes("Chiudo le casse") ? { ...next, ...cave } : next, who) }, true);
+    const planner = () => s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    next = { dove_sono: [{ chi: "Ada", luogo: "Molo di Punta Nera" }, { chi: "Bruno", luogo: "La grotta delle lampade" }] };
+    await s.act({ do: "say", text: "Resto qui" });
+    let v = await s.turn("Vado alla grotta", s.b);
+    expect(v.groups).toMatchObject([{ place: "Molo di Punta Nera" }, { place: "La grotta delle lampade", who: [{ name: "Bruno Neri", me: true }] }]);
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("GRUPPI SEPARATI");
+    expect(v.scene.place).toBe("La grotta delle lampade");
+    // Either may go on. Ada does: her own answer, for her only, and only her time passes.
+    expect(v.round.waiting).toEqual(["Ada Ferri", "Bruno Neri"]);
+    const hour = v.scene.hour;
+    who = ["Ada Ferri"];
+    next = { minuti: 40 };
+    v = await s.turn("Sistemo le reti");
+    expect(last(v).meta.scene_for).toEqual(["Ada Ferri"]);
+    expect(planner()).toContain("- Bruno Neri (La grotta delle lampade): per loro sono le");
+    expect(v.scene.hour).not.toBe(hour);
+    expect((await s.view(s.b)).scene).toMatchObject({ hour, place: "La grotta delle lampade" });
+    // Now it is Bruno's, who is behind: what Ada writes is kept, and answered when the word is hers again.
+    expect(v.round.waiting).toEqual(["Bruno Neri"]);
+    expect(v.groups).toMatchObject([{ playing: false, next: false }, { playing: true }]);
+    const turns = s.asked.filter((a) => a.role === "planner").length;
+    await s.act({ do: "say", text: "Chiudo le casse" });
+    await s.drain();
+    expect(s.asked.filter((a) => a.role === "planner")).toHaveLength(turns);
+    who = ["Bruno Neri", "Ada Ferri"];
+    next = { minuti: 60 };
+    await s.act({ do: "say", text: "Entro nella grotta" }, s.b);
+    await s.drain();
+    const later = s.asked.filter((a) => a.role === "planner").slice(turns).map((a) => a.user);
+    const bruno = later[0]!, ada = later.at(-1)!;
+    expect(bruno).toContain("Entro nella grotta");
+    expect(bruno).not.toContain("Chiudo le casse");
+    expect(bruno).not.toContain("Sistemo le reti");
+    expect(bruno).toContain("40 minuti più avanti di questo gruppo");
+    expect(ada).toContain("Chiudo le casse");
+    expect(ada).not.toContain("Entro nella grotta");
+    // To do nothing is to wait for the others: no turn, their hour comes.
+    v = await s.view(s.b);
+    expect(v.round.waiting).toEqual(["Bruno Neri"]);
+    await s.act({ do: "pass" }, s.b);
+    v = await s.view(s.b);
+    expect(last(v, "system").content).toMatch(/Bruno Neri: nessuna azione\. Il tempo passa fino/);
+    expect(v.round.waiting).toEqual(["Ada Ferri"]);
+    // Ada goes to him: together again.
+    who = ["Ada Ferri"];
+    next = { scena: { luogo: "Grotta delle lampade", area: "Punta Nera", ambiente: "grotta" } };
+    v = await s.turn("Raggiungo Bruno nella grotta");
+    expect(v.groups).toBeNull();
+    expect(last(v, "system").content).toContain("Ada Ferri e Bruno Neri sono di nuovo insieme");
+    expect(v.round.waiting).toEqual(["Ada Ferri", "Bruno Neri"]);
+    // Taken back, they are apart as before.
+    await s.admin({ do: "undo" });
+    expect((await s.view()).groups).toHaveLength(2);
+  });
+
+  it("what the players miss is flagged, thought again, and decided by hand if the admin wants", async () => {
+    let next: object = {};
+    const s = await story({ planner: () => plan(next), prep: (a) => (a.user.includes("<agganci_persi>") ? { ...PREP, aggancio: { agganci: [{ id: "a1", decisione: "recupera", come: "Una lettera di Orsola" }], evento: "Una barca senza nessuno arriva al molo" } } : PREP) });
+    const secrets = async () => (await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data;
+    // Enough turns since the first preparation.
+    for (let i = 0; i < 4; i++) await s.turn(`Cammino ${i}`);
+    next = { trama: { passo: "fermo", perso: "Orsola se n'è andata senza dire della chiave" } };
+    await s.turn("Ignoro la barcaiola");
+    await s.drain();
+    const preps = s.asked.filter((a) => a.role === "prep" && a.user.includes("Orsola se n'è andata"));
+    expect(preps.length).toBe(1);
+    next = { trama: { passo: "fermo" } };
+    await s.turn("Guardo il mare");
+    let asked = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(asked).toContain("Una barca senza nessuno arriva al molo");
+    expect(asked).toContain("[a1] perso, da recuperare");
+    expect(JSON.stringify(await s.view())).not.toContain("Orsola se n'è andata");
+    // By hand: it is lost, and that is that.
+    expect((await s.admin({ do: "hook", id: "a9", decision: "lascia", how: "" })).status).toBe(400);
+    expect((await s.admin({ do: "hook", id: "a1", decision: "lascia", how: "La chiave finisce in mare" })).status).toBe(200);
+    await s.drain();
+    expect(JSON.stringify(await secrets())).toContain("La chiave finisce in mare");
+    await s.turn("Aspetto");
+    asked = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(asked).toContain("perso per sempre, non riproporlo");
   });
 
   it("points buy a rank, moves and an evolution; the Master tells only the evolution", async () => {
@@ -1890,15 +2049,17 @@ describe("Will, Balls, contests, adventures", () => {
     it("who comes in without a reason is sent back; the reason is remembered, seen by the admin alone, and undone", async () => {
       const here = { scena: { luogo: "Molo di Punta Nera", ambiente: "acqua", presenti: ["Mirta, postina"] } };
       let full = false;
-      const s = await story({ planner: ({ user }) => { if (user.includes("Saluto")) { if (!user.includes("<errore>")) return plan(here); full = true; } return plan({ ...here, ...(full ? { scopi: [{ nome: "Mirta", perche: "cerca una lettera", porta_a: "ha visto chi portava via le lampade" }] } : {}) }); } });
+      const s = await story({ planner: ({ user }) => { if (user.includes("Saluto")) { if (!user.includes("<errore>")) return plan(here); full = true; } return plan({ ...here, ...(full ? { scopi: [{ nome: "Mirta", perche: "cerca una lettera caduta in acqua", coerenza: "ogni mattina consegna la posta alle barche", porta_a: "ha visto chi portava via le lampade" }, { nome: "Fischio della nave", tipo: "evento", perche: "chiama i marinai a bordo", coerenza: "la nave salpa a quest'ora, con la marea", porta_a: "resta poco tempo per salire", stato: "servito" }] } : {}) }); } });
       await s.turn("Saluto la postina.");
       expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("manca perché ci sono Mirta, postina");
       const v = await s.turn("Le chiedo della notte scorsa.");
       const user = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
-      expect(user.split("<scopi>")[1]).toContain("Mirta: è qui perché cerca una lettera. Porta a: ha visto chi portava via le lampade.");
-      expect(JSON.stringify(v)).not.toContain("chi portava via");
-      expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).not.toContain("chi portava via");
-      expect((await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data.purposes).toMatchObject([{ name: "Mirta", leads: "ha visto chi portava via le lampade", turns: 1 }]);
+      expect(user.split("<scopi>")[1]).toContain("Mirta: è qui perché cerca una lettera caduta in acqua. Qui e adesso: ogni mattina consegna la posta alle barche. Porta a: ha visto chi portava via le lampade.");
+      expect(JSON.stringify(v)).not.toMatch(/chi portava via|consegna la posta|salpa a quest/);
+      expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).not.toMatch(/chi portava via|consegna la posta/);
+      const secret = (await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data;
+      expect(secret.purposes).toMatchObject([{ name: "Mirta", leads: "ha visto chi portava via le lampade", turns: 1 }]);
+      expect(secret.stage).toMatchObject({ now: [{ name: "Mirta", kind: "persona", place: "Molo di Punta Nera" }], before: [{ name: "Fischio della nave", kind: "evento", end: "servito" }] });
     });
   });
 

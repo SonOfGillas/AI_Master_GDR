@@ -208,6 +208,18 @@ const adminSessionPrep: Handler = async ({ request, env, caller, params }) => {
   return json(await stub.requestSessionPrep(body.notes ?? null), 202);
 };
 
+/** Admin: what becomes of something the players have missed (match/hooks.ts). */
+const adminHook: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, z.object({ id: z.string().max(12), decision: z.enum(["recupera", "lascia"]), how: z.string().trim().max(400).default("") }));
+  return json(await stub.decideHook(body.id, body.decision, body.how), 202);
+};
+/** "Smetti prima": the player leaves something long before its time. */
+const stopLong: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.stopLong(requirePlayer(caller)));
+};
+
 /** Admin: a free character joins the party as an NPC the Master plays, or leaves it (Riccardo, 20/12/2026). */
 const adminPartyNpc: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
@@ -721,6 +733,8 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/admin/matches/${SEG}/start$`), adminStartMatch],
   ["GET", new RegExp(`^/admin/matches/${SEG}/session-prep$`), adminSessionPrep],
   ["POST", new RegExp(`^/admin/matches/${SEG}/session-prep$`), adminSessionPrep],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/hooks$`), adminHook],
+  ["POST", new RegExp(`^/matches/${SEG}/long/stop$`), stopLong],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/party/${SEG}$`), adminPartyNpc],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}/party/${SEG}$`), adminPartyNpc],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/plan-mode$`), adminPlanMode],

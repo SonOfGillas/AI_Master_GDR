@@ -355,10 +355,13 @@ export function renderDirection(world: Record<string, unknown>): string {
 /** God mode directions for the long-term plan (world keys "piano_admin.<id>", undone with the God turn). */
 export const LONG_DIRECTION_PREFIX = "piano_admin.";
 
+/** The server's own notes: each call that needs them gets them in a block of its own. */
+export const SYSTEM_KEYS = ["scopi", "usciti_di_scena", "impegni", "attivita_in_sospeso", "agganci"];
+
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));
   return Object.entries(world)
-    .filter(([k]) => !k.startsWith(DIRECTION_PREFIX) && !k.startsWith(LONG_DIRECTION_PREFIX) && !k.startsWith("piani_png.") && k !== "orologio" && k !== "scopi")
+    .filter(([k]) => !k.startsWith(DIRECTION_PREFIX) && !k.startsWith(LONG_DIRECTION_PREFIX) && !k.startsWith("piani_png.") && k !== "orologio" && !SYSTEM_KEYS.includes(k))
     .filter(([k]) => !o.skipPresence || !(k.startsWith("fronte.") || k.startsWith("posizione.") || k.startsWith("intorno.") || k.startsWith("nemici.") || k.startsWith("combattimento.") || /^(attacchi|colpi_subiti|contrattacco|prova_cos|rinuncia_attacco|cura|incantesimo)\./.test(k)))
     .map(([k, v]) => `${k}: ${k.startsWith("oggetti.") && Array.isArray(v) ? renderInventory(v as InventoryItem[]) : Array.isArray(v) ? v.map(one).join(", ") : typeof v === "boolean" ? (v ? "sì" : "no") : one(v)}`)
     .join("\n");

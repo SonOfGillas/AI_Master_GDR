@@ -203,6 +203,7 @@ export const api = {
   attackMode: (matchId, mode, bersagli) => request("POST", `/matches/${matchId}/attack-mode`, { body: { mode, ...(bersagli ? { bersagli } : {}) }, asPlayer: true }),
   react: (matchId, messageId, index, choice) => request("POST", `/matches/${matchId}/messages/${messageId}/reaction`, { body: { index, choice }, asPlayer: true }),
   // Undo, regenerate and retry: the turn's author with the player key, or the admin.
+  stopLong: (matchId) => request("POST", `/matches/${matchId}/long/stop`, { asPlayer: true }),
   undoTurn: (matchId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/last/undo`, { asPlayer: !asAdmin }),
   regenerateTurn: (matchId, asAdmin = false) => request("POST", `/matches/${matchId}/turns/last/regenerate`, { asPlayer: !asAdmin }),
   // Rounds: the Master answers now, with what the group has said so far.
@@ -232,6 +233,7 @@ export const api = {
       retryArchive: (turnId) => request("POST", `${base}/turns/${turnId}/archive`),
       sessionPrep: () => request("GET", `${base}/session-prep`),
       prepareSession: (notes) => request("POST", `${base}/session-prep`, { body: { notes: notes || null } }),
+      decideHook: (id, decision, how) => request("POST", `${base}/hooks`, { body: { id, decision, how } }),
       plan: () => request("GET", `${base}/master-plan`),
       savePlan: (plan, locked) => request("PUT", `${base}/master-plan`, { body: { plan, locked } }),
       updatePlan: () => request("POST", `${base}/master-plan/update`),

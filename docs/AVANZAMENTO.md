@@ -1860,3 +1860,19 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - La chat della lotta è ridisegnata.
 
 **Verifiche:** test dell'API e della pagina superati. Dal vivo, in una lotta a due contro un PNG: battuta, tentativo riuscito, idea impossibile rifiutata, richiesta di resa valutata, un'intera lotta di tre round con le reazioni e le risposte dell'avversario, racconto del round. La resa accettata è coperta dai test, non provata dal vivo.
+
+## Tempo, gruppi separati e agganci persi, in entrambi i giochi (29/12/2026)
+
+**Stato:** fatto e provato in locale. Da pubblicare. Regole nel capitolo 28 di `PIANO_POKEROLE.md`.
+
+- Cose lunghe: quanto durano, conferma, che cosa fanno gli altri intanto. Allenamenti diversi nella stessa seduta.
+- Gruppi separati: ognuno con scena, orologio e risposte sue, e la parola che passa dall'uno all'altro. In Pokérole prima c'era un solo orologio e un solo racconto.
+- Agganci persi, con la decisione del Master o dell'admin. Uno spunto per ogni PNG che parla ai giocatori.
+- Documento segreto della scena: motivo e coerenza di ogni persona, Pokémon, oggetto ed evento, controllati dal server e visibili solo all'admin.
+- Pagina: interruttore e «Non faccio nulla» uguali nei due giochi, fascia con luogo e ora in Call of Cthulhu, barra dei gruppi, messaggi vecchi nascosti.
+- `PLANNER_TAIL_V20`, `SESSION_PREP_V4`, `PK_PLANNER_V16`, `PK_NARRATOR_V9`, `PK_SESSION_PREP_V4`.
+- Corretto in Call of Cthulhu: la risposta a un gruppo faceva dimenticare la giocata o il tiro dell'altro; ciò che si otteneva da una cosa lunga poteva non essere raccontato.
+
+**Verifiche:** test dell'API e della pagina superati. Dal vivo, con il modello vero e partite inventate: una lettura di un'ora e mezza confermata e portata a termine, un allenamento con esercizi diversi mentre l'altro giocava, separazione, turni alternati e ricongiungimento in Pokérole, alternanza in Call of Cthulhu.
+
+**Non visto dal vivo, ma coperto dai test:** il recupero di un aggancio perso e la decisione dell'admin.

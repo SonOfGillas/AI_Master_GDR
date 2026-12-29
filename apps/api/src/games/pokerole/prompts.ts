@@ -79,7 +79,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** Medium term: the next scenes. Cthulhu's SESSION_PREP, for this game. */
 export const SESSION_PREP: Prompt = {
-  version: "PK_SESSION_PREP_V3",
+  version: "PK_SESSION_PREP_V4",
   text: `${TONE}
 
 COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; se il testo è troppo lungo, in <archivio> ci sono le sue sezioni scelte per questa preparazione, e in <indice_archivio> i titoli di tutte, con il loro numero; in <lungo_termine> il master plan, che le tue scene servono; in <episodi>, <riassunto>, <fatti>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
@@ -96,14 +96,19 @@ Rispondi SOLO con un oggetto JSON, in italiano:
    "png":[{"nome":"","vuole":"","reazioni":"come reagisce alle mosse probabili dei giocatori"}],
    "incontri":["Pokémon selvatico o sfidante: chi, perché è qui, che cosa fa, quanto è impegnativo"],
    "segreti":["che cosa non va ancora rivelato"],
+   "in_scena":[{"cosa":"persona, Pokémon, oggetto o evento","perche":"","coerenza":"perché proprio lì e in quel momento"}],
    "tiri_probabili":["un attributo + un'abilità, per che cosa"],
    "uscite":[{"se":"che cosa fanno gli allenatori","verso":"s2"}]}],
  "scena_corrente":"s1",
  "reazioni_previste":[{"se":"un'idea probabile dei giocatori, anche fuori traccia","allora":"come rispondere"}],
  "passaggio_capitolo":{"quando":"","verso_capitolo":2},
  "ritmo":"", "note_per_il_master":"",
+ "aggancio":{"agganci":[{"id":"a1","decisione":"recupera|lascia","come":""}],"evento":""},
  "rifare_lungo_termine":{"serve":false,"motivo":""}}
 
+- "aggancio" va compilato solo se c'è <agganci_persi>. Sono cose importanti che i giocatori hanno perso, o il segno che non sanno come proseguire. Per ognuna decidi: "recupera" se senza non si capisce la storia, e "come" torna, per un'altra strada (un'altra persona, un oggetto, una conseguenza), mai ripetendo la stessa scena; "lascia" se la storia regge, e "come" è la conseguenza di averla persa. Ciò che è deciso da chi conduce il tavolo non si cambia. "evento": la cosa precisa che nei prossimi due turni succede a loro, dove sono adesso, e li mette dentro la trama senza che debbano capire da soli dove andare: tocca qualcosa a cui tengono (un loro Pokémon, il loro traguardo, qualcuno che hanno aiutato), chiede una reazione e indica una direzione chiara. Niente segreti svelati, niente scelte fatte al posto loro. La scena corrente parte da lì.
+- "in_scena": per ogni persona, Pokémon, oggetto importante ed evento della scena, "perche" lo metti e "coerenza", cioè che cosa nel mondo lo fa trovare lì in quel momento (che ci fa, da dove viene, che cosa l'ha causato). Se non regge, la scena non lo usa. È solo per te.
+- Le persone che preparano un incontro con i giocatori hanno un motivo per parlare proprio con loro: scrivilo in "reazioni".
 - Da 3 a 7 scene, in ordine probabile, da dove sono gli allenatori adesso; "scena_corrente" è quella in cui si trovano. All'inizio è l'inizio dello scenario.
 - "sezioni": i numeri delle sezioni di <indice_archivio> che servono a giocare la scena, fino a 10: il fatto che accade, il luogo, ogni persona presente, i Pokémon che vivono lì, il segreto. Durante la scena il turno le rilegge. Senza <indice_archivio>, [].
 - Quando c'è un testo dell'avventura, le scene vengono da lì: i suoi nomi, le sue scelte, i suoi indizi, le sue conseguenze.
@@ -137,7 +142,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V15",
+  version: "PK_PLANNER_V16",
   text: `${TONE}
 
 ${TABLE}
@@ -153,6 +158,8 @@ DOVE VA LA STORIA
 - Una giocata con una condizione («se Ada riesce lo seguo», «quando aprono entro») succede solo se la condizione si avvera. Se non si avvera, chi l'ha detta si ferma prima: in "cosa_cambia" metti che cosa vede o che cosa gli capita invece.
 - Un indizio essenziale mancato torna per un'altra strada. Un segreto resta segreto finché non è scoperto.
 - "scena_preparata": l'id della scena in cui si è alla fine di questo turno. Cambialo quando i giocatori prendono un'uscita. "fuori" se sono lontani da tutte le scene preparate.
+- <agganci>, se c'è, viene prima del resto della preparazione: i giocatori stanno perdendo il filo. Ciò che dice di far succedere succede davvero e li tocca di persona, dove sono e mentre fanno quello che fanno: qualcuno li cerca, un fatto accade davanti a loro, una conseguenza li raggiunge. Restano liberi di decidere come reagire.
+- "trama", sempre. "passo": "avanti" se in questo turno i giocatori hanno scoperto, deciso o vissuto qualcosa che li avvicina alla storia di <scenario>; "fermo" se girano a vuoto, sbagliano strada senza saperlo, non capiscono che cosa fare o fanno solo altro. "perso": se con questo turno hanno perso qualcosa di importante per la storia (una persona essenziale che se ne va senza aver parlato, un indizio essenziale che non si può più trovare, un invito ignorato), che cosa era e com'è andato perso; vuoto se era una cosa secondaria. "ripreso": l'id di <agganci> che in questo turno i giocatori hanno finalmente colto.
 - "fronti": gli id degli orologi di <fronti> che in questo turno avanzano di un passo, solo se è appena successo ciò che li fa avanzare, o se passano ore. Un turno di pochi minuti non ne fa avanzare nessuno. Chi avanza lascia un segno che si può notare. Quasi sempre la lista è vuota.
 
 IL COPIONE
@@ -190,9 +197,21 @@ LE MOSSE FUORI DALLA LOTTA
 - "nuova_scena": true solo quando la situazione in corso si è chiusa e ne comincia un'altra (un'esplorazione finita, un incontro concluso, un riposo), anche se si resta lì. Quasi sempre false: un turno in più della stessa cosa è la stessa scena.
 
 PERCHÉ È IN SCENA
-- Niente e nessuno entra in scena per riempire. Ogni persona secondaria, Pokémon di altri, oggetto o fatto curioso che metti davanti ai giocatori ha una voce in "scopi": "perche" è lì, un motivo suo; "porta_a" che cosa dà alla storia, di preciso: un indizio, un aiuto, un ostacolo, una scelta, una missione, un legame con <preparazione> o con un allenatore. Se non lo sai scrivere, non metterlo.
-- <scopi> è ciò che hai già scritto: segreto, e da portare a termine. A ogni turno chi è in scena fa un passo verso il suo "porta_a", soprattutto se i giocatori gli danno retta. Una richiesta fatta a qualcuno riceve la risposta in questo turno: sì, no, o a che patto. "stato": "servito" quando ha dato ciò che doveva, "via" quando esce di scena, "aperto" se è nuovo o se il suo scopo cambia. Non riscrivere le voci uguali, e per chi c'è già usa lo stesso nome.
+- OGNI COSA CHE METTI IN SCENA ha la sua voce in "scopi": una persona, un Pokémon che non è dei giocatori, un oggetto che si nota, un evento (un rumore, un guasto, un arrivo, una notizia, un cambio improvviso). È il tuo documento segreto della scena: i giocatori non lo leggono mai. Scrivi la voce prima dei fatti. "perche": perché l'hai messa in scena, che cosa vuole o che cosa significa. "coerenza": che cosa nel mondo la fa trovare proprio qui e proprio adesso: che lavoro fa, da dove viene, che cosa l'ha causata, che ora è, quale fatto già successo ci porta. "porta_a": che cosa dà alla storia, di preciso: un indizio, un aiuto, un ostacolo, una scelta, una missione, un legame con <preparazione> o con un allenatore.
+- Prova della coerenza: se un giocatore chiedesse «e questo che ci fa qui, adesso?», "coerenza" è la risposta, e regge con il luogo, l'ora e ciò che è già successo. «Per atmosfera», «per caso», «per far avanzare la trama» non sono risposte. Se non la sai scrivere, non metterla in scena. Un evento ha una causa, anche se i giocatori non la vedono ancora.
+- Nei fatti metti ciò che si vede della coerenza (gli abiti da lavoro, la cassa che sta portando, il fumo da nord), mai la spiegazione: "perche", "coerenza" e "porta_a" non si dicono e non si raccontano.
+- Persone della trama e personaggi del mondo: la voce serve anche a loro, quando entrano. I dettagli di sfondo che nessuno deve notare non hanno voce.
+- <scopi> è ciò che hai già scritto: segreto, e da portare a termine. A ogni turno chi è in scena fa un passo verso il suo "porta_a", soprattutto se i giocatori gli danno retta. Una richiesta fatta a qualcuno riceve la risposta in questo turno: sì, no, o a che patto. "stato": "servito" quando ha dato ciò che doveva (un evento che comincia e finisce in questo turno è subito "servito", con la voce intera), "via" quando esce di scena, "aperto" se è nuovo o se il suo scopo cambia. Non riscrivere le voci uguali, e per chi c'è già usa lo stesso nome.
+- NESSUNO ATTACCA DISCORSO DAL NULLA. Chi rivolge la parola ai giocatori ha uno "spunto": che cosa ha appena visto, sentito o saputo di loro, o che cosa gli serve proprio da loro. La sua prima frase parte da lì, e chi legge deve capirlo («Eri tu, stamattina, al banco della frutta»). Se sono i giocatori a rivolgersi a lui, lo spunto è quello.
+- Chi passa non sa che cosa cercano i giocatori né che cosa serve alla trama. Non commenta da solo fatti, gruppi, simboli o storie del passato davanti a degli sconosciuti: ne parla se glielo chiedono, o se ha un motivo suo per farlo proprio adesso, proprio con loro. Senza spunto, non parla: passa, guarda, si ferma, fa la sua cosa in un modo che si nota, e lascia ai giocatori la scelta di avvicinarsi. Esempio: davanti a una vecchia scritta un passante rallenta, la guarda un attimo di troppo e tira dritto. È già un indizio.
 - Al massimo due cose nuove per turno. Lo sfondo (folla, versi, odori) resta sfondo: niente nomi, niente battute, e non torna una seconda volta. Se torna, ha uno scopo.
+
+IL TEMPO E CHI FA COSE DIVERSE
+- Prima di tutto chiediti quanto dura davvero ciò che ognuno ha chiesto: una battuta 1-2 minuti, una chiacchierata 10, frugare una stanza 15, un pasto 40, girare un quartiere a chiedere 90, battere un bosco 180, riparare o costruire qualcosa ore, dormire 480.
+- "attivita_lunga": se la giocata di qualcuno dura un'ora o più e non la fanno tutti insieme, non farla succedere ancora. Scrivi solo quella voce e lascia vuoto tutto il resto: il gioco dice al giocatore quanto ci vuole, gli chiede se è sicuro e chiede agli altri che cosa fanno intanto. "cosa": all'infinito, con ciò che ha detto lui, senza aggiungere che cosa troverà; "minuti": quanto dura; "dove": solo se per farlo va in un altro posto. Vale anche se al tavolo è uno solo. Non per chi è già in <impegni>, e non per i viaggi e le notti di tutto il gruppo.
+- <impegni> dice chi è occupato e fino a che ora: seguilo alla lettera. Chi è occupato non parla con gli altri, non li aiuta e non può essere coinvolto finché non ha finito.
+- "dove_sono", sempre quando gli allenatori sono due o più: una voce per ognuno, con il posto in cui si trova alla fine del turno. Chi è insieme, e può vedersi e parlarsi, ha lo stesso luogo, scritto allo stesso modo; chi si è allontanato ha il suo. Uno di questi è "luogo" della scena. Chi in <scena> è ALTROVE non vede e non sente ciò che succede qui: la sua giocata si svolge là, nello stesso tempo. Se torna dagli altri, scrivi il loro luogo.
+- Nel turno in cui gli allenatori si dividono, ogni gruppo ha la sua parte, con lo stesso peso, una cosa nuova che gli succede e qualcosa a cui rispondere. Da lì in poi ogni gruppo ha turni suoi: in <altri_gruppi> c'è chi è altrove, dove e a che ora. Non raccontare che cosa fanno e non farli agire. Ciò che un gruppo ha scoperto l'altro non lo sa finché non si rivedono. Se chi agisce li raggiunge, "luogo" è il loro posto, scritto come in <altri_gruppi>.
 
 LE STRADE
 - Tra un paese e l'altro, o verso un posto lontano, c'è una strada, che è un'area a sé: quando metti in "mappa" un posto così, scrivi in "strada" il nome della via che ci porta («Percorso 3»; in una regione vera quello vero).
@@ -242,7 +261,8 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 {"giocate":[{"chi":"","fa":"la giocata in poche parole","quando":1,"cosa_cambia":"che cosa è diverso adesso grazie a questa giocata: un fatto nuovo"}],
  "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","mossa":"","difficolta":2,"per":"","perche":"","se_riesce":"","se_fallisce":"","rischio":"","ferita":0}],
  "esiti":[{"chi":"","conseguenza":"solo se in <azione> ci sono tiri fatti"}],
- "scopi":[{"nome":"","perche":"","porta_a":"","stato":"aperto|servito|via"}],
+ "attivita_lunga":[{"chi":"","cosa":"","minuti":120,"dove":""}],
+ "scopi":[{"nome":"","tipo":"persona|pokemon|oggetto|evento","perche":"","coerenza":"perché proprio qui e proprio adesso","porta_a":"","spunto":"che cosa lo porta a parlare ai giocatori; vuoto se non parla","stato":"aperto|servito|via"}],
  "fatti":["che cosa succede, in ordine: 2-6 frasi concrete, comprese le poche battute degli altri tra «», mai degli allenatori"],
  "pokemon":[{"nome":"","gesto":"che cosa fa uno dei Pokémon della squadra: al massimo due"}],
  "mosse":[{"chi":"allenatore, o altra persona","pokemon":"","mossa":"","su":"","esito":"riesce|fallisce|finisce","effetto":"","resta":false}],
@@ -265,7 +285,9 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "cura":[""],
  "traguardi":[{"chi":"","numero":1}],
  "evoluzioni":[{"chi":"","pokemon":""}],
+ "dove_sono":[{"chi":"","luogo":""}],
  "scena_preparata":"s1",
+ "trama":{"passo":"avanti|fermo","perso":"","ripreso":""},
  "fronti":[{"id":""}],
  "ricorda":[""],
  "persone":[{"nome":"","scheda":""}],
@@ -276,7 +298,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 
 /** Sees only what may be told: never the scenario, the plan or the prepared scenes. */
 export const NARRATOR: Prompt = {
-  version: "PK_NARRATOR_V8",
+  version: "PK_NARRATOR_V9",
   text: `${TONE}
 
 ${TABLE}
@@ -287,6 +309,7 @@ COMPITO: racconta questo turno seguendo <piano>.
 - Se il piano ha una SCALETTA, le giocate succedono in quell'ordine e quelle INSIEME si intrecciano. Racconta quella di ognuno, nominandolo, con la reazione che ottiene: nessun giocatore deve chiedersi che fine ha fatto la sua. Niente numeri né elenchi.
 - Un incontro si racconta fino al momento in cui i due si trovano di fronte: che cosa fa il Pokémon, com'è fatto. Poi ti fermi: non dire come va a finire.
 - Chi sfida si presenta: si vede com'è fatto e come sta, e dice la sua frase. Poi ti fermi prima del primo colpo.
+- Chi rivolge la parola ai giocatori ha un motivo, scritto nel piano: si deve capire dalla sua prima frase. Nessuno attacca a parlare da solo di cose che nessuno gli ha chiesto.
 - <voci> dice com'è e come parla chi è famoso in questo mondo: fallo sentire nei suoi gesti e nelle battute del piano.
 - Una lotta già finita non si racconta di nuovo, e nemmeno la Ball che si chiude: parti da dopo.
 - Le parole dei giocatori in <azione> le hanno già lette tutti: non riscriverle e non parafrasarle. Racconta che cosa ne nasce: la risposta, il gesto, l'effetto. Un allenatore non dice MAI una battuta tra «» che il giocatore non ha scritto; chi non fa niente si può al massimo vedere, fermo. Ogni battuta tra «» dice chiaramente chi parla.

@@ -102,10 +102,13 @@ const GrowBody = z.discriminatedUnion("do", [
 ]);
 const PromoteBody = z.object({ spread: SpreadBody, goals: z.array(Goal).max(GOALS_MAX) }).strict();
 const Check = z.object({ attribute: z.string().max(20), skill: z.string().max(20) });
+const Drill = { attribute: z.string().max(20), skill: z.string().max(20), difficulty: z.number().int().min(1).max(HARDEST) };
+/** `drills`: one exercise for each Pokémon. The page of before sends the same one for all of `pokemon`. */
 const TrainBody = z.object({
-  do: z.literal("train"), pokemon: z.array(Id).min(1).max(TEAM_SIZE), attribute: z.string().max(20), skill: z.string().max(20), difficulty: z.number().int().min(1).max(HARDEST), coach: Check,
+  do: z.literal("train"), drills: z.array(z.object({ pokemon: Id, ...Drill })).min(1).max(TEAM_SIZE).optional(),
+  pokemon: z.array(Id).max(TEAM_SIZE).default([]), attribute: Drill.attribute.default(""), skill: Drill.skill.default(""), difficulty: Drill.difficulty.default(1), coach: Check,
   food: z.object({ item: Id, pokemon: Id }).nullable().default(null), text: z.string().trim().max(4_000).default(""),
-});
+}).transform(({ pokemon, attribute, skill, difficulty, drills, ...x }) => ({ ...x, drills: drills ?? pokemon.map((id) => ({ pokemon: id, attribute, skill, difficulty })) }));
 const Order = z.enum(ORDERS);
 const TurnActs = [z.object({ do: z.literal("undo") }), z.object({ do: z.literal("again") }), z.object({ do: z.literal("retry") })] as const;
 const StoryBody = z.union([
@@ -115,12 +118,15 @@ const StoryBody = z.union([
   z.object({ do: z.literal("contest"), act: z.literal("show"), phase: z.number().int().min(0).max(2), skill: z.string().max(20).optional(), move: Id.optional(), daring: z.boolean().optional(), fate: z.boolean().default(false) }), ...TurnActs, TrainBody,
   z.object({ do: z.literal("fight"), team: z.array(Id).max(TEAM_SIZE).default([]), reactions: Order.default("chiedi"), slots: z.number().int().min(1).max(MOST_SLOTS).default(1), inside: z.boolean().default(false), ambush: z.boolean().optional(), now: z.boolean().default(false) }),
   z.object({ do: z.literal("move"), pokemon: Id, move: Id, target: Id.nullable().default(null), text: z.string().trim().max(4_000).default("") }),
+  // Something long (match/busy.ts): the answer to how long it takes, and leaving it before its time.
+  z.object({ do: z.literal("long"), yes: z.boolean() }), z.object({ do: z.literal("stop_long") }),
   z.object({ do: z.literal("join"), encounter: Id }),
   z.object({ do: z.literal("center") }),
   z.object({ do: z.literal("treat"), item: Id, pokemon: Id }),
   z.object({ do: z.literal("trade"), action: z.enum(["buy", "sell"]), item: Id, qty: z.number().int().min(1).max(99), pocket: Pocket.optional() }),
 ]);
 const AdminBody = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("hook"), id: z.string().max(12), decision: z.enum(["recupera", "lascia"]), how: z.string().trim().max(400).default("") }),
   z.object({ do: z.literal("steadfast"), name: z.string().trim().min(1).max(80), on: z.boolean() }),
   z.object({ do: z.literal("start"), notes: z.string().trim().max(3_000).default(""), script: z.string().trim().max(SCRIPT_MAX).default("") }), z.object({ do: z.literal("proceed") }), z.object({ do: z.literal("stop"), trainer: Id }), z.object({ do: z.literal("auto"), trainer: Id, on: z.boolean() }), z.object({ do: z.literal("direct"), text: Said.max(600) }), z.object({ do: z.literal("god"), text: Said }), ...TurnActs,
 ]);

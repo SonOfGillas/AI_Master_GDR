@@ -1,0 +1,87 @@
+// The Master's own document of the scene, in both games (Riccardo, 29/12/2026: "ogni cosa che metti in scena, che sia un
+// evento, un oggetto o un personaggio, scrivi perché l'hai messa in scena e qual è la coerenza del farla comparire lì in
+// quel momento"). What is on stage is in the purposes (stakes.ts); what has done its part or left stays written here.
+// Never shown to the players: only the planner and the admin read it.
+
+import { ANYBODY, sameOne, wordsOf, type Purpose } from "./stakes";
+
+export const KINDS = ["persona", "pokemon", "oggetto", "evento"] as const;
+export type Kind = (typeof KINDS)[number];
+/** As the model writes it: "Pokémon", "PNG", "personaggio"… */
+export function kindOf(v: unknown): Kind {
+  const t = String(v ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  return /pokemon|creatur|animal/.test(t) ? "pokemon" : /ogg|cosa|indizio|luogo/.test(t) ? "oggetto" : /event|fatto|rumore|segnale/.test(t) ? "evento" : "persona";
+}
+
+/** Something that has been on stage: how it ended, and at which turn. */
+export interface Staged extends Purpose { end: "servito" | "via"; until: number }
+const KEPT = 40;
+
+interface Entry { nome: string; tipo?: Kind; perche: string; coerenza?: string; porta_a: string; spunto?: string; stato: string }
+
+/** What leaves the stage with this plan; something that happens and ends in the same turn too. */
+export function updateStaged(old: Staged[], before: Purpose[], scopi: Entry[], turn: number, place: string): Staged[] {
+  const gone = scopi.flatMap((s): Staged[] => {
+    if (s.stato !== "servito" && s.stato !== "via") return [];
+    const was = before.find((p) => sameOne(p.name, s.nome));
+    const last = old.at(-1);
+    // Said twice that it is over: it is written once.
+    if (!was && (!s.perche || (last && sameOne(last.name, s.nome) && old.some((o) => sameOne(o.name, s.nome) && turn - o.until <= 1)))) return [];
+    return [{
+      name: s.nome, why: s.perche || was?.why || "", leads: s.porta_a || was?.leads || "", since: was?.since ?? turn, cue: was?.cue || s.spunto || "",
+      kind: was?.kind ?? s.tipo ?? "persona", fits: was?.fits || s.coerenza || "", place: was?.place ?? place, end: s.stato, until: turn,
+    }];
+  });
+  return [...old, ...gone].slice(-KEPT);
+}
+
+/** Reasons of the author's, not of the world's: they say nothing of why it is there. */
+const AUTHOR = /\b(atmosfera|riempi\p{L}*|colore local\p{L}*|(?:far|fare|fa) (?:avanzare|proseguire|andare avanti)|(?:serve|servono|utile) (?:a|al|alla|per la) (?:trama|storia|racconto|scena)|colpo di scena|(?:per|un) (?:puro )?caso|coincidenza|casualmente|movimentare|dare ritmo)\b/iu;
+const few = (t: string) => t.trim().split(/\s+/).filter(Boolean).length < 5;
+const empty = (t: string) => few(t) || (AUTHOR.test(t) && few(t.replace(AUTHOR, "").replace(/^\W*(?:per|solo|e|a|di)\b/iu, "")));
+
+/** What comes on stage with this plan without a real reason, or without what makes it fit here and now; null = nothing. */
+export function groundless(scopi: Entry[], list: Purpose[]): string | null {
+  const bad = scopi.flatMap((s) => {
+    const was = list.find((p) => sameOne(p.name, s.nome));
+    // Those written before 29/12/2026 have no "fits" at all, and go on as they are.
+    if (was ? was.fits !== "" || s.stato !== "aperto" : false) return [];
+    if (!was && s.stato === "via") return [];
+    const missing = [!was && few(s.perche) ? '"perche"' : "", !was && few(s.porta_a) ? '"porta_a"' : "", empty(s.coerenza ?? "") ? '"coerenza"' : ""].filter(Boolean);
+    return missing.length ? [`${s.nome} (${missing.join(", ")})`] : [];
+  });
+  return bad.length ? `in "scopi" non regge la presenza di ${bad.join("; ")}: scrivi perché l'hai messo in scena e, in "coerenza", che cosa nel mondo lo fa trovare proprio qui e proprio adesso (che ci fa, da dove viene, che cosa lo ha causato). Atmosfera, caso e trama non sono motivi. Se non regge, toglilo anche dai fatti` : null;
+}
+
+/** Ways of a thing to come out of nothing. */
+const SUDDEN = /(all['’]improvviso|d['’]un tratto|d['’]improvviso|(?<!\p{L})(?:compare|compaiono|appare|appaiono|spunta(?:no)?|sbuca(?:no)?|irromp\p{L}*|squilla(?:no)?|bussa(?:no)?|esplod\p{L}*|scoppia(?:no)?)(?!\p{L})|(?<!\p{L})(?:arriva|entra|si avvicina|passa|si sente|si sentono|arrivano|entrano) (?:un['’ ]|una |uno |dei |delle |degli |due |tre )|(?:per terra|a terra|sul pavimento) (?:c['’]è|ci sono))/iu;
+/** Somebody or something seen without being named: a place already known does not explain them. */
+const UNNAMED = /(?<!come (?:se |di )?)(?<!se |che |di |da |a )(?<!\p{L})(?:un['’]altra figura|una figura|una sagoma|un['’]ombra|uno sconosciuto|una sconosciuta|un grido|un urlo|uno sparo|un boato|un fischio)(?!\p{L})/iu;
+const SUDDEN_WORDS = new Set(["improvviso", "tratto", "terra", "pavimento", "sente", "sentono", "arriva", "arrivano", "entra", "entrano", "passa", "avvicina", "due", "tre"]);
+
+/**
+ * A line of what happens where something comes out of nowhere, and nothing written says what it is. `known`: the plays
+ * of this turn, who is here, what has been told. null = none.
+ */
+export function outOfNowhere(told: string[], scopi: Entry[], list: Purpose[], known: string[]): string | null {
+  const stem = (w: string) => (w.length > 4 ? w.slice(0, -1) : w);
+  const written = new Set([...scopi.flatMap((s) => [s.nome, s.perche, s.coerenza ?? ""]), ...list.flatMap((p) => [p.name, p.why, p.fits ?? ""])].flatMap(wordsOf).map(stem));
+  const all = new Set([...written, ...known.flatMap(wordsOf).map(stem)]);
+  const line = told.find((t) => {
+    const unnamed = UNNAMED.exec(t);
+    const m = unnamed ?? SUDDEN.exec(t);
+    if (!m) return false;
+    const words = unnamed ? written : all;
+    // What comes is around the word that brings it in, not at the other end of the sentence.
+    const near = t.slice(Math.max(0, m.index - 60), m.index + m[0].length + 80);
+    const own = wordsOf(unnamed ? near : near.replace(SUDDEN, " ")).filter((w) => w.length > 3 && !SUDDEN_WORDS.has(w) && !ANYBODY.has(w));
+    return own.length > 0 && !own.some((w) => words.has(stem(w)));
+  });
+  return line ? `«${line.slice(0, 140)}» viene dal nulla: ciò che compare deve avere la sua voce in "scopi", con "perche", "coerenza" e "porta_a". Se non sai scriverla, non farlo succedere` : null;
+}
+
+/** For the admin: what is on stage now and what has been, with how long it has been there. */
+export const documentOf = (list: Purpose[], staged: Staged[], age: (since: number) => number) => ({
+  now: list.map((p) => ({ ...p, turns: age(p.since) })), before: [...staged].reverse(),
+});
+

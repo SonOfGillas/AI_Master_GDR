@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../api.js";
+import { groupsOf } from "../tableNow.js";
+import { BusyNote, GroupBar, LongAsk, ModeSwitch, PassButton, useRecent } from "../TableNow.jsx";
 import { Battle, ReactionSelect, SlotsFields } from "./Arena.jsx";
 import { chance, diceText, luckyChance, needText } from "./battle.js";
 import Contest, { ContestCard } from "./Contest.jsx";
@@ -130,6 +132,7 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
     <div className="pk-story">
       <Messages list={messages} running={running} campaignId={campaignId} trainers={trainers} />
       {!v.fight && <SceneBar scene={v.scene} climb={v.climb} me={me} out={me && v.out?.[me.id]} others={trainers.filter((t) => !t.mine && v.out?.[t.id]?.length).map((t) => ({ name: t.name, out: t.team.filter((p) => v.out[t.id].includes(p.id)).map((p) => p.name) }))} campaignId={campaignId} open={open} busy={busy || !canPlay} onBall={(pokemon, isOut) => send({ do: "ball", pokemon, out: isOut })} />}
+      <GroupBar groups={groupsOf(v.groups)} running={running} />
       {!v.fight && <StillOn active={v.active} stretch={v.stretch} />}
       {notice && <p className="pk-alert" role="alert">{notice}</p>}
       {others.map((e) => (
@@ -156,11 +159,13 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
       ))}
       {canPlay && (v.scene.center || v.scene.shop) && <Services scene={v.scene} me={me} table={table} busy={busy} send={(b) => send(b).then((ok) => ok && onChange())} fail={fail} />}
       {me && v.told && !v.fight && v.goal && <GoalOffer offer={v.goal} full={me.goals.length >= 8} busy={busy || running} onAnswer={(yes) => act(() => table.answerGoal(v.goal.text, yes)).then(onChange)} />}
+      {canPlay && v.long && <LongAsk asks={v.long.asks} disabled={busy} onAnswer={(yes) => send({ do: "long", yes })} />}
+      {canPlay && <BusyNote busy={v.busy} disabled={busy} onStop={() => send({ do: "stop_long" })} />}
       {status && <p className={`pk-status ${running ? "thinking" : ""}`} role="status">{status}</p>}
       {canPlay && !god && !checks.length && !(v.contest?.mine && !v.contest.mine.out) && (training
         ? <Training table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setTraining(false))} onClose={() => setTraining(false)} />
         : moving ? <UseMove table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setMoving(false))} onClose={() => setMoving(false)} />
-        : <Composer busy={busy} send={send} onMove={v.active ? () => setMoving(true) : null} canPass={trainers.length > 1 && !v.round?.spoken} onTrain={mine ? null : () => (v.no_training ? setNotice(`Allenarsi: ${v.no_training}.`) : setTraining(true))} />)}
+        : <Composer busy={busy} send={send} taken={!!v.busy} onMove={v.active ? () => setMoving(true) : null} passed={!!v.round?.spoken} onTrain={mine ? null : () => (v.no_training ? setNotice(`Allenarsi: ${v.no_training}.`) : setTraining(true))} />)}
       {isAdmin && v.told && <God v={v} table={table} busy={busy} admin={admin} open={god} setOpen={setGod} done={done} />}
       <Tools v={v} busy={busy} me={me} isAdmin={isAdmin} send={send} admin={admin} onChange={() => { last.current = 0; onChange(); load().catch(() => {}); }} />
     </div>
@@ -248,7 +253,7 @@ function SceneBar({ scene, climb, me, campaignId, open, out, others, busy, onBal
 }
 
 function Messages({ list, running, campaignId, trainers }) {
-  const [all, setAll] = useState(false);
+  const { shown, earlier } = useRecent(list);
   // What was already there when the page opened is not acted out again.
   const [opened] = useState(() => list.at(-1)?.id ?? 0);
   const newest = useRef(null);
@@ -259,10 +264,10 @@ function Messages({ list, running, campaignId, trainers }) {
     if (seen.current !== master && master) newest.current?.scrollIntoView({ block: "start" });
     seen.current = master;
   }, [master]);
-  const shown = all ? list : list.slice(-40);
+
   return (
     <div className="pk-messages" aria-live="polite" aria-busy={running}>
-      {shown.length < list.length && <button onClick={() => setAll(true)}>Mostra i messaggi precedenti ({list.length - shown.length})</button>}
+      {earlier}
       {shown.map((m) => <div key={m.id} ref={m.id === master ? newest : null} className="pk-message"><Message m={m} campaignId={campaignId} face={trainers.find((t) => t.id === m.character_id)?.face} fresh={m.id > opened} /></div>)}
     </div>
   );
@@ -280,7 +285,7 @@ function Message({ m, campaignId, face, fresh }) {
   return (
     <article className={`message ${oog ? `oog ${m.role}` : m.role}`}>
       {m.meta?.clock && <div className="story-clock"><strong>{m.meta.clock.text}</strong>{m.meta.clock.passed && <span>{m.meta.clock.passed}</span>}</div>}
-      <div className="message-head">{face && m.role === "player" && <Face campaignId={campaignId} face={face} name={m.display_name} className="small" />}<strong>{m.role === "master" ? "Master" : m.display_name}</strong>{m.role === "oog_question" && <small>domanda fuori gioco</small>}</div>
+      <div className="message-head">{face && m.role === "player" && <Face campaignId={campaignId} face={face} name={m.display_name} className="small" />}<strong>{m.role === "master" ? "Master" : m.display_name}</strong>{m.meta?.scene_for?.length > 0 && <span className="tag scene-for" title="Siete in posti diversi: questa scena riguarda solo loro">Scena di: {m.meta.scene_for.join(", ")}</span>}{m.role === "oog_question" && <small>domanda fuori gioco</small>}</div>
       <div className="message-body">{m.content}</div>
       {m.meta?.train && <TrainResult t={m.meta.train} fresh={fresh} />}
     </article>
@@ -471,27 +476,36 @@ function Goods({ i, each, most, verb, busy, onGo }) {
   );
 }
 
-function Composer({ busy, send, canPass, onTrain, onMove }) {
+function Composer({ busy, send, taken, passed, onTrain, onMove }) {
   const [text, setText] = useState("");
-  const [oog, setOog] = useState(false);
+  const [mode, setMode] = useState("narrative");
+  const oog = mode === "oog";
+  // At something long, only questions to the Master.
+  const closed = taken && !oog;
   const submit = async () => {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy || closed) return;
     if (await send({ do: oog ? "ask" : "say", text: text.trim() })) setText("");
   };
   return (
     <form className="pk-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <textarea
-        rows={3} maxLength={4000} value={text} aria-label={oog ? "Domanda fuori gioco" : "Che cosa fai"}
-        placeholder={oog ? "Una domanda al Master sulle regole o sulla scena" : "Che cosa fai? Puoi anche dire che cosa fanno i tuoi Pokémon."}
-        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && submit()}
-      />
-      <div className="row-actions">
-        <button className="primary" disabled={busy || !text.trim()}>{oog ? "Chiedi" : "Invia"}</button>
-        {canPass && !oog && <button type="button" disabled={busy} onClick={() => send({ do: "pass" })}>Non faccio nulla</button>}
-        {onMove && !oog && <button type="button" disabled={busy} onClick={onMove}>Usa una mossa</button>}
-        {onTrain && !oog && <button type="button" disabled={busy} onClick={onTrain}>Allenati</button>}
-        <label className="check"><input type="checkbox" checked={oog} onChange={(e) => setOog(e.target.checked)} /> Fuori gioco</label>
+      <ModeSwitch mode={mode} onMode={setMode} hint={oog ? "Una domanda al Master su regole o situazione: non cambia la storia." : <span className="hint-default">Scrivi che cosa fai. Puoi anche dire che cosa fanno i tuoi Pokémon.</span>} />
+      <div className="input-row">
+        <textarea
+          rows={2} maxLength={4000} value={text} disabled={closed} aria-label={oog ? "Domanda fuori gioco" : "Che cosa fai"}
+          placeholder={oog ? "Chiedi al Master fuori gioco…" : closed ? "Adesso hai da fare: puoi scrivere fuori gioco." : "Che cosa fa il tuo allenatore?"}
+          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), submit())}
+        />
+        <div className="send-col">
+          {!oog && <PassButton disabled={busy || closed || passed} onClick={() => send({ do: "pass" })} {...(passed ? { title: "Hai già risposto in questo giro" } : {})} />}
+          <button className="primary" disabled={busy || closed || !text.trim()}>{oog ? "Chiedi" : "Invia"}</button>
+        </div>
       </div>
+      {!oog && !closed && (onMove || onTrain) && (
+        <div className="pk-composer-extra">
+          {onMove && <button type="button" disabled={busy} onClick={onMove}>Usa una mossa</button>}
+          {onTrain && <button type="button" disabled={busy} onClick={onTrain}>Allenati</button>}
+        </div>
+      )}
     </form>
   );
 }

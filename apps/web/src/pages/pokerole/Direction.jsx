@@ -1,7 +1,8 @@
+import { SceneDocument } from "../SceneDocument.jsx";
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api.js";
-import { Plan, SessionPrep } from "../MemoryPanel.jsx";
+import { Hooks, Plan, SessionPrep } from "../MemoryPanel.jsx";
 
 const VIEWS = [["sessione", "Sessione"], ["piano", "Master plan"], ["scenario", "Scenario"], ["memoria", "Memoria"]];
 const HINT = {
@@ -30,6 +31,7 @@ export default function Direction({ matchId, table, fail }) {
       </div>
       <p className="muted">{HINT[view]}</p>
       {view === "piano" && secrets.plan_error && <p className="danger-text">Ultimo aggiornamento non riuscito: {secrets.plan_error}</p>}
+      {view === "sessione" && <Hooks drift={secrets.drift} onDecide={(id, decision, how) => table.storyAdmin({ do: "hook", id, decision, how }).then(load, fail)} />}
       {view === "sessione" && <SessionPrep mem={mem} fail={fail} />}
       {view === "piano" && <Plan mem={mem} fail={fail} />}
       {view === "scenario" && <Scenario s={secrets.scenario} script={secrets.script} archive={secrets.archive} steadfast={secrets.steadfast ?? {}} onSteadfast={(name, on) => table.storyAdmin({ do: "steadfast", name, on }).then(load, fail)} />}
@@ -87,7 +89,7 @@ function Memory({ s }) {
     <div className="pk-secrets">
       {s.memory.summary && <><h4>Riassunto</h4><p>{s.memory.summary}</p></>}
       <Points title="Fatti da ricordare" xs={s.memory.facts} />
-      <Points title="Perché è in scena" xs={(s.purposes ?? []).map((p) => `${p.name}: ${p.why} Porta a: ${p.leads} (${p.turns === 1 ? "da 1 turno" : `da ${p.turns} turni`})`)} />
+      <SceneDocument now={s.stage?.now ?? s.purposes ?? []} before={s.stage?.before ?? []} />
       {!s.memory.summary && !s.memory.facts.length && <p className="muted">Ancora niente: la storia è appena cominciata.</p>}
       <h4>Spesa</h4>
       <p>{calls ? `${calls} chiamate, ${cents.toFixed(2).replace(".", ",")} centesimi di dollaro.` : "Ancora nessuna."}</p>

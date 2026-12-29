@@ -188,11 +188,13 @@ describe("training sessions", () => {
 
   it("the task, tried twice at most, adds its difficulty to the trainer's roll", () => {
     // Two misses, then two hits; the trainer: two hits on three.
-    const s = trainTogether([{ id: "a", dice: 2, minus: 0, gap: 0 }], 3, 2, faces(1, 1, 5, 5, 6, 6, 1));
-    expect(s).toEqual({ difficulty: 2, tries: [{ id: "a", rolls: [[1, 1], [5, 5]], ok: true, points: 4 }], coach: { rolled: [6, 6, 1], net: 2 } });
-    expect(trainTogether([{ id: "a", dice: 2, minus: 0, gap: 0 }], 3, 2, faces(1))).toMatchObject({ coach: null, tries: [{ ok: false, points: 0, rolls: [[1, 1], [1, 1]] }] });
+    const s = trainTogether([{ id: "a", dice: 2, minus: 0, gap: 0, difficulty: 2 }], 3, faces(1, 1, 5, 5, 6, 6, 1));
+    expect(s).toEqual({ tries: [{ id: "a", difficulty: 2, rolls: [[1, 1], [5, 5]], ok: true, points: 4 }], coach: { rolled: [6, 6, 1], net: 2 } });
+    expect(trainTogether([{ id: "a", dice: 2, minus: 0, gap: 0, difficulty: 2 }], 3, faces(1))).toMatchObject({ coach: null, tries: [{ ok: false, points: 0, rolls: [[1, 1], [1, 1]] }] });
     // Half, rounded down, for the one that hardly listens; pain takes successes away.
-    expect(trainTogether([{ id: "a", dice: 3, minus: 0, gap: 1 }, { id: "b", dice: 3, minus: 1, gap: 0 }], 2, 3, faces(6)).tries.map((t) => [t.ok, t.points])).toEqual([[true, 2], [false, 0]]);
+    expect(trainTogether([{ id: "a", dice: 3, minus: 0, gap: 1, difficulty: 3 }, { id: "b", dice: 3, minus: 1, gap: 0, difficulty: 3 }], 2, faces(6)).tries.map((t) => [t.ok, t.points])).toEqual([[true, 2], [false, 0]]);
+    // Different exercises in the same session: one roll of the trainer's, and to each its own difficulty.
+    expect(trainTogether([{ id: "a", dice: 3, minus: 0, gap: 0, difficulty: 1 }, { id: "b", dice: 3, minus: 0, gap: 0, difficulty: 3 }], 2, faces(6)).tries.map((t) => [t.difficulty, t.points])).toEqual([[1, 3], [3, 5]]);
     expect(drillChance({ dice: 1, minus: 0 }, 1)).toBeCloseTo(0.75);
   });
 

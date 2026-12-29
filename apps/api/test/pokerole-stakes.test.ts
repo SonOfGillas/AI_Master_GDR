@@ -45,10 +45,10 @@ describe("who is in the scene", () => {
   it("has a purpose that ages until it is served; whoever has none is pointed out", () => {
     const one = updatePurposes([], plan({ scopi: [{ nome: "Un ragazzo con un Nebulone", perche: "ha perso i risparmi", porta_a: "sa dove sta il deposito" }] }), 5);
     // Said again, it is as old as before.
-    const two = updatePurposes(one, plan({ scopi: [{ nome: "Il ragazzo", porta_a: "accompagna al deposito" }] }), 8);
-    expect(two).toEqual([{ name: "Il ragazzo", why: "ha perso i risparmi", leads: "accompagna al deposito", since: 5 }]);
+    const two = updatePurposes(one, plan({ scopi: [{ nome: "Il ragazzo", coerenza: "dorme dietro il deposito da una settimana", porta_a: "accompagna al deposito" }] }), 8);
+    expect(two).toEqual([{ name: "Il ragazzo", why: "ha perso i risparmi", leads: "accompagna al deposito", cue: "", since: 5, kind: "persona", fits: "dorme dietro il deposito da una settimana", place: "" }]);
     const text = purposesText(two, ["Un ragazzo", "La barcaiola"], () => PATIENCE);
-    expect(text[0]).toContain("è qui perché ha perso i risparmi. Porta a: accompagna al deposito. DA 4 TURNI");
+    expect(text[0]).toContain("è qui perché ha perso i risparmi. Qui e adesso: dorme dietro il deposito da una settimana. Porta a: accompagna al deposito. DA 4 TURNI");
     expect(text[1]).toContain("Senza uno scopo scritto: La barcaiola");
     expect(purposesText(two, [], () => 1).join()).not.toContain("TURNI");
     expect(aimless(["La barcaiola", "Il ragazzo"], two)).toEqual(["La barcaiola"]);

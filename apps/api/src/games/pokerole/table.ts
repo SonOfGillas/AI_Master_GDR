@@ -637,8 +637,8 @@ export class PokeroleTable {
   }
 
   /** Time goes by: one HP every eight hours (rulebook, healing), and a point of will for each new day. */
-  rest(hp: number, days: number, dex: Dex, settings: PokeroleSettings) {
-    for (const id of this.trainerIds()) {
+  rest(hp: number, days: number, dex: Dex, settings: PokeroleSettings, only: string[] | null = null) {
+    for (const id of this.trainerIds().filter((x) => !only || only.includes(x))) {
       const t = this.trainer(id);
       const st = trainerStats(t, settings);
       this.saveTrainer(id, { ...t, hp: Math.min(st.hp, t.hp + hp), will: Math.min(st.will, t.will + days), ...(days ? { spent: undefined } : {}) });

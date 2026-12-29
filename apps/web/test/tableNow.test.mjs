@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { firstShown, groupNames, groupsOf, groupState, lightOf, ownGroup, RECENT } from "../src/pages/tableNow.js";
+
+test("only the last messages, and never without the Master's last one", () => {
+  const list = Array.from({ length: 50 }, (_, i) => ({ id: i, role: i === 20 ? "master" : "player" }));
+  assert.equal(firstShown(list), 20);
+  assert.equal(firstShown(list.map((m) => ({ ...m, role: "master" }))), 50 - RECENT);
+  assert.equal(firstShown(list, 30), 0);
+  assert.equal(firstShown(list.slice(0, 5)), 0);
+  assert.equal(firstShown([]), 0);
+});
+
+test("the hour gives the light", () => {
+  assert.deepEqual(["sabato 13 ottobre 1923, ore 17:45", "x, ore 23:10", "x, ore 06:00", "x, ore 19:00", "", null].map(lightOf), ["day", "night", "dawn", "dusk", "", ""]);
+});
+
+test("groups: mine, who is playing and who is busy", () => {
+  const groups = groupsOf([{ place: "Faro", who: ["Ada", "Bruno"], playing: false, busy: null }, { place: "Molo", who: ["Carla"], playing: true, busy: null }, { place: "Casa", who: ["Dario"], playing: false, busy: { what: "dormire", until: "alle 12:20" } }], "Bruno");
+  assert.equal(ownGroup(groups).place, "Faro");
+  assert.equal(ownGroup(groupsOf([{ place: "Molo", who: ["Carla"], playing: true }], null)).place, "Molo");
+  assert.equal(ownGroup([]), null);
+  assert.equal(groupNames(groups[0]), "Ada e tu");
+  assert.deepEqual(groups.map((g) => groupState(g, false)), ["Ha già risposto", "Sta giocando", "Dormire, fino alle 12:20"]);
+  assert.match(groupState({ ...groups[0], next: false }, false), /prima tocca/);
+  assert.equal(groupState(groups[1], true), "Il Master risponde");
+  assert.equal(groupState({ busy: { what: "", until: "sabato 13 ottobre 1923, ore 12:00" } }, false), "Occupato, fino a sabato 13 ottobre 1923, ore 12:00");
+});

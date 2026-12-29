@@ -30,14 +30,16 @@ export const settled = (said: string, stakes: Stakes | undefined, ok: boolean): 
 // ---------- who and what is in the scene ----------
 
 /** `since`: the turn it came in. Never shown to the players. */
-export interface Purpose { name: string; why: string; leads: string; since: number }
+export interface Purpose { name: string; why: string; leads: string; since: number; /** What made them speak to the players the first time; "" = they never have. Not there in what was written before 29/12/2026. */ cue?: string;
+  /** What it is, what makes it fit here and now, and where it came in (onstage.ts). Not there in what is older. */
+  kind?: "persona" | "pokemon" | "oggetto" | "evento"; fits?: string; place?: string }
 /** After so many turns without coming to anything, it does or it goes. */
 export const PATIENCE = 4;
 const MOST = 14;
 
 const DULL = new Set(["con", "che", "del", "dei", "della", "dello", "delle", "degli", "dal", "dalla", "nel", "nella", "sul", "sulla", "alla", "allo", "per", "una", "uno", "gli", "pokemon", "suo", "sua", "suoi"]);
-const ANYBODY = new Set(["uomo", "donna", "ragazzo", "ragazza", "bambino", "bambina", "signore", "signora", "signor", "vecchio", "vecchia", "giovane", "tizio", "persona", "dottor", "dottore", "dottoressa", "professor", "professore"]);
-const wordsOf = (t: string) => (t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => !DULL.has(w));
+export const ANYBODY = new Set(["uomo", "donna", "ragazzo", "ragazza", "bambino", "bambina", "signore", "signora", "signor", "vecchio", "vecchia", "giovane", "tizio", "persona", "dottor", "dottore", "dottoressa", "professor", "professore"]);
+export const wordsOf = (t: string) => (t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => !DULL.has(w));
 /** "Un ragazzo con un Nebulone" is "Il ragazzo": what comes after "con" is not who they are. */
 export const mainName = (n: string) => n.split(/[,(]|\s+con\s+/i)[0]!.trim();
 /** The same one, by what they are called: a word in common, not one that anybody has. */
@@ -50,14 +52,15 @@ export function sameOne(a: string, b: string): boolean {
 }
 
 /** Those of before, with what this plan says: new ones come in, those that have done their part or left go. */
-export function updatePurposes(old: Purpose[], plan: { scopi: { nome: string; perche: string; porta_a: string; stato: string }[] }, turn: number): Purpose[] {
+export function updatePurposes(old: Purpose[], plan: { scopi: { nome: string; perche: string; porta_a: string; stato: string; spunto?: string; tipo?: Purpose["kind"]; coerenza?: string }[] }, turn: number, place = ""): Purpose[] {
   let list = [...old];
   for (const s of plan.scopi) {
     const was = list.find((p) => sameOne(p.name, s.nome));
     list = list.filter((p) => p !== was);
     if (s.stato !== "aperto") continue;
     // Said again in other words it is still as old as it was.
-    list.push({ name: s.nome, why: s.perche || was?.why || "", leads: s.porta_a || was?.leads || "", since: was?.since ?? turn });
+    list.push({ name: s.nome, why: s.perche || was?.why || "", leads: s.porta_a || was?.leads || "", since: was?.since ?? turn, ...(was && was.cue === undefined ? {} : { cue: was?.cue || s.spunto || "" }),
+      ...(was && was.fits === undefined && !s.coerenza ? {} : { kind: was?.kind ?? s.tipo ?? "persona", fits: was?.fits || s.coerenza || "", place: was?.place ?? place }) });
   }
   return list.slice(-MOST);
 }
@@ -65,13 +68,31 @@ export function updatePurposes(old: Purpose[], plan: { scopi: { nome: string; pe
 /** Of those present, who has no reason written: for the planner to give one, or let them go. */
 export const aimless = (present: string[], list: { name: string }[]) => present.filter((n) => !list.some((p) => sameOne(p.name, n)));
 
+/**
+ * Someone who starts talking to the players out of nowhere (Riccardo, 29/12/2026): in one of the `told` lines they
+ * speak, and nowhere is written what has made them. null = nobody.
+ */
+export function unprompted(scopi: { nome: string; stato: string; spunto?: string }[], list: Purpose[], told: string[]): string | null {
+  const spoken = told.filter((t) => /[«"“]/.test(t)).map((t) => new Set(wordsOf(t.replace(/«[^»]*»|"[^"]*"|“[^”]*”/g, " "))));
+  const silent = [
+    ...scopi.filter((s) => !s.spunto && !list.some((p) => sameOne(p.name, s.nome) && p.cue !== "")).map((s) => s.nome),
+    ...list.filter((p) => p.cue === "" && !scopi.some((s) => sameOne(s.nome, p.name))).map((p) => p.name),
+  ];
+  const who = silent.find((n) => {
+    const all = wordsOf(mainName(n));
+    const own = all.filter((w) => !ANYBODY.has(w));
+    return spoken.some((s) => (own.length ? own : all).some((w) => s.has(w)));
+  });
+  return who ? `${who} parla ai giocatori senza un motivo: in "scopi" scrivi il suo "spunto", che cosa ha appena visto, sentito o saputo di loro, o che cosa gli serve da loro, e fai partire la sua frase da lì, senza spiegare la trama. Se uno spunto non c'è, non parla: fa la sua cosa e basta` : null;
+}
+
 /** `age`: turns gone by since. */
 export function purposesText(list: Purpose[], present: string[], age: (since: number) => number): string[] {
   const lost = aimless(present, list);
   return [
     ...list.map((p) => {
       const n = age(p.since);
-      return `- ${p.name}: è qui perché ${p.why.replace(/[.\s]+$/, "")}. Porta a: ${p.leads.replace(/[.\s]+$/, "")}.${n >= PATIENCE ? ` DA ${n} TURNI: in questo turno porta davvero a questo, o esce di scena.` : ""}`;
+      return `- ${p.name}: è qui perché ${p.why.replace(/[.\s]+$/, "")}. ${p.fits ? `Qui e adesso: ${p.fits.replace(/[.\s]+$/, "")}. ` : p.fits === "" ? "SENZA COERENZA: scrivila in \"scopi\", o in questo turno esce di scena. " : ""}Porta a: ${p.leads.replace(/[.\s]+$/, "")}.${n >= PATIENCE ? ` DA ${n} TURNI: in questo turno porta davvero a questo, o esce di scena.` : ""}`;
     }),
     ...(lost.length ? [`Senza uno scopo scritto: ${lost.join(", ")}. Dagliene uno vero in "scopi", o in questo turno se ne vanno.`] : []),
   ];

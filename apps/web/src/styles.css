@@ -98,7 +98,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 button { min-height: 40px; }
 .link-btn, .danger-text, .tabs button, .mode-switch button { min-height: 0; }
 .primary, .send-btn { background: var(--accent); color: white; border: 0; border-radius: 8px; padding: 10px 18px; }
-.panel button:not(.link-btn):not(.danger-text):not(.card-btn):not(.primary):not(.roll-item),
+.panel button:not(.link-btn):not(.danger-text):not(.card-btn):not(.primary):not(.roll-item):not(:where(.mode-switch *, .pass-btn)),
 .modal button:not(.card-btn):not(.primary),
 .side-panel button:not(.danger-text):not(.link-btn):not(.primary),
 .panel-head button:not(.link-btn):not(.danger-text) {
@@ -812,3 +812,46 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .roll-risk { margin: 8px 0 0; font-size: 14px; color: #f5cfc6; }
 .roll-outcome { align-self: stretch; max-width: 640px; width: 100%; margin: 2px auto; padding: 6px 12px; font-size: 14px; border-left: 3px solid #37a05c; background: rgb(55 160 92 / .1); border-radius: 0 8px 8px 0; color: #d3f0dc; }
 .roll-outcome.bad { border-color: #c8553d; background: rgb(200 85 61 / .12); color: #f5cfc6; }
+
+/* ---------------------------------------------------------------- the table now (both games) */
+.earlier { align-self: center; background: none; border: 1px solid var(--field-border); color: var(--accent-text); border-radius: 999px; padding: 6px 16px; font-size: 13px; }
+.earlier:hover { border-color: var(--accent); }
+.story-banner { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; padding: 10px var(--pad); color: #fff; border-bottom: 1px solid var(--line); background: linear-gradient(100deg, #2a2540, #3b3357); }
+.story-banner strong { font-size: 16px; overflow-wrap: anywhere; }
+.story-banner small { font-size: 13px; font-variant-numeric: tabular-nums; }
+.story-banner small::first-letter { text-transform: uppercase; }
+.story-banner.night { background: linear-gradient(100deg, #0e1230, #232a58); }
+.story-banner.dawn { background: linear-gradient(100deg, #3a3560, #8a5560); }
+.story-banner.day { background: linear-gradient(100deg, #274a63, #3c6f80); }
+.story-banner.dusk { background: linear-gradient(100deg, #6b3a34, #3a2c55); }
+.group-bar { padding: 8px var(--pad); border-bottom: 1px solid var(--line); font-size: 13px; }
+.group-bar h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.group-bar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.group-bar li { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--field-border); border-radius: 10px; background: var(--panel); overflow-wrap: anywhere; }
+.group-bar li span { color: var(--muted); }
+.group-bar li em { font-style: normal; color: var(--muted); }
+.group-bar li.playing { border-color: var(--accent); background: #221d3a; }
+.group-bar li.playing em { color: var(--accent-text); font-weight: 600; }
+.group-bar li.playing em::before { content: "▶ "; }
+.long-ask { margin: 8px var(--pad); padding: 12px 14px; border: 1px solid var(--accent); border-radius: 12px; background: #1c1930; font-size: 14px; }
+.long-ask p { margin: 0 0 10px; }
+.long-ask .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pk-story .group-bar, .pk-story .long-ask { margin: 0; }
+.pk-story .group-bar { padding: 0; border: 0; }
+.pk-story .earlier { display: block; margin: 0 auto; }
+.pk-composer-extra { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.hooks { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--field-border); border-radius: 12px; }
+.hooks h4 { margin: 0 0 6px; }
+.hooks p { margin: 0 0 6px; }
+.hooks ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.hooks textarea { width: 100%; background: var(--field); color: inherit; border: 1px solid var(--field-border); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+
+/* The Master's document of the scene, in Regia. */
+.scene-document.scene-document ul { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.scene-entry { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.scene-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
+.scene-entry-head small { color: var(--muted); }
+.scene-entry dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 0; font-size: 14px; line-height: 1.45; }
+.scene-entry dt { color: var(--muted); }
+.scene-entry dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .scene-entry dl { grid-template-columns: 1fr; gap: 1px; } .scene-entry dd { margin-bottom: 5px; } }

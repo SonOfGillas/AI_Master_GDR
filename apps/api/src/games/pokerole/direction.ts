@@ -3,6 +3,7 @@ import { z } from "zod";
 import { block, render } from "../../context/budget";
 import { currentScene, prepMarkdown, PrepSchema, renderPrepForTurn, type Prep, type PrepRow, type PrepTrigger, type Scene } from "../../match/prep";
 import { LlmError } from "../../llm/client";
+import { adrift, hooksForPrep, hooksForTurn, rescued, RESCUE_GAP, RESCUE_TASK, type Drift } from "../../match/hooks";
 import { applyLocks, FRONT_PREFIX, frontsFromPlan, MasterPlanSchema, planMarkdown, renderFronts, renderLongTermForTurn, type Front, type LockedPlan, type PlanRow, type PlanTrigger } from "../../match/turn";
 import { estimateTokens } from "../../text/normalize";
 import { Archive, secretsIn, type Card, type Embed, type Wanted } from "./archive";
@@ -29,7 +30,7 @@ export const WIDE = {
   scenario: 13_000, episodes: 30_000, summary: 1_100, facts: 6_000, people: 5_000, trainers: 5_000, recent: 12_000, previousPlan: 6_000, longTerm: 6_000, prep: 5_000,
 } as const;
 /** What a turn gets of all this. */
-export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, prep: 4_000, archive: 6_000 } as const;
+export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, hooks: 600, prep: 4_000, archive: 6_000 } as const;
 export const WIDE_OUT = { scenario: 20_000, plan: 12_000, prep: 16_000, research: 700 } as const;
 /** Characters of a scenario the admin brings along: all of it fits in `WIDE.whole`. */
 export const SCRIPT_MAX = 1_000_000;
@@ -61,6 +62,8 @@ export interface Desk {
   place(): string;
   fronts(next?: Fronts): Fronts;
   where(next?: Where | null): Where | null;
+  /** What the players have missed, and for how long the story has not moved (match/hooks.ts). */
+  drift(next?: Drift): Drift;
   /** To search the script by meaning too; null: by words alone. */
   embedder: Embed | null;
 }
@@ -250,6 +253,7 @@ export class Director {
       block("persone", lastLines(Object.entries(m.people).map(([n, c]) => `- ${n}: ${c}`), WIDE.people)),
       block("allenatori", firstLines(t.text.split("\n"), WIDE.trainers)),
       block("fronti", renderFronts(this.d.fronts())),
+      block("agganci_persi", hooksForPrep(this.d.drift()).join("\n")),
       block("dove_sono", this.d.place()),
       block("recenti", lastLines(this.d.recent(), WIDE.recent)),
     ];
@@ -299,7 +303,7 @@ export class Director {
     const plan = this.planRow();
     const notes = this.meta("prep_notes");
     const off = this.offPlan();
-    const why = trigger === "inizio" ? "L'avventura non è ancora cominciata: la prima scena è l'inizio dello scenario." : `Motivo della preparazione: ${trigger.replace(/_/g, " ")}.`;
+    const why = trigger === "inizio" ? "L'avventura non è ancora cominciata: la prima scena è l'inizio dello scenario." : trigger === "aggancio" ? RESCUE_TASK : `Motivo della preparazione: ${trigger.replace(/_/g, " ")}.`;
     const user = render([
       ...(await this.story(await this.text(WIDE.script, turnId, why))),
       block("lungo_termine", plan ? firstLines(planMarkdown(JSON.parse(plan.plan_json) as Record<string, unknown>, null, plan).split("\n"), WIDE.longTerm) : ""),
@@ -324,6 +328,7 @@ export class Director {
         version, basedOn, trigger, currentScene(prep, null).capitolo, json, notes, estimateTokens(json), estimateTokens(user), now(),
       );
       this.d.where({ version, id: prep.scena_corrente, off: 0, ticked: this.d.where()?.ticked });
+      if (prep.aggancio) this.d.drift(rescued(this.d.drift(), prep.aggancio));
       if (this.meta("prep_notes") === notes) this.setMeta("prep_notes", null);
       return prep;
     });
@@ -351,7 +356,7 @@ export class Director {
   queuePrep(trigger: PrepTrigger, force = false) {
     if (this.meta("prep_pending")) return;
     const last = this.prepNow()?.row;
-    if (!force && last && this.turnsSince(last.based_on_turn) < PREP_MIN) return;
+    if (!force && last && this.turnsSince(last.based_on_turn) < (trigger === "aggancio" ? RESCUE_GAP : PREP_MIN)) return;
     this.setMeta("prep_pending", trigger);
     this.d.enqueue("pk_prep", { trigger, at: now() });
   }
@@ -429,7 +434,8 @@ export class Director {
     const pn = this.prepNow();
     if (!pn) return this.queuePrep("scene_finite", true);
     const outOfScenes = pn.prep.scene.at(-1)!.id === pn.scene.id || pn.scene.uscite.every((u) => u.verso === "capitolo_successivo" || u.verso === "fine");
-    if (this.offPlan() >= 2) this.queuePrep("fuori_piano");
+    if (adrift(this.d.drift())) this.queuePrep("aggancio");
+    else if (this.offPlan() >= 2) this.queuePrep("fuori_piano");
     else if (outOfScenes) this.queuePrep("scene_finite");
     else if (silence > SESSION_GAP_MS) this.queuePrep("nuova_sessione");
     else if (moved.advanced) this.queuePrep("fronte");
@@ -447,6 +453,7 @@ export class Director {
       block("lungo_termine", plan ? firstLines(renderLongTermForTurn(plan, names).split("\n"), TURN.longTerm) : ""),
       block("fronti", firstLines(renderFronts(this.d.fronts()).split("\n"), TURN.fronts)),
       block("preparazione", pn ? firstLines(renderPrepForTurn(pn.prep, pn.scene, { wide: true }).split("\n"), TURN.prep) : ""),
+      block("agganci", firstLines(hooksForTurn(this.d.drift()), TURN.hooks)),
     ];
   }
 
@@ -478,6 +485,10 @@ export class Director {
     if (this.meta("prep_pending") || this.meta("plan_trigger")) throw new Error("bad_request: una preparazione è già in corso");
     this.setMeta("prep_notes", notes?.trim().slice(0, 2_000) || null);
     this.queuePrep("admin", true);
+  }
+  /** What becomes of something missed was decided by hand: the next scenes follow at once. */
+  hookDecided() {
+    this.queuePrep("aggancio", true);
   }
   requestPlan() {
     if (!this.planRow()) throw new Error("bad_request: prima avvia la storia");

@@ -9,6 +9,8 @@ import Diary from "./Diary.jsx";
 import Intro from "./Intro.jsx";
 import MemoryPanel from "./MemoryPanel.jsx";
 import RollCard from "./RollCard.jsx";
+import { groupsOf, ownGroup } from "./tableNow.js";
+import { BusyNote, GroupBar, LongAsk, PlaceBanner, useRecent } from "./TableNow.jsx";
 
 // Loaded only by who opens a Pokérole match.
 const PokeroleMatch = lazy(() => import("./pokerole/PokeroleMatch.jsx"));
@@ -43,6 +45,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   const [combat, setCombat] = useState(null);
   const [chase, setChase] = useState(null);
   const [round, setRound] = useState(null);
+  const [now, setNow] = useState(null); // where and when each group is (tableNow.js)
   const lastId = useRef(0);
   const rollsRev = useRef(0);
 
@@ -98,6 +101,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
       setCombat(res.combat ?? null);
       setChase(res.chase ?? null);
       setRound(res.round ?? null);
+      setNow(res.table ?? null);
     } catch {
       /* next poll retries */
     }
@@ -117,6 +121,10 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
     if (info && gameOf(info.match) === "coc7") loadSeats();
   }, [info, loadSeats]);
   const running = turn?.status === "running";
+  const groups = groupsOf(now?.groups, spectator ? null : seats?.characters?.find((s) => s.id === mine)?.name);
+  const here = ownGroup(groups);
+  const myAsk = spectator ? null : now?.long?.find((l) => l.asks.some((a) => a.character_id === mine && !a.yes));
+  const myBusy = spectator ? null : groups.find((g) => g.mine)?.busy ?? null;
   // Once the story has begun the Master asks for the rolls (the server refuses the others).
   const lastAsked = [...messages].reverse().find((m) => m.role === "master");
   const started = !!lastAsked;
@@ -192,6 +200,8 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         <div className="panel-head padded match-head-desktop">
           {matchHead}
         </div>
+        {here && <PlaceBanner place={here.place} time={here.time} />}
+        <GroupBar groups={groups} running={running} />
         {!spectator && myChar && !myChar.fallen && !picking && <Intro matchId={matchId} who={myChar.id} name={myChar.name} stamp={`${turn?.id ?? ""}/${myChar.entry ?? ""}/${info.match.scenario_id ?? ""}`} onSettled={loadSeats} fail={fail} />}
         {combat && <CombatBar combat={combat} me={myChar} colors={colors} />}
         {!combat && chase && <ChaseBar chase={chase} me={myChar} colors={colors} />}
@@ -207,6 +217,8 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
               fail(err);
             }
           }} />
+        {myAsk && !running && <LongAsk asks={myAsk.asks.map((a) => ({ ...a, mine: a.character_id === mine }))} onAnswer={(yes) => api.postMessage(matchId, yes ? "Sì" : "No").then((res) => { merge(res.messages); if (res.turn !== undefined) setTurn(res.turn); return poll(); }).catch(fail)} />}
+        {myBusy && !running && <BusyNote busy={myBusy} onStop={() => api.stopLong(matchId).then(poll).catch(fail)} />}
         {round && !running && <RoundBar round={round} me={spectator ? null : myChar} isAdmin={isAdmin} matchId={matchId} fail={fail} onDone={poll} />}
         <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
         {!spectator && myChar?.fallen && <FallenChoice seats={seats} me={myChar} matchId={matchId} fail={fail} onDone={async () => { await loadSeats(); await poll(); }} />}
@@ -214,7 +226,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         <Composer
           matchId={matchId}
           isAdmin={isAdmin}
-          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : !combat && chase?.waiting && myChar && chase.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && chase.waiting !== myChar.name ? `Inseguimento: tocca a ${chase.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myChar?.entry === "pending" ? seats.talking?.includes(mine) ? "Prima decidi con il Master come entri nella storia." : "Il Master prepara il tuo ingresso." : null}
+          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : !combat && chase?.waiting && myChar && chase.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && chase.waiting !== myChar.name ? `Inseguimento: tocca a ${chase.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myBusy ? `${myChar.name} ha da fare. Puoi scrivere fuori gioco.` : myChar?.entry === "pending" ? seats.talking?.includes(mine) ? "Prima decidi con il Master come entri nella storia." : "Il Master prepara il tuo ingresso." : null}
           busyReason={running ? (turn.mode === "god" ? "Il God mode applica la correzione…" : turn.mode === "resume" ? "Il Master riprende la narrazione dopo la correzione…" : turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);
@@ -275,17 +287,19 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
   );
 }
 
-function Transcript({ messages, colors, mine, myName, luck, matchId, onDecided, fail, turn, isAdmin, spectator, onTurn }) {
+function Transcript({ messages: list, colors, mine, myName, luck, matchId, onDecided, fail, turn, isAdmin, spectator, onTurn }) {
   const end = useRef(null);
+  const { shown: messages, earlier } = useRecent(list);
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+  }, [list.length]);
   const lastMaster = [...messages].reverse().find((m) => m.role === "master");
   // Undo and regenerate: on the Master's last answer, for whoever played that turn or the admin.
   const canUndo = turn && turn.status === "done" && lastMaster?.turn_id === turn.id && (isAdmin || (!spectator && turn.actor_character_id === mine));
   const asAdmin = isAdmin && turn?.actor_character_id !== mine;
   return (
     <div className="messages">
+      {earlier}
       {messages.length === 0 && <div className="empty-state small"><p>Ancora nessun messaggio. Scrivi cosa fa il tuo personaggio: il Master risponde.</p></div>}
       {messages.map((m) =>
         m.roll?.reaction ? (
@@ -749,7 +763,9 @@ function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason
   const [text, setText] = useState("");
   const [mode, setMode] = useState("narrative"); // narrative; oog: a question to the Master out of game; god: the admin changes anything
   // God mode (Riccardo, 20/12/2026) is for the admin, with or without a seat, even when it is someone else's turn.
-  const disabledReason = mode === "god" ? null : playerDisabled;
+  // Waiting for one's turn, or at something long: out of game one can always ask.
+  const canAsk = /fuori gioco/.test(playerDisabled ?? "");
+  const disabledReason = mode === "god" || (canAsk && mode === "oog") ? null : playerDisabled;
   const [busy, setBusy] = useState(false);
   const [category, setCategory] = useState(null);
   const [active, setActive] = useState(null); // null: the menu's default
@@ -858,10 +874,10 @@ function Composer({ matchId, isAdmin, disabledReason: playerDisabled, busyReason
         </div>
       )}
       <div className="mode-switch">
-        {(!disabledReason || isAdmin) && (
-          <div className="segmented" role="radiogroup">
-            {!playerDisabled && <button className={mode === "narrative" ? "active" : ""} onClick={() => setMode("narrative")}>In gioco</button>}
-            {!playerDisabled && <button className={mode === "oog" ? "active" : ""} onClick={() => setMode("oog")}>Fuori gioco</button>}
+        {(!disabledReason || canAsk || isAdmin) && (
+          <div className="segmented" role="group" aria-label="Come scrivi">
+            {(!playerDisabled || canAsk) && <button className={mode === "narrative" ? "active" : ""} onClick={() => setMode("narrative")}>In gioco</button>}
+            {(!playerDisabled || canAsk) && <button className={mode === "oog" ? "active" : ""} onClick={() => setMode("oog")}>Fuori gioco</button>}
             {isAdmin && <button className={`god ${mode === "god" ? "active" : ""}`} onClick={() => setMode(mode === "god" ? "narrative" : "god")}>God mode</button>}
           </div>
         )}

@@ -16,6 +16,9 @@ export const dayOf = (m: number) => Math.floor(m / DAY) + 1;
 export const hourOf = (m: number) => `${two(Math.floor((m % DAY) / 60))}:${two(m % 60)}`;
 export const sayTime = (m: number) => `Giorno ${dayOf(m)}, ore ${hourOf(m)}`;
 
+/** After "fino": "alle 12:20", "al giorno 2, ore 07:00". */
+export const sayUntil = (now: number, m: number) => (dayOf(now) === dayOf(m) ? `alle ${hourOf(m)}` : `al giorno ${dayOf(m)}, ore ${hourOf(m)}`);
+
 /** For who tells it. */
 export const saySpan = (from: number, to: number) => `Il turno comincia: ${sayTime(from)}, ${momentOf(from)}. Finisce: ${to > from ? `${sayTime(to)}, ${momentOf(to)}` : "nello stesso momento"}. Se qualcuno dice l'ora, dice quella della fine.`;
 

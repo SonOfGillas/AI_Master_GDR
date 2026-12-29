@@ -3,6 +3,7 @@
 // current scene in full; the archivist says which prepared scene the party is in.
 
 import { z } from "zod";
+import { RescueSchema } from "./hooks";
 
 /** How much of the scenario the preparation reads (tokens): far more than a turn, because it is rare. */
 export const PREP_BUDGET = {
@@ -52,8 +53,8 @@ export const SESSION_GAP_MS = 6 * 60 * 60_000;
 /** Turns that must pass between two automatic preparations (a manual one is always allowed). */
 export const PREP_MIN_TURNS = 6;
 
-/** "periodico": every PREP_EVERY_TURNS narrative turns; "lungo_termine": the long-term plan changed; "fronte": a front moved on. */
-export type PrepTrigger = "inizio" | "nuova_sessione" | "scene_finite" | "fuori_piano" | "admin" | "periodico" | "lungo_termine" | "fronte";
+/** "aggancio": the players are losing the thread (hooks.ts). "periodico": every PREP_EVERY_TURNS narrative turns; "lungo_termine": the long-term plan changed; "fronte": a front moved on. */
+export type PrepTrigger = "inizio" | "nuova_sessione" | "scene_finite" | "fuori_piano" | "admin" | "periodico" | "lungo_termine" | "fronte" | "aggancio";
 
 // Too long is not wrong (Riccardo, 20/12/2026: "ritmo" over 400 characters failed an opening twice):
 // texts are shortened and lists cut, never rejected.
@@ -72,6 +73,8 @@ export const SceneSchema = z.object({
   indizi: List(z.object({ cosa: S(300), come: S(300).default(""), essenziale: z.boolean().default(false), alternative: List(S(200), 3) }).passthrough(), 8),
   png: List(z.object({ nome: S(80), vuole: S(300).default(""), reazioni: S(400).default("") }).passthrough(), 6),
   segreti: List(S(300), 6),
+  /** For whoever and whatever comes on stage: why, and what makes it fit there and then (onstage.ts). */
+  in_scena: List(z.object({ cosa: S(100), perche: S(200).default(""), coerenza: S(240).default("") }).passthrough(), 8).catch([]),
   /** Pokérole: wild Pokémon and challengers of the scene. Cthulhu's prompt never asks for them. */
   incontri: List(S(300), 6),
   tiri_probabili: List(S(120), 6),
@@ -90,6 +93,8 @@ export const PrepSchema = z
     ritmo: S(400).default(""),
     note_per_il_master: S(800).default(""),
     // The medium term tells the long term the story left its plan (Riccardo, 22/12/2026).
+    // The players have lost the thread: what comes back, and what draws them in (hooks.ts).
+    aggancio: RescueSchema.optional(),
     rifare_lungo_termine: z.object({ serve: z.boolean().catch(false).default(false), motivo: S(400).default("") }).partial().optional(),
   })
   .superRefine((p, ctx) => {
@@ -125,6 +130,8 @@ export function currentScene(prep: Prep, marked: unknown): Scene {
 
 const bullets = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((x) => `- ${x}`)] : []);
 
+const onStage = (s: Scene) => bullets("Perché è in scena", (s.in_scena ?? []).map((x) => `${x.cosa}: ${[x.perche, x.coerenza].filter(Boolean).join(" Qui e allora: ")}`));
+
 /** <preparazione> in the Master's prompt: the current scene in full, the others in a line, where to go. */
 export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolean } = {}): string {
   const exits = (s: Scene) => s.uscite.map((u) => `se ${u.se} → ${u.verso}`).join("; ");
@@ -135,6 +142,7 @@ export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolea
     ...bullets("Indizi", s.indizi.map((i) => `${i.essenziale ? "[essenziale] " : ""}${i.cosa}${i.come ? `: ${i.come}` : ""}${i.alternative.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}`)),
     ...bullets("PNG", s.png.map((n) => `${n.nome}: vuole ${n.vuole || "—"}; ${n.reazioni}`)),
     ...bullets("Segreti da non rivelare ancora", s.segreti),
+    ...onStage(s),
     ...bullets("Incontri possibili", s.incontri ?? []),
     s.tiri_probabili.length ? `Tiri probabili: ${s.tiri_probabili.join("; ")}` : "",
   ];
@@ -152,6 +160,7 @@ export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolea
     ...bullets("Indizi", current.indizi.map((i) => `${i.essenziale ? "[essenziale] " : ""}${i.cosa}${i.come ? `: ${i.come}` : ""}${i.alternative.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}`)),
     ...bullets("PNG", current.png.map((n) => `${n.nome}: vuole ${n.vuole || "—"}; ${n.reazioni}`)),
     ...bullets("Segreti da non rivelare ancora", current.segreti),
+    ...onStage(current),
     ...bullets("Incontri possibili", current.incontri ?? []),
     current.tiri_probabili.length ? `Tiri probabili: ${current.tiri_probabili.join("; ")}` : "",
     exits(current) && `Uscite: ${exits(current)}`,

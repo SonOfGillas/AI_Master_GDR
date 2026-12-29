@@ -623,3 +623,45 @@ Sono circa 60 lotte per casella, quindi l'errore è di circa 12 punti: i tentati
 ### La chat della lotta
 
 Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra, l'avversario con il suo sprite), esiti dei tentativi al centro, colpi con i PS persi e i dadi, racconto del Master a fine round. Il resto è nel diario.
+
+## 28. Cose lunghe, gruppi separati, agganci persi (29/12/2026)
+
+### Una cosa lunga si chiede prima
+
+- Il Master stima quanto tempo serve per ogni giocata. Se è lunga lo dice, con l'ora di fine, e chiede se il giocatore vuole farla davvero. Agli altri chiede che cosa fanno intanto.
+- Chi dice sì è impegnato fino a quell'ora. Il turno degli altri non può superarla, così l'orologio resta giusto per tutti. Chi ci ripensa fa altro. Si può smettere prima, senza ottenere niente.
+- «Non faccio nulla» mentre un compagno è impegnato fa passare il tempo fino a quando ha finito.
+
+### Allenamento
+
+- Ogni Pokémon può avere un esercizio diverso (Attributo, Abilità, difficoltà) nella stessa seduta di 2 ore. Il manuale lo permette (p. 109): la prova è di ogni Pokémon, la seduta è una al giorno.
+- È una cosa lunga: gli altri giocano intanto.
+
+### Gruppi separati
+
+- Ogni gruppo ha la sua scena, il suo orologio e le sue risposte (`sides.ts`). Il turno in cui ci si divide li racconta tutti; da lì in poi ognuno ha turni suoi.
+- La parola va a chi è più indietro con l'ora. Fino a 10 minuti di differenza conta chi ha avuto risposta meno di recente. Nessun gruppo ha più di tre turni di fila (`match/alternate.ts`, la stessa regola di Call of Cthulhu).
+- Chi aspetta può già scrivere: riceve la risposta appena tocca al suo gruppo. «Non faccio nulla» porta il gruppo all'ora dell'altro e gli passa la parola.
+- Il Master non racconta a un gruppo ciò che fa o scopre l'altro. Chi si ritrova nello stesso posto torna insieme, all'ora di chi è più avanti.
+- Limite: durante i tiri, una lotta o un concorso di un gruppo, l'altro può scrivere ma aspetta che finiscano.
+
+### Agganci persi
+
+- Se la storia non avanza per qualche turno, o i giocatori saltano un'interazione importante, il Master lo segna. La preparazione della sessione decide se fargliela recuperare e come, e può far succedere qualcosa che li coinvolge.
+- In Regia l'admin vede la lista e può decidere lui: «Fallo recuperare», scrivendo come, oppure «Resta perso».
+- Chi parla ai giocatori ha sempre uno spunto, cioè perché parla proprio a loro e proprio adesso.
+
+### Il documento della scena, in entrambi i giochi
+
+- Il Master tiene un documento suo con tutto ciò che mette in scena: persone, Pokémon di altri, oggetti ed eventi. Per ognuno scrive perché l'ha messo, che cosa nel mondo lo fa trovare proprio lì e proprio in quel momento (`coerenza`), a che cosa porta e, se parla ai giocatori, lo spunto.
+- La domanda di controllo è: «e questo che ci fa qui, adesso?». Atmosfera, caso e «serve alla trama» non sono risposte. Se la risposta non regge, la cosa non entra in scena.
+- Vale anche per i personaggi della trama, quando entrano. Restano fuori i dettagli di sfondo e, in Call of Cthulhu, i PNG del party.
+- Il server controlla il piano (`match/onstage.ts`): voci senza motivo o senza coerenza, eventi che arrivano dal nulla, figure viste ma mai spiegate. Se manca qualcosa il piano si riscrive, una volta sola. Ciò che resta senza coerenza viene richiesto al turno dopo, oppure esce di scena.
+- Anche la preparazione della sessione lo scrive in anticipo per ogni scena (`in_scena`).
+- Chi ha fatto la sua parte resta scritto, con il luogo e come è finito: le ultime 40 voci.
+- I giocatori non lo vedono, e non lo legge chi scrive il racconto. L'admin lo trova in Memoria (in Pokérole, Regia → Memoria).
+
+### Pagina
+
+- Interruttore «In gioco / Fuori gioco» e «Non faccio nulla» uguali nei due giochi. Barra dei gruppi con posto, ora e di chi è la parola. In Call of Cthulhu, anche la fascia con luogo e ora.
+- La chat mostra gli ultimi 15 messaggi. Gli altri si aprono con un pulsante.

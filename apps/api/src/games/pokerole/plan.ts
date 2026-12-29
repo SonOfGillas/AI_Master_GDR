@@ -1,3 +1,6 @@
+import { KINDS, kindOf } from "../../match/onstage";
+import { LongSchema } from "../../match/busy";
+import { PlotSchema } from "../../match/hooks";
 import { ownerOf } from "../../match/ladder";
 import { z } from "zod";
 
@@ -34,7 +37,13 @@ export const PlanSchema = z.object({
   /** What each roll already made has come to. */
   esiti: List(z.object({ chi: Text(60), conseguenza: Text(300) }), 6),
   /** Why each secondary person, creature or thing is in the scene, and what it is for (stakes.ts). */
-  scopi: List(z.object({ nome: Text(80), perche: S(200).catch("").default(""), porta_a: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
+  scopi: List(z.object({ nome: Text(80), tipo: z.preprocess(kindOf, z.enum(KINDS)), perche: S(200).catch("").default(""), /** Why it is here and now (match/onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players now. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
+  /** What takes so long that the player is asked first (match/busy.ts). */
+  attivita_lunga: LongSchema,
+  /** Who at the end of the turn is somewhere else, and where; no place = back with the others. Only what changes. */
+  dove_sono: List(z.object({ chi: Text(60), luogo: S(100).catch("").default("") }), 6),
+  /** Whether the story moves, and what the players have missed (match/hooks.ts). */
+  trama: PlotSchema,
   fatti: List(Text(500), 8),
   pokemon: List(z.object({ nome: Text(60), gesto: Text(240) }), 2),
   dettagli: List(Text(240), 5),

@@ -76,3 +76,6 @@
 @media (min-width: 700px) {
   .pk-way .pk-image { flex-basis: 128px; }
 }
+.pk-drill { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 40px; margin-top: 6px; text-align: left; font-size: 13px; }
+.pk-drill em { font-style: normal; color: var(--accent-text); flex-shrink: 0; }
+.pk-drill-open { margin: 8px 0 4px; padding-left: 10px; border-left: 2px solid var(--accent); }
