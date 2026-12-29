@@ -356,7 +356,6 @@ function Check({ c, me, busy, onRoll, onSpend }) {
     <section className="pk-ask" aria-label={`Tiro di ${c.who}`}>
       <h3>{c.who}{c.purpose ? `, ${c.purpose}` : ""}</h3>
       <p>{c.label}: {diceText(c.dice)}, {c.need === 1 ? "serve" : "servono"} {needText(c.need)}{c.minus ? ` (${c.minus} in meno per il dolore)` : ""}. Probabilità circa {p}%.</p>
-      {c.risk && <p className="pk-risk"><strong>Se va male:</strong> {c.risk}</p>}
       {c.luck && <p className="pk-note">Stai tentando la sorte: per tutta la scena ritiri un dado fallito a ogni tiro.</p>}
       {c.eased > 0 && <p className="pk-note">Stringi i denti: per tutta la scena il dolore toglie {c.eased === 1 ? "1 successo" : `${c.eased} successi`} in meno.</p>}
       <fieldset className="pk-will">

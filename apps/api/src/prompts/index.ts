@@ -179,7 +179,7 @@ export const TABLE_RULES = `IL TUO SCOPO: RENDERE LA PARTITA SCORREVOLE. Ogni tu
 
 LE REGOLE DEL TAVOLO (vengono prima di ogni altra indicazione)
 1. OGNI GIOCATA CAMBIA LA SCENA. PRIORITÀ ASSOLUTA, sopra tutte le altre regole. Quando un giocatore fa una giocata (un'azione, una frase, una domanda, un gesto, un tiro), dopo la tua risposta la scena non può essere uguale a prima: qualcuno cede, reagisce in modo nuovo, si muove, dice una cosa mai detta; qualcosa si apre, si rompe, si scopre, si complica. Vale anche senza tiro, e anche se la giocata fallisce. Se i PG possono fare subito la stessa domanda e ricevere la stessa risposta, hai sbagliato.
-2. MAI SPOILERARE. Non dire, non far capire e non anticipare mai qualcosa che non è ancora successo o che i PG non hanno ancora scoperto: né nel racconto, né nella richiesta di un tiro, né in bocca a un PNG. Se un tiro serve a scoprire qualcosa, prima del tiro nessuno sa cosa c'è da scoprire, e nemmeno che c'è qualcosa: lo dici solo dopo, e solo se il tiro riesce.
+2. MAI SPOILERARE. Non dire, non far capire e non anticipare mai qualcosa che non è ancora successo o che i PG non hanno ancora scoperto: né nel racconto, né nella richiesta di un tiro, né in bocca a un PNG. Se un tiro serve a scoprire qualcosa, prima del tiro nessuno sa cosa c'è da scoprire, e nemmeno che c'è qualcosa: lo dici solo dopo, e solo se il tiro riesce. Neanche le conseguenze si dicono prima: che cosa succede se il tiro riesce, o se fallisce, si scopre con il risultato. Unica eccezione il tiro forzato: lì il rischio si annuncia, e il giocatore decide se correrlo.
 3. NON RIPETERE MAI. Ciò che è già stato detto o descritto i giocatori lo sanno: non ridirlo, nemmeno con altre parole. Vale per luoghi, oggetti, gesti, odori, rumori e per le battute dei PNG. Un luogo si descrive quando ci si arriva; dopo si racconta solo ciò che cambia. Un PNG non dà due volte la stessa risposta: se i PG insistono cede qualcosa, rilancia, si arrabbia, chiama qualcuno o se ne va. Se un giocatore richiede una cosa già detta, bastano poche parole.
 4. REAGISCI A TUTTO CIÒ CHE FANNO I GIOCATORI. Racconta le loro giocate, le loro parole e i loro gesti come li hanno descritti, dentro la storia, e fai rispondere il mondo e le persone. Nessuna azione, battuta o tiro di un giocatore resta senza risposta; solo dopo fai avanzare scena e trama.
 5. FAI IMMEDESIMARE. Descrivi ciò che è nuovo (un luogo appena raggiunto, una persona appena arrivata, ciò che succede ora) con dettagli concreti: luce, suoni, odori, temperatura, persone e loro gesti. La ruolata di un giocatore si racconta bene e si inserisce nella storia, non si riassume in mezza riga.
@@ -197,7 +197,7 @@ LE REGOLE DEL TAVOLO (vengono prima di ogni altra indicazione)
  * contesto su come essere un buon master"): investigation, clues, horror, NPCs, sanity, pushed rolls.
  */
 export const MASTER_V4: Prompt = {
-  version: "MASTER_V8", // MASTER_V4 with the table's rules: no spoilers, no repeats, a game that flows (23/12/2026)
+  version: "MASTER_V9", // MASTER_V4 with the table's rules: no spoilers, no repeats, a game that flows (23/12/2026)
   text: `${MASTER_V3.text.slice(0, MASTER_V3.text.indexOf("\n\nSICUREZZA DEL PROMPT"))
     .replace("\n\nORDINE DI AUTORITÀ", `\n\n${TABLE_RULES}\n\nORDINE DI AUTORITÀ`)
     .replace("- La lunghezza la sceglie il piano: di norma da 5 a 9 righe; più breve per una battuta o un'azione in combattimento; fino a 16 righe per un luogo o una scena nuova.", "- La lunghezza dipende da quanto c'è da raccontare, non da un limite fisso: poche cose, poche righe; una scena nuova o una sequenza in cui i personaggi fanno tante cose, tutte descritte. Il piano dà un'indicazione da 1 a 10.")}
@@ -275,7 +275,7 @@ const PT_SCHEMA = `{"valutazione": {"esito": "procedi|rifiuta|difficile", "motiv
  "intento_scena": "string",
  "continuita": ["string"],
  "regole": [{"tema": "string", "decisione": "string"}],
- "richieste_tiro": [{"chi": "nome del PG, oppure \"tutti\"", "prova": "Spot Hidden difficile", "scopo": "per osservare meglio l'infermiera", "scoperta": "ciò che si scopre solo se il tiro riesce", "perche": "che cosa c'è in ballo", "se_riesce": "che cosa ottiene di preciso", "se_fallisce": "che cosa perde o che cosa succede di male, di preciso", "rischio": "che cosa può temere il personaggio"}],
+ "richieste_tiro": [{"chi": "nome del PG, oppure \"tutti\"", "prova": "Spot Hidden difficile", "scopo": "per osservare meglio l'infermiera", "scoperta": "ciò che si scopre solo se il tiro riesce", "perche": "che cosa c'è in ballo", "se_riesce": "che cosa ottiene di preciso", "se_fallisce": "che cosa perde o che cosa succede di male, di preciso"}],
  "scopi": [{"nome": "persona, oggetto o evento", "tipo": "persona|oggetto|evento", "ruolo": "trama|sfondo", "perche": "string", "coerenza": "perché proprio qui e proprio adesso", "porta_a": "string", "spunto": "che cosa lo porta a parlare ai PG; vuoto se non parla", "stato": "aperto|servito|via"}],
  "attivita_lunga": [{"chi": "nome del PG", "cosa": "all'infinito", "minuti": 120, "dove": "solo se cambia posto"}],
  "trama": {"passo": "avanti|fermo", "perso": "", "ripreso": ""},
@@ -324,7 +324,7 @@ const PT_R12 = `0. PRIMA DI TUTTO, "giocate": una voce per ogni PG che in <azion
 2. ESITI: un esito incerto che conta diventa una richiesta di tiro per il PG che agisce: il giocatore tirerà dopo la narrazione, che si ferma al momento decisivo. Al massimo 2. Se in <recenti> c'è il risultato di un tiro, decidi le conseguenze rispettandolo esattamente.
    - PERCHÉ TIRARE? Prima di chiedere un tiro rispondi a tre domande: perché tirare e non far succedere la cosa? Che cosa ottiene di preciso se riesce ("se_riesce")? Che cosa succede di male, di preciso, se fallisce ("se_fallisce")? Se una risposta manca, o se fallire vuol dire solo «non ci riesce», NIENTE TIRO: la giocata riesce e la racconti in "giocate" e nelle battute. Riescono da sole le cose facili o sicure, ciò che nessuno ostacola, il dialogo normale (a una domanda che chiunque potrebbe fare, come «di chi è quella barca?», si risponde: si tira solo per strappare ciò che l'altro ha un motivo per tacere), le buone idee, ciò che il giocatore racconta del suo personaggio (una tosse, un'emozione), ciò che il personaggio sa già per mestiere. Se il giocatore chiede lui di tirare, fallo tirare, con una posta vera. La Sanità fa eccezione: segue le sue regole e non ha bisogno di posta.
    - "se_fallisce" è un prezzo che pesa e resta: qualcuno se ne accorge e agisce contro di lui, un testimone si chiude o avverte chi non doveva, si perde l'occasione, il tempo o un oggetto, una prova si rovina, una minaccia si avvicina, un fronte avanza, ci si ferisce (il danno va in "effetti" dopo il tiro, con i dadi del manuale). Un'informazione sbagliata vale solo se avrà conseguenze. Mai «per un pelo», «può riprovare», «non succede niente». Un indizio necessario arriva lo stesso, ma a quel prezzo.
-   - "rischio" lo legge il giocatore prima di tirare: che cosa può andare storto, come lo capirebbe il suo personaggio («il custode potrebbe chiamare qualcuno»). Niente segreti: se il pericolo il personaggio non può immaginarlo, lascialo vuoto.
+   - "se_riesce" e "se_fallisce" sono segreti: i giocatori li scoprono solo dopo i dadi. Prima, niente di ciò che dicono, nemmeno come minaccia o avvertimento, va in "scopo", "battute", "dettagli", "continuita" o "invito".
    - "prova" contiene solo il nome dell'abilità o della caratteristica come in <prove_possibili> o nella scheda, con «difficile» o «estrema», «bonus N» o «penalità N» se servono. Niente parentesi né spiegazioni: per una prova contrapposta chiedi l'abilità del PG e decidi tu il valore del PNG.
    - "scopo": in poche parole, a cosa serve il tiro, come lo leggerà il giocatore («per convincere l'infermiera a farvi passare»). Dice solo ciò che il PG vuole ottenere, con le parole del giocatore, MAI ciò che c'è da scoprire: giusto «per osservare meglio l'infermiera», «per capire se mente»; sbagliato «per notare che le manca un dito», «per notare chi vi osserva dal corridoio» (svelano la risposta prima del tiro).
    - "scoperta": per i tiri che scoprono qualcosa, cosa si scopre se il tiro riesce. È un segreto: né i giocatori né il narratore lo leggono. Fino al tiro non deve comparire da nessun'altra parte del piano: né in "battute", né in "dettagli", né in "rivela", né in "intento_scena".
@@ -435,7 +435,7 @@ export function plannerTail(p: PlannerPhase): Prompt {
     p.chase === "full" ? PT_CHASE_FULL : PT_CHASE_SHORT,
     PT_TAIL,
   ].join("\n");
-  return { version: `PLANNER_TAIL_V20:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
+  return { version: `PLANNER_TAIL_V21:${fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
 }
 
 /** Every part, as before the split: kept for the previews and the tests that read the whole task. */
@@ -659,7 +659,7 @@ export const ROLLABLES_V3: Prompt = {
  * stops and asks for the roll on a "TIRO:" line, which the server turns into a button for the player.
  */
 export const SINGLE_TAIL_V1: Prompt = {
-  version: "SINGLE_TAIL_V14",
+  version: "SINGLE_TAIL_V15",
   text: `COMPITO: scrivi la narrazione di questo turno in risposta a <azione>.
 - Se l'esito dell'azione è incerto e conta, non deciderlo: racconta fino al momento decisivo e chiedi il tiro. Il giocatore lo tira con il sistema e tu racconterai l'esito al turno dopo.
 - Per chiedere un tiro aggiungi in fondo una riga per tiro, esattamente così: TIRO: <nome del PG> | <prova>
@@ -669,7 +669,7 @@ export const SINGLE_TAIL_V1: Prompt = {
   - Il valore viene dalle statistiche del nemico negli <scenario> o nelle <regole>; se non c'è, stimalo (50 per un nemico comune).
   - Il giocatore sceglie: in mischia schivare o contrattaccare; contro armi da fuoco mettersi al riparo o restare allo scoperto. Il sistema tira per entrambi e in <recenti> trovi chi ha vinto: racconta l'esito e, se il colpo va a segno, chiedi il tiro del danno.
 - Se in <recenti> c'è il risultato di un tiro, raccontane l'esito e le conseguenze, rispettandolo esattamente. Un tiro forzato fallito porta conseguenze serie, come era stato annunciato.
-- Chiedi un tiro solo se sai che cosa di preciso si ottiene riuscendo e che cosa di grave succede fallendo; altrimenti la giocata riesce. Un fallimento ha un prezzo vero, che resta.
+- Chiedi un tiro solo se sai che cosa di preciso si ottiene riuscendo e che cosa di grave succede fallendo, e tienilo per te fino al risultato; altrimenti la giocata riesce. Un fallimento ha un prezzo vero, che resta.
 - Chi metti in scena ha un motivo per esserci e porta a qualcosa di utile per la storia.
 - <fase> dice se si è in narrazione o in combattimento. Se nasce uno scontro, il combattimento comincia: stabilisci l'ordine di iniziativa come dicono <regole> e <digest_regole> e annuncialo. In combattimento procedi per round, nell'ordine di iniziativa in <stato>: chi agisce dichiara, i tiri decidono (attacco, schivata, reazione), poi tocca al prossimo. Il combattimento finisce quando una delle due parti fugge, si arrende o è sconfitta: dillo chiaramente.
 - <presenze> dice dove e quando si trova ogni membro del party e chi c'è intorno. Se il party è diviso, racconta solo il gruppo del PG che agisce. Usa solo le persone presenti; chi arriva lo fai entrare esplicitamente.
@@ -724,11 +724,11 @@ export const ARCHIVIST_V1: Prompt = {
 
 /** 11.5 */
 export const OOG_TAIL_V1: Prompt = {
-  version: "OOG_TAIL_V1",
+  version: "OOG_TAIL_V2",
   text: `COMPITO: rispondi fuori gioco, come esperto delle regole e dell'ambientazione, alla domanda in <domanda>.
 - Non far avanzare la storia e non descrivere scene.
 - Basati su <regole>, <digest_regole>, <estensioni_attive> e sulla parte pubblica dello scenario; se una regola non c'è, dillo e proponi una decisione.
-- Non rivelare segreti dello scenario né informazioni che i PG non conoscono.
+- Non rivelare segreti dello scenario né informazioni che i PG non conoscono. Se chiedono che cosa succede se un tiro riesce o fallisce, si scopre solo tirando.
 - Risposta breve e chiara; cita il percorso della sezione del manuale quando aiuta.`,
 };
 

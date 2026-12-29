@@ -126,8 +126,6 @@ export interface RollRequest {
   fire?: { volley: number; colpi: number; bersaglio: string; bersagli: string[]; metri: number; raffica_fissa: number };
   /** What the roll decides, shown to the player and written in the result (Riccardo, 22/12/2026). */
   purpose?: string;
-  /** What the character can imagine going wrong, read before rolling (stakes.ts). */
-  risk?: string;
   /** Rolled: a request is answered once (Riccardo, 20/12/2026: the Master asks for the rolls). */
   done?: boolean;
 }

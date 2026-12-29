@@ -31,8 +31,8 @@ export const PlanSchema = z.object({
   /** `quando`: its step in the turn (match/ladder.ts); the same number = together. */
   giocate: List(z.object({ chi: Text(60), fa: S(160).catch("").default(""), cosa_cambia: S(400).default(""), quando: z.coerce.number().int().min(1).max(12).catch(1).default(1) }), 14),
   tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: S(30).default(""), abilita: S(30).default(""), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default(""),
-    /** Decided before the dice (stakes.ts): why it is worth a roll, what comes of it both ways. `rischio` is for the player to read. */
-    perche: S(200).catch("").default(""), se_riesce: S(300).catch("").default(""), se_fallisce: S(300).catch("").default(""), rischio: S(140).catch("").default(""), ferita: z.coerce.number().int().catch(0).transform((n) => Math.min(2, Math.max(0, n))).default(0),
+    /** Decided before the dice (stakes.ts): why it is worth a roll, what comes of it both ways. For the Master only. */
+    perche: S(200).catch("").default(""), se_riesce: S(300).catch("").default(""), se_fallisce: S(300).catch("").default(""), ferita: z.coerce.number().int().catch(0).transform((n) => Math.min(2, Math.max(0, n))).default(0),
     /** Rolled with a move: its own dice, and no attribute nor skill. */
     mossa: S(60).catch("").default("") }).refine((t) => !!t.mossa || !!t.attributo), 6),
   /** What each roll already made has come to. */

@@ -26,12 +26,6 @@ export const EFFECT_HELP: Record<Effect, string> = {
   resa: "l'altra parte si offre di smettere",
   scena: "cambia qualcosa nella scena o fra le persone, senza vantaggi nella lotta",
 };
-/** For the player, before the dice. */
-export const effectText = (e: Effect, on: string): string => ({
-  slancio: `2 dadi in più alla prossima mossa di ${on}`, disturbo: `2 dadi in meno alla prossima mossa di ${on}`, attira: `per questo round i colpi vanno su ${on}`,
-  riparo: `${on} al riparo: difese +1`, scuote: `${on} torna in sé`, resa: "l'altra parte si offre di smettere", scena: "cambia la scena, non i numeri della lotta",
-})[e];
-export const riskText = (r: Risk, own: string, foe: string): string => ({ scoperto: `1 dado in meno alla prossima mossa di ${own}`, ira: `1 dado in più alla prossima mossa di ${foe}`, niente: "l'azione è sprecata" })[r];
 
 const text = (n: number) => z.string().trim().transform((s) => s.slice(0, n)).catch("").default("");
 export const TrySchema = z.object({

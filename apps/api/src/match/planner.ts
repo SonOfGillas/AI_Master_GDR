@@ -52,8 +52,8 @@ export const TurnPlanSchema = z.object({
   // "scopo": what the roll decides (Riccardo, 22/12/2026: "devi essere chiaro su cosa ogni tiro comporta").
   // "scoperta": what a success would find: never shown before the roll (spoilers.ts; Riccardo, 23/12/2026).
   richieste_tiro: List(z.object({ chi: S(40), prova: S(100), scopo: S(120).optional(), scoperta: S(300).optional(),
-    /** Decided before the dice (stakes.ts; Riccardo, 28/12/2026). `rischio` alone is for the player to read. */
-    perche: S(200).optional().catch(undefined), se_riesce: S(300).optional().catch(undefined), se_fallisce: S(300).optional().catch(undefined), rischio: S(140).optional().catch(undefined) }), 8),
+    /** Decided before the dice (stakes.ts; Riccardo, 28/12/2026). For the Master only: the player learns them from the result. */
+    perche: S(200).optional().catch(undefined), se_riesce: S(300).optional().catch(undefined), se_fallisce: S(300).optional().catch(undefined) }), 8),
   /** Why each secondary person or thing is in the scene, and what it leads to (stakes.ts). For the Master only. */
   scopi: Each(z.object({ nome: S(80).pipe(z.string().min(1)), tipo: z.preprocess(kindOf, z.enum(KINDS)), /** Of the story, or only background. */ ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).catch("").default(""), /** Why it is here and now (onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players, if they do. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
   /** What takes an hour or more is asked about before it is done (busy.ts). */
@@ -315,7 +315,7 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes, later: str
     !waiting && plan.rivela.length ? `Si può rivelare: ${plan.rivela.join("; ")}` : "",
     plan.non_rivelare.length ? `Non rivelare: ${plan.non_rivelare.join("; ")}` : "",
     plan.continuita.length ? `Da non contraddire (i giocatori lo sanno già: non raccontarlo): ${plan.continuita.join("; ")}` : "",
-    plan.richieste_tiro.length ? `Tiri da fare dopo questo messaggio: ${plan.richieste_tiro.map((r) => `${r.chi}, ${r.prova}${r.scopo ? ` (${r.scopo})` : ""}`).join("; ")}. Prima si tira, poi si racconta: non descrivere la giocata di chi deve tirare né il suo esito; al massimo mezza riga che dice che ci prova. La racconterai dopo il tiro, una volta sola. Non far capire che c'è qualcosa da scoprire.` : "",
+    plan.richieste_tiro.length ? `Tiri da fare dopo questo messaggio: ${plan.richieste_tiro.map((r) => `${r.chi}, ${r.prova}${r.scopo ? ` (${r.scopo})` : ""}`).join("; ")}. Prima si tira, poi si racconta: non descrivere la giocata di chi deve tirare né il suo esito; al massimo mezza riga che dice che ci prova. La racconterai dopo il tiro, una volta sola. Non far capire che c'è qualcosa da scoprire, e non dire che cosa succede se il tiro riesce o fallisce.` : "",
     later.length ? `Aspettano il tiro di un altro, e la loro giocata si racconta dopo: ${later.join(", ")}. Adesso non dire che cosa fanno.` : "",
     plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",

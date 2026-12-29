@@ -4,7 +4,7 @@
 
 // ---------- rolls ----------
 
-/** Written with the request, before the dice. Only `risk` is for the player to read. */
+/** Written with the request, before the dice. The player reads none of it before the result (Riccardo, 29/12/2026); only a pushed roll announces its price. */
 export interface Stakes { why: string; win: string; lose: string; /** HP lost by who fails. */ hurt: number }
 
 /** A failure that costs nothing, or a success that gives nothing: then there was nothing to roll for. */

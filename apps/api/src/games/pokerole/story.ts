@@ -7,7 +7,7 @@ import { join, newScene, onePlace, sameSpot, type Scene, type Side, type Stage, 
 import { startText, type Start } from "../../match/intro";
 import { leaks, safeInvite, withInvite } from "../../match/npcs";
 import { cutRepeats, samePerson, told, wornWords } from "../../match/repeats";
-import { safePurpose } from "../../match/spoilers";
+import { onlyTry, safePurpose } from "../../match/spoilers";
 import type { TurnInfo, TurnRow } from "../../match/turn";
 import { estimateTokens } from "../../text/normalize";
 import type { PokeroleArena, Foe } from "./arena";
@@ -32,7 +32,7 @@ import { calledBalls, freshen, inWords, onlyFacts, PlanSchema, staysDown, Summar
 import { BATTLE, EVOLUTION, GOALS, GOD, MOMENT, NARRATOR, OOG, PLANNER, ROAD, SUMMARY, TRY } from "./prompts";
 import { abilityOf, knownMoves, label, pokemonStats, rankIndex, trainerStats, type Pokemon, type Spread, type Trainer } from "./rules";
 import { lastsText, movesNamed, outsideOf, shown, useText, type Use } from "./outside";
-import { ASK_MS, ASKS_A_ROUND, EFFECT_HELP, EFFECTS, effectText, LINE_CHARS, LINES_A_ROUND, MomentSchema, noTalk, riskText, salient, TrySchema, VOICES_A_BATTLE, voicesOf, type Attempt, type Effect, type Talk } from "./banter";
+import { ASK_MS, ASKS_A_ROUND, EFFECT_HELP, EFFECTS, LINE_CHARS, LINES_A_ROUND, MomentSchema, noTalk, salient, TrySchema, VOICES_A_BATTLE, voicesOf, type Attempt, type Effect, type Talk } from "./banter";
 import { Scale, tooHard, tune, type Tuned } from "./balance";
 import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
 import { backgroundOf, documentOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../../match/onstage";
@@ -140,8 +140,8 @@ interface CheckAsk {
   done: { rolled: number[]; net: number; outcome: Outcome; will: boolean } | null;
   /** Will spent for the scene: a die to roll again; pain that is not felt. */
   luck?: boolean; eased?: number;
-  /** Decided before the dice, and kept from the players; `risk` is what they may read. */
-  stakes?: Stakes; risk?: string;
+  /** Decided before the dice, and kept from the players until the result. */
+  stakes?: Stakes;
 }
 /** Will spent for a whole scene (p. 28): it holds until the place changes, or for some hours. */
 interface Strain { place: string; at: number; /** Since scenes are counted (scenes.ts). */ scene?: number; luck?: boolean; pain?: number }
@@ -2498,7 +2498,6 @@ export class PokeroleStory {
         id: newId(), trainer: p.id, who: by ? `${by.pokemon.nickname || sp!.full_name} (${p.trainer.name})` : p.trainer.name, pokemon: by?.id ?? null,
         label: c.label, dice: c.dice, minus: c.minus - eased, need: t.difficolta, purpose: known ? safePurpose(t.per, known).replace(/^(?!per )/i, "per ").replace(/^per $/, "") : t.per, done: null,
         ...(t.se_riesce || t.se_fallisce ? { stakes: { why: t.perche, win: t.se_riesce, lose: t.se_fallisce, hurt: t.ferita } } : {}),
-        ...(t.rischio && !leaks(t.rischio, [...this.director.hidden(), ...roadSecrets(this.get("map"))], known) ? { risk: t.rischio.replace(/^se (?:va male|fallisc\p{L}*)\s*[:,]?\s*/iu, "") } : {}),
       });
     }
     return out;
@@ -3263,7 +3262,7 @@ export class PokeroleStory {
       const safe = (t: string, or: string) => (t && !this.spoils(t, user) ? t : or);
       const on = effect === "disturbo" ? foe : friend;
       this.saveTry(trainerId, {
-        ...start.t, status: "ready", label: c.label, dice: c.dice, minus: c.minus, need: r.difficolta, purpose: safe(r.scopo, "").replace(/^(?!per )/i, "per ").replace(/^per $/, ""),
+        ...start.t, status: "ready", label: c.label, dice: c.dice, minus: c.minus, need: r.difficolta, purpose: onlyTry(safe(r.scopo, "")).replace(/^(?!per )/i, "per ").replace(/^per $/, ""),
         effect, on: on.id, risk: r.rischio, own: own[0]!.id, foe: foe.id, win: safe(r.se_riesce, `${trainer.name} ci riesce.`), lose: safe(r.se_fallisce, `A ${trainer.name} non riesce.`),
       });
     } catch (err) {
@@ -3271,7 +3270,7 @@ export class PokeroleStory {
       no("il Master non ha risposto: riprova");
     }
   }
-  /** The dice, once the stakes are known. */
+  /** The dice. What was decided for either result is told only now. */
   tryIt(trainerId: string) {
     const f = this.fighting(trainerId);
     const t = f.talk.tries[trainerId];
@@ -3421,7 +3420,7 @@ export class PokeroleStory {
     return {
       lines: Math.max(0, this.linesLeft(f.id, f.team, b.round)), why, yield: { wild: b.kind === "wild", why: f.engine.mayYield(f.team), others: b.teams.filter((x, i) => x.side === 0 && i !== f.team && !x.gone && Object.values(b.mons).some((m) => m.team === i && m.hp > 0)).map((x) => x.name) },
       attempt: !t || t.done ? null : t.status !== "ready" ? { status: t.status === "asking" && Date.now() - t.at >= ASK_MS ? "no" : t.status, text: t.text, note: t.note ?? null }
-        : { status: t.status, text: t.text, label: t.label, dice: t.dice, minus: t.minus, need: t.need! + spent, purpose: t.purpose, win: t.win, lose: t.lose, gives: effectText(t.effect!, name(t.on)), risks: riskText(t.risk!, name(t.own), name(t.foe)) },
+        : { status: t.status, text: t.text, label: t.label, dice: t.dice, minus: t.minus, need: t.need! + spent, purpose: t.purpose },
       offer: b.offer ? { said: b.offer.yes.includes(f.team), waits: b.teams.filter((x, i) => x.side === 0 && !x.gone && i !== f.team && !b.offer!.yes.includes(i)).map((x) => x.name) } : null,
     };
   }
@@ -3662,7 +3661,7 @@ export class PokeroleStory {
       hidden,
       scene: { place: s.luogo, moment: r ? momentOf(at) : "", weather: s.meteo, center: s.centro, shop: s.negozio, people: this.facesHere(s.presenti), habitat: s.ambiente, day: r ? dayOf(at) : 1, hour: r ? hourOf(at) : "" },
       no_training: r && trainerId ? this.noTraining(trainerId) : null,
-      checks: this.get("checks").map(({ id, trainer, who, label: l, dice, minus, need, purpose, done, pokemon, luck, eased, risk }) => ({ id, risk: risk ?? "", mine: trainer === trainerId, who, pokemon, label: l, dice, minus, need, purpose, done, luck: !!luck, eased: eased ?? 0 })),
+      checks: this.get("checks").map(({ id, trainer, who, label: l, dice, minus, need, purpose, done, pokemon, luck, eased }) => ({ id, mine: trainer === trainerId, who, pokemon, label: l, dice, minus, need, purpose, done, luck: !!luck, eased: eased ?? 0 })),
       out: this.outside(),
       stretch: r && stretch.n ? { since: sayTime(stretch.at), area: stretch.area } : null,
       active: r ? active.map((a) => ({ id: a.id, mine: a.trainer === trainerId, who: a.who, move: a.move, text: a.text, until: untilText(a, at), ball: !a.stays })) : [],

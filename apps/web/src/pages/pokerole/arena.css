@@ -111,8 +111,6 @@
 @media (max-width: 560px) { .pk-say input, .pk-say textarea { flex-basis: 100%; } .pk-say button { flex: 1; } }
 .pk-stakes { display: grid; gap: 6px; width: 100%; box-sizing: border-box; border: 1px solid #4a4480; border-radius: 10px; padding: 12px; }
 .pk-stakes p { margin: 0; }
-.pk-stakes .good strong { color: #7ddc9a; }
-.pk-stakes .bad strong { color: #f0a08a; }
 
 /* The battle's chat. */
 .pk-chat { height: clamp(260px, 46vh, 420px); overflow-y: auto; overscroll-behavior: contain; background: #12121b; border: 1px solid var(--line); border-radius: 14px; padding: 4px 12px 12px; box-sizing: border-box; }
