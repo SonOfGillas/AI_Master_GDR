@@ -9,7 +9,7 @@ import { JobQueue, type Slice } from "../jobs/queue";
 import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord } from "../llm/client";
 import {
   DIRECTION_PREFIX, LONG_DIRECTION_PREFIX, entitiesFor, factLine, findEntity, renderDirection, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
-  setFactEmbedding, setWorld, applyItem, inventoryKey, renderInventory, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
+  setFactEmbedding, putWorld, setWorld, applyItem, inventoryKey, renderInventory, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
 } from "../match/memory";
 import {
   applyLocks, BUDGET_P4, BUDGET_P4_WIDE, COMBAT_QUERY, FRONT_PREFIX, frontsFromPlan, renderFronts, renderLongTermForTurn, type Front, CHASE_QUERY, GENERIC_PUSH_WARNING, phaseText, MasterPlanSchema, parseRollRequests, planMarkdown, TURN_STALE_MS,
@@ -57,7 +57,7 @@ import { addForgotten, askAgain, inOrder, ownerOf, untold } from "../match/ladde
 import { filePosition, positionIn, positionKey } from "../match/whereabouts";
 import { backgroundOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../match/onstage";
 import { aimless, idleRoll, purposesText, settled, updatePurposes, type Purpose, unprompted } from "../match/stakes";
-import { applyRelation, deleteRelation, LEVELS, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
+import { applyRelation, deleteRelation, joinRelations, LEVELS, loadRelations, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
 import { applySpeed, CHASE_KEY, chaseOver, establish, moveParticipant, movementActions, renderChase, renderTrack, speedPending, startChase, type ChaseParticipant, type ChaseState } from "../match/chase";
 import { COMBAT_KEY, renderCombat, resolveSlots, sameName, startCombat, tightenCombat, waitingPc, type Combatant, type CombatState } from "../match/combat";
@@ -68,8 +68,9 @@ import {
 } from "../match/attack";
 import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
-import { conversionReport } from "../match/conversion";
-import { idsIn, loadPeople, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
+import { conversionReport, moveToIds, type ConversionReport } from "../match/conversion";
+import { calledNow, everybody, joinPeople, keepById, keptById, keptSince, undoTurnPeople } from "../match/ids";
+import { currentId, idsIn, loadPeople, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
 import { cureSkill, isRescue, patientOf } from "../match/cures";
 import { applyDefenses, asEnemy, specialsOf, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
@@ -327,7 +328,21 @@ export class MatchDO extends DurableObject<Env> {
     this.story = new PokeroleStory(this.storyHost());
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, MATCH_MIGRATIONS);
+      this.moveToIds();
     });
+  }
+
+  /** Matches of before 30/12/2026, once (match/conversion.ts). If it fails nothing has changed, and the match goes on by name. */
+  private moveToIds() {
+    if (!getMeta(this.sql, "match_id") || this.game() !== "coc7" || keptById(this.sql)) return;
+    try {
+      this.ctx.storage.transactionSync(() => moveToIds(this.sql, this.cast()));
+      this.sql.exec("DELETE FROM meta WHERE key = 'people_error'");
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      console.error(`people_ids: ${why}`);
+      setMeta(this.sql, "people_error", why.slice(0, 500));
+    }
   }
 
   init(matchId: string, campaignId: string, title: string, scenarioId: string | null, game: GameId = DEFAULT_GAME): MatchInfo {
@@ -342,6 +357,7 @@ export class MatchDO extends DurableObject<Env> {
         setMeta(this.sql, "campaign_id", campaignId);
         setMeta(this.sql, "title", title);
         setMeta(this.sql, "game", game);
+        if (game === "coc7") keepById(this.sql);
         if (scenarioId) setMeta(this.sql, "scenario_id", scenarioId);
         // Phase 5: two calls for every player message (Riccardo, 20/12/2026); the admin can change it.
         setMeta(this.sql, "plan_mode", "always");
@@ -728,6 +744,8 @@ export class MatchDO extends DurableObject<Env> {
     this.sql.exec("DELETE FROM fallen WHERE turn_id = ?", turnId);
     this.sql.exec("DELETE FROM shown_images WHERE turn_id = ?", turnId);
     this.undoGod(turnId);
+    // Last: who was born in this turn goes only if nothing speaks of them any more.
+    undoTurnPeople(this.sql, turnId);
   }
 
   /**
@@ -1867,7 +1885,8 @@ export class MatchDO extends DurableObject<Env> {
     o: { maxTokens: number; temperature: number; topP?: number; json?: boolean; turnId?: number | null; reasoning?: "low" | "medium" | "high" },
   ): Promise<string> {
     // The last barrier (registry.ts): no id of a person reaches a model, in either game. One that does is a mistake to be found.
-    const cast = this.cast();
+    const known = this.cast();
+    const cast = [...known, ...loadPeople(this.sql).filter((p) => !known.some((c) => c.id === p.id))];
     const leaked = idsIn(user, cast);
     if (leaked.length) {
       console.warn(`id_leak: ${role} ${version}, ${leaked.length}`);
@@ -2764,8 +2783,9 @@ export class MatchDO extends DurableObject<Env> {
     }
     await this.planSpells(turn, plan, ctx, turnId, diceLines);
     const attacks = await this.planAttacks(turnId, turn, action, plan, ctx, diceLines);
-    const onStage = [...this.aroundNames(worldAtStart), ...plan.png.map((x) => x.nome), ...plan.iniziative.map((x) => x.chi)];
-    worldAfter.push(...Object.entries(nextNpcPlans(loadWorld(this.sql), plan, outcomes, partyNpcs, turnId, { now: time?.clock.ora, present: onStage })));
+    const called = calledNow(this.sql, turnId);
+    const onStage = [...this.aroundNames(worldAtStart), ...plan.png.map((x) => called(x.nome)), ...plan.iniziative.map((x) => called(x.chi))];
+    worldAfter.push(...Object.entries(nextNpcPlans(loadWorld(this.sql), plan, outcomes, partyNpcs, turnId, { now: time?.clock.ora, present: onStage, called })));
     if (calm && (plan.scopi.length || purposes.length)) {
       worldAfter.push([PURPOSES_KEY, updatePurposes(purposes, plan, turnId, herePlace ?? "")]);
       const staged = (worldAtStart[STAGED_KEY] as Staged[] | undefined) ?? [];
@@ -5309,7 +5329,7 @@ export class MatchDO extends DurableObject<Env> {
       const p = kind === "party" ? NPC_PARTY_V1 : NPC_PLOT_V1;
       let blocks: Block[];
       if (kind === "party") {
-        const relations = this.sql.exec<RelationRow>("SELECT * FROM relations ORDER BY coalesce(updated_turn_id, 0) DESC").toArray().map((r) => relationLine(r, "full")).filter((l) => party.some((n) => l.startsWith(n)));
+        const relations = loadRelations(this.sql, "recent").map((r) => relationLine(r, "full")).filter((l) => party.some((n) => l.startsWith(n)));
         blocks = [block("compagni", sheets.join("\n\n")), block("relazioni", fitLines(relations, 2000).text), block("fatti", facts(false)), block("agende_precedenti", renderNpcPlans(known(true), party, turn))];
       } else {
         const pn = this.prepNow();
@@ -5330,7 +5350,7 @@ export class MatchDO extends DurableObject<Env> {
         raw = repairTruncatedJson(text);
       }
       // The world as it is now: a turn may have gone on meanwhile.
-      return agendasToWorld(raw, kind, loadWorld(this.sql), party, turn, readClock(loadWorld(this.sql))?.ora);
+      return agendasToWorld(raw, kind, loadWorld(this.sql), party, turn, readClock(loadWorld(this.sql))?.ora, calledNow(this.sql));
     };
     const answers = await Promise.allSettled(due.map(ask));
     // Undone meanwhile: agendas based on what no longer happened are dropped.
@@ -5673,7 +5693,7 @@ export class MatchDO extends DurableObject<Env> {
     const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY importance DESC, id DESC LIMIT ?", B.facts).toArray();
     const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY updated_turn_id DESC, name").toArray()
       .map((e) => `[${e.kind}] ${e.name}: ${e.card}${e.visibility === "gm" ? " [segreto]" : ""}`);
-    const relations = this.sql.exec<RelationRow>("SELECT * FROM relations ORDER BY coalesce(updated_turn_id, 0) DESC").toArray().map((r) => relationLine(r, "full"));
+    const relations = loadRelations(this.sql, "recent").map((r) => relationLine(r, "full"));
     const pcs: string[] = [];
     for (const id of this.pcIds()) {
       try {
@@ -5990,7 +6010,7 @@ export class MatchDO extends DurableObject<Env> {
     const world = JSON.stringify(worldForModel(loadWorld(this.sql), this.cast()));
     const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id DESC LIMIT 80").toArray().reverse();
     const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY kind, name").toArray();
-    const rels = this.sql.exec<{ from_name: string; to_name: string; livello: string; impressione: string }>("SELECT from_name, to_name, livello, impressione FROM relations ORDER BY from_name").toArray();
+    const rels = loadRelations(this.sql);
     const msgs = this.sql.exec<MessageRow>("SELECT * FROM messages WHERE hidden = 0 ORDER BY id DESC LIMIT 60").toArray().reverse();
     return render([
       block("personaggi", pcs.join("\n\n")),
@@ -6279,7 +6299,7 @@ export class MatchDO extends DurableObject<Env> {
         return r.note ?? `relazione ${op.da} → ${op.verso}: ${op.livello}`;
       }
       case "elimina_relazione": {
-        const rows = this.sql.exec("SELECT * FROM relations").toArray() as Record<string, SqlStorageValue>[];
+        const rows = loadRelations(this.sql) as unknown as Record<string, SqlStorageValue>[];
         const row = rows.find((x) => sameName(String(x.from_name), op.da) && sameName(String(x.to_name), op.verso));
         if (!row) throw new Error(`relazione ${op.da} → ${op.verso} non trovata`);
         undo.relations.push(row);
@@ -6874,10 +6894,25 @@ export class MatchDO extends DurableObject<Env> {
     return parts.join("\n");
   }
 
-  /** What moving this match to ids would do (match/conversion.ts). Nothing is written. */
-  peopleReport() {
+  /** Who there is, for a match kept by id; otherwise what moving it to ids would do (match/conversion.ts). Nothing is written. */
+  async peopleReport() {
+    if (keptById(this.sql)) {
+      const saved = getMeta(this.sql, "people_report");
+      return { game: this.game(), by_id_since: keptSince(this.sql), people: everybody(this.sql), report: saved ? (JSON.parse(saved) as ConversionReport) : null };
+    }
     const species = async (names: string[]) => (names.length ? (await this.campaign().pkNamed("species", names)).map(Boolean) : []);
     return conversionReport(this.sql, this.cast(), this.game(), species);
+  }
+
+  /** Admin: two are the same person. Whoever is `from` is from now on `into`, everywhere. */
+  joinPeople(from: string, into: string) {
+    if (!keptById(this.sql)) throw new Error("bad_request: questa partita tiene ancora le persone per nome");
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta la fine del turno");
+    this.ctx.storage.transactionSync(() => {
+      const [a, b] = [currentId(this.sql, from), currentId(this.sql, into)];
+      joinPeople(this.sql, a, b, (k, v) => putWorld(this.sql, k, v, null, "admin"));
+      joinRelations(this.sql, a, b);
+    });
   }
 
   memoryView() {
@@ -6891,7 +6926,7 @@ export class MatchDO extends DurableObject<Env> {
       turns: this.sql.exec("SELECT id, status, mode, actor_character_id, step, error, archive_status, archive_error, started_at, finished_at FROM turns ORDER BY id DESC LIMIT 50").toArray(),
       jobs: this.jobs.list(30),
       summaries: this.sql.exec("SELECT id, kind, from_turn, to_turn, text, tokens, created_at FROM summaries ORDER BY id DESC LIMIT 20").toArray(),
-      relations: this.sql.exec("SELECT * FROM relations ORDER BY from_name, to_name").toArray(),
+      relations: loadRelations(this.sql),
       relation_levels: LEVELS,
       settings: { chapter_every_turns: this.setting("chapter_every_turns", 15), master_plan_every_turns: this.setting("master_plan_every_turns", PLAN_EVERY_TURNS) },
     };

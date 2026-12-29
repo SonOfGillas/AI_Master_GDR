@@ -6,6 +6,7 @@ import { z } from "zod";
 import { cosineInt8, quantize, toBlob } from "../retrieval/vectors";
 import { rrf } from "../retrieval/search";
 import { slug } from "../sheets/template";
+import { keptById, keptRow, learnCard, oldRows, readRows, saysWho } from "./ids";
 import { estimateTokens, ftsQuery, indexText, type Lang } from "../text/normalize";
 
 const now = () => new Date().toISOString();
@@ -254,6 +255,7 @@ export function upsertEntity(
        card = excluded.card, visibility = excluded.visibility, updated_turn_id = excluded.updated_turn_id`,
     id, next.kind, next.name, next.aliases_json, next.card, next.visibility, turnId,
   );
+  if (e.tipo === "npc") learnCard(sql, existing?.kind === "npc" ? existing.name : undefined, e, turnId);
   return id;
 }
 
@@ -282,12 +284,22 @@ export function entitiesFor(sql: SqlStorage, text: string, present: string[], in
 // ======================= world state =======================
 
 export function loadWorld(sql: SqlStorage): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const r of sql.exec<{ key: string; value_json: string }>("SELECT key, value_json FROM world_state ORDER BY key")) out[r.key] = JSON.parse(r.value_json);
-  return out;
+  const rows = sql.exec<{ key: string; value_json: string }>("SELECT key, value_json FROM world_state ORDER BY key").toArray().map((r) => ({ key: r.key, value: JSON.parse(r.value_json) as unknown }));
+  return keptById(sql) ? readRows(sql, rows) : Object.fromEntries(rows.map((r) => [r.key, r.value]));
 }
 
-export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: number | null, source: "archivist" | "admin" | "prep" | "plan") {
+type Source = "archivist" | "admin" | "prep" | "plan";
+/** Names in, ids kept (ids.ts): the one door to the world. */
+export function setWorld(sql: SqlStorage, key: string, value: unknown, turnId: number | null, source: Source) {
+  if (!saysWho(key) || !keptById(sql)) return putWorld(sql, key, value, turnId, source);
+  const at = keptRow(sql, key, value, turnId);
+  // Written by name when nobody could tell who it was: now it is known.
+  for (const k of [...(at.key !== key ? [key] : []), ...oldRows(sql, at.key)]) putWorld(sql, k, null, turnId, source);
+  putWorld(sql, at.key, at.value, turnId, source);
+}
+
+/** A row as it is kept. */
+export function putWorld(sql: SqlStorage, key: string, value: unknown, turnId: number | null, source: Source) {
   const old = sql.exec<{ value_json: string }>("SELECT value_json FROM world_state WHERE key = ?", key).toArray()[0]?.value_json ?? null;
   const next = value === undefined || value === null ? null : JSON.stringify(value);
   if (old === next) return;

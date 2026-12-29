@@ -54,9 +54,9 @@ function takeApart(name: string): Called {
 }
 
 /** For who has to put many names in order (conversion.ts): the fuller first, and those that anybody may have apart. */
-export const howNamed = (name: string): { whole: string; words: number; own: boolean } => {
+export const howNamed = (name: string): { whole: string; words: number; own: boolean; described: boolean } => {
   const c = takeApart(name);
-  return { whole: c.whole, words: c.words.length, own: c.own };
+  return { whole: c.whole, words: c.words.length, own: c.own, described: c.described };
 };
 
 /** Every word of `a` in `b`. "Moglie di Bruno Neri" is not Bruno Neri: with a "di" the first word counts too. */

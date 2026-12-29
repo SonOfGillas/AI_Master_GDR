@@ -1884,7 +1884,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** fasi 1, 2 e 3 fatte. API pubblicata il 29/12/2026 (versioni `a0b655ba` e, con le descrizioni corrette, `fdf20a4f`).
+**Stato:** fasi 1, 2, 3 e 4 fatte. La 4 non è online. Per le altre, API pubblicata il 29/12/2026 (versioni `a0b655ba` e, con le descrizioni corrette, `fdf20a4f`).
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1922,9 +1922,32 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 - Letti i rapporti delle tre partite in produzione: personaggi tutti riconosciuti, nessun ID perso, nessuna copia illeggibile. Due PNG chiamati solo con una descrizione venivano però scambiati.
 - Corretto dopo la lettura: una descrizione («Pescatore con la barba rossa sul molo») vale solo intera, articoli a parte. Se somiglia a un'altra restano due persone, segnalate in `may_be`. Il rapporto riconosce anche gli identificativi delle schede scritti al posto del nome, e lascia stare luoghi e oggetti che hanno una scheda.
 
+### Fase 4: lo stato di Call of Cthulhu per ID
+
+**Stato:** fatta e provata in locale. Non si pubblica da sola: va online con la fase 5.
+
+- Salvati per ID: posizioni, orologio, presenti, chi c'è intorno, oggetti, munizioni dei personaggi, agende dei PNG, scopi, relazioni. I nomi diventano ID quando una riga si scrive e tornano nomi quando si legge, in un solo punto (`match/ids.ts`). Il resto del codice, il God mode e la pagina continuano a usare i nomi.
+- Una persona ha una sola voce, comunque sia chiamata. Quando si scopre il nome intero, tutto ciò che era già scritto lo mostra; l'annulla lo riporta indietro.
+- Chi non si riconosce con certezza resta scritto per nome. Una relazione con un nome ambiguo si scarta, con una nota.
+- La scheda di un'entità insegna nome e alias. Una scheda segreta insegna solo un alias: il nome vero compare quando è detto nella storia.
+- Conversione delle partite esistenti: una volta sola, al primo accesso, in un'unica transazione, compresi i dati per l'annulla. Le righe di prima restano in `before_ids` (migrazione 19). Se fallisce non cambia niente e la partita continua per nome (`people_error` in `meta`).
+- `POST /admin/matches/:id/people/join` unisce due voci della stessa persona. Non si può annullare.
+- La barriera dei prompt ferma anche gli ID dei PNG.
+- Provata su copie locali dello stato delle due partite vere, senza la storia delle modifiche: niente perso, cambiano solo i nomi scritti in modo diverso dalla scheda.
+- Dopo la pubblicazione il codice di prima non apre più le partite: per tornare indietro serve una correzione, non la versione precedente.
+
+Nessun prompt cambia. Token stimati sulla stessa partita di prova:
+
+| Chiamata | Prima | Dopo |
+|---|---|---|
+| Pianificatore | 17.089 | 17.113 (cambia solo il ritmo, che è a caso) |
+| Narratore | 8.599 | 8.599 |
+| Archivista | 2.358 | 2.358 |
+| God mode | 3.133 | 3.133 |
+| Master plan | 1.745 | 1.745 |
+
 ### Fasi seguenti
 
-4. Call of Cthulhu, stato della partita, con la conversione e il God mode.
 5. Call of Cthulhu, scontri e inseguimenti. Si pubblica insieme alla 4.
 6. Pokérole, con la conversione delle copie per l'annulla.
 7. Pulizia dei vecchi confronti tra nomi, dopo conferma, e nomi rivelati in Pokérole.

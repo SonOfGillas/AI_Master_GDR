@@ -125,7 +125,9 @@ export const renderCharacters = (world: Record<string, unknown>, names: string[]
  * The world keys to write after a turn: null = forgotten. `now`: the time of the story after the turn; a plot
  * character out of the scene (`present`) has ended by then the steps whose time is over, planner or not.
  */
-export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, outcomes: CheckOutcomes, party: string[], turn: number, o: { now?: string; present?: string[] } = {}): Record<string, NpcPlan | null> {
+export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, outcomes: CheckOutcomes, party: string[], turn: number, o: { now?: string; present?: string[]; called?: (said: string) => string } = {}): Record<string, NpcPlan | null> {
+  // Whoever is meant, by the name their agenda is under.
+  const called = o.called ?? ((said: string) => said);
   const out: Record<string, NpcPlan | null> = {};
   const known = plansOf(world);
   const done = (p: NpcPlan): NpcPlan => {
@@ -144,10 +146,10 @@ export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, out
     };
     out[key] = x.compiuto && !x.failed && !x.blocco ? done(next) : next;
   };
-  for (const i of plan.iniziative) act(i.chi, { vuole: i.vuole, fa: i.fa, prossimo: i.prossimo_passo, compiuto: i.passo_compiuto, failed: !!i.prova && outcomes[i.prova] === false });
-  for (const f of plan.fuori_scena) if (!party.some((n) => samePerson(n, f.chi))) act(f.chi, { fa: f.fa, compiuto: f.passo_compiuto, blocco: f.bloccato });
+  for (const i of plan.iniziative) act(called(i.chi), { vuole: i.vuole, fa: i.fa, prossimo: i.prossimo_passo, compiuto: i.passo_compiuto, failed: !!i.prova && outcomes[i.prova] === false });
+  for (const f of plan.fuori_scena) if (!party.some((n) => samePerson(n, f.chi))) act(called(f.chi), { fa: f.fa, compiuto: f.passo_compiuto, blocco: f.bloccato });
   // Someone met now, invented by the Master or not prepared: what they want stays with them from here on.
-  for (const n of plan.png) {
+  for (const n of plan.png.map((x) => ({ ...x, nome: called(x.nome) }))) {
     if (!n.obiettivo || party.some((x) => samePerson(x, n.nome))) continue;
     const found = [...Object.entries(out), ...known].find(([, v]) => v && samePerson(v.nome, n.nome)) as [string, NpcPlan] | undefined;
     if (found?.[1].agenda || found?.[1].mini) continue;
@@ -184,11 +186,12 @@ export function agendasDue(world: Record<string, unknown>, party: string[], turn
 }
 
 /** The model's agendas as world keys: known people keep what they did; a plot character left out leaves the stage. */
-export function agendasToWorld(raw: unknown, kind: AgendaKind, world: Record<string, unknown>, party: string[], turn: number, now = ""): Record<string, NpcPlan | null> {
+export function agendasToWorld(raw: unknown, kind: AgendaKind, world: Record<string, unknown>, party: string[], turn: number, now = "", called: (said: string) => string = (said) => said): Record<string, NpcPlan | null> {
   const list = some(AgendaSchema, kind === "party" ? party.length : AGENDA.maxPlot).parse((raw as { agende?: unknown } | null)?.agende);
   const known = plansOf(world);
   const out: Record<string, NpcPlan | null> = {};
-  for (const { nome, ...a } of list) {
+  for (const { nome: said, ...a } of list) {
+    const nome = called(said);
     const mine = party.find((n) => samePerson(n, nome));
     if ((kind === "party") !== !!mine || !a.piano.some((x) => !x.fatto)) continue;
     const name = mine ?? nome;
@@ -199,7 +202,7 @@ export function agendasToWorld(raw: unknown, kind: AgendaKind, world: Record<str
     out[key] = { nome: old?.nome ?? name, vuole: a.obiettivo, prossimo: "", fatto: old?.fatto ?? [], turno: old?.turno ?? turn, tipo: kind, agenda: { ...a, turno: turn } };
   }
   // The minor ones, in the same answer: they keep what they did.
-  if (kind === "trama") for (const m of some(MiniSchema, AGENDA.maxMinor).parse((raw as { secondari?: unknown } | null)?.secondari)) {
+  if (kind === "trama") for (const m of some(MiniSchema, AGENDA.maxMinor).parse((raw as { secondari?: unknown } | null)?.secondari).map((x) => ({ ...x, nome: called(x.nome) }))) {
     const [key, old] = known.find(([, v]) => samePerson(v.nome, m.nome)) ?? [npcPlanKey(m.nome), null];
     if (party.some((n) => samePerson(n, m.nome)) || Object.values(out).some((v) => v && samePerson(v.nome, m.nome))) continue;
     out[key] = { nome: old?.nome ?? m.nome, vuole: m.vuole, prossimo: old?.prossimo ?? "", fatto: old?.fatto ?? [], turno: turn, mini: { carattere: m.carattere, reazione: m.reazione } };

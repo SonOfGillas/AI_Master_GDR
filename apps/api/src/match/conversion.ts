@@ -2,6 +2,8 @@
 // reads: who would be whom, which names nobody can tell, what would end up twice under one person. The conversion
 // itself will start from the same list, so that what the admin has read is what happens.
 
+import { setMeta } from "../db/migrate";
+import { keepById, saysWho, together, toIds, type Finder } from "./ids";
 import { loadWorld } from "./memory";
 import { howNamed, isIdGroup, whoIs, type Person } from "./registry";
 
@@ -216,7 +218,15 @@ const count = (where: Record<string, number>, m: Mention) => {
  * The fuller name comes first: "Bruno Neri" is somebody, and then "Neri" is him; the other way round they would be two.
  */
 export async function conversionReport(sql: SqlStorage, cast: { id: string; name: string }[], game: ConversionReport["game"], notPeople: (names: string[]) => Promise<boolean[]> = async (n) => n.map(() => false)): Promise<ConversionReport> {
-  const { things, found, cards, unreadable, read, own } = readMatch(sql, game === "pokerole3");
+  const all = readMatch(sql, game === "pokerole3");
+  const names = [...new Set(all.found.filter((m) => m.as !== "id").map((m) => m.said))];
+  const species = game === "pokerole3" ? await notPeople(names) : names.map(() => false);
+  return sortOut(all, cast, game, new Set([...names.filter((_, i) => species[i]), ...names.filter((n) => all.own.has(n.toLowerCase()))])).report;
+}
+
+/** `of`: who each name turned out to be; an opponent's is asked apart. */
+function sortOut({ things, found, cards, unreadable, read }: ReturnType<typeof readMatch>, cast: { id: string; name: string }[], game: ConversionReport["game"], beasts: Set<string>): { report: ConversionReport; of: (said: string, enemy?: boolean) => string | undefined } {
+  const known = new Map<string, string>();
   const people: Person[] = cast.map((c) => ({ id: c.id, kind: "character", name: c.name, aliases: [] }));
   const info = new Map(people.map((p) => [p.id, { where: {} as Record<string, number>, now: true, may_be: [] as string[] }]));
   const generic = new Map<string, { name: string; where: Record<string, number> }>();
@@ -242,6 +252,7 @@ export async function conversionReport(sql: SqlStorage, cast: { id: string; name
   };
   const lose = (m: Mention) => count(lost.get(m.said) ?? lost.set(m.said, {}).get(m.said)!, m);
   const seen = (id: string, m: Mention) => {
+    known.set(`${m.enemy ? "!" : ""}${m.said}`, id);
     const i = info.get(id)!;
     count(i.where, m);
     i.now ||= !m.past;
@@ -258,10 +269,6 @@ export async function conversionReport(sql: SqlStorage, cast: { id: string; name
     const k = JSON.stringify([id, m.group]);
     (slots.get(k) ?? slots.set(k, new Set()).get(k)!).add(m.slot);
   };
-
-  const names = [...new Set(found.filter((m) => m.as !== "id").map((m) => m.said))];
-  const species = game === "pokerole3" ? await notPeople(names) : names.map(() => false);
-  const beasts = new Set([...names.filter((_, i) => species[i]), ...names.filter((n) => own.has(n.toLowerCase()))]);
 
   for (const m of found.filter((x) => x.as === "id")) {
     if (cast.some((c) => c.id === m.said)) seen(m.said, m);
@@ -310,14 +317,111 @@ export async function conversionReport(sql: SqlStorage, cast: { id: string; name
     }
   }
 
-  return {
+  return { of: (said, enemy) => known.get(`${enemy ? "!" : ""}${said.trim()}`), report: {
     game,
     people: people.map((p) => ({ ...p, where: info.get(p.id)!.where, past_only: !info.get(p.id)!.now, may_be: info.get(p.id)!.may_be })),
     generic: [...generic.values()],
     clashes: clashesOf(slots, people, met()),
     lost_ids: [...lost].map(([id, where]) => ({ id, where })),
     left_alone: [...alone], unreadable, read,
+  } };
+}
+
+// ======================= the conversion =======================
+
+/**
+ * A Call of Cthulhu match goes from names to ids, once: the people of the report become the registry's, and every row
+ * that says who is written again, what the undo needs included. The rows of before stay in `before_ids`.
+ * In one transaction (the caller's): it is all done, or nothing is.
+ */
+export function moveToIds(sql: SqlStorage, cast: { id: string; name: string }[]): ConversionReport {
+  const { report, of } = sortOut(readMatch(sql, false), cast, "coc7", new Set());
+  const now = new Date().toISOString();
+  const keep = (source: string, row: unknown) => sql.exec("INSERT INTO before_ids (source, row_json) VALUES (?, ?)", source, JSON.stringify(row));
+
+  const npcs = report.people.filter((p) => p.kind === "npc");
+  for (const p of report.people) {
+    sql.exec("INSERT OR IGNORE INTO people (id, kind, turn_id, created_at) VALUES (?, ?, NULL, ?)", p.id, p.kind, now);
+    for (const n of [...p.aliases, p.name]) sql.exec("INSERT INTO people_names (person_id, name, main, turn_id, created_at) VALUES (?, ?, ?, NULL, ?)", p.id, n, n === p.name ? 1 : 0, now);
+  }
+  setMeta(sql, "people_next", String(npcs.length + 1));
+
+  const isCharacter = (id: string | undefined) => cast.some((c) => c.id === id);
+  const find: Finder = {
+    name: (said) => of(said),
+    key: (group, slug, said) => {
+      const id = (said === undefined ? undefined : of(said)) ?? of(spaced(slug));
+      // Items and rounds are looked for by the whole name of who has them: a character's is known, the others stay.
+      return (group === "oggetti" || group === "munizioni") && !isCharacter(id) ? undefined : id;
+    },
   };
+
+  // The last touched first: of two entries for one person it is the one that counts.
+  const rows = sql.exec<{ key: string; value_json: string; updated_turn_id: number | null }>("SELECT key, value_json, updated_turn_id FROM world_state ORDER BY coalesce(updated_turn_id, 0) DESC, key").toArray().filter((r) => saysWho(r.key));
+  const next = new Map<string, { value: unknown; turn: number | null }>();
+  for (const r of rows) {
+    keep("world_state", r);
+    sql.exec("DELETE FROM world_state WHERE key = ?", r.key);
+    const x = toIds(r.key, JSON.parse(r.value_json), find);
+    const there = next.get(x.key);
+    next.set(x.key, there ? { ...there, value: together(x.key.split(".")[0]!, there.value, x.value) } : { value: x.value, turn: r.updated_turn_id });
+  }
+  for (const [key, x] of next) sql.exec("INSERT INTO world_state (key, value_json, updated_turn_id) VALUES (?, ?, ?)", key, JSON.stringify(x.value), x.turn);
+
+  for (const h of sql.exec<{ id: number; key: string; old_json: string | null; new_json: string | null }>("SELECT id, key, old_json, new_json FROM world_state_history").toArray().filter((x) => saysWho(x.key))) {
+    let to: { key: string; value: unknown }[];
+    try {
+      to = [h.old_json, h.new_json].map((t) => (t === null ? { key: "", value: null } : toIds(h.key, JSON.parse(t), find)));
+    } catch {
+      continue; // it could not be read before either: it is in the report
+    }
+    const [a, b] = to as [{ key: string; value: unknown }, { key: string; value: unknown }];
+    const old = h.old_json === null ? null : JSON.stringify(a.value);
+    const new_ = h.new_json === null ? null : JSON.stringify(b.value);
+    const key = b.key || a.key || h.key;
+    if (key === h.key && old === h.old_json && new_ === h.new_json) continue;
+    keep("world_state_history", h);
+    sql.exec("UPDATE world_state_history SET key = ?, old_json = ?, new_json = ? WHERE id = ?", key, old, new_, h.id);
+  }
+
+  const edge = <R extends Record<string, unknown>>(r: R): R => {
+    const [a, b] = [of(String(r.from_name)), of(String(r.to_name))];
+    return { ...r, from_key: a ?? r.from_key, to_key: b ?? r.to_key };
+  };
+  const edges = sql.exec("SELECT * FROM relations ORDER BY coalesce(updated_turn_id, 0) DESC").toArray();
+  for (const r of edges) {
+    keep("relations", r);
+    sql.exec("DELETE FROM relations WHERE from_key = ? AND to_key = ?", r.from_key, r.to_key);
+  }
+  for (const r of edges.map(edge)) {
+    // With themselves under two names: nothing. Twice to the same person: the last one, with the episodes of both.
+    if (r.from_key === r.to_key) continue;
+    const there = sql.exec<{ episodi_json: string }>("SELECT episodi_json FROM relations WHERE from_key = ? AND to_key = ?", r.from_key, r.to_key).toArray()[0];
+    if (there) sql.exec("UPDATE relations SET episodi_json = ? WHERE from_key = ? AND to_key = ?", JSON.stringify([...list(JSON.parse(String(r.episodi_json))), ...list(JSON.parse(there.episodi_json))].slice(-6)), r.from_key, r.to_key);
+    else sql.exec(`INSERT INTO relations (${Object.keys(r).join(", ")}) VALUES (${Object.keys(r).map(() => "?").join(", ")})`, ...Object.values(r));
+  }
+  for (const h of sql.exec<{ id: number; from_key: string; to_key: string; old_json: string | null; new_json: string | null }>("SELECT id, from_key, to_key, old_json, new_json FROM relation_history").toArray()) {
+    let sides: (Record<string, unknown> | null)[];
+    try {
+      sides = [h.old_json, h.new_json].map((t) => (t === null ? null : edge(object(JSON.parse(t)))));
+    } catch {
+      continue;
+    }
+    const one = sides[1] ?? sides[0];
+    if (!one) continue;
+    keep("relation_history", h);
+    sql.exec("UPDATE relation_history SET from_key = ?, to_key = ?, old_json = ?, new_json = ? WHERE id = ?", String(one.from_key), String(one.to_key), sides[0] && JSON.stringify(sides[0]), sides[1] && JSON.stringify(sides[1]), h.id);
+  }
+  // A god turn keeps the relations it took away, to give them back.
+  for (const m of sql.exec<{ key: string; value: string }>("SELECT key, value FROM meta WHERE key LIKE 'god_undo:%'").toArray()) {
+    const u = object(JSON.parse(m.value));
+    if (!list(u.relations).length) continue;
+    keep("meta", m);
+    setMeta(sql, m.key, JSON.stringify({ ...u, relations: list(u.relations).map((r) => edge(object(r))) }));
+  }
+  setMeta(sql, "people_report", JSON.stringify(report));
+  keepById(sql);
+  return report;
 }
 
 /** For a relation the slot is the edge: two are the same one only when they also go to the same person. */

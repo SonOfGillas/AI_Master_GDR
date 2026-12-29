@@ -4,7 +4,9 @@
 
 import { z } from "zod";
 
+import { calledNow, keptById, nameNow, personFor } from "./ids";
 import { normName } from "./memory";
+import { currentId } from "./registry";
 
 const now = () => new Date().toISOString();
 
@@ -53,6 +55,19 @@ export type RelationRow = {
 
 export const relKey = (name: string) => normName(name);
 
+/** Rows as everybody reads them: each one by the name they go by now. The keys are ids, or a name nobody could tell. */
+const named = (sql: SqlStorage, rows: RelationRow[]): RelationRow[] => {
+  if (!rows.length || !keptById(sql)) return rows;
+  const name = nameNow(sql);
+  return rows.map((r) => ({ ...r, from_name: name(r.from_key, r.from_name), to_name: name(r.to_key, r.to_name) }));
+};
+/** `by`: from the last touched, or by name. */
+export function loadRelations(sql: SqlStorage, by: "name" | "recent" = "name"): RelationRow[] {
+  const rows = named(sql, sql.exec<RelationRow>("SELECT * FROM relations ORDER BY coalesce(updated_turn_id, 0) DESC").toArray());
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return by === "recent" ? rows : rows.sort((a, b) => order(a.from_name, b.from_name) || order(a.to_name, b.to_name));
+}
+
 /**
  * Applies one change with the rules: a new edge starts at most "cordiale"; a level goes up one step at a
  * time, not again for UP_COOLDOWN_TURNS turns; it may fall by two. The impression text always follows.
@@ -61,8 +76,14 @@ export const relKey = (name: string) => normName(name);
 export function applyRelation(
   sql: SqlStorage, op: RelationOp, turnId: number | null, source: "archivist" | "admin",
 ): { note: string | null } {
-  const fk = relKey(op.da);
-  const tk = relKey(op.verso);
+  const ends = keptById(sql) ? [op.da, op.verso].map((said) => ({ said, ...personFor(sql, said, turnId, true) })) : [];
+  const unclear = ends.find((e) => e.doubt);
+  if (unclear) {
+    if (source === "admin") throw new Error(`bad_request: «${unclear.said}» può essere più di una persona: scrivi il nome intero`);
+    return { note: `relazione scartata: non è chiaro chi sia «${unclear.said}»` };
+  }
+  const fk = ends[0]?.id ?? relKey(op.da);
+  const tk = ends[1]?.id ?? relKey(op.verso);
   if (!fk || !tk || fk === tk) return { note: `relazione ${op.da} → ${op.verso} scartata` };
   const prev = sql.exec<RelationRow>("SELECT * FROM relations WHERE from_key = ? AND to_key = ?", fk, tk).toArray()[0];
   const asked = LEVELS.indexOf(op.livello);
@@ -113,7 +134,8 @@ function writeRow(sql: SqlStorage, r: RelationRow) {
 
 /** Admin: removes an edge (kept in the history). */
 export function deleteRelation(sql: SqlStorage, from: string, to: string) {
-  const prev = sql.exec<RelationRow>("SELECT * FROM relations WHERE from_key = ? AND to_key = ?", relKey(from), relKey(to)).toArray()[0];
+  const key = (said: string) => (keptById(sql) ? personFor(sql, said, null, false).id : undefined) ?? relKey(said);
+  const prev = sql.exec<RelationRow>("SELECT * FROM relations WHERE from_key = ? AND to_key = ?", key(from), key(to)).toArray()[0];
   if (!prev) return;
   sql.exec(
     "INSERT INTO relation_history (turn_id, from_key, to_key, old_json, new_json, source, created_at) VALUES (NULL, ?, ?, ?, NULL, 'admin', ?)",
@@ -127,19 +149,23 @@ export function undoRelations(sql: SqlStorage, turnId: number) {
   for (const h of sql.exec<{ from_key: string; to_key: string; old_json: string | null }>(
     "SELECT from_key, to_key, old_json FROM relation_history WHERE turn_id = ? ORDER BY id DESC", turnId,
   ).toArray()) {
-    if (h.old_json === null) sql.exec("DELETE FROM relations WHERE from_key = ? AND to_key = ?", h.from_key, h.to_key);
-    else writeRow(sql, JSON.parse(h.old_json) as RelationRow);
+    if (h.old_json === null) sql.exec("DELETE FROM relations WHERE from_key = ? AND to_key = ?", currentId(sql, h.from_key), currentId(sql, h.to_key));
+    else {
+      // Somebody may have been found to be somebody else since then.
+      const r = JSON.parse(h.old_json) as RelationRow;
+      const [a, b] = [currentId(sql, r.from_key), currentId(sql, r.to_key)];
+      if (a !== b) writeRow(sql, { ...r, from_key: a, to_key: b });
+    }
   }
 }
 
 /** The edges among the given names (both ends) and, if `touching`, those with at least one end there. */
 export function relationsAmong(sql: SqlStorage, names: string[], o: { touching?: string[] } = {}): RelationRow[] {
-  const keys = new Set(names.map(relKey).filter(Boolean));
-  const touch = new Set((o.touching ?? []).map(relKey).filter(Boolean));
-  return sql
-    .exec<RelationRow>("SELECT * FROM relations ORDER BY from_name, to_name")
-    .toArray()
-    .filter((r) => (keys.has(r.from_key) && keys.has(r.to_key)) || touch.has(r.from_key) || touch.has(r.to_key));
+  const now = calledNow(sql);
+  const keysOf = (list: string[]) => new Set(list.map((n) => relKey(now(n))).filter(Boolean));
+  const [keys, touch] = [keysOf(names), keysOf(o.touching ?? [])];
+  return loadRelations(sql)
+    .filter((r) => { const [a, b] = [relKey(r.from_name), relKey(r.to_name)]; return (keys.has(a) && keys.has(b)) || touch.has(a) || touch.has(b); });
 }
 
 export function relationLine(r: RelationRow, mode: "full" | "short"): string {
@@ -154,4 +180,23 @@ export function relationLine(r: RelationRow, mode: "full" | "short"): string {
     r.diffida ? `  Diffida di: ${r.diffida}` : "",
     eps.length ? `  Nasce da: ${eps.slice(-3).join("; ")}` : "",
   ].filter(Boolean).join("\n");
+}
+
+/** Two who are one: the edges of `from` go to `into`; one they both had keeps the words of `into`, with the episodes of both. */
+export function joinRelations(sql: SqlStorage, from: string, into: string) {
+  for (const r of sql.exec<RelationRow>("SELECT * FROM relations WHERE from_key = ? OR to_key = ?", from, from).toArray()) {
+    const next = { ...r, from_key: r.from_key === from ? into : r.from_key, to_key: r.to_key === from ? into : r.to_key };
+    const write = (old: RelationRow | null, now_: RelationRow | null) => sql.exec(
+      "INSERT INTO relation_history (turn_id, from_key, to_key, old_json, new_json, source, created_at) VALUES (NULL, ?, ?, ?, ?, 'admin', ?)",
+      (now_ ?? old)!.from_key, (now_ ?? old)!.to_key, old && JSON.stringify(old), now_ && JSON.stringify(now_), now(),
+    );
+    write(r, null);
+    sql.exec("DELETE FROM relations WHERE from_key = ? AND to_key = ?", r.from_key, r.to_key);
+    // What they thought of themselves under two names is nothing.
+    if (next.from_key === next.to_key) continue;
+    const there = sql.exec<RelationRow>("SELECT * FROM relations WHERE from_key = ? AND to_key = ?", next.from_key, next.to_key).toArray()[0];
+    const all = there ? { ...there, episodi_json: JSON.stringify([...(JSON.parse(r.episodi_json) as string[]), ...(JSON.parse(there.episodi_json) as string[])].slice(-6)) } : next;
+    write(there ?? null, all);
+    writeRow(sql, all);
+  }
 }

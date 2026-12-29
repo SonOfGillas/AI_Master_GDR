@@ -3,7 +3,10 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { scriptedRng } from "../src/dice/rng";
-import { loadWorld, setWorld } from "../src/match/memory";
+import { getMeta } from "../src/db/migrate";
+import { undoTurnPeople } from "../src/match/ids";
+import { loadWorld, setWorld, undoTurnRows, upsertEntity } from "../src/match/memory";
+import { applyRelation, deleteRelation, loadRelations, relationsAmong, undoRelations } from "../src/match/relations";
 import { startCombat } from "../src/match/combat";
 import type { MatchDO } from "../src/do/match";
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
@@ -1978,6 +1981,11 @@ describe("people by name, never by id (Riccardo, 29/12/2026)", () => {
   });
 });
 
+/** A match of before: everything in it is kept by name. */
+const byName = (sql: SqlStorage) => {
+  for (const x of ["DELETE FROM meta WHERE key = 'people_ids'", "DELETE FROM people", "DELETE FROM people_names"]) sql.exec(x);
+};
+
 describe("what moving to ids would do (match/conversion.ts)", () => {
   const all = (stub: DurableObjectStub) => runInDurableObject(stub, async (_i: unknown, s: DurableObjectState) => {
     const tables = s.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%fts%' AND name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY name").toArray();
@@ -1987,6 +1995,7 @@ describe("what moving to ids would do (match/conversion.ts)", () => {
     const { m, ada, bruno, stub } = await setup();
     await runInDurableObject(stub, async (_i: unknown, s: DurableObjectState) => {
       const sql = s.storage.sql;
+      byName(sql);
       const put = (k: string, v: unknown) => setWorld(sql, k, v, null, "admin");
       put("scena.presenti", ["Ada", "Ferri", "Dottor Conti", "Carla Conti", "Elio Conti", "l'uomo", "Cultista 1"]);
       put(`condizioni.${bruno}`, { chi: "Bruno Neri", stato: "morente" });
@@ -2037,6 +2046,7 @@ describe("what moving to ids would do (match/conversion.ts)", () => {
     const { m, stub } = await setup();
     await runInDurableObject(stub, async (_i: unknown, s: DurableObjectState) => {
       const sql = s.storage.sql;
+      byName(sql);
       for (const n of ["Pescatore con la barba rossa sul molo", "Pescatore con la barba rossa (fratello)"]) setWorld(sql, `piani_png.${n.toLowerCase().replace(/\W+/g, "_")}`, { nome: n }, null, "admin");
       sql.exec("INSERT INTO entities (id, kind, name, aliases_json, card, visibility) VALUES ('sorvegliante_via_lunga', 'npc', 'Donna con lo scialle verde', '[]', '', 'party'), ('via_lunga', 'place', 'Via Lunga', '[]', '', 'party')");
       sql.exec("INSERT INTO facts (text, entities_json, importance, visibility, created_at) VALUES ('x', '[\"sorvegliante_via_lunga\",\"Via Lunga\",\"via_lunga\"]', 3, 'party', '')");
@@ -2053,6 +2063,179 @@ describe("what moving to ids would do (match/conversion.ts)", () => {
   it("is for the admin alone", async () => {
     const { m } = await setup();
     expect((await call("GET", `/admin/matches/${m}/people`, undefined, as(KEY_A))).status).toBe(401);
+  });
+});
+
+describe("the state kept by the id of each person (match/ids.ts)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  const inside = <T>(stub: DurableObjectStub, f: (sql: SqlStorage, i: any) => T): Promise<T> => runInDurableObject(stub, async (i: unknown, s: DurableObjectState) => f(s.storage.sql, i)) as Promise<T>;
+  const raw = (sql: SqlStorage) => Object.fromEntries(sql.exec<{ key: string; value_json: string }>("SELECT key, value_json FROM world_state").toArray().map((r) => [r.key, JSON.parse(r.value_json)]));
+  const edge = (da: string, verso: string, episodio: string) => ({ da, verso, livello: "neutro", impressione: "Non sa ancora che cosa pensarne.", pensa: "", prova: "", vuole: "", diffida: "", episodio }) as const;
+
+  it("whatever a person is called, there is one entry, read by the name they have now", async () => {
+    const { ada, bruno, stub } = await setup();
+    await inside(stub, (sql) => {
+      const put = (k: string, v: unknown, turn: number | null = null) => setWorld(sql, k, v, turn, "archivist");
+      put("scena.presenti", ["Ada", "Ferri", "Neri", "Orsola", "l'uomo", "Cultista 1"]);
+      put("posizione.ada", { chi: "Ada", luogo: "molo", momento: "" });
+      put("posizione.ada_ferri", { chi: "Ada Ferri", luogo: "faro", momento: "" });
+      put("oggetti.ada_ferri", [{ nome: "lanterna", quantita: 1 }]);
+      put("orologio", { ora: "1923-10-13T17:45", chi: { "Ada Ferri": "1923-10-13T17:45" } });
+      put("intorno.faro", [{ nome: "Orsola" }, { gruppo: "gabbiani", quanti: 3 }]);
+      put("piani_png.orsola", { nome: "Orsola", vuole: "tenere acceso il faro", fatto: [] });
+      put("scopi", [{ name: "Orsola", kind: "persona" }, { name: "Lanterna", kind: "oggetto" }]);
+      expect(raw(sql)).toEqual({
+        "scena.presenti": [ada, bruno, "npc_1", "l'uomo", "Cultista 1"], [`posizione.${ada}`]: { chi: ada, luogo: "faro", momento: "" }, [`oggetti.${ada}`]: [{ nome: "lanterna", quantita: 1 }],
+        orologio: { ora: "1923-10-13T17:45", chi: { [ada]: "1923-10-13T17:45" } }, "intorno.faro": [{ nome: "npc_1" }, { gruppo: "gabbiani", quanti: 3 }],
+        "piani_png.npc_1": { nome: "npc_1", vuole: "tenere acceso il faro", fatto: [] }, scopi: [{ name: "npc_1", kind: "persona" }, { name: "Lanterna", kind: "oggetto" }],
+      });
+      expect(loadWorld(sql)).toMatchObject({ "scena.presenti": ["Ada Ferri", "Bruno Neri", "Orsola", "l'uomo", "Cultista 1"], "posizione.ada_ferri": { chi: "Ada Ferri", luogo: "faro" } });
+      // She has a surname: everything written before says it, and the undo takes it back.
+      put("scena.presenti", ["Ada Ferri", "Orsola Riva"], 90);
+      expect(loadWorld(sql)).toMatchObject({ "piani_png.orsola_riva": { nome: "Orsola Riva" }, "intorno.faro": [{ nome: "Orsola Riva" }, {}], scopi: [{ name: "Orsola Riva" }, {}] });
+      put("posizione.elio_conti", { chi: "Elio Conti", luogo: "cantina", momento: "" }, 91);
+      expect(raw(sql)["posizione.npc_2"]).toBeDefined();
+      undoTurnRows(sql, 91);
+      undoTurnPeople(sql, 91);
+      undoTurnRows(sql, 90);
+      undoTurnPeople(sql, 90);
+      expect(loadWorld(sql)).toMatchObject({ "piani_png.orsola": { nome: "Orsola" }, "scena.presenti": ["Ada Ferri", "Bruno Neri", "Orsola", "l'uomo", "Cultista 1"] });
+      expect(Object.keys(loadWorld(sql)).some((k) => k.includes("elio"))).toBe(false);
+      put("oggetti.ada_ferri", null);
+      expect(raw(sql)[`oggetti.${ada}`]).toBeUndefined();
+    });
+  });
+
+  it("who cannot be told is written by name, and never as somebody else", async () => {
+    const { m, ada, stub } = await setup();
+    await inside(stub, (sql) => {
+      const put = (k: string, v: unknown) => setWorld(sql, k, v, null, "archivist");
+      put("posizione.carla_conti", { chi: "Carla Conti", luogo: "molo", momento: "" });
+      put("posizione.elio_conti", { chi: "Elio Conti", luogo: "faro", momento: "" });
+      put("posizione.conti", { chi: "Conti", luogo: "cantina", momento: "" });
+      expect(raw(sql)["posizione.conti"]).toEqual({ chi: "Conti", luogo: "cantina", momento: "" });
+      expect(loadWorld(sql)).toMatchObject({ "posizione.carla_conti": { luogo: "molo" }, "posizione.elio_conti": { luogo: "faro" } });
+      expect(applyRelation(sql, edge("Conti", "Ada Ferri", "si sono visti al molo"), 1, "archivist").note).toContain("non è chiaro chi sia «Conti»");
+      applyRelation(sql, edge("Carla", "Ada", "si sono viste al molo"), 1, "archivist");
+      expect(sql.exec("SELECT from_key, to_key FROM relations").toArray()).toEqual([{ from_key: "npc_1", to_key: ada }]);
+      expect(relationsAmong(sql, ["Carla Conti", "Ada Ferri"])).toMatchObject([{ from_name: "Carla Conti", to_name: "Ada Ferri" }]);
+      deleteRelation(sql, "Carla Conti", "Ada");
+      expect(loadRelations(sql)).toEqual([]);
+    });
+    // An id of an NPC is stopped at the door like the others, and the admin reads who there is.
+    const calls = mockLlm({ archivist: quiet });
+    await say(m, "Grido «npc_1» al vento");
+    await drainJobs(stub);
+    for (const c of calls) expect(c.user).not.toContain("npc_1");
+    expect(takeLeaks().length).toBeGreaterThan(0);
+    expect((await call("GET", `/admin/matches/${m}/people`)).data.people.map((p: any) => p.name)).toEqual(["Ada Ferri", "Bruno Neri", "Carla Conti", "Elio Conti"]);
+  });
+
+  it("a card gives a name to who had none; a secret one does not tell it", async () => {
+    const { stub } = await setup();
+    await inside(stub, (sql) => {
+      setWorld(sql, "scena.presenti", ["Uomo col mantello grigio", "Donna con la lanterna"], 1, "archivist");
+      const card = (nome: string, visibilita: "party" | "gm", id?: string, alias: string[] = []) => upsertEntity(sql, { id, tipo: "npc", nome, alias, scheda: "x", visibilita }, 2, "archivist");
+      const [a, b] = [card("Uomo col mantello grigio", "party"), card("Donna con la lanterna", "party")];
+      card("Guido Bassi", "party", a);
+      card("Carla Conti", "gm", b, ["la guardiana del faro"]);
+      expect(loadWorld(sql)["scena.presenti"]).toEqual(["Guido Bassi", "Donna con la lanterna"]);
+      setWorld(sql, "intorno.faro", [{ nome: "la guardiana del faro" }], 3, "archivist");
+      expect(loadWorld(sql)["intorno.faro"]).toEqual([{ nome: "Donna con la lanterna" }]);
+      // Told in the story, it is known.
+      setWorld(sql, "scena.presenti", ["Carla Conti"], 3, "archivist");
+      expect(loadWorld(sql)["intorno.faro"]).toEqual([{ nome: "Carla Conti" }]);
+    });
+  });
+
+  it("the admin joins two who are one: places, items, agendas and relations go together", async () => {
+    const { m, ada, stub } = await setup();
+    await inside(stub, (sql) => {
+      setWorld(sql, "posizione.elio_conti", { chi: "Elio Conti", luogo: "faro", momento: "" }, 5, "archivist");
+      setWorld(sql, "piani_png.uomo_col_mantello_grigio", { nome: "Uomo col mantello grigio", vuole: "la chiave", fatto: [] }, 5, "archivist");
+      setWorld(sql, "scena.presenti", ["Elio Conti", "Uomo col mantello grigio"], 5, "archivist");
+      applyRelation(sql, edge("Uomo col mantello grigio", "Ada", "l'ha seguita"), 5, "archivist");
+      applyRelation(sql, edge("Elio Conti", "Ada", "le ha parlato"), 5, "archivist");
+      applyRelation(sql, edge("Elio Conti", "Uomo col mantello grigio", "lo ha visto"), 5, "archivist");
+    });
+    const join = (from: string, into: string, who?: any) => call("POST", `/admin/matches/${m}/people/join`, { from, into }, who);
+    expect((await join("npc_2", "npc_1", as(KEY_A))).status).toBe(401);
+    expect((await join(ada, "npc_1")).status).toBe(400);
+    expect((await join("npc_9", "npc_1")).status).toBe(400);
+    const r = await join("npc_2", "npc_1");
+    expect(r.status).toBe(200);
+    expect(r.data.people.filter((p: any) => p.kind === "npc")).toMatchObject([{ id: "npc_1", name: "Elio Conti", aliases: ["Uomo col mantello grigio"] }]);
+    expect((await join("npc_2", "npc_1")).status).toBe(400);
+    await inside(stub, (sql) => {
+      expect(raw(sql)).toMatchObject({ "piani_png.npc_1": { nome: "npc_1" } });
+      expect(loadWorld(sql)).toMatchObject({ "scena.presenti": ["Elio Conti"], "piani_png.elio_conti": { nome: "Elio Conti", vuole: "la chiave" }, "posizione.elio_conti": { luogo: "faro" } });
+      expect(loadRelations(sql).map((x) => [x.from_name, x.to_name, JSON.parse(x.episodi_json)])).toEqual([["Elio Conti", "Ada Ferri", ["l'ha seguita", "le ha parlato"]]]);
+    });
+  });
+
+  it("a match of before is converted once, undo included, and what it was is kept", async () => {
+    const { m, ada, bruno, stub } = await setup();
+    await inside(stub, (sql, i) => {
+      byName(sql);
+      const put = (k: string, v: unknown, turn: number | null = null) => setWorld(sql, k, v, turn, "archivist");
+      put("posizione.ada_ferri", { chi: "Ada Ferri", luogo: "molo", momento: "" }, 1);
+      put("oggetti.ada", [{ nome: "corda", quantita: 1 }], 1);
+      put("oggetti.ada_ferri", [{ nome: "lanterna", quantita: 1 }], 2);
+      put("munizioni.cultista_1", { arma: "pistola", colpi: 3, capienza: 6 }, 2);
+      put("scena.presenti", ["Ada Ferri", "Neri", "Orsola Riva", "l'uomo"], 2);
+      put("orologio", { ora: "1923-10-13T17:45", chi: { "Ada Ferri": "1923-10-13T17:45" } }, 2);
+      put("piani_png.orsola", { nome: "Orsola", vuole: "la chiave", fatto: [] }, 2);
+      put("scena.luogo", "Faro", 2);
+      applyRelation(sql, edge("Orsola", "Ada Ferri", "si sono viste al molo"), 2, "archivist");
+      put("posizione.ada_ferri", { chi: "Ada Ferri", luogo: "faro", momento: "" }, 3);
+      put("piani_png.orsola", null, 3);
+      applyRelation(sql, edge("Orsola Riva", "Bruno Neri", "gli ha aperto la porta"), 3, "archivist");
+      const before = loadWorld(sql);
+      const rows = sql.exec<{ n: number }>("SELECT (SELECT count(*) FROM world_state) + (SELECT count(*) FROM relations) AS n").one().n;
+
+      i.moveToIds();
+      expect(getMeta(sql, "people_error")).toBeNull();
+      expect(raw(sql)).toMatchObject({ [`posizione.${ada}`]: { chi: ada, luogo: "faro" }, "scena.presenti": [ada, bruno, "npc_1", "l'uomo"], "munizioni.cultista_1": { colpi: 3 } });
+      const { "oggetti.ada": _a, "oggetti.ada_ferri": _b, "scena.presenti": _c, ...same } = before;
+      expect(loadWorld(sql)).toMatchObject(same);
+      expect(loadWorld(sql)["oggetti.ada_ferri"]).toEqual([{ nome: "lanterna", quantita: 1 }, { nome: "corda", quantita: 1 }]);
+      expect(loadWorld(sql)["scena.presenti"]).toEqual(["Ada Ferri", "Bruno Neri", "Orsola Riva", "l'uomo"]);
+      expect(loadRelations(sql).map((r) => [r.from_key, r.from_name, r.to_name])).toEqual([["npc_1", "Orsola Riva", "Ada Ferri"], ["npc_1", "Orsola Riva", "Bruno Neri"]]);
+      expect(sql.exec<{ n: number }>("SELECT count(*) AS n FROM before_ids WHERE source IN ('world_state', 'relations')").one().n).toBe(rows - 1);
+
+      // Once only, and a turn of before is undone after.
+      const now = JSON.stringify([raw(sql), sql.exec("SELECT * FROM people_names").toArray()]);
+      i.moveToIds();
+      expect(JSON.stringify([raw(sql), sql.exec("SELECT * FROM people_names").toArray()])).toBe(now);
+      undoTurnRows(sql, 3);
+      undoRelations(sql, 3);
+      undoTurnPeople(sql, 3);
+      expect(loadWorld(sql)).toMatchObject({ "posizione.ada_ferri": { chi: "Ada Ferri", luogo: "molo" }, "piani_png.orsola_riva": { nome: "Orsola Riva", vuole: "la chiave" } });
+      expect(loadRelations(sql).map((r) => r.to_name)).toEqual(["Ada Ferri"]);
+      // Somebody new does not take the number of anybody.
+      setWorld(sql, "intorno.faro", [{ nome: "Elio Conti" }], 4, "archivist");
+      expect(raw(sql)["intorno.faro"]).not.toEqual([{ nome: "npc_1" }]);
+    });
+    const d = (await call("GET", `/admin/matches/${m}/people`)).data;
+    expect(d.by_id_since).toBeTruthy();
+    expect(d.report.clashes).toMatchObject([{ person: "Ada Ferri", group: "oggetti" }]);
+  });
+
+  it("a conversion that fails changes nothing, and the match goes on by name", async () => {
+    const { stub } = await setup();
+    await inside(stub, (sql, i) => {
+      byName(sql);
+      setWorld(sql, "scena.presenti", ["Ada Ferri"], 1, "archivist");
+      sql.exec("INSERT INTO meta (key, value) VALUES ('god_undo:9', '{')");
+      const before = raw(sql);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      i.moveToIds();
+      expect(getMeta(sql, "people_error")).toBeTruthy();
+      expect(raw(sql)).toEqual(before);
+      expect(sql.exec("SELECT * FROM before_ids").toArray()).toEqual([]);
+      setWorld(sql, "scena.presenti", ["Ada Ferri", "Orsola"], 2, "archivist");
+      expect(raw(sql)["scena.presenti"]).toEqual(["Ada Ferri", "Orsola"]);
+    });
   });
 });
 

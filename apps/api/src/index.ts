@@ -412,6 +412,12 @@ const adminMemory: Handler = async ({ request, env, caller, params }) => {
 };
 
 const adminPeople: Handler = async ({ env, caller, params }) => json(await (await requireMatchAccess(env, caller, params[0]!)).peopleReport());
+const adminJoinPeople: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, z.object({ from: z.string().trim().min(1).max(60), into: z.string().trim().min(1).max(60) }));
+  await stub.joinPeople(body.from, body.into);
+  return json(await stub.peopleReport());
+};
 
 const adminProposal: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
@@ -726,6 +732,7 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", new RegExp(`^/admin/matches/${SEG}/memory$`), adminMemory],
   ["POST", new RegExp(`^/admin/matches/${SEG}/memory$`), adminMemory],
   ["GET", new RegExp(`^/admin/matches/${SEG}/people$`), adminPeople],
+  ["POST", new RegExp(`^/admin/matches/${SEG}/people/join$`), adminJoinPeople],
   ["POST", new RegExp(`^/admin/matches/${SEG}/proposals/(\\d+)$`), adminProposal],
   ["GET", new RegExp(`^/admin/matches/${SEG}/turns/(\\d+)/(backstage)$`), adminTurn],
   ["POST", new RegExp(`^/admin/matches/${SEG}/turns/(\\d+)/(archive)$`), adminTurn],

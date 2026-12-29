@@ -432,4 +432,8 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   CREATE INDEX people_names_by_person ON people_names (person_id, id);
   CREATE TABLE people_merges (from_id TEXT PRIMARY KEY, into_id TEXT NOT NULL, turn_id INTEGER, created_at TEXT NOT NULL);
   `,
+  // v19 — the rows of a match as they were before being kept by id (match/conversion.ts), one for each row.
+  `
+  CREATE TABLE before_ids (id INTEGER PRIMARY KEY, source TEXT NOT NULL, row_json TEXT NOT NULL);
+  `,
 ];
