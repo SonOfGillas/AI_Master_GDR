@@ -2163,13 +2163,13 @@ describe("dice first, then the story (Riccardo, 22/12/2026)", () => {
 
 describe("rolls that count, and people who are there for a reason (Riccardo, 28/12/2026)", () => {
   const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
-  const ROLL = { chi: "Ada Ferri", prova: "Stealth", scopo: "per entrare senza farsi sentire", perche: "La custode è sveglia", se_riesce: "Ada raggiunge il registro delle barche", se_fallisce: "La custode spranga la porta e tiene la sua lanterna", rischio: "Se va male: qualcuno potrebbe sentirti" };
+  const ROLL = { chi: "Ada Ferri", prova: "Stealth", scopo: "per entrare senza farsi sentire, altrimenti la custode potrebbe sentirti", perche: "La custode è sveglia", se_riesce: "Ada raggiunge il registro delle barche", se_fallisce: "La custode spranga la porta e tiene la sua lanterna" };
   const begin = async (planner: object, more: object = {}) => {
     const t = await setup("always");
     mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet });
     await call("POST", `/admin/matches/${t.m}/start`);
     await drainJobs(t.stub);
-    const calls = mockLlm({ planner: planner as never, narrator: "Il vento gira. Che cosa fa Ada?", archivist: quiet, ...more });
+    const calls = mockLlm({ planner: planner as never, narrator: "Il vento gira. Se fallisci, qualcuno potrebbe sentirti. Che cosa fa Ada?", archivist: quiet, ...more });
     await say(t.m, "Entro piano nel faro");
     await call("POST", `/matches/${t.m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
     await drainJobs(t.stub);
@@ -2184,20 +2184,34 @@ describe("rolls that count, and people who are there for a reason (Riccardo, 28/
     return { calls, messages: (await log(t.m)).messages as any[], outcome: roll.outcome as string };
   };
 
-  it("a roll with nothing at stake is sent back; the player reads the risk and nothing of what was decided", async () => {
+  it("a roll with nothing at stake is sent back; the player reads what it is for, and nothing of what comes of it either way", async () => {
     const idle = await begin({ ...PLAN, richieste_tiro: [{ ...ROLL, se_fallisce: "Non succede niente di che" }] });
     expect(idle.calls.filter((x) => x.role === "planner")[1]!.user).toContain("non rischia niente");
     const t = await begin({ ...PLAN, richieste_tiro: [ROLL] });
     expect(t.calls.filter((x) => x.role === "planner")).toHaveLength(1);
     const l = await log(t.m);
-    expect(l.messages.findLast((x: any) => x.role === "master").meta.roll_requests[0]).toMatchObject({ risk: "qualcuno potrebbe sentirti" });
-    expect(JSON.stringify(l)).not.toMatch(/registro delle barche|spranga/);
+    const asked = l.messages.findLast((x: any) => x.role === "master").meta.roll_requests[0];
+    expect(asked).toMatchObject({ purpose: "per entrare senza farsi sentire" });
+    expect(asked.risk).toBeUndefined();
+    expect(JSON.stringify(l)).not.toMatch(/registro delle barche|spranga|potrebbe sentirti/);
     expect(t.calls.find((x) => x.role === "narrator")!.user).not.toMatch(/registro delle barche|spranga/);
   });
 
   it("Sanity follows its own rules: no stakes asked", async () => {
     const t = await begin({ ...PLAN, richieste_tiro: [{ chi: "Ada Ferri", prova: "Sanità" }] });
     expect(t.calls.filter((x) => x.role === "planner")).toHaveLength(1);
+  });
+
+  it("a pushed roll that fails brings the price announced when it was pushed", async () => {
+    const t = await begin({ ...PLAN, richieste_tiro: [ROLL] });
+    await runInDurableObject(t.stub as DurableObjectStub<MatchDO>, (i: MatchDO) => { i.rng = scriptedRng([6, 7, 6, 7]); });
+    const calls = mockLlm({ planner: { ...PLAN, richieste_tiro: [] } as never, narrator: "La porta si muove. Che cosa fa Ada?", archivist: quiet });
+    const roll = (await say(t.m, "/roll Stealth")).data.messages[0].roll;
+    await call("POST", `/matches/${t.m}/rolls/${roll.id}`, { choice: "push", reason: "Salgo di corsa" }, as(KEY_A));
+    expect(calls.filter((x) => x.role === "planner")).toHaveLength(0);
+    await call("POST", `/matches/${t.m}/rolls/${roll.id}`, { choice: "push_confirm" }, as(KEY_A));
+    await drainJobs(t.stub);
+    expect(calls.find((x) => x.role === "planner")!.user).toMatch(/tiro forzato fallito[^\n]*La custode spranga la porta[^\n]*In più, perché ha forzato il tiro, il prezzo annunciato: [^\n]*pavimento marcio/);
   });
 
   it("what was decided before the dice happens, and is said plainly, even when the plan forgets it", async () => {

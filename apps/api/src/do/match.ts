@@ -1,6 +1,6 @@
 import { shown } from "../games/pokerole/outside";
 import { dayTime, REMIND_EVERY_MS, REMIND_MAX } from "../match/reminder";
-import { holdAll, withholdSpoilers } from "../match/spoilers";
+import { holdAll, noOdds, withholdSpoilers } from "../match/spoilers";
 import { cutRepeats, DEFAULT_PROPOSAL, dropRepeats, nothingNew, renderRhythm, repeatedIn, samePerson, sceneRhythm, told, wornWords, type PastTurn } from "../match/repeats";
 import { DurableObject } from "cloudflare:workers";
 
@@ -1438,6 +1438,8 @@ export class MatchDO extends DurableObject<Env> {
     }
     return rows.map(({ meta_json, ...m }) => {
       const meta = meta_json ? (JSON.parse(meta_json) as Record<string, unknown>) : null;
+      // Until 29/12/2026 a request carried what could go wrong: not shown any more.
+      for (const q of (meta?.roll_requests as { risk?: string }[] | undefined) ?? []) delete q.risk;
       return { ...m, ...(meta ? { meta } : {}), ...(byMessage.has(m.id) ? { roll: byMessage.get(m.id)! } : {}) };
     });
   }
@@ -2382,8 +2384,9 @@ export class MatchDO extends DurableObject<Env> {
           if (cr.meta) out.meta.combat = cr.meta;
         }
       }
-      const { text, reactions } = out;
+      const { reactions } = out;
       let requests = out.requests;
+      const text = requests.length ? noOdds(out.text) : out.text;
       // A roll the Master asked and nobody made yet stays asked (spell test, 20/12/2026: Ada's casting
       // roll vanished when the enemy's attack and her dodge made a new message). The PCs who acted in
       // this turn chose something else; a god correction and the opening start afresh.
@@ -2910,8 +2913,6 @@ export class MatchDO extends DurableObject<Env> {
     for (const r of fromPlan.requests) {
       const asked = plan.richieste_tiro.filter((x) => sameName(x.chi, r.character_name));
       const x = asked.find((y) => r.args.toLowerCase().startsWith(y.prova.toLowerCase().split(" ")[0]!)) ?? asked[0];
-      const risk = x?.rischio?.replace(/^se (?:va male|fallisc\p{L}*)\s*[:,]?\s*/iu, "");
-      if (risk && !leaks(risk, [...hidden, x!.scoperta ?? ""].filter(Boolean), readable)) r.risk = risk;
       const m = attacks.modes.find((x) => x.pcId === r.character_id);
       if (m) {
         r.modes = m.modes;
@@ -2975,8 +2976,8 @@ export class MatchDO extends DurableObject<Env> {
   /** The rolls just made, with what had been decided for them before the dice (stakes.ts). */
   private pledgedRolls(seated: { id: string; name: string }[], group: string[]) {
     const made = this.sql
-      .exec<{ character_id: string; label: string; outcome: string | null; outcome_level: string | null; pushed_from: number | null; c: string }>(
-        "SELECT r.character_id, r.label, r.outcome, r.outcome_level, r.pushed_from, m.content AS c FROM rolls r JOIN messages m ON m.id = r.message_id WHERE r.message_id > ? AND r.status = 'final' AND r.outcome IN ('success','failure') AND m.hidden = 0 AND r.character_id IS NOT NULL ORDER BY r.id", this.lastMasterId(group))
+      .exec<{ character_id: string; label: string; outcome: string | null; outcome_level: string | null; pushed_from: number | null; push_warning: string | null; c: string }>(
+        "SELECT r.character_id, r.label, r.outcome, r.outcome_level, r.pushed_from, r.push_warning, m.content AS c FROM rolls r JOIN messages m ON m.id = r.message_id WHERE r.message_id > ? AND r.status = 'final' AND r.outcome IN ('success','failure') AND m.hidden = 0 AND r.character_id IS NOT NULL ORDER BY r.id", this.lastMasterId(group))
       .toArray().filter((r) => group.includes(r.character_id));
     if (!made.length) return [];
     const asked = this.sql.exec<{ p: string }>("SELECT plan_json AS p FROM turns WHERE status = 'done' AND plan_json IS NOT NULL ORDER BY id DESC LIMIT 4").toArray()
@@ -2991,7 +2992,8 @@ export class MatchDO extends DurableObject<Env> {
       const word = `${r.pushed_from ? "tiro forzato " : ""}${ok ? "riuscito" : "fallito"}${r.outcome_level === "critical" ? " alla grande" : r.outcome_level === "fumble" ? " in modo disastroso" : ""}`;
       const stakes = { why: x.perche ?? "", win: x.se_riesce ?? "", lose: x.se_fallisce ?? "", hurt: 0 };
       const what = ok ? stakes.win : stakes.lose;
-      return [{ character_id: r.character_id, name, label: r.label, ok, word, stakes, line: `- ${name}, ${r.label}: ${word}. DECISO PRIMA DEI DADI, succede adesso: ${what.replace(/[.\s]+$/, "")}.` }];
+      const worse = !ok && r.pushed_from && r.push_warning !== GENERIC_PUSH_WARNING ? r.push_warning : "";
+      return [{ character_id: r.character_id, name, label: r.label, ok, word, stakes, line: `- ${name}, ${r.label}: ${word}. DECISO PRIMA DEI DADI, succede adesso: ${what.replace(/[.\s]+$/, "")}.${worse ? ` In più, perché ha forzato il tiro, il prezzo annunciato: ${worse}` : ""}` }];
     });
   }
 

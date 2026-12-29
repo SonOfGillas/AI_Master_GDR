@@ -1871,6 +1871,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - Documento segreto della scena: motivo e coerenza di ogni persona, Pokémon, oggetto ed evento, controllati dal server e visibili solo all'admin.
 - Messaggi a blocchi: la pagina chiede solo gli ultimi 15 e poi 30 per ogni clic su «Messaggi precedenti»; in Call of Cthulhu, se è nascosta, non chiede nulla.
 - Gruppi separati: la posizione di chi ha un soprannome nel nome si trova comunque (`match/whereabouts.ts`). Prima risultava sconosciuta e univa i gruppi.
+- Tiri: le conseguenze si decidono prima e i giocatori le leggono solo dopo il risultato, nei due giochi. Tolto «Se va male»; nascosti gli esiti dei tentativi in lotta. Il tiro forzato di Call of Cthulhu annuncia ancora il suo prezzo, come da regola, e ora quel prezzo arriva davvero al Master se il tiro fallisce.
 - Gruppi separati: chi non è in scena può scrivere solo fuori gioco, nei due giochi. Lo bloccano sia la pagina sia il server.
 - Gruppi separati: gioca sempre un gruppo per volta. In parità (stessa ora, stesso ultimo turno) gioca quello a cui il Master ha appena fatto la domanda. Prima giocava chi scriveva per primo.
 - Ruolo di sfondo: persone, oggetti ed eventi messi solo per atmosfera, dichiarati nel documento e mai al centro della scena.

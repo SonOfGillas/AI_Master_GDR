@@ -21,11 +21,28 @@ const GENERIC: Record<string, string> = {
   riconoscere: "per riconoscere qualcosa", ricordare: "per ricordare qualcosa", ricordarsi: "per ricordare qualcosa",
 };
 
+/** What the roll is for, without what comes of it ("per aprire la porta, altrimenti lo sentono"): that is known after the dice. */
+export const onlyTry = (purpose: string): string =>
+  purpose.replace(/[\s,;:.(–-]*(?<![\p{L}])(?:altrimenti|sennò|se no|pena|rischiando|a rischio di|col rischio|con il rischio)(?!\p{L}).*$/isu, "")
+    // "per capire se riesce a camminare" is a purpose; ", se fallisce cade" is not.
+    .replace(/(?:\s*[,;:.(–-]\s*|\s+ma\s+)se (?:non )?(?:ci )?(?:fallisc|riesc|va (?:male|bene|storto)).*$/isu, "").trim();
+
+/**
+ * A narration that waits for a roll never says what comes of it either way (Riccardo, 29/12/2026): "Se fallisci, il
+ * custode ti sentirà." is taken out. What somebody says between quotes is theirs.
+ */
+export function noOdds(text: string): string {
+  const out = text.replace(/(^|[.!?…»]\s+|\n)Se (?:[^.!?…«»\n,]{0,40}\s)?(?:fallir|fallisc|riesc|riuscir|va (?:male|bene|storto))[^.!?…«»\n,]*,[^.!?…«»\n]*[.!?…]+/giu, "$1")
+    .replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  return out || "Serve un tiro.";
+}
+
 /**
  * The purpose of a roll as the player may read it. A discovery roll never states the finding ("per notare che…"),
  * nor names anything the players have not seen yet, when `known` (their words and the visible chat) is given.
  */
-export function safePurpose(purpose: string, known?: string): string {
+export function safePurpose(whole: string, known?: string): string {
+  const purpose = onlyTry(whole);
   const m = DISCOVERY.exec(purpose);
   if (!m) return purpose;
   const generic = GENERIC[m[1]!.toLowerCase()] ?? "per capire qualcosa di più";

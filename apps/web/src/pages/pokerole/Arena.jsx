@@ -554,8 +554,6 @@ function Talk({ t, busy, line, setLine, moving, onLine, propose, roll, forget, a
           <div className="pk-stakes">
             <p><strong>{capital(a.purpose || a.text)}</strong></p>
             <p>{a.label}: {a.dice} {a.dice === 1 ? "dado" : "dadi"}, {a.need === 1 ? "serve 1 successo" : `servono ${a.need} successi`}{a.minus ? `, ${a.minus} ${a.minus === 1 ? "tolto" : "tolti"} dal dolore` : ""}. Costa un&apos;azione tua.</p>
-            <p className="good"><strong>Se riesce:</strong> {a.win} <small>({a.gives})</small></p>
-            <p className="bad"><strong>Se fallisce:</strong> {a.lose} <small>({a.risks})</small></p>
             {t.why && <p className="muted">{capital(t.why)}.</p>}
             <div className="row-actions">
               <button className="primary" disabled={busy || !!t.why} onClick={roll}>Tira i dadi</button>
@@ -569,7 +567,7 @@ function Talk({ t, busy, line, setLine, moving, onLine, propose, roll, forget, a
               <form className="pk-say idea" onSubmit={(e) => { e.preventDefault(); if (idea.trim().length > 2) put(); }}>
                 <textarea aria-label="Che cosa tenti" rows={2} value={idea} maxLength={300} placeholder="Lo provoco: «Tutto qui?», così se la prende con me" onChange={(e) => setIdea(e.target.value)} />
                 <button type="submit" disabled={busy || idea.trim().length < 3}>Chiedi al Master</button>
-                <p className="muted">Provocare, distrarre, incoraggiare, usare ciò che c&apos;è intorno, trattare. Il Master dice che tiro serve e che cosa rischi, poi decidi tu. Una volta a round.</p>
+                <p className="muted">Provocare, distrarre, incoraggiare, usare ciò che c&apos;è intorno, trattare. Il Master dice che tiro serve, poi decidi tu: che cosa ne viene si scopre dopo i dadi. Una volta a round.</p>
               </form>
             )}
           </>

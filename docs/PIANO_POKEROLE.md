@@ -474,7 +474,7 @@ Richiesta di Riccardo del 28/12/2026, dopo aver giocato: spesso non era chiara l
 
 - **Quando si tira.** Solo se l'esito è incerto e sia riuscire sia fallire cambiano qualcosa. Altrimenti la giocata riesce e basta. Se il giocatore chiede di tirare, si tira, con una posta vera.
 - **Prima dei dadi.** Il pianificatore scrive perché si tira, che cosa si ottiene, che cosa si perde e se ci si fa male (1 o 2 PS). Il server rimanda indietro un tiro senza posta, o con una posta vuota come «non succede niente».
-- **Che cosa vede il giocatore.** Prima: «Se va male», cioè ciò che il suo personaggio può immaginare. Mai la conseguenza decisa.
+- **Che cosa vede il giocatore.** Prima dei dadi: solo che cosa tenta e quale tiro serve. Che cosa succede se riesce o se fallisce lo sa solo il Master, anche come avvertimento (Riccardo, 29/12/2026). Vale nei due giochi e per i tentativi in lotta. Unica eccezione il tiro forzato di Call of Cthulhu: lì il Master annuncia il rischio.
 - **Dopo i dadi.** Succede ciò che era stato deciso. Con un successo pieno c'è un vantaggio in più, con un disastro un secondo guaio. Se il piano dimentica la conseguenza, vale quella decisa prima.
 - **Detta chiaramente.** Dopo il racconto una riga dice che cosa ha comportato il tiro, verde o rossa. Se conterrebbe un segreto, la conseguenza si omette.
 - **Ferite.** I PS li toglie il server: uno in più con un disastro, e mai sotto 1.
@@ -562,7 +562,7 @@ Richiesta di Riccardo del 28/12/2026. Fra quattro piani ha scelto A, B e C; la s
 
 ### B. Tentare qualcosa che non è una mossa
 
-- Il giocatore scrive l'idea. Il Master dice, prima dei dadi, che tiro serve, che cosa succede se riesce e se fallisce. Il giocatore tira o lascia perdere.
+- Il giocatore scrive l'idea. Il Master dice, prima dei dadi, che tiro serve. Che cosa succede nei due casi è già deciso, ma si scopre dopo. Il giocatore tira o lascia perdere.
 - Tira sempre l'allenatore. Costa una delle sue azioni del round; un tentativo per round, fino a tre idee proposte. Aspetta solo chi scrive.
 - Se riesce, un effetto solo, da una lista chiusa applicata dal server:
 

@@ -516,7 +516,10 @@ describe("the story in a match", () => {
     expect((await s.go(s.a, { do: "propose", text: "La provoco: «Tutto qui?»" })).data.battle.talk.attempt.status).toBe("asking");
     await s.drain();
     const v = await s.see(s.a);
-    expect(v.talk.attempt).toMatchObject({ status: "ready", need: 1, gives: expect.stringContaining("2 dadi in meno"), risks: expect.stringContaining("1 dado in meno"), win: "Mirta stringe i pugni e perde il filo." });
+    expect(v.talk.attempt).toMatchObject({ status: "ready", need: 1, purpose: "per farla arrabbiare" });
+    // What comes of it is known after the dice (Riccardo, 29/12/2026).
+    expect(Object.keys(v.talk.attempt)).not.toEqual(expect.arrayContaining(["win"]));
+    expect(JSON.stringify(v)).not.toMatch(/perde il filo|dadi in meno|dado in meno/);
     expect((await s.see(s.b)).talk.attempt).toBeNull();
     const done = (await s.go(s.a, { do: "try" })).data.battle;
     expect(done.seq).toBe(v.seq + 1);
@@ -537,7 +540,7 @@ describe("the story in a match", () => {
     await s.drain();
     // First round, everyone fresh: the idea is allowed, not what it would win.
     expect(s.asked.filter((x) => x.role === "try").at(-1)!.user).not.toContain("- resa:");
-    expect((await s.see(s.a)).talk.attempt).toMatchObject({ status: "ready", gives: "cambia la scena, non i numeri della lotta" });
+    expect((await s.see(s.a)).talk.attempt).toMatchObject({ status: "ready", purpose: "per farla smettere" });
   });
 
   it("the opponent answers the players, once a round, and offers to stop when losing; who stops, stops for everyone", async () => {
@@ -2012,7 +2015,7 @@ describe("Will, Balls, contests, adventures", () => {
   });
 
   describe("rolls that count, and people who are there for a reason", () => {
-    const ROLL = { chi: "Ada Ferri", attributo: "destrezza", abilita: "furtivita", difficolta: 1, per: "passare senza farsi sentire", perche: "La guardia è a un passo", se_riesce: "Ada arriva alle lampade rubate", se_fallisce: "La guardia chiude il cancello e tiene la sua borsa", rischio: "Se va male: la guardia potrebbe sentirti", ferita: 1 };
+    const ROLL = { chi: "Ada Ferri", attributo: "destrezza", abilita: "furtivita", difficolta: 1, per: "passare senza farsi sentire, altrimenti la guardia potrebbe sentirti", perche: "La guardia è a un passo", se_riesce: "Ada arriva alle lampade rubate", se_fallisce: "La guardia chiude il cancello e tiene la sua borsa", ferita: 1 };
     const run = async (rng: number, after: object = {}) => {
       const s = await story({ planner: ({ user }) => (user.includes("Tiri fatti") ? plan(after) : plan({ tiri: [ROLL], fatti: [] })) });
       const v = await s.turn("Passo dietro la guardia.");
@@ -2022,10 +2025,11 @@ describe("Will, Balls, contests, adventures", () => {
       return { ...s, asks: v, v: await s.view(), user: s.asked.filter((a) => a.role === "planner").at(-1)!.user, told: s.asked.filter((a) => a.role === "narrator").at(-1)!.user };
     };
 
-    it("before the dice the player reads what they risk, and nothing of what was decided", async () => {
+    it("before the dice the player reads what the roll is for, and nothing of what comes of it either way", async () => {
       const s = await run(0);
-      expect(s.asks.checks[0]).toMatchObject({ risk: "la guardia potrebbe sentirti" });
-      expect(JSON.stringify([s.asks, s.v.messages.filter((m: any) => m.meta?.check)])).not.toMatch(/tiene la sua borsa|lampade rubate|stakes/);
+      expect(s.asks.checks[0].purpose).toBe("per passare senza farsi sentire");
+      expect(s.asks.checks[0].risk).toBeUndefined();
+      expect(JSON.stringify([s.asks, s.v.messages.filter((m: any) => m.meta?.check)])).not.toMatch(/tiene la sua borsa|lampade rubate|potrebbe sentirti|stakes/);
     });
 
     it("a failure costs what had been decided: the Master is told, the story says it, and it hurts", async () => {

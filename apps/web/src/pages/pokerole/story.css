@@ -84,7 +84,6 @@
 .pk-check-done.fresh { animation: pk-verdict .01s linear var(--after, 0s) backwards; }
 @keyframes pk-verdict { from { border-color: #3a3a48; } }
 @media (prefers-reduced-motion: reduce) { .pk-check-done.fresh { animation: none; } }
-/* What came of a roll, said plainly; and what one risks before rolling. */
+/* What came of a roll, said plainly. */
 .pk-event.outcome { border-color: #37a05c; background: rgb(55 160 92 / .1); border-radius: 0 8px 8px 0; padding-block: 6px; color: #d3f0dc; }
 .pk-event.outcome.bad { border-color: #c8553d; background: rgb(200 85 61 / .12); color: #f5cfc6; }
-.pk-risk { margin: 0; font-size: 14px; color: #f5cfc6; }
