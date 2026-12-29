@@ -6,6 +6,7 @@ import { askedGroup, nextGroup, otherGroupsText } from "../../match/alternate";
 import { join, newScene, onePlace, sameSpot, type Scene, type Side, type Stage, type Word } from "./sides";
 import { startText, type Start } from "../../match/intro";
 import { leaks, safeInvite, withInvite } from "../../match/npcs";
+import { undoTurnPeople } from "../../match/ids";
 import { cutRepeats, samePerson, told, wornWords } from "../../match/repeats";
 import { onlyTry, safePurpose } from "../../match/spoilers";
 import type { TurnInfo, TurnRow } from "../../match/turn";
@@ -37,6 +38,7 @@ import { Scale, tooHard, tune, type Tuned } from "./balance";
 import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
 import { backgroundOf, documentOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../../match/onstage";
 import { aimless, idleRoll, mainName, purposesText, sameOne, settled, unprompted, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
+import { keptStory, readStory, storyName } from "./ids";
 import { called, company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
 import { activeText, boostOf, endLines, leaves, NO_STRETCH, SCENE_HOURS, sceneOver, SHORT, untilText, type Active, type Ended, type Stretch, type Why } from "./scenes";
 import { fullSheet, shortSheet, voiceOf, type Around, type Face, type Known, type Person } from "./people";
@@ -300,11 +302,13 @@ export class PokeroleStory {
 
   private get<K extends keyof State>(key: K): State[K] {
     const r = this.sql.exec<{ value_json: string }>("SELECT value_json FROM pk_story WHERE key = ?", key).toArray()[0];
-    return r ? (JSON.parse(r.value_json) as State[K]) : structuredClone(EMPTY[key]);
+    return r ? (readStory(this.sql, key, r.value_json) as State[K]) : structuredClone(EMPTY[key]);
   }
   private set<K extends keyof State>(key: K, value: State[K]) {
-    this.sql.exec("INSERT INTO pk_story (key, value_json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json", key, JSON.stringify(value));
+    this.sql.exec("INSERT INTO pk_story (key, value_json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json", key, JSON.stringify(keptStory(this.sql, key, value, this.lastTurn()?.id ?? null)));
   }
+  /** The name somebody goes by, whatever the plan calls them. */
+  private known = (name: string) => storyName(this.sql, name);
 
   /** What time it is. A story of before the clock starts it from its own words. */
   private clock(): number {
@@ -1373,6 +1377,7 @@ export class PokeroleStory {
       for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
       this.h.table.restore(snap.data_json);
       if (snap.battles_json) this.h.fights.load(snap.battles_json);
+      undoTurnPeople(this.sql, t.id);
       // The admin's word on who never gives up is not part of a turn, unless it was that very correction.
       if (t.mode !== "god") {
         this.set("steadfast", steadfast);
@@ -1506,6 +1511,8 @@ export class PokeroleStory {
 
   /** How the table is now that this turn is over: its telling can be gone back to. */
   private settled(turnId: number) {
+    // Who came in with this turn was there before anybody knew who they were.
+    for (const key of ["scene", "sides", "map", "shown", "active"] as const) this.set(key, this.get(key));
     this.sql.exec("UPDATE pk_snapshots SET after_json = ? WHERE turn_id = ?", this.h.table.snapshot(), turnId);
   }
 
@@ -1535,6 +1542,7 @@ export class PokeroleStory {
     );
     for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
     this.h.table.restore(text);
+    for (const t of gone) undoTurnPeople(this.sql, t.id);
     this.set("rules", rules);
     this.set("steadfast", steadfast);
     this.set("course", course);
@@ -2047,7 +2055,7 @@ export class PokeroleStory {
       if (longIn(p).length) return null;
       const leader = p.lotta?.gara === "palestra" ? p.lotta.avversario : "";
       const key = leader && gymKey(gyms.find((g) => g.capo && samePerson(g.capo, leader))?.capo);
-      if (key && turn.mode !== "opening" && !passed(trials, key) && facedAs(this.get("faced"), shortName(leader)) === undefined) {
+      if (key && turn.mode !== "opening" && !passed(trials, key) && facedAs(this.get("faced"), this.known(shortName(leader))) === undefined) {
         return `${shortName(leader)} non accetta ancora la sfida: prima serve la prova della palestra. Chiedila adesso in "tiri", o fai sfidare un allievo (in "lotta", livello facile, senza "gara")`;
       }
       if (p.tiri.length && !rolled && turn.mode !== "opening") {
@@ -2272,13 +2280,13 @@ export class PokeroleStory {
     return (await this.h.cast(names, asking)).map((c, i) => ({
       ...c,
       // Somebody nobody has described yet has no face: it could be a crowd, or a Pokémon with a name.
-      face: faces[c.name] ?? (c.person || (rival && i === 0) || names[i]!.about.trim() ? c.face : null),
+      face: faces[c.name] ?? faces[this.known(c.name)] ?? (c.person || (rival && i === 0) || names[i]!.about.trim() ? c.face : null),
     }));
   }
   /** From when the telling names them, the page shows them. */
   private meetFaces(cast: Cast, text: string) {
     const faces = this.get("faces");
-    const met = cast.filter((c) => c.face && !faces[c.name] && text.toLowerCase().includes(c.name.toLowerCase().split(" ").at(-1)!));
+    const met = cast.filter((c) => c.face && !faces[c.name] && !faces[this.known(c.name)] && text.toLowerCase().includes(c.name.toLowerCase().split(" ").at(-1)!));
     if (met.length) this.set("faces", { ...faces, ...Object.fromEntries(met.map((c) => [c.name, c.face!])) });
   }
 
@@ -2519,7 +2527,7 @@ export class PokeroleStory {
     const kept = new Set<string>();
     const challenged = (chi: string, opponent: string | null) => {
       const who = this.several(players, chi).map((p) => p.id);
-      const e = this.get("encounters").find((x) => x.kind === "trainer" && x.status === "aperto" && partyOf(x).some((id) => who.includes(id) && !closing.has(id)) && (opponent === null || samePerson(x.opponent ?? "", opponent)));
+      const e = this.get("encounters").find((x) => x.kind === "trainer" && x.status === "aperto" && partyOf(x).some((id) => who.includes(id) && !closing.has(id)) && (opponent === null || samePerson(x.opponent ?? "", opponent) || x.opponent === this.known(opponent)));
       if (e) kept.add(e.id);
       return !!e;
     };
@@ -2540,7 +2548,7 @@ export class PokeroleStory {
       const strong = o.livello === "difficile" || o.livello === "estremo";
       const official = opponent && o.gara ? this.official(o.gara, opponent, o.medaglia ?? "", o.tipo ?? "") : undefined;
       // Someone who comes back has those of the last time, grown in the meantime, and maybe a new one.
-      const past = opponent && !theirs.length ? this.get("faced")[facedAs(this.get("faced"), opponent) ?? ""] : undefined;
+      const past = opponent && !theirs.length ? this.get("faced")[facedAs(this.get("faced"), this.known(opponent)) ?? ""] : undefined;
       const old = past ? await Promise.all(past.team.map(async (id) => grownUp(id, await this.h.family(id), rank))) : [];
       const back = old.slice(-n);
       const local = !opponent && o.livello !== "estremo" && !o.specie.some(mentioned) ? this.locals(plan, o.specie, Math.min(n, Math.max(1, o.specie.length))) : [];
@@ -2701,7 +2709,7 @@ export class PokeroleStory {
     // What they have been seen doing in the story they can do here too.
     const seen = this.get("shown");
     return this.h.fights.foes(e.species, e.rank, { species, moves, abilities: {}, items: {} }).map((f) => {
-      const known = (seen[otherId(e.opponent ?? null, f.species)] ?? []).filter((id) => moves[id] && knownMoves(species[f.species]!, e.rank).includes(id));
+      const known = (seen[otherId(e.opponent ? this.known(e.opponent) : null, f.species)] ?? []).filter((id) => moves[id] && knownMoves(species[f.species]!, e.rank).includes(id));
       return known.length ? { ...f, draft: { ...f.draft, moves: withSeen(f.draft.moves, known) } } : f;
     });
   }
@@ -3318,7 +3326,7 @@ export class PokeroleStory {
   private steadfast(opponent: string | null, meant = false): boolean {
     const said = Object.entries(this.get("steadfast"));
     const cast = this.director.scenario()?.persone ?? [];
-    return voicesOf(opponent ?? "").some((n) => said.find(([x]) => samePerson(x, n))?.[1] ?? ((cast.find((p) => samePerson(p.nome, n))?.mai_resa ?? false) || meant));
+    return voicesOf(opponent ?? "").flatMap((n) => [...new Set([n, this.known(n)])]).some((n) => said.find(([x]) => samePerson(x, n))?.[1] ?? ((cast.find((p) => samePerson(p.nome, n))?.mai_resa ?? false) || meant));
   }
   setSteadfast(name: string, on: boolean) {
     const others = Object.entries(this.get("steadfast")).filter(([x]) => !samePerson(x, name));

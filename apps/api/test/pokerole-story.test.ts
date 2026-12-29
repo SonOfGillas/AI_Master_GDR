@@ -4,6 +4,7 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MatchDO } from "../src/do/match";
+import { loadPeople } from "../src/match/registry";
 import { Engine, makeBook, type Dice, type Option } from "../src/games/pokerole/battle";
 import { seal, sealBonus, sealDice } from "../src/games/pokerole/capture";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
@@ -135,7 +136,7 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
 }
 
 /** A match with Ada (and Bruno), the story already open. */
-async function story(answers: Parameters<typeof model>[0] = {}, two: boolean | 3 = false, o: { more?: Parameters<typeof game>[0]; trainer?: Partial<TrainerDraft> } = {}) {
+async function story(answers: Parameters<typeof model>[0] = {}, two: boolean | 3 = false, o: { more?: Parameters<typeof game>[0]; trainer?: Partial<TrainerDraft>; /** Kept by name, as before phase 6 of the ids. */ old?: boolean } = {}) {
   const g = await game(o.more);
   const ta = (await call("POST", `${g.base}/trainer`, body(o.trainer ? { trainer: ada(o.trainer) } : {}), g.a)).data.trainers[0];
   if (two) await call("POST", `${g.base}/trainer`, body({ trainer: ada({ name: "Bruno Neri" }), pokemon: brumotto({ nickname: "Cenere" }) }), g.b);
@@ -150,6 +151,7 @@ async function story(answers: Parameters<typeof model>[0] = {}, two: boolean | 3
     i.pkRng = () => 0.99;
     (i as unknown as { fights: { rng: () => number } }).fights.rng = () => 0.99;
   });
+  if (o.old) await runInDurableObject(stub, (_i, st) => byName(st.storage.sql));
   const drain = () => drainJobs(stub);
   const act = (b: object, key = g.a) => call("POST", `${g.base}/story`, b, key);
   const admin = (b: object) => call("POST", `/admin/matches/${g.m}/pokerole/story`, b);
@@ -2346,9 +2348,12 @@ describe("God mode", () => {
   });
 });
 
+/** As the matches of before phase 6: who is who is only in the names. */
+const byName = (sql: SqlStorage) => { for (const x of ["DELETE FROM meta WHERE key IN ('people_ids', 'people_next')", "DELETE FROM people", "DELETE FROM people_names"]) sql.exec(x); };
+
 describe("what moving to ids would do (match/conversion.ts)", () => {
   it("reads the story and the copies for the undo, leaves the Pokémon out, and writes nothing", async () => {
-    const g = await story({}, true);
+    const g = await story({}, true, { old: true });
     await g.turn("Guardo il molo");
     const all = () => runInDurableObject(g.stub, (_i: MatchDO, s: DurableObjectState) =>
       JSON.stringify(["pk_story", "pk_snapshots", "pk_trainers", "people", "people_names", "meta"].map((t) => s.storage.sql.exec(`SELECT * FROM ${t}`).toArray())));
@@ -2371,12 +2376,165 @@ describe("what moving to ids would do (match/conversion.ts)", () => {
     const names = r.data.people.map((p: any) => p.name);
     expect(names.slice(0, 2)).toEqual(["Ada Ferri", "Bruno Neri"]);
     expect(names.filter((n: string) => /orsola/i.test(n))).toEqual(["Orsola Riva"]);
-    expect(names).toContain("carla rossi");
+    // A gym is of the scenario: its leader is nobody's entry.
+    expect(names).not.toContain("carla rossi");
     expect(r.data.people.find((p: any) => p.name === "Elio Conti").past_only).toBe(true);
     expect(r.data.left_alone).toEqual(expect.arrayContaining(["Granchione", "Fumo"]));
     expect(names).not.toContain("Granchione");
     expect(r.data.lost_ids).toEqual([{ id: "nessuno", where: { busy: 1 } }]);
     expect(r.data.clashes).toEqual([{ person: "Orsola Riva", group: "faces", slots: ["Orsola Riva", "Orsola"] }]);
     expect(r.data.read.snapshots).toBeGreaterThan(0);
+  });
+});
+
+describe("the story kept by the id of each person (games/pokerole/ids.ts)", () => {
+  type Inside = { sql: SqlStorage; i: any; get: (k: string) => any; set: (k: string, v: unknown) => void; raw: (k: string) => any };
+  const inside = <T>(stub: DurableObjectStub<MatchDO>, f: (x: Inside) => T | Promise<T>): Promise<T> => runInDurableObject(stub, async (i: any, s: DurableObjectState) => {
+    const sql = s.storage.sql;
+    return f({ sql, i, get: (k) => i.story.get(k), set: (k, v) => i.story.set(k, v), raw: (k) => JSON.parse(sql.exec<{ value_json: string }>("SELECT value_json FROM pk_story WHERE key = ?", k).one().value_json) });
+  }) as Promise<T>;
+  const ids = (sql: SqlStorage) => Object.fromEntries(loadPeople(sql).filter((p) => p.kind === "npc").map((p) => [p.name, p.id]));
+  const purpose = (name: string, kind?: string) => ({ name, why: "", leads: "", since: 1, ...(kind ? { kind } : {}) });
+
+  it("whatever a person is called there is one entry; Pokémon, crowds, players and gyms stay as they are written", async () => {
+    const s = await story();
+    await inside(s.stub, ({ sql, get, set, raw }) => {
+      const scene = get("scene");
+      set("memory", { ...get("memory"), people: { Orsola: "barcaiola", "Mirta (postina)": "ha perso una lettera" } });
+      set("scene", { ...scene, presenti: ["Orsola"] });
+      // She is here: Orsola Riva is her, and from now on she is called so.
+      set("memory", { ...get("memory"), people: { ...get("memory").people, "Orsola Riva": "barcaiola, zoppica", "Un uomo": "di passaggio" } });
+      const { "Orsola Riva": o, Mirta: m } = ids(sql) as Record<string, string>;
+      expect(raw("memory").people).toEqual({ [o!]: "barcaiola, zoppica", [`${m} (postina)`]: "ha perso una lettera", "Un uomo": "di passaggio" });
+      expect(get("memory").people).toEqual({ "Orsola Riva": "barcaiola, zoppica", "Mirta (postina)": "ha perso una lettera", "Un uomo": "di passaggio" });
+      set("scene", { ...scene, presenti: ["Orsola, con la lanterna", "Granchione", "Fumo", "Due bambini", "Ada Ferri"] });
+      expect(raw("scene").presenti).toEqual([`${o}, con la lanterna`, "Granchione", "Fumo", "Due bambini", "Ada Ferri"]);
+      expect(get("scene").presenti[0]).toBe("Orsola Riva, con la lanterna");
+      set("faces", { "Orsola Riva": { key: "a", artist: null }, Orsola: { key: "b", artist: null } });
+      expect(get("faces")).toEqual({ "Orsola Riva": { key: "a", artist: null } });
+      set("steadfast", { Orsola: true });
+      set("faced", { Mirta: { team: [], names: [], fights: 2, lost: 1 } });
+      set("purposes", [purpose("Orsola", "persona"), purpose("Lanterna", "oggetto"), purpose("Boa"), purpose("Mirta")]);
+      set("staged", [purpose("Elio Conti", "persona")]);
+      const elio = ids(sql)["Elio Conti"];
+      expect([raw("steadfast"), Object.keys(raw("faced")), raw("purposes").map((p: any) => p.name), raw("staged")[0].name]).toEqual([{ [o!]: true }, [m], [o, "Lanterna", "Boa", m], elio]);
+      set("encounters", [{ id: "x", trainer: s.ta.id, opponent: "Mirta" }, { id: "y", trainer: s.ta.id, opponent: "Orsola e Mirta" }, { id: "z", trainer: s.ta.id, opponent: "Un allenatore" }, { id: "w", trainer: s.ta.id, opponent: null }]);
+      expect(raw("encounters").map((e: any) => e.opponent)).toEqual([m, "Orsola e Mirta", "Un allenatore", null]);
+      set("shown", { "altri:orsola/granchione": ["testata"], "altri:/granchione": ["testata"], "altri:ragazzo/granchione": ["testata"] });
+      expect(Object.keys(raw("shown"))).toEqual([`altri:${o}/granchione`, "altri:/granchione", "altri:ragazzo/granchione"]);
+      expect(Object.keys(get("shown"))[0]).toBe("altri:orsola-riva/granchione");
+      set("active", [{ id: "testata", trainer: s.ta.id, pokemon: "altri:orsola-riva/granchione", who: "Granchione di Orsola", move: "Testata", text: "", scene: 0, ends: null, stays: false }]);
+      expect([raw("active")[0].pokemon, get("active")[0].pokemon]).toEqual([`altri:${o}/granchione`, "altri:orsola-riva/granchione"]);
+      set("sides", [{ who: [s.ta.id], scene: { ...scene, presenti: ["Mirta"] }, purposes: [purpose("Mirta", "persona")], active: [], clock: 1, stretch: { n: 0, at: 0, area: "" }, here: null, last: 0, row: 0 }]);
+      expect([raw("sides")[0].scene.presenti, raw("sides")[0].purposes[0].name, get("sides")[0].scene.presenti]).toEqual([[m], m, ["Mirta"]]);
+      set("sides", []);
+      set("trials", { orsola: { tries: 1, ok: false }, "?": { tries: 1, ok: false } });
+      expect(Object.keys(raw("trials"))).toEqual(["orsola", "?"]);
+      expect(Object.keys(ids(sql)).sort()).toEqual(["Elio Conti", "Mirta", "Orsola Riva"]);
+    });
+  });
+
+  it("two found to be one are one everywhere, with what was known of both, also in the copies for the undo", async () => {
+    const s = await story();
+    const [from, into] = await inside(s.stub, ({ sql, i, get, set }) => {
+      set("memory", { ...get("memory"), people: { "Uomo col mantello": "spia il molo", "Bastiano Neri": "fabbro" } });
+      set("scene", { ...get("scene"), presenti: ["Uomo col mantello"] });
+      set("faced", { "Bastiano Neri": { team: ["granchione"], names: ["Granchione"], fights: 1, lost: 1 } });
+      const all = ids(sql);
+      return [all["Uomo col mantello"], all["Bastiano Neri"]];
+    });
+    await s.turn("Aspetto");
+    const r = await call("POST", `/admin/matches/${s.m}/people/join`, { from, into });
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    await inside(s.stub, ({ get }) => {
+      expect(get("memory").people).toEqual({ "Bastiano Neri": "fabbro spia il molo" });
+      expect(get("faced")["Bastiano Neri"].fights).toBe(1);
+    });
+    expect((await s.admin({ do: "undo" })).status).toBe(200);
+    await inside(s.stub, ({ get }) => expect([get("scene").presenti, Object.keys(get("memory").people)]).toEqual([["Bastiano Neri"], ["Bastiano Neri"]]));
+  });
+
+  it("the undo and going back take away who came in after, and nobody else", async () => {
+    let who = ["Mirta"];
+    const s = await story({ planner: () => plan({ scena: { luogo: "Molo di Punta Nera", ambiente: "acqua", presenti: who }, persone: who.map((nome) => ({ nome, scheda: `di ${nome} si sa poco` })), scopi: who.map((nome) => ({ nome, tipo: "persona", ruolo: "sfondo", perche: "passa", porta_a: "niente", stato: "nuovo" })) }) });
+    await s.turn("Guardo il molo");
+    const mirta = await inside(s.stub, ({ sql, raw }) => {
+      expect(raw("scene").presenti).toEqual([ids(sql).Mirta]);
+      return ids(sql).Mirta;
+    });
+    const told = last(await s.view()).id;
+    who = ["Mirta Riva", "Elio Conti"];
+    await s.turn("Saluto tutti");
+    await inside(s.stub, ({ sql }) => expect(Object.keys(ids(sql)).sort()).toEqual(["Elio Conti", "Mirta Riva"]));
+    expect((await s.act({ do: "undo" })).status).toBe(200);
+    await inside(s.stub, ({ sql, get }) => expect([ids(sql), get("scene").presenti]).toEqual([{ Mirta: mirta }, ["Mirta"]]));
+    await s.turn("Saluto tutti");
+    await inside(s.stub, ({ sql, i, get }) => {
+      expect(Object.keys(ids(sql))).toHaveLength(2);
+      const t = i.story.lastTurn();
+      sql.exec("UPDATE turns SET status = 'running' WHERE id = ?", t.id);
+      const god = sql.exec<{ id: number }>("INSERT INTO turns (status, mode, actor_character_id, step, started_at) VALUES ('running', 'god', '', 'god', ?) RETURNING id", new Date().toISOString()).one().id;
+      sql.exec("UPDATE turns SET status = 'done' WHERE id = ?", t.id);
+      i.story.rewind(told, god);
+      expect([ids(sql), get("scene").presenti, Object.keys(get("memory").people)]).toEqual([{ Mirta: mirta }, ["Mirta"], ["Mirta"]]);
+      expect(JSON.stringify(sql.exec("SELECT value_json FROM pk_story").toArray())).not.toContain("sconosciuta");
+    });
+  });
+
+  it("a match of before moves once, with the copies for the undo; everybody reads the same, and the undo still works", async () => {
+    let who = "Orsola";
+    const s = await story({ planner: () => plan({ scena: { luogo: "Molo di Punta Nera", ambiente: "acqua", presenti: [who, "Granchione"] }, persone: [{ nome: who, scheda: "barcaiola" }] }) }, false, { old: true });
+    await s.turn("Guardo il molo");
+    who = "Elio Conti";
+    await s.turn("Aspetto");
+    const looks = async () => JSON.stringify([await s.view(), (await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data]);
+    const before = await looks();
+    const report = (await call("GET", `/admin/matches/${s.m}/people`)).data;
+    await inside(s.stub, async ({ sql, i, get, raw }) => {
+      expect(raw("scene").presenti).toEqual(["Elio Conti", "Granchione"]);
+      const whole = sql.exec("SELECT * FROM pk_snapshots ORDER BY turn_id").toArray().map((r) => Object.keys(JSON.parse(String(r.data_json))));
+      await i.moveToIds();
+      expect(sql.exec("SELECT value FROM meta WHERE key = 'people_error'").toArray()).toEqual([]);
+      expect(ids(sql)).toEqual(Object.fromEntries(report.people.filter((p: any) => p.kind === "npc").map((p: any) => [p.name, p.id])));
+      expect(raw("scene").presenti).toEqual([ids(sql)["Elio Conti"], "Granchione"]);
+      expect(Object.keys(raw("memory").people).sort()).toEqual(["npc_1", "npc_2"]);
+      expect(get("scene").presenti).toEqual(["Elio Conti", "Granchione"]);
+      const photos = sql.exec<{ data_json: string; after_json: string | null }>("SELECT data_json, after_json FROM pk_snapshots ORDER BY turn_id").toArray();
+      expect(photos.map((r) => Object.keys(JSON.parse(r.data_json)))).toEqual(whole);
+      expect(photos.at(-1)!.data_json).toContain(ids(sql).Orsola);
+      expect(photos.at(-1)!.data_json).not.toContain("Orsola\\\":");
+      // Not twice.
+      const kept = sql.exec<{ n: number }>("SELECT count(*) AS n FROM before_ids").one().n;
+      expect(kept).toBeGreaterThan(2);
+      await i.moveToIds();
+      expect(sql.exec<{ n: number }>("SELECT count(*) AS n FROM before_ids").one().n).toBe(kept);
+    });
+    expect(await looks()).toBe(before);
+    expect((await s.act({ do: "undo" })).status).toBe(200);
+    await inside(s.stub, ({ get }) => expect([get("scene").presenti, get("memory").people]).toEqual([["Orsola", "Granchione"], { Orsola: "barcaiola" }]));
+    who = "Orsola";
+    await s.turn("Saluto Orsola");
+    await inside(s.stub, ({ sql, raw }) => expect(raw("scene").presenti[0]).toBe(ids(sql).Orsola));
+  });
+
+  it("if the campaign does not answer nothing changes, and the match goes on by name", async () => {
+    const s = await story({ planner: () => plan({ scena: { luogo: "Molo di Punta Nera", ambiente: "acqua", presenti: ["Orsola"] }, persone: [{ nome: "Orsola", scheda: "barcaiola" }] }) }, false, { old: true });
+    await s.turn("Guardo il molo");
+    await inside(s.stub, async ({ sql, i, raw }) => {
+      const all = () => JSON.stringify(["pk_story", "pk_snapshots", "people", "before_ids"].map((t) => sql.exec(`SELECT * FROM ${t}`).toArray()));
+      const before = all();
+      const campaign = i.campaign;
+      i.campaign = () => ({ pkNamed: () => Promise.reject(new Error("giù")) });
+      await i.moveToIds();
+      i.campaign = campaign;
+      expect(all()).toBe(before);
+      expect(sql.exec("SELECT value FROM meta WHERE key = 'people_error'").one().value).toBe("giù");
+      expect(raw("memory").people).toEqual({ Orsola: "barcaiola" });
+    });
+    await s.turn("Aspetto");
+    await inside(s.stub, async ({ sql, i }) => {
+      await i.moveToIds();
+      expect([ids(sql), sql.exec("SELECT value FROM meta WHERE key = 'people_error'").toArray()]).toEqual([{ Orsola: "npc_1" }, []]);
+    });
   });
 });

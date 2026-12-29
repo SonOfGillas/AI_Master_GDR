@@ -7,7 +7,7 @@ import { getMeta, setMeta } from "../db/migrate";
 import { addCharacter, addNpc, currentId, howNamed, learnName, loadPeople, isIdGroup, mergePeople, undoPeople, whoIs, type Person } from "./registry";
 
 const ON = "people_ids";
-/** Matches kept by id: the Call of Cthulhu ones. */
+/** Matches kept by id. The story of a Pokérole one: games/pokerole/ids.ts. */
 export const keptById = (sql: SqlStorage) => getMeta(sql, ON) !== null;
 export const keepById = (sql: SqlStorage) => setMeta(sql, ON, new Date().toISOString());
 export const keptSince = (sql: SqlStorage) => getMeta(sql, ON);
@@ -139,7 +139,11 @@ function toNames(key: string, value: unknown, n: Names): { key: string; value: u
 
 // ======================= who there is =======================
 
-const characterNames = (sql: SqlStorage) => sql.exec<{ id: string; name: string }>("SELECT substr(key, 6) AS id, value AS name FROM meta WHERE key LIKE 'name:%' ORDER BY rowid").toArray();
+function characterNames(sql: SqlStorage): { id: string; name: string }[] {
+  const known = sql.exec<{ id: string; name: string }>("SELECT substr(key, 6) AS id, value AS name FROM meta WHERE key LIKE 'name:%' ORDER BY rowid").toArray();
+  const trainers = sql.exec<{ id: string; name: string | null }>("SELECT id, json_extract(data_json, '$.name') AS name FROM pk_trainers ORDER BY rowid").toArray();
+  return [...known, ...trainers.flatMap((t) => (t.name && !known.some((k) => k.id === t.id) ? [{ id: t.id, name: t.name }] : []))];
+}
 
 /** Everybody, the characters first and with the name they have now. */
 export function everybody(sql: SqlStorage): Person[] {
@@ -195,7 +199,8 @@ function foesIn(json: string): string[] {
 function onScene(sql: SqlStorage): string[] {
   return sql.exec<{ key: string; value_json: string }>("SELECT key, value_json FROM world_state WHERE key = 'scena.presenti' OR key LIKE 'intorno.%'").toArray()
     .flatMap((r) => { const v: unknown = JSON.parse(r.value_json); return Array.isArray(v) ? v.map((x) => (isObject(x) ? x.nome : x)) : []; })
-    .filter((x): x is string => typeof x === "string").concat(fightsNow(sql).flat().map((id) => currentId(sql, id)));
+    .filter((x): x is string => typeof x === "string").concat(fightsNow(sql).flat().map((id) => currentId(sql, id)))
+    .concat(sql.exec<{ value_json: string }>("SELECT value_json FROM pk_story WHERE key IN ('scene', 'encounters')").toArray().flatMap((r) => r.value_json.match(/(?<=")npc_\d+(?![A-Za-z0-9_])/g) ?? []).map((id) => currentId(sql, id)));
 }
 
 const whole = (s: string) => howNamed(s).whole;
@@ -204,7 +209,7 @@ const described = (s: string) => howNamed(s).described;
 const numbers = (s: string) => (whole(s).match(/(?<![\p{L}\p{N}])\p{N}+(?![\p{L}\p{N}])/gu) ?? []).join(" ");
 
 /** One write: who there is is read once. */
-class Desk implements Finder {
+export class Desk implements Finder {
   people: Person[];
   private scene: string[];
   private foes: Set<string>;
@@ -389,6 +394,7 @@ export function undoTurnPeople(sql: SqlStorage, turnId: number) {
     const kept = JSON.stringify([
       sql.exec("SELECT key, value_json FROM world_state").toArray().map((r) => [r.key, JSON.parse(String(r.value_json))]),
       sql.exec("SELECT from_key, to_key FROM relations").toArray(),
+      sql.exec("SELECT value_json FROM pk_story").toArray().map((r) => JSON.parse(String(r.value_json))),
     ]);
     for (const { id } of born) {
       if (!new RegExp(`(?<![A-Za-z0-9_])${id}(?![A-Za-z0-9_])`).test(kept)) continue;

@@ -224,8 +224,15 @@ export function loadPeople(sql: SqlStorage): Person[] {
   });
 }
 
-const write = (sql: SqlStorage, id: string, name: string, main: boolean, turnId: number | null) =>
+const VERSION = "people_version";
+/** Another one at every change: who keeps names in memory knows when to read them again, also after a write that was called off. */
+export const peopleVersion = (sql: SqlStorage) => getMeta(sql, VERSION);
+export const peopleChanged = (sql: SqlStorage) => setMeta(sql, VERSION, crypto.randomUUID());
+
+const write = (sql: SqlStorage, id: string, name: string, main: boolean, turnId: number | null) => {
+  peopleChanged(sql);
   sql.exec("INSERT INTO people_names (person_id, name, main, turn_id, created_at) VALUES (?, ?, ?, ?, ?)", id, name, main ? 1 : 0, turnId, now());
+};
 
 /** A character keeps its id, and is written once: again with another name (a corrected sheet), the old one stays as an alias. */
 export function addCharacter(sql: SqlStorage, id: string, name: string, turnId: number | null = null) {
@@ -262,6 +269,7 @@ export function mergePeople(sql: SqlStorage, from: string, into: string, turnId:
   if (!kind(a) || !kind(b)) throw new Error("bad_request: persona sconosciuta");
   if (kind(a) === "character") throw new Error("bad_request: un personaggio non può diventare un'altra persona");
   sql.exec("INSERT INTO people_merges (from_id, into_id, turn_id, created_at) VALUES (?, ?, ?, ?)", a, b, turnId, now());
+  peopleChanged(sql);
 }
 
 /**
@@ -283,4 +291,5 @@ export function undoPeople(sql: SqlStorage, turnId: number) {
   sql.exec("DELETE FROM people_merges WHERE turn_id = ?", turnId);
   sql.exec("DELETE FROM people_names WHERE turn_id = ? OR person_id IN (SELECT id FROM people WHERE turn_id = ?)", turnId, turnId);
   sql.exec("DELETE FROM people WHERE turn_id = ?", turnId);
+  peopleChanged(sql);
 }

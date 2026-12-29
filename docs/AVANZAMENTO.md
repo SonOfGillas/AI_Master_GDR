@@ -1885,7 +1885,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** fasi 1, 2, 3 e 4 fatte. La 4 non è online. Per le altre, API pubblicata il 29/12/2026 (versioni `a0b655ba` e, con le descrizioni corrette, `fdf20a4f`).
+**Stato:** fasi da 1 a 6 fatte. Le prime cinque sono online dal 29/12/2026 (versioni `a0b655ba`, `fdf20a4f` con le descrizioni corrette, `a52fbb4e` con le fasi 4 e 5). La 6 non è online.
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1965,9 +1965,23 @@ Nessun prompt cambia. Token stimati sulla stessa partita di prova:
 
 Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi inviati al modello sono uguali a quelli di prima, tranne le righe di ritmo e le parole a caso. Non sono state fatte prove con il modello vero.
 
+### Fase 6: la storia di Pokérole per ID
+
+**Stato:** fatta e provata in locale. Non è online.
+
+- Le persone della storia sono salvate per ID: schede dei PNG, volti, avversari già affrontati, chi non si arrende mai, presenti, scopi, sfidanti, gente vista sulla mappa, Pokémon altrui visti usare mosse. La traduzione sta in `games/pokerole/ids.ts` e passa dall'unica porta di lettura e scrittura della storia (`story.ts`): il resto del codice, la pagina, la God mode e i prompt leggono nomi.
+- Ciò che segue il nome resta: «Orsola, la guardiana» è l'ID di Orsola più la descrizione.
+- Restano scritti com'erano: i Pokémon della squadra, i nomi che chiunque può avere («L'infermiera»), due persone in un nome solo («Orsola e Mirta») e chi è tra i presenti senza essere già conosciuto, perché può essere un Pokémon o una folla.
+- Le prove delle palestre restano sotto il capo scritto nello scenario: sono della palestra, non di una persona incontrata.
+- Due voci della stessa persona diventano una: vale la scheda più recente, il volto già visto, la somma delle lotte. Se è l'admin a unire due persone, le due schede si sommano.
+- Annulla e «torna a» tolgono anche le persone e i nomi nati nei turni annullati.
+- **Partite già iniziate:** si convertono da sole alla prima apertura, comprese tutte le copie per l'annulla. Prima il server chiede alla campagna quali nomi sono specie di Pokémon (al massimo 8 secondi); poi cambia tutto o niente. Se non riesce, la partita va avanti per nome, il motivo resta in `people_error` e si riprova all'apertura seguente. Le righe di prima restano in `before_ids`.
+- Il codice precedente non sa leggere una partita convertita: gli errori si correggono andando avanti, non tornando alla versione di prima.
+
+**Verifiche:** 607 test dell'API superati. Una partita inventata di quattro turni in due giocatori, con sfida e God mode, dà prompt identici con e senza ID (23 chiamate simulate): i token non cambiano. I piani dei turni della partita vera, riletti in sola lettura e ripetuti in locale, danno le stesse schede, gli stessi scopi e gli stessi presenti; cambia solo la grafia, sempre la stessa per ogni persona. Conversione e dodici annulla di fila riusciti su quella copia. Le copie per l'annulla vere non si possono scaricare: in locale erano ricostruite.
+
 ### Fasi seguenti
 
-6. Pokérole, con la conversione delle copie per l'annulla.
 7. Pulizia dei vecchi confronti tra nomi, dopo conferma, e nomi rivelati in Pokérole.
 
 ## Call of Cthulhu: soccorrere un ferito fuori dal combattimento (29/12/2026)

@@ -3,9 +3,10 @@
 // itself will start from the same list, so that what the admin has read is what happens.
 
 import { setMeta } from "../db/migrate";
+import { headOf, onePerson, ownerIn, storyToIds } from "../games/pokerole/ids";
 import { keepById, saysWho, together, toIds, type Finder } from "./ids";
 import { loadWorld } from "./memory";
-import { howNamed, isIdGroup, whoIs, type Person } from "./registry";
+import { howNamed, isIdGroup, peopleChanged, whoIs, type Person } from "./registry";
 
 /** Where a person is written. `slot`: the very key, when two of them for one person would have to become one. */
 interface Mention {
@@ -82,22 +83,21 @@ function worldMentions(key: string, value: unknown, add: Add) {
 const BY_TRAINER = ["trained", "climb", "strain", "busy", "apart", "out"];
 /** Kept by the name of whoever it is. */
 const BY_NAME = ["faces", "faced", "steadfast"];
-const OTHERS = "altri:";
 
-function storyMentions(key: string, value: unknown, add: Add) {
+/** The trials of a gym are under its leader as the scenario writes them, and stay so; "altri:" says whose a Pokémon is by a slug. */
+function storyMentions(key: string, value: unknown, put: Add) {
+  const add: Add = (group, said, o) => put(group, typeof said === "string" && o?.as !== "id" ? onePerson(said) : said, o);
   const v = object(value);
   const stage = (s: Record<string, unknown>) => {
-    for (const x of list(object(s.scene).presenti)) add("scene.presenti", x);
+    // Among those present there may be a Pokémon, or a crowd.
+    for (const x of list(object(s.scene).presenti)) add("scene.presenti", x, { as: "perhaps" });
     onStage(add, "purposes", s.purposes);
     for (const a of list(s.active).map(object)) add("active", a.trainer, { as: "id" });
   };
   if (BY_TRAINER.includes(key)) for (const id of Object.keys(v)) add(key, id, { as: "id" });
   else if (BY_NAME.includes(key)) for (const who of Object.keys(v)) add(key, who, { slot: who });
   else if (key === "memory") for (const who of Object.keys(object(v.people))) add("memory.people", who, { slot: who });
-  // "?" is a gym whose leader nobody knows.
-  else if (key === "trials") for (const who of Object.keys(v)) add(key, who === "?" ? "" : who, { slot: who });
-  // "altri:orsola/brumotto", and "altri:/brumotto" for a wild one.
-  else if (key === "shown") for (const id of Object.keys(v)) add(key, id.startsWith(OTHERS) ? spaced(id.slice(OTHERS.length).split("/")[0]!) : "");
+  else if (key === "map") for (const a of list(v.areas)) for (const x of list(object(a).people)) add(key, x, { as: "perhaps" });
   else if (key === "scene") stage({ scene: value });
   else if (key === "purposes") stage({ purposes: value });
   else if (key === "active") stage({ active: value });
@@ -107,7 +107,7 @@ function storyMentions(key: string, value: unknown, add: Add) {
     stage(s);
   } else if (key === "encounters") for (const e of list(value).map(object)) {
     for (const id of [e.trainer, ...list(e.party), ...Object.keys(object(e.going))]) add(key, id, { as: "id" });
-    add(key, e.opponent, { enemy: true });
+    add(key, e.opponent);
   } else if (key === "checks" || key === "fought") for (const c of list(value).map(object)) for (const id of [c.trainer, ...list(c.trainers)]) add(key, id, { as: "id" });
   else if (key === "contest") for (const id of list(v.party)) add(key, id, { as: "id" });
   else if (key === "long") for (const id of [...list(v.asks).map((x) => object(x).id), ...list(v.others)]) add(key, id, { as: "id" });
@@ -221,9 +221,12 @@ const count = (where: Record<string, number>, m: Mention) => {
  */
 export async function conversionReport(sql: SqlStorage, cast: { id: string; name: string }[], game: ConversionReport["game"], notPeople: (names: string[]) => Promise<boolean[]> = async (n) => n.map(() => false)): Promise<ConversionReport> {
   const all = readMatch(sql, game === "pokerole3");
+  return sortOut(all, cast, game, game === "pokerole3" ? await beastsIn(all, notPeople) : new Set()).report;
+}
+async function beastsIn(all: ReturnType<typeof readMatch>, notPeople: (names: string[]) => Promise<boolean[]>): Promise<Set<string>> {
   const names = [...new Set(all.found.filter((m) => m.as !== "id").map((m) => m.said))];
-  const species = game === "pokerole3" ? await notPeople(names) : names.map(() => false);
-  return sortOut(all, cast, game, new Set([...names.filter((_, i) => species[i]), ...names.filter((n) => all.own.has(n.toLowerCase()))])).report;
+  const species = await notPeople(names);
+  return new Set(names.filter((n, i) => species[i] || all.own.has(n.toLowerCase())));
 }
 
 /** `of`: who each name turned out to be; an opponent's is asked apart. */
@@ -338,15 +341,8 @@ function sortOut({ things, found, cards, unreadable, read }: ReturnType<typeof r
  */
 export function moveToIds(sql: SqlStorage, cast: { id: string; name: string }[]): ConversionReport {
   const { report, of } = sortOut(readMatch(sql, false), cast, "coc7", new Set());
-  const now = new Date().toISOString();
-  const keep = (source: string, row: unknown) => sql.exec("INSERT INTO before_ids (source, row_json) VALUES (?, ?)", source, JSON.stringify(row));
-
-  const npcs = report.people.filter((p) => p.kind === "npc");
-  for (const p of report.people) {
-    sql.exec("INSERT OR IGNORE INTO people (id, kind, turn_id, created_at) VALUES (?, ?, NULL, ?)", p.id, p.kind, now);
-    for (const n of [...p.aliases, p.name]) sql.exec("INSERT INTO people_names (person_id, name, main, turn_id, created_at) VALUES (?, ?, ?, NULL, ?)", p.id, n, n === p.name ? 1 : 0, now);
-  }
-  setMeta(sql, "people_next", String(npcs.length + 1));
+  const keep = keeper(sql);
+  enter(sql, report);
 
   const isCharacter = (id: string | undefined) => cast.some((c) => c.id === id);
   const find: Finder = {
@@ -427,6 +423,67 @@ export function moveToIds(sql: SqlStorage, cast: { id: string; name: string }[])
   setMeta(sql, "people_report", JSON.stringify(report));
   keepById(sql);
   return report;
+}
+
+/** The rows as they were. */
+const keeper = (sql: SqlStorage) => (source: string, row: unknown) => sql.exec("INSERT INTO before_ids (source, row_json) VALUES (?, ?)", source, JSON.stringify(row));
+
+/** The people of the report become the registry's. */
+function enter(sql: SqlStorage, report: ConversionReport) {
+  const now = new Date().toISOString();
+  for (const p of report.people) {
+    sql.exec("INSERT OR IGNORE INTO people (id, kind, turn_id, created_at) VALUES (?, ?, NULL, ?)", p.id, p.kind, now);
+    for (const n of [...p.aliases, p.name]) sql.exec("INSERT INTO people_names (person_id, name, main, turn_id, created_at) VALUES (?, ?, ?, NULL, ?)", p.id, n, n === p.name ? 1 : 0, now);
+  }
+  setMeta(sql, "people_next", String(report.people.filter((p) => p.kind === "npc").length + 1));
+  peopleChanged(sql);
+}
+
+/**
+ * The same for a Pokérole match: its story, and the story in every copy the undo needs. Which names are of a species only
+ * the campaign knows, so it is asked first; then all is done in one transaction (`tx`), or nothing is.
+ */
+export async function moveStoryToIds(sql: SqlStorage, cast: { id: string; name: string }[], notPeople: (names: string[]) => Promise<boolean[]>, tx: (f: () => void) => void) {
+  const all = readMatch(sql, true);
+  const beasts = await beastsIn(all, notPeople);
+  tx(() => {
+    const { report, of } = sortOut(all, cast, "pokerole3", beasts);
+    const keep = keeper(sql);
+    enter(sql, report);
+    const isNpc = new Set(report.people.filter((p) => p.kind === "npc").map((p) => p.id));
+    const npc = (id: string | undefined) => (id !== undefined && isNpc.has(id) ? id : undefined);
+    const moved = (r: { key: string; value_json: string }) => JSON.stringify(storyToIds(r.key, JSON.parse(r.value_json), { name: (said) => npc(of(headOf(said))), owner: (slug) => ownerIn(report.people, slug) }));
+    for (const r of sql.exec<{ key: string; value_json: string }>("SELECT key, value_json FROM pk_story").toArray()) {
+      const next = moved(r);
+      if (next === r.value_json) continue;
+      keep("pk_story", r);
+      sql.exec("UPDATE pk_story SET value_json = ? WHERE key = ?", next, r.key);
+    }
+    for (const { turn_id } of sql.exec<{ turn_id: number }>("SELECT turn_id FROM pk_snapshots ORDER BY turn_id").toArray()) {
+      const s = sql.exec<{ data_json: string; after_json: string | null }>("SELECT data_json, after_json FROM pk_snapshots WHERE turn_id = ?", turn_id).one();
+      for (const field of ["data_json", "after_json"] as const) {
+        let next: string;
+        const was: unknown[] = [];
+        try {
+          const photo = object(JSON.parse(s[field] ?? "null"));
+          if (!Array.isArray(photo.pk_story)) continue;
+          next = JSON.stringify({ ...photo, pk_story: (photo.pk_story as { key: string; value_json: string }[]).map((r) => {
+            const value_json = moved(r);
+            if (value_json !== r.value_json) was.push(r);
+            return { ...r, value_json };
+          }) });
+        } catch {
+          continue; // it could not be read before either: it is in the report
+        }
+        if (!was.length) continue;
+        // Only what changes: the rest of the copy is there already.
+        keep("pk_snapshots", { turn_id, field, pk_story: was });
+        sql.exec(`UPDATE pk_snapshots SET ${field} = ? WHERE turn_id = ?`, next, turn_id);
+      }
+    }
+    setMeta(sql, "people_report", JSON.stringify(report));
+    keepById(sql);
+  });
 }
 
 /** For a relation the slot is the edge: two are the same one only when they also go to the same person. */

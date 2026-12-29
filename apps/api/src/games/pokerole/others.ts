@@ -14,12 +14,12 @@ export interface Company { owner: string | null; species: string[] }
 
 const ARTICLE = /^(?:un['’]\s*|l['’]\s*|(?:uno|una|un|il|lo|la|i|gli|le)\s+)/i;
 /** "Il ragazzo" and "un ragazzo" are the same one. */
-const fold = (t: string) => t.replace(ARTICLE, "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+export const ownerKey = (t: string) => t.replace(ARTICLE, "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const PREFIX = "altri:";
 export const isOther = (id: string) => id.startsWith(PREFIX);
-export const otherId = (owner: string | null, species: string) => `${PREFIX}${owner ? fold(owner) : ""}/${species}`;
+export const otherId = (owner: string | null, species: string) => `${PREFIX}${owner ? ownerKey(owner) : ""}/${species}`;
 export const otherOwner = (id: string) => id.slice(PREFIX.length).split("/")[0]!;
-export const ownedBy = (id: string, owner: string | null) => isOther(id) && otherOwner(id) === (owner ? fold(owner) : "");
+export const ownedBy = (id: string, owner: string | null) => isOther(id) && otherOwner(id) === (owner ? ownerKey(owner) : "");
 
 /** The same numbers for the same name. */
 function chance(seed: string): () => number {

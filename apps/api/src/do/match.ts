@@ -68,7 +68,7 @@ import {
 } from "../match/attack";
 import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
-import { conversionReport, moveToIds, type ConversionReport } from "../match/conversion";
+import { conversionReport, moveStoryToIds, moveToIds, type ConversionReport } from "../match/conversion";
 import { calledNow, everybody, joinPeople, keepById, foeNow, keptById, keptSince, undoTurnPeople } from "../match/ids";
 import { currentId, idsIn, loadPeople, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
 import { cureSkill, isRescue, patientOf } from "../match/cures";
@@ -328,15 +328,17 @@ export class MatchDO extends DurableObject<Env> {
     this.story = new PokeroleStory(this.storyHost());
     ctx.blockConcurrencyWhile(async () => {
       migrate(ctx.storage, MATCH_MIGRATIONS);
-      this.moveToIds();
+      await this.moveToIds();
     });
   }
 
   /** Matches of before 30/12/2026, once (match/conversion.ts). If it fails nothing has changed, and the match goes on by name. */
-  private moveToIds() {
-    if (!getMeta(this.sql, "match_id") || this.game() !== "coc7" || keptById(this.sql)) return;
+  private async moveToIds() {
+    if (!getMeta(this.sql, "match_id") || keptById(this.sql)) return;
     try {
-      this.ctx.storage.transactionSync(() => moveToIds(this.sql, this.cast()));
+      const tx = (f: () => void) => this.ctx.storage.transactionSync(f);
+      if (this.game() === "coc7") tx(() => void moveToIds(this.sql, this.cast()));
+      else await moveStoryToIds(this.sql, this.cast(), (names) => this.areSpecies(names), tx);
       this.sql.exec("DELETE FROM meta WHERE key = 'people_error'");
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
@@ -357,7 +359,7 @@ export class MatchDO extends DurableObject<Env> {
         setMeta(this.sql, "campaign_id", campaignId);
         setMeta(this.sql, "title", title);
         setMeta(this.sql, "game", game);
-        if (game === "coc7") keepById(this.sql);
+        keepById(this.sql);
         if (scenarioId) setMeta(this.sql, "scenario_id", scenarioId);
         // Phase 5: two calls for every player message (Riccardo, 20/12/2026); the admin can change it.
         setMeta(this.sql, "plan_mode", "always");
@@ -6931,8 +6933,18 @@ export class MatchDO extends DurableObject<Env> {
       const saved = getMeta(this.sql, "people_report");
       return { game: this.game(), by_id_since: keptSince(this.sql), people: everybody(this.sql), report: saved ? (JSON.parse(saved) as ConversionReport) : null };
     }
-    const species = async (names: string[]) => (names.length ? (await this.campaign().pkNamed("species", names)).map(Boolean) : []);
-    return conversionReport(this.sql, this.cast(), this.game(), species);
+    return conversionReport(this.sql, this.cast(), this.game(), (names) => this.areSpecies(names));
+  }
+  /** Which names are of a Pokémon species. The match waits for this while it opens: not for long. */
+  private async areSpecies(names: string[]): Promise<boolean[]> {
+    if (!names.length) return [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("la campagna non risponde")), 8_000); });
+    try {
+      return (await Promise.race([this.campaign().pkNamed("species", names), late])).map(Boolean);
+    } finally {
+      clearTimeout(timer ?? null);
+    }
   }
 
   /** Admin: two are the same person. Whoever is `from` is from now on `into`, everywhere. */
