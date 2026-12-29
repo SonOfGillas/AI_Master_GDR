@@ -69,7 +69,8 @@ import {
 import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
 import { conversionReport } from "../match/conversion";
-import { idsIn, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
+import { idsIn, loadPeople, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
+import { cureSkill, patientOf } from "../match/cures";
 import { applyDefenses, asEnemy, specialsOf, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
@@ -2735,6 +2736,7 @@ export class MatchDO extends DurableObject<Env> {
       diceLines.push(`Le fiamme su ${n} si spengono.`);
     }
     await this.planCures(turn, plan, ctx, turnId, diceLines);
+    await this.forgottenCures(plan, ctx, outcomes, turnId, diceLines);
     // A casting still waiting for its roll (it may be another PC's turn meanwhile): no outcome yet.
     for (const [k, v] of Object.entries(loadWorld(this.sql))) {
       if (!k.startsWith("incantesimo.") || !v || typeof v !== "object") continue;
@@ -3192,6 +3194,64 @@ export class MatchDO extends DurableObject<Env> {
         diceLines.push(await this.applyCure(c.name, cu.paziente, cu.abilita, r.success, turnId, party));
       }
     }
+  }
+
+  /** A First Aid or Medicine roll in the plan without its "cure" (cures.ts): the patient is found, and the roll heals. */
+  private async forgottenCures(plan: TurnPlan, ctx: { seated: { id: string; name: string }[]; npcs: { id: string; name: string }[] }, outcomes: CheckOutcomes, turnId: number, diceLines: string[]) {
+    const party = [...ctx.seated, ...ctx.npcs];
+    const forgot = (healer: { name: string }) => !plan.cure.some((x) => findByName(party, x.chi)?.name === healer.name);
+    for (const q of plan.richieste_tiro) {
+      const skill = cureSkill(parseCheckWords(q.prova).query);
+      const pc = skill && findByName(ctx.seated, q.chi);
+      if (!skill || !pc || !forgot(pc)) continue;
+      const said = this.sql.exec<{ content: string }>("SELECT content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id = ? ORDER BY id", turnId, pc.id).toArray().map((x) => x.content);
+      const patient = await this.patientFor(pc, [[q.scopo, q.se_riesce, q.se_fallisce, q.scoperta].filter(Boolean).join("\n"), said.join("\n")], party);
+      const key = `cura.${pc.id}`;
+      // In doubt nobody, and not the patient of an earlier roll never made either.
+      if (patient || loadWorld(this.sql)[key]) setWorld(this.sql, key, patient ? { paziente: patient, abilita: skill } : null, turnId, "archivist");
+      if (patient) diceLines.push(`${pc.name} cura ${patient} (${skill}): tiro richiesto al giocatore. Non raccontare l'esito.`);
+    }
+    for (const q of plan.prove_png) {
+      const skill = cureSkill(parseCheckWords(q.prova).query);
+      const npc = skill && findByName(ctx.npcs, q.chi);
+      const success = outcomes[q.id];
+      if (!skill || !npc || success === undefined || !forgot(npc)) continue;
+      const does = [...plan.iniziative.filter((x) => x.prova === q.id).map((x) => `${x.fa}\n${x.cosa_cambia}`), ...plan.azioni_png_party.filter((x) => sameName(x.chi, npc.name)).map((x) => x.cosa_fa)];
+      const patient = await this.patientFor(npc, [does.join("\n")], party);
+      if (!patient) continue;
+      // The HP the planner tied to this roll are the same cure: not twice.
+      plan.effetti = plan.effetti.filter((e) => !(e.condizione === `successo:${q.id}` && findByName(party, e.chi)?.name === patient && /(^|\.)(hp|pf|punti_ferita|hit_points)$/i.test(e.campo) && !String(e.valore).trim().startsWith("-")));
+      diceLines.push(await this.applyCure(npc.name, patient, skill, success, turnId, party));
+    }
+  }
+
+  /** Whom the healer treats, among the party members in the same place. */
+  private async patientFor(healer: { id: string; name: string }, texts: string[], party: { id: string; name: string }[]): Promise<string | undefined> {
+    const world = loadWorld(this.sql);
+    const group = this.groupOf(healer.id, world);
+    const place = this.placeOf(healer.id, world);
+    const npcIds = this.partyNpcIds();
+    const near = party.filter((x) => {
+      if (x.id === healer.id) return false;
+      if (!npcIds.includes(x.id)) return group.includes(x.id);
+      const p = this.placeOf(x.id, world);
+      return !p || !place || samePlace(placeWords(p), placeWords(place));
+    });
+    const there = [];
+    for (const x of near) {
+      const c = await this.playable(x.id);
+      this.ensureState(c);
+      const state = this.loadState(c.id);
+      const hp = hpField(c.template);
+      const max = hp ? hpMax(c.template, c.data, state, hp.path, hp.max) : null;
+      const cond = (world[`condizioni.${x.id}`] as { stato?: string } | undefined)?.stato;
+      const dying = cond === DYING || cond === STABILIZED;
+      there.push({ name: x.name, dying, wounded: dying || (!!hp && max !== null && Number(state[hp.path] ?? max) < max) });
+    }
+    const enemies = Object.entries(world).filter(([k, v]) => k.startsWith("nemici.") && !!v).map(([, v]) => (v as Partial<Enemy>).nome ?? "");
+    const known = loadPeople(this.sql).filter((p) => !party.some((x) => x.id === p.id)).map((p) => p.name);
+    const away = party.filter((x) => x.id !== healer.id && !near.includes(x)).map((x) => x.name);
+    return patientOf(texts, there, [...enemies, ...known, ...away]);
   }
 
   /**
@@ -3832,7 +3892,8 @@ export class MatchDO extends DurableObject<Env> {
     const cure = world[`cura.${actor.id}`] as { paziente: string; abilita: string } | undefined;
     if (cure && roll && roll.check_id !== "reaction") {
       const want = findRollable(actor.template, actor.data, this.loadState(actor.id), cure.abilita);
-      if (!want || roll.label.toLowerCase().includes(want.label.toLowerCase())) {
+      // A skill missing from the sheet is rolled at its base: still that skill, not any roll.
+      if (want ? roll.label.toLowerCase().includes(want.label.toLowerCase()) : cureSkill(roll.label) === cureSkill(cure.abilita)) {
         setWorld(this.sql, `cura.${actor.id}`, null, turnId, "archivist");
         lines.push(await this.applyCure(actor.name, cure.paziente, cure.abilita, roll.outcome === "success", turnId, party));
       }

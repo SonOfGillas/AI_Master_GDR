@@ -1546,6 +1546,63 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect((await call("GET", `/admin/matches/${m}/memory`)).data.world[`condizioni.${ada}`]).toMatchObject({ stato: "stabilizzato" });
   });
 
+  it("outside a fight: First Aid asked as a plain roll, without `cure`, still stabilizes the dying", async () => {
+    const { m, ada, stub } = await setup("always");
+    const noArchive = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    const blows = [-10, -1].map((v) => ({ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: v, condizione: "sempre", motivo: "crollo" }));
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], effetti: blows };
+    mockLlm({ planner: () => plan, archivist: noArchive });
+    await say(m, "Resto ferma sotto la trave");
+    await drainJobs(stub);
+    const world = async () => (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect((await world())[`condizioni.${ada}`]).toMatchObject({ stato: "morente" });
+    plan = { ...PLAN, richieste_tiro: [{ chi: "Bruno Neri", prova: "First Aid", scopo: "per fermare il sangue di Ada", se_riesce: "Ada è stabile", se_fallisce: "Il sangue non si ferma" }] };
+    await say(m, "Mi inginocchio accanto ad Ada e le fascio la ferita", KEY_B);
+    await drainJobs(stub);
+    expect((await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests).toEqual([expect.objectContaining({ character_name: "Bruno Neri", args: "First Aid" })]);
+    await runInDurableObject(stub, async (i: MatchDO) => {
+      i.rng = scriptedRng([1, 3]);
+    });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const r = await say(m, "/roll First Aid", KEY_B);
+    if (r.data.messages[0].roll.status === "pending") await call("POST", `/matches/${m}/rolls/${r.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_B));
+    await drainJobs(stub);
+    expect((await log(m)).messages.map((x: { content: string }) => x.content)).toContain("Bruno Neri stabilizza Ada Ferri con il Pronto Soccorso: 1 PF temporaneo. È ancora privo di sensi e serve la Medicina.");
+    expect((await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.hp"]).toBe(1);
+    expect((await world())[`condizioni.${ada}`]).toMatchObject({ stato: "stabilizzato" });
+  });
+
+  it("outside a fight: a party NPC's First Aid check without `cure` heals once, and in doubt nobody", async () => {
+    const { m, ada, bruno, stub } = await setup("always");
+    await call("POST", `/matches/${m}/seats/${bruno}/release`, undefined, as(KEY_B));
+    await call("PUT", `/admin/matches/${m}/party/${bruno}`);
+    const blows = [-10, -1].map((v) => ({ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: v, condizione: "sempre", motivo: "crollo" }));
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], effetti: blows };
+    mockLlm({ planner: () => plan, archivist: { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] } });
+    await say(m, "Resto ferma sotto la trave");
+    await drainJobs(stub);
+    const aid = (fa: string) => ({
+      ...PLAN, richieste_tiro: [], prove_png: [{ id: "n1", chi: "Bruno Neri", prova: "First Aid" }],
+      iniziative: [{ chi: "Bruno Neri", ruolo: "aiuta", fa, cosa_cambia: "il sangue si ferma", prova: "n1", se_fallisce: "non basta" }],
+      effetti: [{ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: 1, condizione: "successo:n1", motivo: "bende" }],
+    });
+    const hp = async () => (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data.state["derivati.hp"];
+    const cond = async () => (await call("GET", `/admin/matches/${m}/memory`)).data.world[`condizioni.${ada}`]?.stato;
+    expect(await cond()).toBe("morente");
+    // He treats himself: Ada is not his patient.
+    await runInDurableObject(stub, async (i: MatchDO) => { i.rng = scriptedRng([1, 3]); });
+    plan = { ...aid("si siede a fasciarsi il braccio"), effetti: [] };
+    await say(m, "Non riesco a muovermi");
+    await drainJobs(stub);
+    expect(await cond()).toBe("morente");
+    await runInDurableObject(stub, async (i: MatchDO) => { i.rng = scriptedRng([1, 3]); });
+    plan = aid("preme le bende sulla ferita di Ada");
+    await say(m, "Stringo i denti");
+    await drainJobs(stub);
+    expect(await cond()).toBe("stabilizzato");
+    expect(await hp()).toBe(1);
+  });
+
   it("a chase (rulebook chapter 7): speed rolls, cut to two locations, DEX turns, moves, the escape", async () => {
     const { m, stub } = await setup("always");
     const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };

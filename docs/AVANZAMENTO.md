@@ -1926,3 +1926,17 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 5. Call of Cthulhu, scontri e inseguimenti. Si pubblica insieme alla 4.
 6. Pokérole, con la conversione delle copie per l'annulla.
 7. Pulizia dei vecchi confronti tra nomi, dopo conferma, e nomi rivelati in Pokérole.
+
+## Call of Cthulhu: soccorrere un ferito fuori dal combattimento (29/12/2026)
+
+**Stato:** fatto e provato con i test, in locale, da pubblicare.
+
+**Difetto:** il pianificatore spesso chiede il tiro di First Aid ma non compila `cure` (la regola «FERITI E MORENTI» è solo nel testo del combattimento). Il tiro riusciva e la storia diceva che il ferito era salvo, ma nello stato restava morente a 0 PF.
+
+- Se il piano chiede a un PG o a un PNG del party un tiro di First Aid o Medicine senza la sua `cure`, il server trova il paziente e applica la cura (`match/cures.ts`, `forgottenCures`).
+- Il paziente è il ferito presente nominato nel tiro o nelle parole del giocatore; altrimenti l'unico morente o stabilizzato presente. In dubbio nessuno: più feriti nominati, un estraneo, un compagno altrove, chi cura sé stesso.
+- PNG del party: i PF che il piano lega allo stesso tiro riuscito non si sommano alla cura.
+- Se chi cura non ha l'abilità nella scheda, la cura in attesa si risolve solo con il tiro di quell'abilità, non più con un tiro qualsiasi.
+- Nessun prompt e nessuna chiamata cambiano.
+
+**Resta fuori:** se il modello chiede un'altra prova (DEX, Fortuna) al posto di First Aid, il server non la corregge.
