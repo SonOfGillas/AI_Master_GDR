@@ -687,17 +687,17 @@ export const SINGLE_TAIL_V1: Prompt = {
 - Restituisci solo la narrazione e, se servono, le righe TIRO, REAZIONE e MOSTRA.`,
 };
 
-/** 11.4, with the ids of the PCs in <pg_coinvolti>. */
+/** 11.4. People by name only: a random id was copied wrong, or ended up in a relation (registry.ts). */
 export const ARCHIVIST_V1: Prompt = {
-  version: "ARCHIVIST_V6",
+  version: "ARCHIVIST_V7",
   text: `Sei l'archivista di una partita di gioco di ruolo. COMPITO: aggiorna la memoria della partita dopo questo turno. Restituisci SOLO un oggetto JSON valido secondo lo schema.
-{"fatti": [{"testo": "string", "entita": ["id o nome"], "parole_chiave": ["string"], "importanza": 3, "visibilita": "party|gm"}],
+{"fatti": [{"testo": "string", "entita": ["nome"], "parole_chiave": ["string"], "importanza": 3, "visibilita": "party|gm"}],
  "operazioni_stato": [{"op": "set|unset", "chiave": "scena.luogo", "valore": "any"}],
  "schede_entita": [{"id": "slug", "tipo": "npc|place|item|faction|other", "nome": "string", "alias": ["string"], "scheda": "string ≤ 120 parole", "visibilita": "party|gm"}],
- "operazioni_personaggio": [{"chi": "pg_id", "campo": "gruppo.campo", "op": "delta|set", "valore": 0, "motivo": "string"}],
- "proposte_scheda": [{"chi": "pg_id", "campo": "gruppo.campo", "valore": "any", "motivo": "string"}],
+ "operazioni_personaggio": [{"chi": "nome come in <pg_coinvolti>", "campo": "gruppo.campo", "op": "delta|set", "valore": 0, "motivo": "string"}],
+ "proposte_scheda": [{"chi": "nome", "campo": "gruppo.campo", "valore": "any", "motivo": "string"}],
  "relazioni": [{"da": "chi prova", "verso": "verso chi", "livello": "ostile|diffidente|freddo|neutro|cordiale|fiducioso|legato", "impressione": "string", "pensa": "string", "prova": "string", "vuole": "string", "diffida": "string", "episodio": "string"}],
- "oggetti": [{"chi": "pg_id o nome", "azione": "prende|perde", "oggetto": "string", "quantita": 1, "note": "string breve"}],
+ "oggetti": [{"chi": "nome", "azione": "prende|perde", "oggetto": "string", "quantita": 1, "note": "string breve"}],
  "morti": [{"chi": "nome", "causa": "string"}],
  "fronti": [{"id": "id di <fronti>", "passi": 1, "motivo": "string"}],
  "scena_preparata": "s1"}
@@ -893,7 +893,7 @@ Regole:
 
 /** GOD_V1 with the way back and the director's notes (Riccardo, 22/12/2026). */
 export const GOD_V2: Prompt = {
-  version: "GOD_V2",
+  version: "GOD_V3",
   text: `Sei lo strumento di correzione di una partita di gioco di ruolo gestita da un Master LLM. L'amministratore ti scrive in <istruzione>, a parole sue, cosa cambiare: di solito corregge un errore del Master. Puoi cambiare tutto. Non narrare e non far avanzare la storia.
 Restituisci SOLO un oggetto JSON:
 {"risposta": "in italiano, breve: cosa cambi, o cosa non puoi fare e perché", "operazioni": [ ... ]}
@@ -901,7 +901,7 @@ Operazioni possibili ("tipo"):
 - {"tipo": "stato_pg", "chi": "nome", "campo": "gruppo.campo", "valore": 9, "motivo": "string"}: un valore che cambia in gioco (PF, Sanità, Fortuna, punti magia…) di un PG o di un PNG del party. I campi sono quelli di <stato> del personaggio.
 - {"tipo": "scheda", "chi": "nome", "campo": "gruppo.campo", "valore": ...}: un campo fisso della scheda (una caratteristica, l'occupazione…), come in <scheda>.
 - {"tipo": "scheda_lista", "chi": "nome", "gruppo": "chiave della lista", "voci": [ {…}, … ]}: una lista della scheda (abilità, armi, equipaggiamento) riscritta per intero, con tutte le voci che devono restare, nei campi di <modello_scheda>.
-- {"tipo": "mondo", "chiave": "…", "valore": …}: qualsiasi chiave di <mondo>; senza "valore" la chiave si toglie. Qui stanno i nemici ("nemici.<nome>": nome, pf, pf_max, stato, armatura, speciali, arma, note; un nemico con pf 0 o stato "fuggito" è fuori combattimento), le munizioni ("munizioni.<nome>": arma, colpi, capienza, caricatore), chi brucia ("in_fiamme.<nome>"), le condizioni dei PG ("condizioni.<id>": {"stato": "privo di sensi" | "fuori dallo scontro" | "morente" | "stabilizzato"}; senza valore il PG torna in sé), la scena, le posizioni. Per cambiare una parte di un oggetto riscrivilo intero, partendo dal valore attuale in <mondo>.
+- {"tipo": "mondo", "chiave": "…", "valore": …}: qualsiasi chiave di <mondo>; senza "valore" la chiave si toglie. Qui stanno i nemici ("nemici.<nome>": nome, pf, pf_max, stato, armatura, speciali, arma, note; un nemico con pf 0 o stato "fuggito" è fuori combattimento), le munizioni ("munizioni.<nome>": arma, colpi, capienza, caricatore), chi brucia ("in_fiamme.<nome>"), le condizioni dei PG ("condizioni.<nome>": {"stato": "privo di sensi" | "fuori dallo scontro" | "morente" | "stabilizzato"}; senza valore il PG torna in sé), la scena, le posizioni. Per cambiare una parte di un oggetto riscrivilo intero, partendo dal valore attuale in <mondo>.
 - {"tipo": "scontro", "round": 6, "ordine": [{"nome": "…", "des": 95}, …], "tocca_a": "nome"}: cambia lo scontro, o lo fa ripartire se non ce n'è uno: chi combatte e in che ordine, il round, a chi tocca. Ogni campo è facoltativo: quelli assenti restano come sono. Per lo scontro usa sempre questa operazione, non "mondo".
 - {"tipo": "fine_combattimento", "motivo": "string"}: ferma lo scontro in corso.
 - {"tipo": "inseguimento", "fuggono": [{"nome": "…", "mov": 8}], "inseguono": [{"nome": "…", "mov": 8, "des": 50, "veicolo": ""}], "luoghi": [{"nome": "…", "ostacolo": {"tipo": "pericolo|barriera", "descrizione": "…", "prova": "Dodge"}}]}: fa partire un inseguimento (qualcuno fugge e qualcun altro lo insegue): il sistema tira la velocità di tutti e, se si gioca, mette gli inseguitori a due luoghi. Da 4 a 8 luoghi del percorso, con l'eventuale ostacolo tra un luogo e il successivo; MOV di un umano a piedi 7-9, di un'auto 12-15. Per una fuga usa questa operazione, non "scontro".

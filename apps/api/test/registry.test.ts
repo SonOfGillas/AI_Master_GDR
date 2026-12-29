@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { newId } from "../src/auth";
 import type { MatchDO } from "../src/do/match";
-import { addCharacter, addNpc, currentId, identify, idsIn, learnName, loadPeople, mergePeople, undoPeople, whoIs, withoutIds, type Person } from "../src/match/registry";
+import { addCharacter, addNpc, currentId, identify, idsIn, learnName, loadPeople, mergePeople, undoPeople, whoIs, withoutIds, worldForModel, worldFromModel, type Person } from "../src/match/registry";
 
 const VOLPE = "Ada “La Volpe” Ferri";
 const npc = (id: string, name: string, ...aliases: string[]): Person => ({ id, kind: "npc", name, aliases });
@@ -78,6 +78,34 @@ describe("what goes to the model", () => {
     expect(idsIn(text, people).sort()).toEqual(["npc_1", "npc_12", "x7Kp-2mQvB9a"]);
     expect(withoutIds(text, people)).toBe(`{"posizione.Carla Neri":"molo"} ID ${VOLPE}, Bruno Neri e npc_3; scena s1`);
     expect(idsIn(withoutIds(text, people), people)).toEqual([]);
+  });
+});
+
+describe("the world, for a model and back", () => {
+  const A = "x7Kp-2mQvB9a", B = "k3Lm9_xQvB2c", C = "Zz3Lm9-QvB2c";
+  const cast = [{ id: A, name: VOLPE }, { id: B, name: "Bruno Neri" }, { id: C, name: "Bruno Neri" }];
+  const world = {
+    [`condizioni.${A}`]: { chi: VOLPE, stato: "morente" }, [`ferita_grave.${B}`]: true, [`punti_magia.${C}`]: 9, "scena.luogo": "molo", "munizioni.bruno_neri": { arma: "revolver", colpi: 3 },
+    "combattimento.stato": { round: 2, indice: 0, ordine: [{ nome: VOLPE, id: A, des: 60, tipo: "pg" }, { nome: "Cultista 1", des: 50, tipo: "nemico" }] },
+    impegni: { [A]: { name: VOLPE, what: "leggere", where: "", until: "1923-10-13T12:00" } },
+    attivita_in_sospeso: [{ asks: [{ id: A, name: VOLPE, what: "leggere", minutes: 90, where: "", yes: false }], others: [A], kept: [{ id: A, name: VOLPE, text: "Leggo", rolled: false, waits: "" }] }],
+  };
+  it("has names and no ids, and comes back as it was", () => {
+    const seen = worldForModel(world, cast);
+    expect(idsIn(JSON.stringify(seen), cast)).toEqual([]);
+    expect(Object.keys(seen)).toEqual(["condizioni.ada_la_volpe_ferri", "ferita_grave.bruno_neri", "punti_magia.bruno_neri_2", "scena.luogo", "munizioni.bruno_neri", "combattimento.stato", "impegni", "attivita_in_sospeso"]);
+    const back = Object.fromEntries(Object.entries(seen).map(([k, v]) => { const r = worldFromModel(k, v, cast); return [r.key, r.value]; }));
+    expect(back).toEqual(world);
+  });
+  it("takes a key written another way, or with the id, and refuses nobody's", () => {
+    for (const k of ["condizioni.Ada_Ferri", "condizioni.ada_ferri", "condizioni.ada", `condizioni.${A}`]) expect(worldFromModel(k, null, cast).key, k).toBe(`condizioni.${A}`);
+    expect(() => worldFromModel("condizioni.x7Kp-2mQvB9b", null, cast)).toThrow("non trovato");
+    expect(() => worldFromModel("condizioni.carla_ferri", null, cast)).toThrow("carla ferri");
+    // Kept by name, for now: as they are.
+    expect(worldFromModel("oggetti.ada_ferri", [], cast).key).toBe("oggetti.ada_ferri");
+    expect(worldFromModel("condizioni", {}, cast).key).toBe("condizioni");
+    // An enemy who has a player's name is not that player.
+    expect(worldFromModel("combattimento.stato", { ordine: [{ nome: VOLPE, tipo: "nemico" }] }, cast).value).toEqual({ ordine: [{ nome: VOLPE, tipo: "nemico" }] });
   });
 });
 

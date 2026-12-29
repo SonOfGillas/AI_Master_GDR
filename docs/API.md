@@ -65,7 +65,7 @@ Errori con un codice: `character_required` (403), `seat_taken` e `already_seated
 | `POST /admin/matches/:id/session-prep` | admin | Corpo `{ notes? }`: «Prepara la sessione», con note per il Master → 202 |
 | `POST /admin/matches/:id/start` | admin | «Inizia la partita»: il Master prepara la sessione, poi apre con la scena iniziale dello scenario → 202 `{ turn }`. Serve uno scenario e almeno un giocatore seduto |
 | `DELETE /admin/matches/:id` | admin | Corpo `{ admin_key }`: la chiave admin riscritta, ricontrollata dal server (403 se sbagliata). Cancella per sempre la partita → 204 |
-| `GET /admin/matches/:id/memory` | admin | `{ facts, entities, world, proposals, profiles, turns, jobs, summaries, settings }` |
+| `GET /admin/matches/:id/memory` | admin | `{ facts, entities, world, proposals, profiles, turns, jobs, summaries, settings, id_leaks }`. `id_leaks`: le ultime volte che un ID di persona stava per arrivare al modello ed è stato sostituito con il nome (`role`, `version`, `count`, `at`); di norma vuoto |
 | `POST /admin/matches/:id/memory` | admin | Una modifica, `{ kind, … }`: `fact_add`, `fact_edit`, `entity`, `entity_delete`, `world`, `profile`, `settings` (`chapter_every_turns`, `master_plan_every_turns`) |
 | `POST /admin/matches/:id/proposals/:pid` | admin | Corpo `{ approve }`: una modifica alla scheda proposta dall'archivista |
 | `GET /admin/matches/:id/turns/:tid/backstage` | admin | Blocchi del contesto con i token, chiamate LLM con i consumi, fatti e messaggi del turno |

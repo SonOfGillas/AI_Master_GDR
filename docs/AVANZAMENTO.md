@@ -1883,7 +1883,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** fase 1 fatta in locale, da pubblicare insieme alle prossime. Il gioco non cambia: il registro c'è, ma nessuno lo usa ancora.
+**Stato:** fasi 1 e 2 fatte in locale, da pubblicare.
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1894,9 +1894,27 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 - Uno sconosciuto che riceve un nome tiene il suo ID, e il vecchio nome diventa un alias. Due voci della stessa persona si uniscono. L'annulla toglie nomi, unioni e persone nate in quel turno.
 - Un ID scritto male non crea mai una persona nuova. Due funzioni trovano e tolgono gli ID da un testo per il modello: si collegano alle chiamate nella fase 2.
 
+### Fase 2: il modello non vede più ID di persone
+
+- Tolti dalle schede, da `<pg_coinvolti>`, dallo stato, dal master plan e dal God mode di Call of Cthulhu. Nello stato `condizioni.<id>` si legge e si scrive `condizioni.ada_ferri`; il server lo riporta all'ID. `ARCHIVIST_V7` e `GOD_V3`.
+- Barriera su tutte le chiamate della partita, nei due giochi: un ID rimasto in un testo diventa il nome e si segnala in `id_leaks` (memoria della partita, admin). Nei test è un errore, in ogni test.
+- Archivista e God mode riconoscono i nomi con il registro: un nome ambiguo o un ID sbagliato non cambia niente e lascia una nota. Gli ID giusti valgono ancora, per i turni già in corso.
+
+| Chiamata (token stimati, partita di prova con due personaggi) | Prima | Dopo |
+|---|---|---|
+| Pianificatore | 16.908 | 16.901 |
+| Narratore | 8.499 | 8.488 |
+| Master, chiamata unica | 6.657 | 6.647 |
+| Archivista | 2.217 | 2.209 |
+| God mode | 2.766 | 2.755 |
+| Master plan | 1.462 | 1.460 |
+
+I testi fissi delle altre chiamate e le uscite massime non cambiano.
+
+Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi inventati, gli stessi casi prima e dopo): nessun cambiamento alla persona sbagliata né perso da archivista e God mode, nessun ID nella narrazione. L'archivista ha dovuto rifare il JSON 4 volte prima e nessuna dopo. Il pianificatore dimentica spesso "cure" quando un PG soccorre un morente, prima (2 risposte su 10 la indicano) come dopo (1 su 9): da guardare a parte.
+
 ### Fasi seguenti
 
-2. Via gli ID casuali che il modello di Call of Cthulhu vede già (`pg_id` dell'archivista, `ID` nelle schede, `condizioni.<id>` nello stato), con la tabella dei token e prove con il modello vero.
 3. Rapporto di conversione in sola lettura, per l'admin.
 4. Call of Cthulhu, stato della partita, con la conversione e il God mode.
 5. Call of Cthulhu, scontri e inseguimenti. Si pubblica insieme alla 4.

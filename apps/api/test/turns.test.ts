@@ -8,6 +8,7 @@ import { startCombat } from "../src/match/combat";
 import type { MatchDO } from "../src/do/match";
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
 import { dayTime } from "../src/match/reminder";
+import { takeLeaks } from "./helpers/no-ids";
 import { drainJobs } from "./helpers/jobs";
 
 // Phase 4: the single-call turn, live memory, undo, out of game, Master plan. The LLM is mocked by
@@ -271,10 +272,10 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     expect(data.messages.map((x: { content: string }) => x.content)).not.toContain("Anch'io entro");
     expect(data.turn).toMatchObject({ status: "done" });
 
-    // The Master's prompt: stable game parts first, the active sheet with its id, the action last.
+    // The Master's prompt: stable game parts first, the active sheet, no ids, the action last.
     const prompt = calls.find((x) => x.role === "master")!.user;
     expect(prompt.indexOf("<scheda_pg_attivo>")).toBeLessThan(prompt.indexOf("<recenti>"));
-    expect(prompt).toContain(`ID ${ada}`);
+    for (const c of calls) expect(c.system + c.user).not.toContain(ada);
     expect(prompt.trim().endsWith("Bruno Neri è il PG di un altro giocatore: non parla, non agisce e non decide in questo turno. Puoi solo dire dov'è e cosa si vede.")).toBe(true);
     // 9.1 point 6 said 500; Phase 5 raised it to 1200 for presences and relations (Riccardo, 20/12/2026).
     expect(calls.find((x) => x.role === "archivist")!.body.max_tokens).toBe(1200);
@@ -817,7 +818,7 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     await say(m, "Entro con Bruno");
     await drainJobs(stub);
     const planner = calls.find((x) => x.role === "planner")!.user;
-    expect(planner).toContain("<png_party>\nID " + bruno + " — PNG del party, lo interpreti tu");
+    expect(planner).toContain("<png_party>\nPNG del party, lo interpreti tu\nBruno Neri");
     expect(planner).toContain("PNG del party, che interpreti tu: Bruno Neri.");
     const narrator = calls.find((x) => x.role === "narrator")!.user;
     expect(narrator).toContain("- Bruno sente dei passi in alto");
@@ -1818,6 +1819,72 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
   });
 });
 
+describe("people by name, never by id (Riccardo, 29/12/2026)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  const hpOf = async (stub: DurableObjectStub, id: string) => (await dump(stub)).state.find((x: any) => x.character_id === id && x.key === "derivati.hp")?.value_json;
+  const hurt = (chi: string) => ({ chi, campo: "derivati.hp", op: "delta", valore: -1, motivo: "prova" });
+
+  it("the archivist: right by any way of the name or an old id, nothing for a wrong one", async () => {
+    const { m, ada, stub } = await setup();
+    const wrong = ada.slice(0, -1) + (ada.endsWith("A") ? "B" : "A");
+    let ops: object[] = [];
+    let relazioni: object[] = [];
+    mockLlm({ archivist: () => ({ ...quiet, operazioni_personaggio: ops, relazioni }) });
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    const start = Number(await hpOf(stub, ada));
+    ops = [hurt("Ada"), hurt("Ada Ferri"), hurt("Dottoressa Ferri"), hurt(ada)];
+    await say(m, "Salgo");
+    await drainJobs(stub);
+    expect(Number(await hpOf(stub, ada))).toBe(start - 4);
+    ops = [hurt(wrong), hurt("Carla Ferri"), hurt("Moglie di Ada Ferri")];
+    const edge = { verso: "Ada Ferri", livello: "freddo", impressione: "Non si fida di lei, dopo quello che ha visto.", episodio: "L'ha vista forzare la porta." };
+    relazioni = [{ da: wrong, ...edge }, { da: "Carla Ferri", ...edge }];
+    await say(m, "Guardo dalla finestra");
+    await drainJobs(stub);
+    expect(Number(await hpOf(stub, ada))).toBe(start - 4);
+    const mem = (await call("GET", `/admin/matches/${m}/memory`)).data;
+    expect(mem.relations.map((r: any) => r.from_name)).toEqual(["Carla Ferri"]);
+    expect(mem.turns[0].archive_error).toContain("personaggio sconosciuto");
+    expect(mem.id_leaks).toEqual([]);
+  });
+
+  it("god mode reads and writes the conditions by name, and the ids stay inside", async () => {
+    const { m, ada, bruno, stub } = await setup();
+    mockLlm({ archivist: quiet });
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    const god = async (operazioni: object[]) => {
+      const calls = mockLlm({ archivist: quiet, god: JSON.stringify({ risposta: "Fatto.", operazioni }) });
+      expect((await call("POST", `/admin/matches/${m}/god`, { text: "correggi" })).status).toBe(202);
+      await drainJobs(stub);
+      for (const c of calls) for (const id of [ada, bruno]) expect(c.system + c.user, c.role).not.toContain(id);
+      return calls;
+    };
+    await god([{ tipo: "mondo", chiave: "condizioni.ada_ferri", valore: { chi: "Ada Ferri", stato: "privo di sensi" } }, { tipo: "mondo", chiave: "condizioni.carla", valore: { stato: "morente" } }]);
+    const world = async () => (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    expect((await world())[`condizioni.${ada}`]).toMatchObject({ stato: "privo di sensi" });
+    expect(Object.keys(await world()).filter((k) => k.startsWith("condizioni."))).toHaveLength(1);
+    const card = (await log(m)).messages.findLast((x: any) => x.meta?.event?.kind === "god");
+    expect(card.content).toContain("personaggio non trovato: carla");
+    expect(card.content).not.toContain(ada);
+    const calls = await god([{ tipo: "mondo", chiave: "condizioni.ada_ferri" }]);
+    expect(calls.find((c) => c.role === "god")!.user).toContain('"condizioni.ada_ferri":');
+    expect((await world())[`condizioni.${ada}`]).toBeUndefined();
+  });
+
+  it("an id that gets through is replaced before it leaves, and the admin can see it", async () => {
+    const { m, ada, stub } = await setup();
+    const calls = mockLlm({ archivist: quiet });
+    await say(m, `Dico «${ada}» ad alta voce`);
+    await drainJobs(stub);
+    for (const c of calls) expect(c.user).not.toContain(ada);
+    expect(calls.find((c) => c.role === "master" || c.role === "planner")!.user).toContain("Dico «Ada Ferri»");
+    expect(takeLeaks().length).toBeGreaterThan(0);
+    expect((await call("GET", `/admin/matches/${m}/memory`)).data.id_leaks.length).toBeGreaterThan(0);
+  });
+});
+
 describe("god mode (Riccardo, 20/12/2026): the admin changes anything with words", () => {
   it("applies state, sheet, world, facts, deaths and the fight; undo takes it all back", async () => {
     const { m, ada, bruno, stub } = await setup();
@@ -1853,7 +1920,8 @@ describe("god mode (Riccardo, 20/12/2026): the admin changes anything with words
     expect(res.data.turn).toMatchObject({ status: "running", mode: "god" });
     await drainJobs(stub);
     expect(seen).toContain("<istruzione>");
-    expect(seen).toContain("Ada Ferri (id");
+    expect(seen).toContain("## Ada Ferri\n");
+    expect(seen).not.toContain(ada);
     const after = await dump(stub);
     expect(after.state).toContainEqual({ character_id: ada, key: "derivati.hp", value_json: "5" });
     expect((await sheetOf(ada)).abilita.some((x: { name: string }) => x.name === "Firearms (Rifle)")).toBe(true);

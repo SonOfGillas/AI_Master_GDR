@@ -68,6 +68,7 @@ import {
 } from "../match/attack";
 import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
+import { idsIn, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
 import { applyDefenses, asEnemy, specialsOf, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
@@ -246,6 +247,15 @@ interface TurnOutput {
   outcomes?: { character_id: string; text: string; ok: boolean }[];
   /** The story's time before and after the turn. */
   time?: { from: string; to: string };
+}
+
+const asPeople = (list: { id: string; name: string }[]) => list.map((c) => ({ id: c.id, name: c.name, kind: "character" as const, aliases: [] }));
+/** Who of these is named; throws when nobody is, or it could be two. */
+function meant<T extends { id: string; name: string }>(list: T[], said: string): T {
+  const m = whoIs(asPeople(list), said);
+  if (m.is === "ambiguous") throw new Error(`«${said}» può essere ${m.ids.map((id) => list.find((c) => c.id === id)!.name).join(" o ")}: scrivi il nome intero`);
+  if (m.is !== "known") throw new Error(`personaggio non trovato: ${said}`);
+  return list.find((c) => c.id === m.id)!;
 }
 
 function findByName<T extends { name: string }>(list: T[], name: string): T | undefined {
@@ -1852,6 +1862,14 @@ export class MatchDO extends DurableObject<Env> {
     user: string,
     o: { maxTokens: number; temperature: number; topP?: number; json?: boolean; turnId?: number | null; reasoning?: "low" | "medium" | "high" },
   ): Promise<string> {
+    // The last barrier (registry.ts): no id of a person reaches a model, in either game. One that does is a mistake to be found.
+    const cast = this.cast();
+    const leaked = idsIn(user, cast);
+    if (leaked.length) {
+      console.warn(`id_leak: ${role} ${version}, ${leaked.length}`);
+      setMeta(this.sql, "id_leaks", JSON.stringify([...(JSON.parse(getMeta(this.sql, "id_leaks") ?? "[]") as object[]), { role, version, count: leaked.length, at: now() }].slice(-20)));
+      user = withoutIds(user, cast);
+    }
     const res = await chat(
       llmConfig(this.env),
       {
@@ -1862,6 +1880,13 @@ export class MatchDO extends DurableObject<Env> {
       (u) => this.logUsage(u, o.turnId ?? null),
     );
     return res.text;
+  }
+
+  /** Every character this match has ever known by name, trainers included: for what goes to a model and comes back. */
+  private cast(): { id: string; name: string }[] {
+    const known = this.sql.exec<{ id: string; name: string }>("SELECT substr(key, 6) AS id, value AS name FROM meta WHERE key LIKE 'name:%' ORDER BY rowid").toArray();
+    const trainers = this.sql.exec<{ id: string; name: string }>("SELECT id, json_extract(data_json, '$.name') AS name FROM pk_trainers ORDER BY rowid").toArray();
+    return [...known, ...trainers.filter((t) => t.name && !known.some((k) => k.id === t.id))];
   }
 
   private setting(key: string, fallback: number): number {
@@ -4651,7 +4676,6 @@ export class MatchDO extends DurableObject<Env> {
     this.ensureState(actor);
     const actorState = this.loadState(actor.id);
     const sheet = renderSheet(actor.template, actor.data, actorState, { mode: "full", name: actor.name, concept: actor.concept, verified: actor.verified });
-    const actorHead = `ID ${actor.id}\n`;
     if (estimateTokens(sheet) > BUDGET_P4.sheet) warnings.push(`La scheda di ${actor.name} supera ${BUDGET_P4.sheet} token: sposta dei campi su «retrieval»`);
     const seated: { id: string; name: string }[] = [{ id: actor.id, name: actor.name }];
     const others: string[] = [];
@@ -4666,10 +4690,10 @@ export class MatchDO extends DurableObject<Env> {
         // Narrative turns: every PC in full (the players come third, after scenario and memory).
         if (o.full?.includes(c.id) || wide) {
           const prof = wide ? this.latestProfile(c.id)?.text : undefined;
-          others.push(`ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified })}${prof ? `\nProfilo: ${fitLines(prof.split("\n"), P.profile).text}` : ""}`);
+          others.push(`${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "full", name: c.name, concept: c.concept, verified: c.verified })}${prof ? `\nProfilo: ${fitLines(prof.split("\n"), P.profile).text}` : ""}`);
           continue;
         }
-        const short = `ID ${c.id}\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified })}`;
+        const short = renderSheet(c.template, c.data, this.loadState(c.id), { mode: "short", name: c.name, concept: c.concept, verified: c.verified });
         others.push(fitLines(short.split("\n"), P.otherPc).text);
       } catch {
         /* a character no longer playable is left out */
@@ -4683,7 +4707,7 @@ export class MatchDO extends DurableObject<Env> {
       this.ensureState(c);
       npcs.push({ id: c.id, name: c.name });
       // In the story their skills and character too: without them they were only a name and a job (23/12/2026).
-      const short = `ID ${c.id} — PNG del party, lo interpreti tu\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: wide ? "full" : "short", name: c.name, concept: c.concept, verified: c.verified })}`;
+      const short = `PNG del party, lo interpreti tu\n${renderSheet(c.template, c.data, this.loadState(c.id), { mode: wide ? "full" : "short", name: c.name, concept: c.concept, verified: c.verified })}`;
       npcSheets.push(fitLines(short.split("\n"), P.otherPc).text);
     }
     const presence = renderPresence(world, [...seated.map((x) => ({ name: x.name, npc: false })), ...npcs.map((x) => ({ name: x.name, npc: true }))], actor.name);
@@ -4738,7 +4762,7 @@ export class MatchDO extends DurableObject<Env> {
       block("fronti", o.purpose === "master" ? fitLines(renderFronts(world).split("\n"), P.fronts).text : ""),
       block("regia", o.purpose === "master" ? renderDirection(world) : ""),
       block("preparazione", o.purpose === "master" && prepNow ? fitLines(renderPrepForTurn(prepNow.prep, prepNow.scene, { wide }).split("\n"), P.prep).text : ""),
-      block("scheda_pg_attivo", actorHead + sheet),
+      block("scheda_pg_attivo", sheet),
       block("profilo_pg_attivo", profile),
       block("altri_pg", others.join("\n\n")),
       block("png_party", npcSheets.join("\n\n")),
@@ -4751,7 +4775,7 @@ export class MatchDO extends DurableObject<Env> {
       // What every character the Master plays is after, and is doing now: in every situation (Riccardo, 23/12/2026).
       block("piani_png", o.purpose === "master" ? fitLines(renderNpcPlans(world, npcs.map((x) => x.name), currentTurn, { short: combat || chase, present: [...present, ...this.aroundNames(world), ...((world[COMBAT_KEY] as CombatState | undefined)?.ordine ?? []).map((x) => x.nome)], named: presentNames }).split("\n"), combat || chase ? 1000 : 3500).text : ""),
       block("nemici", renderEnemies(world)),
-      block("stato", fitLines(renderWorld(world, { skipPresence: true }).split("\n"), P.state).text),
+      block("stato", fitLines(renderWorld(worldForModel(world, this.cast()), { skipPresence: true }).split("\n"), P.state).text),
       block("sinossi", fitLines(synopsis.split("\n"), P.synopsis).text),
       block("capitoli_giocati", played),
       block("relazioni", o.purpose === "master" ? relations.text : ""),
@@ -4808,7 +4832,7 @@ export class MatchDO extends DurableObject<Env> {
       .join("\n");
     const trigger = turn.trigger_message_id ? this.sql.exec<MessageRow>("SELECT * FROM messages WHERE id = ?", turn.trigger_message_id).toArray()[0] : undefined;
 
-    // <pg_coinvolti>: the seated PCs with id, name and their dynamic values.
+    // <pg_coinvolti>: the seated PCs with name and their dynamic values.
     const pcs: PlayCharacter[] = [];
     for (const s of this.pcIds().map((character_id) => ({ character_id }))) {
       try {
@@ -4836,14 +4860,14 @@ export class MatchDO extends DurableObject<Env> {
     const pcLines = pcs.map((c) => {
       this.ensureState(c);
       const st = this.loadState(c.id);
-      return `${c.id} = ${c.name}${npcIds.has(c.id) ? " (PNG del party)" : ""}: ${Object.entries(st).map(([k, v]) => `${k} ${String(v)}`).join(", ")}`;
+      return `${c.name}${npcIds.has(c.id) ? " (PNG del party)" : ""}: ${Object.entries(st).map(([k, v]) => `${k} ${String(v)}`).join(", ")}`;
     });
     const world = loadWorld(this.sql);
     const known = this.sql.exec<{ id: string; name: string; aliases_json: string }>("SELECT id, name, aliases_json FROM entities ORDER BY name").toArray();
     const recentFacts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id DESC LIMIT 15").toArray().reverse();
     const user = render([
       block("orologio", readClock(world) ? sayTime(timeOf(readClock(world)!, pcs.map((c) => c.name))) : ""),
-      block("stato", renderWorld(world)),
+      block("stato", renderWorld(worldForModel(world, this.cast()))),
       block("entita_note", known.map((e) => `${e.id}: ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}`).join("\n")),
       block("memoria", recentFacts.map(factLine).join("\n")),
       block("pg_coinvolti", pcLines.join("\n")),
@@ -4917,7 +4941,12 @@ export class MatchDO extends DurableObject<Env> {
   /** Validated output applied in one transaction, every change with its history row (9.1 point 3). */
   private async applyArchive(turnId: number, a: Archive, pcs: PlayCharacter[]): Promise<{ skipped: string[] }> {
     const skipped: string[] = [];
-    const byRef = (ref: string) => pcs.find((p) => p.id === ref || normName(p.name) === normName(ref) || normName(p.name).split(" ").includes(normName(ref)));
+    // By name; an id is taken too (an answer to a prompt of before). Between two, nobody is chosen.
+    const byRef = (ref: string) => {
+      const m = whoIs(asPeople(pcs), ref);
+      if (m.is === "ambiguous") skipped.push(`«${ref}» può essere ${m.ids.map((id) => pcs.find((p) => p.id === id)!.name).join(" o ")}`);
+      return m.is === "known" ? pcs.find((p) => p.id === m.id) : undefined;
+    };
     // In a fight the server rolls every wound: the archivist reads the narration of those same blows, and
     // took them off a second time (live test 14: Jacob 7 → 1 after Silas's 6, already applied).
     const fightTurn = !!loadWorld(this.sql)[COMBAT_KEY] || this.sql
@@ -5040,6 +5069,11 @@ export class MatchDO extends DurableObject<Env> {
         const r = RelationOpSchema.safeParse(raw);
         if (!r.success) {
           skipped.push(`relazione scartata: ${r.error.issues.slice(0, 2).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+          continue;
+        }
+        const nobody = [r.data.da, r.data.verso].find((ref) => !findEntity(this.sql, ref) && ["bad_id", "ambiguous"].includes(whoIs(asPeople(pcs), ref).is));
+        if (nobody) {
+          skipped.push(`relazione scartata: non è chiaro chi sia «${nobody}»`);
           continue;
         }
         // Names, not ids (the bench saved "jessica_brooks"): a PC or entity id becomes its name.
@@ -5562,7 +5596,7 @@ export class MatchDO extends DurableObject<Env> {
       block("sinossi", synopsis),
       block("capitoli_giocati", chaptersPlayed),
       block("fatti", fitLines(facts.map(factLine), B.memory).text),
-      block("stato", renderWorld(world, { skipPresence: false }).split("\n").filter((l) => !l.startsWith(FRONT_PREFIX)).join("\n")),
+      block("stato", renderWorld(worldForModel(world, this.cast()), { skipPresence: false }).split("\n").filter((l) => !l.startsWith(FRONT_PREFIX)).join("\n")),
       block("orologio", readClock(world) ? sayTime(readClock(world)!.ora) : ""),
       block("fronti", renderFronts(world)),
       block("piani_png", renderNpcPlans(world, this.partyNpcIds().map((id) => getMeta(this.sql, `name:${id}`)).filter((n): n is string => !!n), this.lastDoneTurn())),
@@ -5851,7 +5885,7 @@ export class MatchDO extends DurableObject<Env> {
       this.ensureState(c);
       const state = this.loadState(c.id);
       pcs.push([
-        `## ${c.name} (id ${c.id}${npcs.has(c.id) ? ", PNG del party" : ""}${fallen.has(c.id) ? ", MORTO" : ""})`,
+        `## ${c.name}${npcs.has(c.id) ? " (PNG del party)" : ""}${fallen.has(c.id) ? " (MORTO)" : ""}`,
         renderSheet(c.template, c.data, state, { mode: "full", name: c.name, concept: c.concept, verified: c.verified }),
         `<stato> ${JSON.stringify(state)}`,
         `<scheda> ${JSON.stringify(c.data)}`,
@@ -5860,7 +5894,7 @@ export class MatchDO extends DurableObject<Env> {
         ? `${g.key} (lista): campi ${(g.item_fields ?? []).map((f) => f.key).join(", ")}`
         : `${g.key}: ${(g.fields ?? []).map((f) => f.key).join(", ")}`).join("\n"));
     }
-    const world = JSON.stringify(loadWorld(this.sql));
+    const world = JSON.stringify(worldForModel(loadWorld(this.sql), this.cast()));
     const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id DESC LIMIT 80").toArray().reverse();
     const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY kind, name").toArray();
     const rels = this.sql.exec<{ from_name: string; to_name: string; livello: string; impressione: string }>("SELECT from_name, to_name, livello, impressione FROM relations ORDER BY from_name").toArray();
@@ -5904,9 +5938,7 @@ export class MatchDO extends DurableObject<Env> {
       const done: string[] = [];
       const failed = [...parsed.invalid];
       const who = (name: string) => {
-        const r = roster.find((c) => c.id === name || sameName(c.name, name)) ?? roster.find((c) => c.name.toLowerCase().includes(name.toLowerCase()));
-        if (!r) throw new Error(`personaggio non trovato: ${name}`);
-        return r;
+        return meant(roster, name);
       };
       for (const op of parsed.ops) {
         if (op.tipo !== "scheda" && op.tipo !== "scheda_lista") continue;
@@ -5952,7 +5984,7 @@ export class MatchDO extends DurableObject<Env> {
         for (const op of parsed.ops) {
           if (op.tipo === "scheda" || op.tipo === "scheda_lista") continue;
           try {
-            done.push(this.applyGodOp(op, turnId, who, players, undo));
+            done.push(withoutIds(this.applyGodOp(op, turnId, who, players, undo), this.cast()));
           } catch (e) {
             failed.push(`${op.tipo}: ${e instanceof Error ? e.message : String(e)}`);
           }
@@ -6022,9 +6054,7 @@ export class MatchDO extends DurableObject<Env> {
     const ops = (JSON.parse(t.plan_json) as GodOp[]).filter((o) => o.tipo !== "stato_pg" && o.tipo !== "scheda" && o.tipo !== "scheda_lista");
     const roster = await this.godRoster();
     const who = (name: string) => {
-      const r = roster.find((c) => c.id === name || sameName(c.name, name));
-      if (!r) throw new Error(name);
-      return r;
+      return meant(roster, name);
     };
     const undo: GodUndo = { sheets: [], fallen: [], hidden: [], facts: [], relations: [] };
     this.ctx.storage.transactionSync(() => {
@@ -6055,6 +6085,9 @@ export class MatchDO extends DurableObject<Env> {
         return `${c.name}: ${fieldByPath(c.template, op.campo)?.label ?? op.campo} ${String(prev)} → ${String(next)}`;
       }
       case "mondo": {
+        const at = worldFromModel(op.chiave, op.valore, this.cast());
+        op.chiave = at.key;
+        if (op.valore !== undefined) op.valore = at.value;
         if (op.chiave === COMBAT_KEY && op.valore !== undefined && op.valore !== null) {
           const cs = op.valore as Partial<CombatState>;
           if (!Array.isArray(cs.ordine) || !cs.ordine.length || typeof cs.round !== "number") throw new Error("lo scontro ha bisogno di round e ordine");
@@ -6753,6 +6786,7 @@ export class MatchDO extends DurableObject<Env> {
       facts: this.sql.exec("SELECT id, turn_id, text, entities_json, keywords, importance, visibility, retracted, source, created_at, emb IS NOT NULL AS embedded FROM facts ORDER BY id DESC LIMIT 300").toArray(),
       entities: this.sql.exec("SELECT * FROM entities ORDER BY kind, name").toArray(),
       world: loadWorld(this.sql),
+      id_leaks: JSON.parse(getMeta(this.sql, "id_leaks") ?? "[]") as { role: string; version: string; count: number; at: string }[],
       proposals: this.sql.exec("SELECT * FROM sheet_proposals ORDER BY id DESC LIMIT 100").toArray(),
       profiles: this.sql.exec("SELECT p.* FROM character_profiles p WHERE p.id IN (SELECT max(id) FROM character_profiles GROUP BY character_id)").toArray(),
       turns: this.sql.exec("SELECT id, status, mode, actor_character_id, step, error, archive_status, archive_error, started_at, finished_at FROM turns ORDER BY id DESC LIMIT 50").toArray(),

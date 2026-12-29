@@ -97,14 +97,82 @@ function byName(people: Person[], text: string, scene: string[]): Match {
 
 const TOKEN = /[A-Za-z0-9_-]+/g;
 /** The ids of people left in a text for the model: there must be none. */
-export function idsIn(text: string, people: Person[]): string[] {
+export function idsIn(text: string, people: { id: string }[]): string[] {
   const ids = new Set(people.map((p) => p.id));
   return [...new Set((text.match(TOKEN) ?? []).filter((t) => ids.has(t)))];
 }
 /** The last barrier: an id that has got through becomes the name. */
-export function withoutIds(text: string, people: Person[]): string {
+export function withoutIds(text: string, people: { id: string; name: string }[]): string {
   const names = new Map(people.map((p) => [p.id, p.name]));
   return text.replace(TOKEN, (t) => names.get(t) ?? t);
+}
+
+/** World keys kept by character id: `condizioni.<id>`. The model reads and writes `condizioni.ada_ferri`. */
+const BY_ID = new Set(["attacchi", "colpi_subiti", "condizioni", "contrattacco", "cura", "ferita_grave", "incantesimi_noti", "incantesimo", "prova_cos", "punti_magia", "rinuncia_attacco"]);
+/** World values with ids inside: the fight, the chase, who is at something long and who has been asked about it. */
+const WITH_IDS = new Set(["combattimento.stato", "inseguimento.stato", "attivita_in_sospeso"]);
+const BUSY = "impegni";
+
+type Named = { id: string; name: string };
+/** How each one is written in a key; two with the same name are told apart by a number. */
+function keysOf(cast: Named[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const c of cast) {
+    const base = words(c.name).join("_").replace(/[^a-z0-9_]/g, "") || "personaggio";
+    let key = base;
+    for (let n = 2; taken.has(key); n++) key = `${base}_${n}`;
+    taken.add(key);
+    out.set(c.id, key);
+  }
+  return out;
+}
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const nameIn = (o: Record<string, unknown>) => (typeof o.nome === "string" ? o.nome : typeof o.name === "string" ? o.name : undefined);
+
+/** The world as a model may read it: the same, with names where there were ids. */
+export function worldForModel(world: Record<string, unknown>, cast: Named[]): Record<string, unknown> {
+  const names = new Map(cast.map((c) => [c.id, c.name]));
+  const keys = keysOf(cast);
+  const plain = (v: unknown): unknown => {
+    if (typeof v === "string") return names.get(v) ?? v;
+    if (Array.isArray(v)) return v.map(plain);
+    if (!isObject(v)) return v;
+    // Beside a name the id says nothing more.
+    return Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k === "id" && typeof x === "string" && names.has(x) && nameIn(v))).map(([k, x]) => [names.get(k) ?? k, plain(x)]));
+  };
+  return Object.fromEntries(Object.entries(world).map(([k, v]) => {
+    const [group, ...rest] = k.split(".");
+    const key = BY_ID.has(group!) ? keys.get(rest.join(".")) : undefined;
+    return [key ? `${group}.${key}` : k, plain(v)];
+  }));
+}
+
+/** What a model wrote of the world, back to ids. An id is taken too (turns of before). Throws when nobody is meant. */
+export function worldFromModel(key: string, value: unknown, cast: Named[]): { key: string; value: unknown } {
+  const find = (said: string): string | undefined => {
+    const m = whoIs(cast.map((c) => ({ ...c, kind: "character" as const, aliases: [] })), said);
+    return m.is === "known" ? m.id : undefined;
+  };
+  const [group, ...rest] = key.split(".");
+  if (BY_ID.has(group!) && rest.length) {
+    const said = rest.join(".");
+    const id = cast.find((c) => c.id === said)?.id ?? [...keysOf(cast)].find(([, k]) => k === fold(said))?.[0] ?? find(said.replace(/_/g, " "));
+    if (!id) throw new Error(`personaggio non trovato: ${said.replace(/_/g, " ")}`);
+    return { key: `${group}.${id}`, value };
+  }
+  if (key === BUSY && isObject(value)) return { key, value: Object.fromEntries(Object.entries(value).map(([k, v]) => [find(k) ?? k, v])) };
+  if (!WITH_IDS.has(key)) return { key, value };
+  const back = (v: unknown, field = ""): unknown => {
+    if (typeof v === "string") return field === "id" || field === "others" ? find(v) ?? v : v;
+    if (Array.isArray(v)) return v.map((x) => back(x, field));
+    if (!isObject(v)) return v;
+    const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, back(x, k)]));
+    const name = nameIn(out);
+    const id = name && out.id === undefined && out.tipo !== "nemico" ? find(name) : undefined;
+    return id ? { ...out, id } : out;
+  };
+  return { key, value: back(value) };
 }
 
 // ======================= kept in the match =======================
