@@ -423,4 +423,13 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
     lines_json TEXT NOT NULL DEFAULT '[]', choices_json TEXT NOT NULL DEFAULT '[]', offer_json TEXT, start_json TEXT, error TEXT, used_turn INTEGER,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
   `,
+  // v18 — who is who, in both games (match/registry.ts; Riccardo, 29/12/2026): one id for each person, whatever they are
+  // called. A name keeps the turn that taught it, so that undoing the turn takes it back.
+  `
+  CREATE TABLE people (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('character','npc')), turn_id INTEGER, created_at TEXT NOT NULL);
+  CREATE TABLE people_names (
+    id INTEGER PRIMARY KEY, person_id TEXT NOT NULL, name TEXT NOT NULL, main INTEGER NOT NULL DEFAULT 0, turn_id INTEGER, created_at TEXT NOT NULL);
+  CREATE INDEX people_names_by_person ON people_names (person_id, id);
+  CREATE TABLE people_merges (from_id TEXT PRIMARY KEY, into_id TEXT NOT NULL, turn_id INTEGER, created_at TEXT NOT NULL);
+  `,
 ];

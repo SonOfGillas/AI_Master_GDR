@@ -1879,3 +1879,25 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 **Verifiche:** test dell'API e della pagina superati. Dal vivo, con il modello vero e partite inventate: una lettura di un'ora e mezza confermata e portata a termine, un allenamento con esercizi diversi mentre l'altro giocava, separazione, turni alternati e ricongiungimento in Pokérole, alternanza in Call of Cthulhu.
 
 **Non visto dal vivo, ma coperto dai test:** il recupero di un aggancio perso e la decisione dell'admin.
+
+## ID stabili per le persone, in entrambi i giochi
+
+**Stato:** fase 1 fatta in locale, da pubblicare insieme alle prossime. Il gioco non cambia: il registro c'è, ma nessuno lo usa ancora.
+
+**Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
+
+### Fase 1: registro e traduttore
+
+- Nuovo modulo `match/registry.ts` e tabelle `people`, `people_names`, `people_merges` (migrazione 18). Personaggi, PNG del party e allenatori tengono il loro ID; gli altri ricevono `npc_1`, `npc_2`…
+- Un nome si riconosce intero, senza soprannome o titolo, con nome e cognome, o da una sola parola se indica una sola persona. Se è ambiguo il server non indovina e dice perché. I nomi generici («l'uomo») valgono solo per chi è in scena.
+- Uno sconosciuto che riceve un nome tiene il suo ID, e il vecchio nome diventa un alias. Due voci della stessa persona si uniscono. L'annulla toglie nomi, unioni e persone nate in quel turno.
+- Un ID scritto male non crea mai una persona nuova. Due funzioni trovano e tolgono gli ID da un testo per il modello: si collegano alle chiamate nella fase 2.
+
+### Fasi seguenti
+
+2. Via gli ID casuali che il modello di Call of Cthulhu vede già (`pg_id` dell'archivista, `ID` nelle schede, `condizioni.<id>` nello stato), con la tabella dei token e prove con il modello vero.
+3. Rapporto di conversione in sola lettura, per l'admin.
+4. Call of Cthulhu, stato della partita, con la conversione e il God mode.
+5. Call of Cthulhu, scontri e inseguimenti. Si pubblica insieme alla 4.
+6. Pokérole, con la conversione delle copie per l'annulla.
+7. Pulizia dei vecchi confronti tra nomi, dopo conferma, e nomi rivelati in Pokérole.
