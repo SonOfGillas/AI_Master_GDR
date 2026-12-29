@@ -70,7 +70,7 @@ import type { Level } from "../dice/d100";
 import { parseGod, type GodOp } from "../match/god";
 import { conversionReport } from "../match/conversion";
 import { idsIn, loadPeople, whoIs, withoutIds, worldForModel, worldFromModel } from "../match/registry";
-import { cureSkill, patientOf } from "../match/cures";
+import { cureSkill, isRescue, patientOf } from "../match/cures";
 import { applyDefenses, asEnemy, specialsOf, damageTags, enemyKey, enemyState, vitalPct, hpField, hpMax, mpField, renderEnemies, sanField, woundOutcome, type Enemy } from "../match/wounds";
 import { baseSkills, baseValue, findCatalogSkill, skillOnSheet, tableRow, type RollableCatalog, type RollableTable } from "../sheets/rollables";
 import { fieldByPath, findRollable, initialState, resolveRef, slug, validateStateValue, type Rollable, type StateMap } from "../sheets/template";
@@ -3196,16 +3196,28 @@ export class MatchDO extends DurableObject<Env> {
     }
   }
 
-  /** A First Aid or Medicine roll in the plan without its "cure" (cures.ts): the patient is found, and the roll heals. */
+  /** A First Aid or Medicine roll in the plan without its "cure" (cures.ts), or another check to rescue the dying: the patient is found, and the roll heals. */
   private async forgottenCures(plan: TurnPlan, ctx: { seated: { id: string; name: string }[]; npcs: { id: string; name: string }[] }, outcomes: CheckOutcomes, turnId: number, diceLines: string[]) {
     const party = [...ctx.seated, ...ctx.npcs];
     const forgot = (healer: { name: string }) => !plan.cure.some((x) => findByName(party, x.chi)?.name === healer.name);
     for (const q of plan.richieste_tiro) {
-      const skill = cureSkill(parseCheckWords(q.prova).query);
-      const pc = skill && findByName(ctx.seated, q.chi);
-      if (!skill || !pc || !forgot(pc)) continue;
+      const check = parseCheckWords(q.prova);
+      const asked = cureSkill(check.query);
+      const rescue = !asked && isRescue(q.scopo ?? "");
+      const pc = asked || rescue ? findByName(ctx.seated, q.chi) : undefined;
+      if (!pc || !forgot(pc)) continue;
       const said = this.sql.exec<{ content: string }>("SELECT content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id = ? ORDER BY id", turnId, pc.id).toArray().map((x) => x.content);
       const patient = await this.patientFor(pc, [[q.scopo, q.se_riesce, q.se_fallisce, q.scoperta].filter(Boolean).join("\n"), said.join("\n")], party);
+      if (rescue) {
+        // Only for the dying, whom nothing but First Aid saves, and only if the healer can roll it.
+        const id = patient && findByName(party, patient)?.id;
+        if (!id || (loadWorld(this.sql)[`condizioni.${id}`] as { stato?: string } | undefined)?.stato !== DYING) continue;
+        const c = await this.playable(pc.id);
+        const state = this.loadState(c.id);
+        if (!findRollable(c.template, c.data, state, "First Aid") && !(await this.fromCatalog(c, state, "First Aid"))) continue;
+        q.prova = ["First Aid", check.difficulty === "regular" ? "" : DIFFICULTY_IT[check.difficulty], check.bonus ? `bonus ${check.bonus}` : "", check.penalty ? `penalità ${check.penalty}` : ""].filter(Boolean).join(" ");
+      }
+      const skill = asked ?? "First Aid";
       const key = `cura.${pc.id}`;
       // In doubt nobody, and not the patient of an earlier roll never made either.
       if (patient || loadWorld(this.sql)[key]) setWorld(this.sql, key, patient ? { paziente: patient, abilita: skill } : null, turnId, "archivist");

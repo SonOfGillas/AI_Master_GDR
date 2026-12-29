@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cureSkill, patientOf, type Patient } from "../src/match/cures";
+import { cureSkill, isRescue, patientOf, type Patient } from "../src/match/cures";
 
 const p = (name: string, dying = false, wounded = dying): Patient => ({ name, dying, wounded });
 
@@ -9,6 +9,17 @@ describe("who is treated by a First Aid roll without `cure`", () => {
     expect(cureSkill("Pronto Soccorso (base 30)")).toBe("First Aid");
     expect(cureSkill("Medicina")).toBe("Medicine");
     for (const x of ["DEX", "Fortuna", "Natura", ""]) expect(cureSkill(x)).toBeUndefined();
+  });
+
+  it("a rescue is told by what the roll is for", () => {
+    for (const x of [
+      "per fermare l'emorragia di Bruno con una medicazione d'emergenza", "per tamponare la ferita di Bruno e fermare l'emorragia con quello che hai addosso",
+      "per fermare il sangue", "per fermare l’emorragia", "per stabilizzare Bruno", "per stabilizzarlo", "per fasciargli il fianco", "per medicare Bruno",
+    ]) expect(isRescue(x), x).toBe(true);
+    for (const x of [
+      "", "per raggiungere Bruno tra le macerie", "per trascinare Bruno al riparo", "per trovare delle bende nella borsa", "per cercare di che fasciare Bruno",
+      "per capire quanto è grave la ferita di Bruno", "per calmare Bruno", "per fermare il guardiano", "per chiudere la porta", "per prendere le medicine",
+    ]) expect(isRescue(x), x).toBe(false);
   });
 
   it("the wounded one who is named, in the roll before the player's words", () => {

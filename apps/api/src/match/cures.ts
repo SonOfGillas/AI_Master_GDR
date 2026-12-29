@@ -16,6 +16,14 @@ export function cureSkill(check: string): "First Aid" | "Medicine" | undefined {
 const TREATS = "(?:fasci|medic|cur(?!v|o d)|bend|tampon|ricuc|disinfett)";
 const ONESELF = new RegExp(`\\bmi ${TREATS}|\\b${TREATS}\\p{L}*[ae]r[ms]i\\b`, "iu");
 
+// What a roll is for: closing the wound itself. Verbs only: "per trovare delle bende" is a search.
+const RESCUE = /\b(?:ferm|arrest|blocc|fren|rallent|tampon|chiud|comprim|prem)[ae]r\p{L}*\s+(?:\p{L}+['’]?\s*){0,3}?(?:emorragi|sangu|ferit[ae]\b)|\b(?:tampon|stabilizz|fasci|medic|bend|rianim)ar\p{L}+/iu;
+/** Something else comes first: getting there, moving the patient, finding the bandages, understanding how bad it is. */
+const BEFORE = /\b(?:raggiunger|arrivar|avvicinar|trascinar|spostar|portar|sollevar|trovar|cercar|prender|recuperar|capir|valutar)\p{L}*/iu;
+
+/** A roll whose purpose is First Aid, whatever check it asks for (DEX or Luck in 9 answers out of 19, 29/12/2026). */
+export const isRescue = (purpose: string) => RESCUE.test(purpose) && !BEFORE.test(purpose);
+
 export interface Patient { name: string; wounded: boolean; dying: boolean }
 
 /**

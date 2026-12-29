@@ -1939,4 +1939,13 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 - Se chi cura non ha l'abilità nella scheda, la cura in attesa si risolve solo con il tiro di quell'abilità, non più con un tiro qualsiasi.
 - Nessun prompt e nessuna chiamata cambiano.
 
-**Resta fuori:** se il modello chiede un'altra prova (DEX, Fortuna) al posto di First Aid, il server non la corregge.
+### La prova sbagliata
+
+**Stato:** fatto e provato con i test, in locale, da pubblicare.
+
+- Nelle 19 risposte vere già raccolte (un solo caso, chi soccorre non ha First Aid nella scheda) il modello chiedeva DEX 6 volte e Fortuna 3. Lo scopo del tiro diceva sempre che era un soccorso.
+- Se lo scopo è fermare il sangue, tamponare, fasciare, medicare o stabilizzare, e il paziente è morente, il server chiede First Aid al posto dell'altra prova e poi applica la cura. Difficoltà, bonus e penalità restano.
+- Resta com'è un tiro per raggiungere o spostare il ferito, per cercare le bende o per capire quanto è grave, e ogni tiro se chi soccorre non può tirare First Aid né dalla scheda né dal catalogo.
+- Nessun prompt e nessuna chiamata cambiano.
+
+**Resta fuori:** uno scopo scritto con parole molto diverse, e la prova sbagliata di un PNG del party. Se in partita capita, il passo seguente è dare al modello la regola «FERITI E MORENTI» quando qualcuno è morente.

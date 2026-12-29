@@ -1572,6 +1572,42 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
     expect((await world())[`condizioni.${ada}`]).toMatchObject({ stato: "stabilizzato" });
   });
 
+  it("outside a fight: DEX or Luck asked to stop the bleeding of the dying becomes First Aid; other rolls stay", async () => {
+    const { m, ada, stub } = await setup("always");
+    const hurt = (v: number) => ({ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: v, condizione: "sempre", motivo: "crollo" });
+    const asks = (prova: string, scopo: string) => ({ ...PLAN, richieste_tiro: [{ chi: "Bruno Neri", prova, scopo, se_riesce: "Ada respira meglio", se_fallisce: "Ada peggiora" }] });
+    const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+    let plan: Record<string, unknown> = { ...PLAN, richieste_tiro: [], effetti: [hurt(-10)] };
+    mockLlm({ planner: () => plan, archivist: quiet });
+    const world = async () => (await call("GET", `/admin/matches/${m}/memory`)).data.world;
+    const asked = async () => (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1).meta.roll_requests.filter((x: { character_name: string }) => x.character_name === "Bruno Neri").map((x: { args: string }) => x.args);
+    await say(m, "Resto ferma sotto la trave");
+    await drainJobs(stub);
+    // Wounded, not dying: the Master's check stays.
+    plan = asks("DEX", "per fasciare la ferita di Ada");
+    await say(m, "Fascio la ferita di Ada", KEY_B);
+    await drainJobs(stub);
+    expect(await asked()).toEqual(["DEX"]);
+    plan = { ...PLAN, richieste_tiro: [], effetti: [hurt(-1)] };
+    await say(m, "Non mi muovo");
+    await drainJobs(stub);
+    expect((await world())[`condizioni.${ada}`]).toMatchObject({ stato: "morente" });
+    plan = asks("DEX", "per raggiungere Ada tra le macerie");
+    await say(m, "Corro da Ada", KEY_B);
+    await drainJobs(stub);
+    expect(await asked()).toEqual(["DEX"]);
+    plan = asks("Fortuna difficile", "per fermare l'emorragia di Ada con quello che hai addosso");
+    await say(m, "Le premo la giacca sul fianco", KEY_B);
+    await drainJobs(stub);
+    expect(await asked()).toEqual(["First Aid difficile"]);
+    await runInDurableObject(stub, async (i: MatchDO) => { i.rng = scriptedRng([1, 3]); });
+    plan = { ...PLAN, richieste_tiro: [] };
+    const r = await say(m, "/roll First Aid difficile", KEY_B);
+    if (r.data.messages[0].roll.status === "pending") await call("POST", `/matches/${m}/rolls/${r.data.messages[0].roll.id}`, { choice: "accept" }, as(KEY_B));
+    await drainJobs(stub);
+    expect((await world())[`condizioni.${ada}`]).toMatchObject({ stato: "stabilizzato" });
+  });
+
   it("outside a fight: a party NPC's First Aid check without `cure` heals once, and in doubt nobody", async () => {
     const { m, ada, bruno, stub } = await setup("always");
     await call("POST", `/matches/${m}/seats/${bruno}/release`, undefined, as(KEY_B));
