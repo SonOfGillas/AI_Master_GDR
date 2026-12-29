@@ -1884,7 +1884,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** fasi 1, 2 e 3 fatte. API pubblicata il 29/12/2026 (versione `a0b655ba`).
+**Stato:** fasi 1, 2 e 3 fatte. API pubblicata il 29/12/2026 (versioni `a0b655ba` e, con le descrizioni corrette, `fdf20a4f`).
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1920,7 +1920,7 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 - Legge anche la storia delle modifiche e, in Pokérole, le copie per l'annulla. Prima i nomi più completi, così «Neri» trova «Bruno Neri». Le specie e i soprannomi dei Pokémon restano fuori.
 - Non scrive niente: i test confrontano la partita prima e dopo. Nessuna chiamata al modello. Non c'è ancora una pagina: è solo una risposta dell'API.
 - Letti i rapporti delle tre partite in produzione: personaggi tutti riconosciuti, nessun ID perso, nessuna copia illeggibile. Due PNG chiamati solo con una descrizione venivano però scambiati.
-- Corretto dopo la lettura: una descrizione («Pescatore con la barba rossa sul molo») vale solo intera, articoli a parte. Se somiglia a un'altra restano due persone, segnalate in `may_be`. Il rapporto riconosce anche gli identificativi delle schede scritti al posto del nome, e lascia stare luoghi e oggetti che hanno una scheda. Da pubblicare.
+- Corretto dopo la lettura: una descrizione («Pescatore con la barba rossa sul molo») vale solo intera, articoli a parte. Se somiglia a un'altra restano due persone, segnalate in `may_be`. Il rapporto riconosce anche gli identificativi delle schede scritti al posto del nome, e lascia stare luoghi e oggetti che hanno una scheda.
 
 ### Fasi seguenti
 
@@ -1943,7 +1943,7 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 
 ### La prova sbagliata
 
-**Stato:** fatto e provato con i test, in locale, da pubblicare.
+**Stato:** fatto e provato con i test. API pubblicata il 29/12/2026 (versione `fdf20a4f`).
 
 - Nelle 19 risposte vere già raccolte (un solo caso, chi soccorre non ha First Aid nella scheda) il modello chiedeva DEX 6 volte e Fortuna 3. Lo scopo del tiro diceva sempre che era un soccorso.
 - Se lo scopo è fermare il sangue, tamponare, fasciare, medicare o stabilizzare, e il paziente è morente, il server chiede First Aid al posto dell'altra prova e poi applica la cura. Difficoltà, bonus e penalità restano.
