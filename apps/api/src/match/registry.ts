@@ -25,10 +25,17 @@ const LINKS = new Set(["di", "del", "dello", "della", "dell", "dei", "degli", "d
 const TITLES = new Set(["dott", "dottor", "dottore", "dottoressa", "dr", "doctor", "prof", "professor", "professore", "professoressa", "signor", "signore", "signora", "signorina", "sig", "mister", "mr", "mrs", "miss", "padre", "suor", "don", "capitano", "ispettore", "sergente"]);
 /** What anybody may be called: it says nothing of who they are. */
 const ANYONE = new Set(["uomo", "donna", "ragazzo", "ragazza", "bambino", "bambina", "vecchio", "vecchia", "anziano", "anziana", "giovane", "tizio", "tizia", "persona", "figura", "sconosciuto", "sconosciuta", "cultista", "guardia", "agente", "poliziotto", "cameriere", "cameriera", "barista", "marinaio", "medico", "infermiera", "allenatore", "allenatrice", "avversario", "nemico", "png"]);
+/** What somebody does: with a "di" or a "del" after it, it is not a name ("Tassista di Borgo Nero"). */
+const TRADES = new Set(["autista", "tassista", "bibliotecario", "bibliotecaria", "bigliettaio", "bottegaio", "bottegaia", "custode", "direttore", "direttrice", "fabbro", "fattorino", "giornalista", "guardiano", "guardiana", "impiegato", "impiegata", "infermiere", "inserviente", "negoziante", "oste", "ostessa", "paziente", "pescatore", "portiere", "postino", "postina", "redattore", "segretario", "segretaria", "sorvegliante", "testimone", "venditore", "venditrice", "visitatore", "visitatrice"]);
+/** Small words that are part of a surname. */
+const PARTICLES = new Set(["de", "du", "van", "von", "der", "den", "la", "y"]);
 const isNumber = (w: string) => /^\p{N}+$/u.test(w);
 
+/** As written, capitals and all, without what is in quotes or brackets or after a comma. */
+const plainWords = (name: string) => name.replace(QUOTED, " ").replace(/\([^)]*\)?/g, " ").split(",")[0]!.match(/[\p{L}\p{N}]+/gu) ?? [];
+
 /** One way of being called, taken apart. */
-interface Called { whole: string; bare: string; nicknames: string[]; words: string[]; numbers: string; /** Says who they are, not only what. */ own: boolean; linked: boolean }
+interface Called { whole: string; bare: string; nicknames: string[]; words: string[]; numbers: string; /** Says who they are, not only what. */ own: boolean; linked: boolean; /** Not a name but how they look or what they do: "Pescatore con la barba rossa". */ described: boolean }
 function takeApart(name: string): Called {
   const whole = words(name).filter((w) => !ARTICLES.has(w));
   // "Orsola, la guardiana", "Bruno Neri (il fabbro)": what comes after is about them, it is not their name.
@@ -41,6 +48,8 @@ function takeApart(name: string): Called {
     words: main, numbers: main.filter(isNumber).join(" "),
     own: (main.length ? main : whole).some((w) => !ANYONE.has(w) && !TITLES.has(w) && !LINKS.has(w) && !isNumber(w)),
     linked: short.some((w) => LINKS.has(w)),
+    described: plainWords(name).some((w) => /^\p{Ll}/u.test(w) && ![LINKS, ARTICLES, TITLES, PARTICLES].some((s) => s.has(fold(w))))
+      || (short.some((w) => LINKS.has(w)) && (ANYONE.has(main[0] ?? "") || TRADES.has(main[0] ?? ""))),
   };
 }
 
@@ -77,7 +86,9 @@ export function whoIs(people: Person[], said: string, scene: string[] = []): Mat
 function byName(people: Person[], text: string, scene: string[]): Match {
   const s = takeApart(text);
   if (!s.whole) return { is: "unknown" };
-  const known = people.map((p) => ({ id: p.id, here: scene.includes(p.id), names: [p.name, ...p.aliases].map(takeApart) }));
+  const known = people.map((p) => ({ id: p.id, here: scene.includes(p.id), names: [p.name, ...p.aliases].map(takeApart)
+    // A player may write their own name all in small letters: a character always has a name.
+    .map((n) => (p.kind === "character" ? { ...n, described: false } : n)) }));
   const settle = (hits: typeof known): Match | null => {
     if (!hits.length) return null;
     const near = hits.filter((h) => h.here);
@@ -86,17 +97,20 @@ function byName(people: Person[], text: string, scene: string[]): Match {
   };
   // "Un uomo" of ten turns ago is not this one: a name that anybody has counts only for who is here.
   const among = s.own ? known : known.filter((k) => k.here);
-  for (const test of SURE) {
-    const m = settle(among.filter((k) => k.names.some((n) => test(s, n))));
+  for (const [i, test] of SURE.entries()) {
+    // A description holds only whole: "Pescatore con la barba rossa (il fratello)" is not the one on the pier.
+    const m = settle(among.filter((k) => k.names.some((n) => (i === 0 || !n.described) && test(s, n))));
     if (m) return m;
   }
   const part = among.filter((k) => k.names.some((n) => inside(s, n)));
   // "Il cultista", with "Cultista 1" here: it may be them, or another one.
   if (!s.own) return part.length ? { is: "ambiguous", ids: part.map((k) => k.id) } : { is: "unknown" };
-  const m = settle(part);
+  const m = settle(part.filter((k) => k.names.some((n) => !n.described && inside(s, n))));
   if (m) return m;
   // Said in more words than they are known by: "Bruno Neri" may be the "Neri" who is here, not one met long ago.
-  return settle(among.filter((k) => k.here && k.names.some((n) => n.own && n.numbers === s.numbers && inside(n, s)))) ?? { is: "unknown" };
+  return settle(among.filter((k) => k.here && k.names.some((n) => n.own && !n.described && n.numbers === s.numbers && inside(n, s))))
+    // "La donna con lo scialle", with "Donna con lo scialle verde" here: it may be them, or another one.
+    ?? (part.some((k) => k.here) ? { is: "ambiguous", ids: part.filter((k) => k.here).map((k) => k.id) } : { is: "unknown" });
 }
 
 // ======================= what goes to the model =======================

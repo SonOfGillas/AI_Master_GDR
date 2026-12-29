@@ -1918,7 +1918,8 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 - `GET /admin/matches/:id/people` (`match/conversion.ts`), nei due giochi: chi diventerebbe chi, con i nomi e dove compaiono; i nomi dubbi, che restano persone a parte; i nomi generici, senza ID; le voci doppie da unire; gli ID di nessuno; le copie per l'annulla illeggibili.
 - Legge anche la storia delle modifiche e, in Pokérole, le copie per l'annulla. Prima i nomi più completi, così «Neri» trova «Bruno Neri». Le specie e i soprannomi dei Pokémon restano fuori.
 - Non scrive niente: i test confrontano la partita prima e dopo. Nessuna chiamata al modello. Non c'è ancora una pagina: è solo una risposta dell'API.
-- Da fare: leggere il rapporto delle partite vere, prima della fase 4.
+- Letti i rapporti delle tre partite in produzione: personaggi tutti riconosciuti, nessun ID perso, nessuna copia illeggibile. Due PNG chiamati solo con una descrizione venivano però scambiati.
+- Corretto dopo la lettura: una descrizione («Pescatore con la barba rossa sul molo») vale solo intera, articoli a parte. Se somiglia a un'altra restano due persone, segnalate in `may_be`. Il rapporto riconosce anche gli identificativi delle schede scritti al posto del nome, e lascia stare luoghi e oggetti che hanno una scheda. Da pubblicare.
 
 ### Fasi seguenti
 

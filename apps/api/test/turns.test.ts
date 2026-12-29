@@ -2033,6 +2033,23 @@ describe("what moving to ids would do (match/conversion.ts)", () => {
     expect(d.unreadable).toHaveLength(1);
   });
 
+  it("keeps descriptions apart, and knows a card by its id", async () => {
+    const { m, stub } = await setup();
+    await runInDurableObject(stub, async (_i: unknown, s: DurableObjectState) => {
+      const sql = s.storage.sql;
+      for (const n of ["Pescatore con la barba rossa sul molo", "Pescatore con la barba rossa (fratello)"]) setWorld(sql, `piani_png.${n.toLowerCase().replace(/\W+/g, "_")}`, { nome: n }, null, "admin");
+      sql.exec("INSERT INTO entities (id, kind, name, aliases_json, card, visibility) VALUES ('sorvegliante_via_lunga', 'npc', 'Donna con lo scialle verde', '[]', '', 'party'), ('via_lunga', 'place', 'Via Lunga', '[]', '', 'party')");
+      sql.exec("INSERT INTO facts (text, entities_json, importance, visibility, created_at) VALUES ('x', '[\"sorvegliante_via_lunga\",\"Via Lunga\",\"via_lunga\"]', 3, 'party', '')");
+    });
+    const d = (await call("GET", `/admin/matches/${m}/people`)).data;
+    const npcs = d.people.filter((p: any) => p.kind === "npc");
+    expect(npcs.map((p: any) => p.name).sort()).toEqual(["Donna con lo scialle verde", "Pescatore con la barba rossa (fratello)", "Pescatore con la barba rossa sul molo"]);
+    expect(npcs.find((p: any) => p.name === "Donna con lo scialle verde")).toMatchObject({ aliases: [], where: { schede: 1, fatti: 1 } });
+    expect(npcs.find((p: any) => p.name.includes("fratello")).may_be.length + npcs.find((p: any) => p.name.includes("molo")).may_be.length).toBe(1);
+    expect(d.clashes).toEqual([]);
+    expect(d.left_alone.sort()).toEqual(["Via Lunga", "via_lunga"]);
+  });
+
   it("is for the admin alone", async () => {
     const { m } = await setup();
     expect((await call("GET", `/admin/matches/${m}/people`, undefined, as(KEY_A))).status).toBe(401);

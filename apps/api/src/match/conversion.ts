@@ -116,6 +116,10 @@ interface Cards { id: string; name: string; aliases: string[] }
 function readMatch(sql: SqlStorage, pokerole: boolean) {
   const found: Mention[] = [];
   const cards: Cards[] = [];
+  /** The people's cards by their own id: the archivist wrote those too, in place of a name. */
+  const byCard = new Map<string, string>();
+  /** Places, things and factions with a card. */
+  const things = new Set<string>();
   const unreadable: string[] = [];
   const read = { mentions: 0, history_rows: 0, snapshots: 0 };
   const adder = (past: boolean): Add => (group, said, o = {}) => {
@@ -153,8 +157,13 @@ function readMatch(sql: SqlStorage, pokerole: boolean) {
     for (const text of [h.old_json, h.new_json]) if (text !== null) edge(object(parse(`relation_history ${h.id}`, text)), old);
   }
 
+  const now = new Set<string>();
   const card = (e: Record<string, unknown>, id: string, aliases: unknown, to: Add) => {
-    if (e.kind !== "npc" || typeof e.name !== "string") return;
+    if (typeof e.name !== "string") return;
+    if (e.kind !== "npc") return void [id, e.name].forEach((x) => things.add(howNamed(x).whole));
+    // The card of now comes first; of those gone, the last one.
+    if (to === add || !now.has(id)) byCard.set(id, e.name);
+    if (to === add) now.add(id);
     to("schede", e.name, { slot: id });
     cards.push({ id, name: e.name, aliases: list(aliases).filter((x): x is string => typeof x === "string" && !!x.trim()) });
   };
@@ -189,7 +198,8 @@ function readMatch(sql: SqlStorage, pokerole: boolean) {
     }
   }
   read.mentions = found.length;
-  return { found, cards, unreadable: [...new Set(unreadable)], read, own };
+  for (const m of found) if (m.as !== "id" && m.said.includes("_")) m.said = byCard.get(m.said) ?? m.said;
+  return { things, found, cards, unreadable: [...new Set(unreadable)], read, own };
 }
 
 // ======================= who is whom =======================
@@ -206,7 +216,7 @@ const count = (where: Record<string, number>, m: Mention) => {
  * The fuller name comes first: "Bruno Neri" is somebody, and then "Neri" is him; the other way round they would be two.
  */
 export async function conversionReport(sql: SqlStorage, cast: { id: string; name: string }[], game: ConversionReport["game"], notPeople: (names: string[]) => Promise<boolean[]> = async (n) => n.map(() => false)): Promise<ConversionReport> {
-  const { found, cards, unreadable, read, own } = readMatch(sql, game === "pokerole3");
+  const { things, found, cards, unreadable, read, own } = readMatch(sql, game === "pokerole3");
   const people: Person[] = cast.map((c) => ({ id: c.id, kind: "character", name: c.name, aliases: [] }));
   const info = new Map(people.map((p) => [p.id, { where: {} as Record<string, number>, now: true, may_be: [] as string[] }]));
   const generic = new Map<string, { name: string; where: Record<string, number> }>();
@@ -224,6 +234,11 @@ export async function conversionReport(sql: SqlStorage, cast: { id: string; name
     people.push({ id, kind: "npc", name, aliases: [] });
     info.set(id, { where: {}, now: false, may_be });
     return id;
+  };
+  /** A description that looks like another one: worth a look, never joined. */
+  const mayBe = (is: ReturnType<typeof whoIs>, said: string, among: Person[]) => {
+    const m = is.is === "unknown" && howNamed(said).own ? whoIs(among, said, among.map((p) => p.id)) : is;
+    return m.is === "ambiguous" ? m.ids.map(nameOf) : m.is === "known" ? [nameOf(m.id)] : [];
   };
   const lose = (m: Mention) => count(lost.get(m.said) ?? lost.set(m.said, {}).get(m.said)!, m);
   const seen = (id: string, m: Mention) => {
@@ -256,6 +271,10 @@ export async function conversionReport(sql: SqlStorage, cast: { id: string; name
   const rank = (m: Mention) => (m.as === "perhaps" ? 2 : m.enemy || howNamed(m.said).own ? 0 : 1);
   const order = found.filter((x) => x.as !== "id").map((m, i) => ({ m, i, how: howNamed(m.said) })).sort((a, b) => rank(a.m) - rank(b.m) || b.how.words - a.how.words || a.i - b.i);
   for (const { m, how } of order) {
+    if (m.as === "perhaps" && things.has(how.whole)) {
+      alone.add(m.said);
+      continue;
+    }
     if (beasts.has(m.said) && !cast.some((c) => c.name === m.said)) {
       alone.add(m.said);
       continue;
@@ -270,7 +289,7 @@ export async function conversionReport(sql: SqlStorage, cast: { id: string; name
     else if (!how.own && !m.enemy) count((generic.get(how.whole) ?? generic.set(how.whole, { name: m.said, where: {} }).get(how.whole)!).where, m);
     else {
       const double = m.enemy ? cast.find((c) => howNamed(c.name).whole === how.whole) : undefined;
-      const id = born(m.said, double ? [double.name] : is.is === "ambiguous" ? is.ids.map(nameOf) : []);
+      const id = born(m.said, double ? [double.name] : mayBe(is, m.said, among));
       if (double) doubles.add(id);
       seen(id, m);
     }

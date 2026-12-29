@@ -25,6 +25,17 @@ describe("who is meant by a name", () => {
     expect(whoIs(people, "")).toEqual({ is: "unknown" });
   });
 
+  it("takes a description only whole, and says so when it may be somebody who is here", () => {
+    const seen = [npc("gate", "Pescatore con la barba rossa sul molo"), npc("taxi", "Tassista di Borgo Nero"), npc("watch", "sorvegliante_via_lunga"), npc("thin", "Donna alta magra"), npc("vito", "Vito, inserviente"), npc("rossi", "Agente Rossi"), npc("luca", "Maria de Luca")];
+    for (const n of ["Pescatore con la barba rossa (fratello)", "Pescatore con la barba rossa", "Via Lunga", "Borgo Nero", "Donna bassa magra", "Tassista"]) expect(whoIs(seen, n), n).toEqual({ is: "unknown" });
+    expect(whoIs(seen, "il pescatore con la barba rossa sul molo")).toEqual(known("gate"));
+    expect(whoIs(seen, "Pescatore con la barba rossa", ["gate"])).toEqual({ is: "ambiguous", ids: ["gate"] });
+    // Names, even with a trade or a small word beside.
+    for (const [n, id] of [["Vito", "vito"], ["Rossi", "rossi"], ["De Luca", "luca"], ["Maria", "luca"]]) expect(whoIs(seen, n!), n).toEqual(known(id!));
+    // A player's own name, written in small letters.
+    expect(whoIs([{ id: "a", kind: "character", name: "ada ferri", aliases: [] }], "Ada")).toEqual(known("a"));
+  });
+
   it("does not guess between two, unless only one is here", () => {
     const two = [npc("b", "Bruno Neri"), npc("c", "Carla Neri")];
     expect(whoIs(two, "Neri")).toEqual({ is: "ambiguous", ids: ["b", "c"] });
