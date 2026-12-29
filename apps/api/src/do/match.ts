@@ -1187,6 +1187,8 @@ export class MatchDO extends DurableObject<Env> {
     }
     const taken = mode === "narrative" ? this.busyNow(c.id) : undefined;
     if (taken) throw new Error(`not_your_turn: ${c.name} ha ancora da fare (${taken.what || "un'attività lunga"}) fino a ${sayTime(taken.until)}. Se vuoi, puoi smettere prima.`);
+    const stage = mode === "narrative" ? this.offStage(c.id) : null;
+    if (stage) throw new Error(`not_your_turn: adesso è in scena l'altro gruppo (${stage.join(", ")}). Puoi scrivere fuori gioco.`);
     if (mode === "narrative" && this.sql.exec("SELECT 1 FROM entries WHERE character_id = ? AND status = 'pending'", c.id).toArray().length) {
       throw new Error("entry_pending: il Master sta preparando il tuo ingresso nella storia");
     }
@@ -2005,6 +2007,23 @@ export class MatchDO extends DurableObject<Env> {
     return parties.filter((_, i) => next === String(i));
   }
 
+  /**
+   * Who is on stage while this PC's group is not (Riccardo, 29/12/2026: the others may only write out of game);
+   * null = they may play. In a fight or a chase the scene is of the group that is in it.
+   */
+  private offStage(id: string, world = loadWorld(this.sql)): string[] | null {
+    const parties = this.storyBegun() ? this.parties(world) : [];
+    if (parties.length < 2 || !parties.some((g) => g.includes(id))) return null;
+    let on: string[][];
+    if (this.gathering()) on = this.withWord(parties);
+    else {
+      const order = ((world[COMBAT_KEY] ?? world[CHASE_KEY]) as { ordine?: { nome: string; tipo: string }[] }).ordine ?? [];
+      const inIt = (x: string) => order.some((o) => o.tipo === "pg" && sameName(o.nome, this.characterName(x) ?? ""));
+      on = parties.filter((g) => g.some(inIt));
+    }
+    return !on.length || on.some((g) => g.includes(id)) ? null : [...new Set(on.flat())].map((x) => this.characterName(x) ?? "?");
+  }
+
   /** The word has passed: a group that had already said everything gets its answer. */
   private playWaiting() {
     if (this.runningTurn() || !this.gathering()) return;
@@ -2250,7 +2269,7 @@ export class MatchDO extends DurableObject<Env> {
       const group = this.groupOf(id, world);
       for (const g of group) seen.add(g);
       const names = group.map(name);
-      groups.push({ place: where(id), time: at(names), who: names, busy: null, playing: running ? group.includes(running.actor_character_id) : fight ? group.some((x) => this.awaitedPcIds().includes(x)) : word.some((g) => g.includes(id)) || this.roundOf(group).asked, ...(!running && !fight && !word.some((g) => g.includes(id)) ? { next: false } : {}) });
+      groups.push({ place: where(id), time: at(names), who: names, busy: null, playing: running ? group.includes(running.actor_character_id) : fight ? group.some((x) => this.awaitedPcIds().includes(x)) : word.some((g) => g.includes(id)) || this.roundOf(group).asked, ...(!running && this.offStage(id, world) ? { next: false } : {}) });
     }
     for (const id of this.playingPcIds()) {
       const b = this.busyNow(id);

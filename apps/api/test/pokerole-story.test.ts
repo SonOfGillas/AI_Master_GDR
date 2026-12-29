@@ -1483,16 +1483,22 @@ describe("growing in a match", () => {
     expect(planner()).toContain("- Bruno Neri (La grotta delle lampade): per loro sono le");
     expect(v.scene.hour).not.toBe(hour);
     expect((await s.view(s.b)).scene).toMatchObject({ hour, place: "La grotta delle lampade" });
-    // Now it is Bruno's, who is behind: what Ada writes is kept, and answered when the word is hers again.
+    // Now it is Bruno's, who is behind: Ada may only write out of game, until the scene is hers again.
     expect(v.round.waiting).toEqual(["Bruno Neri"]);
     expect(v.groups).toMatchObject([{ playing: false, next: false }, { playing: true }]);
     const turns = s.asked.filter((a) => a.role === "planner").length;
-    await s.act({ do: "say", text: "Chiudo le casse" });
+    const no = await s.act({ do: "say", text: "Chiudo le casse" });
+    expect(no.status).toBe(400);
+    expect(JSON.stringify(no.data)).toContain("in scena l'altro gruppo (Bruno Neri)");
+    expect((await s.act({ do: "pass" })).status).toBe(400);
+    expect((await s.act({ do: "ask", text: "Quanto è lontana la grotta?" })).status).toBeLessThan(300);
     await s.drain();
     expect(s.asked.filter((a) => a.role === "planner")).toHaveLength(turns);
     who = ["Bruno Neri", "Ada Ferri"];
     next = { minuti: 60 };
     await s.act({ do: "say", text: "Entro nella grotta" }, s.b);
+    await s.drain();
+    expect((await s.act({ do: "say", text: "Chiudo le casse" })).status).toBeLessThan(300);
     await s.drain();
     const later = s.asked.filter((a) => a.role === "planner").slice(turns).map((a) => a.user);
     const bruno = later[0]!, ada = later.at(-1)!;

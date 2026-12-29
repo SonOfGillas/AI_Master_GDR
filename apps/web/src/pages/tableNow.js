@@ -36,10 +36,16 @@ export const ownGroup = (groups) => groups.find((g) => g.mine) ?? groups.find((g
 
 const names = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs.at(-1)}`);
 export const groupNames = (g) => names(g.who.map((w) => (w.me ? "tu" : w.name))).replace(/^./, (c) => c.toUpperCase());
+/** Why I cannot play now, when another group is on stage; null = I can. Out of game one can always write. */
+export function offStage(groups) {
+  if (groups.find((g) => g.mine)?.next !== false) return null;
+  const on = groups.filter((g) => !g.busy && g.next !== false).flatMap((g) => g.who.map((w) => w.name));
+  return `Adesso è in scena l'altro gruppo${on.length ? ` (${names(on)})` : ""}. Puoi scrivere fuori gioco.`;
+}
 /** What a group is doing, in a word. */
 export function groupState(g, running) {
   if (g.busy) return `${g.busy.what ? g.busy.what.replace(/^./, (c) => c.toUpperCase()) : "Occupato"}, fino ${/^\d|^al/.test(g.busy.until) ? "" : "a "}${g.busy.until}`;
-  if (g.next === false) return "Aspetta: prima tocca all'altro gruppo. Puoi già scrivere";
+  if (g.next === false) return "Aspetta: adesso è in scena l'altro gruppo";
   if (!g.playing) return running ? "Aspetta il suo momento" : "Ha già risposto";
   return running ? "Il Master risponde" : "Sta giocando";
 }

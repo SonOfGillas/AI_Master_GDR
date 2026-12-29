@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../api.js";
-import { groupsOf, stillBefore } from "../tableNow.js";
+import { groupsOf, offStage, stillBefore } from "../tableNow.js";
 import { BusyNote, GroupBar, LongAsk, ModeSwitch, PassButton, useRecent } from "../TableNow.jsx";
 import { Battle, ReactionSelect, SlotsFields } from "./Arena.jsx";
 import { chance, diceText, luckyChance, needText } from "./battle.js";
@@ -184,7 +184,7 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
       {canPlay && !god && !checks.length && !(v.contest?.mine && !v.contest.mine.out) && (training
         ? <Training table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setTraining(false))} onClose={() => setTraining(false)} />
         : moving ? <UseMove table={table} campaignId={campaignId} busy={busy} onGo={(body) => send(body).then((ok) => ok && setMoving(false))} onClose={() => setMoving(false)} />
-        : <Composer busy={busy} send={send} taken={!!v.busy} onMove={v.active ? () => setMoving(true) : null} passed={!!v.round?.spoken} onTrain={mine ? null : () => (v.no_training ? setNotice(`Allenarsi: ${v.no_training}.`) : setTraining(true))} />)}
+        : <Composer busy={busy} send={send} away={v.busy ? "Adesso hai da fare: puoi scrivere fuori gioco." : offStage(groupsOf(v.groups))} onMove={v.active ? () => setMoving(true) : null} passed={!!v.round?.spoken} onTrain={mine ? null : () => (v.no_training ? setNotice(`Allenarsi: ${v.no_training}.`) : setTraining(true))} />)}
       {isAdmin && v.told && <God v={v} table={table} busy={busy} admin={admin} open={god} setOpen={setGod} done={done} />}
       <Tools v={v} busy={busy} me={me} isAdmin={isAdmin} send={send} admin={admin} onChange={() => { last.current = 0; onChange(); load().catch(() => {}); }} />
     </div>
@@ -495,23 +495,23 @@ function Goods({ i, each, most, verb, busy, onGo }) {
   );
 }
 
-function Composer({ busy, send, taken, passed, onTrain, onMove }) {
+function Composer({ busy, send, away, passed, onTrain, onMove }) {
   const [text, setText] = useState("");
   const [mode, setMode] = useState("narrative");
   const oog = mode === "oog";
-  // At something long, only questions to the Master.
-  const closed = taken && !oog;
+  // At something long, or while another group is on stage, only questions to the Master.
+  const closed = !!away && !oog;
   const submit = async () => {
     if (!text.trim() || busy || closed) return;
     if (await send({ do: oog ? "ask" : "say", text: text.trim() })) setText("");
   };
   return (
     <form className="pk-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <ModeSwitch mode={mode} onMode={setMode} hint={oog ? "Una domanda al Master su regole o situazione: non cambia la storia." : <span className="hint-default">Scrivi che cosa fai. Puoi anche dire che cosa fanno i tuoi Pokémon.</span>} />
+      <ModeSwitch mode={mode} onMode={setMode} hint={oog ? "Una domanda al Master su regole o situazione: non cambia la storia." : away ?? <span className="hint-default">Scrivi che cosa fai. Puoi anche dire che cosa fanno i tuoi Pokémon.</span>} />
       <div className="input-row">
         <textarea
           rows={2} maxLength={4000} value={text} disabled={closed} aria-label={oog ? "Domanda fuori gioco" : "Che cosa fai"}
-          placeholder={oog ? "Chiedi al Master fuori gioco…" : closed ? "Adesso hai da fare: puoi scrivere fuori gioco." : "Che cosa fa il tuo allenatore?"}
+          placeholder={oog ? "Chiedi al Master fuori gioco…" : closed ? away : "Che cosa fa il tuo allenatore?"}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), submit())}
         />
         <div className="send-col">

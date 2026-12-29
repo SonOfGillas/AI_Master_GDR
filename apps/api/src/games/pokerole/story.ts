@@ -363,6 +363,17 @@ export class PokeroleStory {
     return all.filter((_, i) => next === String(i));
   }
 
+  /** Whose scene it is now, when the party is divided; null = everyone's. */
+  private onNow(): Party[] | null {
+    if (!this.get("sides").length) return null;
+    return this.pending() ? this.activePlayers() : this.withWord().flatMap((g) => g.who);
+  }
+  /** Who is not on stage plays when the scene comes back to them (Riccardo, 29/12/2026); out of game they may always write. */
+  private onStage(trainerId: string) {
+    const on = this.onNow();
+    if (on?.length && !on.some((p) => p.id === trainerId)) throw bad(`adesso è in scena l'altro gruppo (${andList(on.map((p) => p.trainer.name))}). Puoi scrivere fuori gioco`);
+  }
+
   /** After a turn: who has gone elsewhere gets a scene, who has met is together again. `elsewhere`: by trainer. */
   private regroup(elsewhere: Record<string, string>, players: Party[], turnId: number) {
     const was = this.get("sides");
@@ -469,7 +480,8 @@ export class PokeroleStory {
     if (!this.told() || players.length < 2) return null;
     const apart = this.get("apart");
     const split = this.get("sides").length > 0;
-    const next = !split ? null : new Set((this.pending() ? [{ who: this.activePlayers() }] : this.withWord()).flatMap((g) => g.who.map((p) => p.id)));
+    const on = this.onNow();
+    const next = on?.length ? new Set(on.map((p) => p.id)) : null;
     const running = !!this.h.running();
     const out: { place: string; time?: string; who: { name: string; me: boolean }[]; busy: { what: string; until: string } | null; playing: boolean; next?: boolean }[] = [];
     for (const p of players) {
@@ -693,6 +705,7 @@ export class PokeroleStory {
     const entry = this.get("contest")?.entries[trainerId];
     if (entry && !finished(entry)) throw bad("sei in gara: finisci il concorso, poi racconti che cosa fai");
     this.notTaken(trainerId);
+    this.onStage(trainerId);
     const asked = this.get("long")?.asks.some((a) => a.id === trainerId && !a.yes);
     const answer = asked && !meta ? readAnswer(content) : null;
     if (answer !== null) return this.answerLong(trainerId, answer);
@@ -797,6 +810,7 @@ export class PokeroleStory {
     const { items } = a.food ? await this.h.data({ items: [a.food.item] }) : { items: {} as Dex["items"] };
     this.mustTell();
     this.free(trainerId);
+    this.onStage(trainerId);
     const why = this.noTraining(trainerId);
     if (why) throw bad(why);
     const { trainer, team, bag, big } = this.h.table.fighters(trainerId);
@@ -872,6 +886,7 @@ export class PokeroleStory {
     const dex = await this.dexOf(players);
     this.mustTell();
     this.free(trainerId);
+    this.onStage(trainerId);
     const x = players.find((q) => q.id === trainerId)?.team.find((m) => m.id === a.pokemon);
     const m = x?.pokemon.moves.includes(a.move) ? dex.moves[a.move] : undefined;
     if (!x || !m) throw bad("questa mossa non la conosce");

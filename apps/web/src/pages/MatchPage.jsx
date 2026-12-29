@@ -9,7 +9,7 @@ import Diary from "./Diary.jsx";
 import Intro from "./Intro.jsx";
 import MemoryPanel from "./MemoryPanel.jsx";
 import RollCard from "./RollCard.jsx";
-import { groupsOf, ownGroup, stillBefore } from "./tableNow.js";
+import { groupsOf, offStage, ownGroup, stillBefore } from "./tableNow.js";
 import { BusyNote, GroupBar, LongAsk, PlaceBanner, useRecent } from "./TableNow.jsx";
 
 // Loaded only by who opens a Pokérole match.
@@ -255,7 +255,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         <Composer
           matchId={matchId}
           isAdmin={isAdmin}
-          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : !combat && chase?.waiting && myChar && chase.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && chase.waiting !== myChar.name ? `Inseguimento: tocca a ${chase.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myBusy ? `${myChar.name} ha da fare. Puoi scrivere fuori gioco.` : myChar?.entry === "pending" ? seats.talking?.includes(mine) ? "Prima decidi con il Master come entri nella storia." : "Il Master prepara il tuo ingresso." : null}
+          disabledReason={spectator ? "Sei spettatore." : !mine ? "Scegli un personaggio per scrivere." : combat?.waiting && myChar && combat.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && combat.waiting !== myChar.name ? `Combattimento: tocca a ${combat.waiting}. Puoi scrivere fuori gioco.` : !combat && chase?.waiting && myChar && chase.order.some((x) => x.tipo === "pg" && x.nome === myChar.name) && chase.waiting !== myChar.name ? `Inseguimento: tocca a ${chase.waiting}. Puoi scrivere fuori gioco.` : myChar?.fallen ? `${myChar.name} è morto: scegli come continuare.` : myBusy ? `${myChar.name} ha da fare. Puoi scrivere fuori gioco.` : myChar?.entry === "pending" ? seats.talking?.includes(mine) ? "Prima decidi con il Master come entri nella storia." : "Il Master prepara il tuo ingresso." : offStage(groups)}
           busyReason={running ? (turn.mode === "god" ? "Il God mode applica la correzione…" : turn.mode === "resume" ? "Il Master riprende la narrazione dopo la correzione…" : turn.mode === "opening" ? "Il Master prepara la sessione e apre la partita (qualche minuto)…" : `Il Master sta rispondendo a ${turn.actor_name ?? "un giocatore"}…`) : null}
           onSent={(res) => {
             merge(res.messages);

@@ -17,7 +17,7 @@ test("who the story waits for", () => {
   assert.equal(statusText(v("giocate", ["Bruno", "Carla"], false, ["Ada"])), "Hai già scritto. Si aspetta Bruno e Carla.");
   const away = v("giocate", ["Bruno"], false);
   away.round.spoken = false;
-  assert.equal(statusText(away), "Adesso tocca a Bruno. Se vuoi, puoi già scrivere.");
+  assert.equal(statusText(away), "Adesso tocca a Bruno.");
   assert.equal(statusText({ ...away, busy: { what: "leggere" } }), "Si aspetta Bruno.");
   assert.equal(statusText(v("lotta", ["Bruno"], false)), "La storia aspetta la lotta di Bruno.");
   assert.equal(statusText({ turn: { status: "running" }, step: "narrate" }), "Il Master racconta…");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { firstShown, groupNames, groupsOf, groupState, lightOf, ownGroup, RECENT, since, STEP, stillBefore } from "../src/pages/tableNow.js";
+import { firstShown, groupNames, groupsOf, groupState, lightOf, offStage, ownGroup, RECENT, since, STEP, stillBefore } from "../src/pages/tableNow.js";
 
 test("only the last messages, and never without the Master's last one", () => {
   const list = Array.from({ length: 50 }, (_, i) => ({ id: i, role: i === 20 ? "master" : "player" }));
@@ -39,7 +39,11 @@ test("groups: mine, who is playing and who is busy", () => {
   assert.equal(ownGroup([]), null);
   assert.equal(groupNames(groups[0]), "Ada e tu");
   assert.deepEqual(groups.map((g) => groupState(g, false)), ["Ha già risposto", "Sta giocando", "Dormire, fino alle 12:20"]);
-  assert.match(groupState({ ...groups[0], next: false }, false), /prima tocca/);
+  assert.match(groupState({ ...groups[0], next: false }, false), /in scena l'altro gruppo/);
+  // Not on stage: only out of game. On stage, alone or with no groups at all: free.
+  assert.equal(offStage([{ ...groups[0], next: false }, ...groups.slice(1)]), "Adesso è in scena l'altro gruppo (Carla). Puoi scrivere fuori gioco.");
+  assert.equal(offStage(groups), null);
+  assert.equal(offStage([]), null);
   assert.equal(groupState(groups[1], true), "Il Master risponde");
   assert.equal(groupState({ busy: { what: "", until: "sabato 13 ottobre 1923, ore 12:00" } }, false), "Occupato, fino a sabato 13 ottobre 1923, ore 12:00");
 });
