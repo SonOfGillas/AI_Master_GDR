@@ -4,7 +4,8 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MatchDO } from "../src/do/match";
-import { loadPeople } from "../src/match/registry";
+import { apart, loadPeople } from "../src/match/registry";
+import { updatePurposes } from "../src/match/stakes";
 import { Engine, makeBook, type Dice, type Option } from "../src/games/pokerole/battle";
 import { seal, sealBonus, sealDice } from "../src/games/pokerole/capture";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
@@ -2536,5 +2537,65 @@ describe("the story kept by the id of each person (games/pokerole/ids.ts)", () =
       await i.moveToIds();
       expect([ids(sql), sql.exec("SELECT value FROM meta WHERE key = 'people_error'").toArray()]).toEqual([{ Orsola: "npc_1" }, []]);
     });
+  });
+
+  describe("a name the players learn", () => {
+    const at = (presenti: string[], over: object = {}) => plan({ scena: { luogo: "Molo di Punta Nera", momento: "mattina", ambiente: "acqua", presenti }, ...over });
+    const why = (nome: string) => ({ nome, tipo: "persona", ruolo: "trama", perche: "Cerca una lettera caduta in acqua ieri notte", porta_a: "Una mappa della grotta delle lampade", coerenza: "Ha dormito sul molo per ritrovarla", stato: "aperto", spunto: "Ha visto la lanterna di Ada" });
+    /** `was`: what they were called; `says`: the telling of the second turn. */
+    const run = async (was: string, says: string, left = false) => {
+      const era = was;
+      let step = 0;
+      const s = await story({
+        planner: () => (++step === 1 ? at([was], { persone: [{ nome: was, scheda: "zoppica" }], scopi: [why(was)] }) : step === 2 ? at(["Silas Crane"], { persone: [{ nome: "Silas Crane", scheda: "zoppica, ex guardiano", era }], scopi: left ? [why(was)] : [] }) : at([], {})),
+        narrator: () => (step === 2 ? says : `Sul molo ${fresh()}.`),
+      });
+      await s.turn("Chiedo come si chiama");
+      expect(step).toBe(2);
+      return { s, ...(await inside(s.stub, ({ sql, get }) => ({ ids: ids(sql), people: get("memory").people, present: get("scene").presenti, purposes: get("purposes").map((p: any) => p.name) }))) };
+    };
+
+    it("is theirs from then on, everywhere, and the undo takes it back", async () => {
+      const r = await run("Uomo col mantello", "Si volta e dice: mi chiamo Silas Crane.");
+      expect([r.ids, r.people, r.present, r.purposes]).toEqual([{ "Silas Crane": "npc_1" }, { "Silas Crane": "zoppica, ex guardiano" }, ["Silas Crane"], ["Silas Crane"]]);
+      expect((await r.s.act({ do: "undo" })).status).toBe(200);
+      await inside(r.s.stub, ({ sql, get }) => expect([ids(sql), Object.keys(get("memory").people), get("purposes")[0].name]).toEqual([{ "Uomo col mantello": "npc_1" }, ["Uomo col mantello"], "Uomo col mantello"]));
+    });
+
+    // The model leaves the old name in "scopi", in the very turn of the new one.
+    it.each([false, true])("also for who was called as anybody may be; old name left in the plan: %s", async (left) => {
+      const r = await run("La guardia", "La guardia sospira: sono Silas Crane.", left);
+      expect([Object.keys(r.ids), r.people, r.present, r.purposes]).toEqual([["Silas Crane"], { "Silas Crane": "zoppica, ex guardiano" }, ["Silas Crane"], ["Silas Crane"]]);
+    });
+
+    it("stays secret while the telling has not said it", async () => {
+      const r = await run("Uomo col mantello", "Si volta e non risponde.");
+      expect([r.ids, r.people, r.present, r.purposes]).toEqual([{ "Uomo col mantello": "npc_1" }, { "Uomo col mantello": "zoppica, ex guardiano" }, ["Uomo col mantello"], ["Uomo col mantello"]]);
+      expect(JSON.stringify(await r.s.view())).not.toContain("Silas");
+    });
+
+    it("never joins two who are both known, and an unknown one before changes nothing", async () => {
+      const s = await story();
+      await inside(s.stub, async ({ sql, i, get, set }) => {
+        set("memory", { ...get("memory"), people: { "Uomo col mantello": "spia", "Bastiano Neri": "fabbro" } });
+        const before = ids(sql);
+        const p = { persone: [{ nome: "Bastiano Neri", scheda: "x", era: "Uomo col mantello" }, { nome: "Silas Crane", scheda: "x", era: "Donna con lo scialle" }, { nome: "Silas Crane", scheda: "x", era: "Ada Ferri" }], scopi: [], scena: null };
+        i.story.reveal(1, p, i.story.players(), "Bastiano Neri e Silas Crane");
+        expect([ids(sql), p.persone.map((x) => x.nome)]).toEqual([before, ["Bastiano Neri", "Silas Crane", "Silas Crane"]]);
+      });
+    });
+  });
+
+  it("two of the same surname are two, on stage and for the admin", async () => {
+    const say = (nome: string) => ({ nome, perche: "p", porta_a: "q", stato: "aperto", tipo: "persona" as const });
+    const list = updatePurposes(updatePurposes([], { scopi: [say("Elio Conti")] }, 1), { scopi: [say("Carla Conti")] }, 2);
+    expect(list.map((p) => p.name)).toEqual(["Elio Conti", "Carla Conti"]);
+    expect(updatePurposes(list, { scopi: [say("Elio")] }, 3).map((p) => p.name)).toEqual(["Carla Conti", "Elio"]);
+    expect([apart("Elio Conti", "Dottor Elio Conti"), apart("Elio Conti", "Conti"), apart("Uomo col mantello", "Uomo col cappello"), apart("Ada “Volpe” Ferri", "Ada Ferri")]).toEqual([false, false, false, false]);
+    const s = await story({ god: () => ({ risposta: "", operazioni: [{ tipo: "persona", nome: "Elio Conti", scheda: "pescatore" }, { tipo: "togli_persona", nome: "Elio Conti" }, { tipo: "mai_resa", nome: "Elio Conti", attivo: true }] }) });
+    await inside(s.stub, ({ get, set }) => set("memory", { ...get("memory"), people: { "Carla Conti": "fornaia" } }));
+    await s.admin({ do: "god", text: "Elio Conti" });
+    await s.drain();
+    await inside(s.stub, ({ i, get }) => expect([get("memory").people, i.story.steadfast("Carla Conti"), i.story.steadfast("Elio Conti")]).toEqual([{ "Carla Conti": "fornaia" }, false, true]));
   });
 });

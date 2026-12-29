@@ -7,6 +7,7 @@ import { join, newScene, onePlace, sameSpot, type Scene, type Side, type Stage, 
 import { startText, type Start } from "../../match/intro";
 import { leaks, safeInvite, withInvite } from "../../match/npcs";
 import { undoTurnPeople } from "../../match/ids";
+import { apart } from "../../match/registry";
 import { cutRepeats, samePerson, told, wornWords } from "../../match/repeats";
 import { onlyTry, safePurpose } from "../../match/spoilers";
 import type { TurnInfo, TurnRow } from "../../match/turn";
@@ -38,7 +39,7 @@ import { Scale, tooHard, tune, type Tuned } from "./balance";
 import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
 import { backgroundOf, documentOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../../match/onstage";
 import { aimless, idleRoll, mainName, purposesText, sameOne, settled, unprompted, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
-import { keptStory, readStory, storyName } from "./ids";
+import { keptStory, readStory, revealName, storyName, storyToIds, WHERE } from "./ids";
 import { called, company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
 import { activeText, boostOf, endLines, leaves, NO_STRETCH, SCENE_HOURS, sceneOver, SHORT, untilText, type Active, type Ended, type Stretch, type Why } from "./scenes";
 import { fullSheet, shortSheet, voiceOf, type Around, type Face, type Known, type Person } from "./people";
@@ -309,6 +310,36 @@ export class PokeroleStory {
   }
   /** The name somebody goes by, whatever the plan calls them. */
   private known = (name: string) => storyName(this.sql, name);
+  /** Whether two names, one of them perhaps out of a plan, are of the same person. */
+  private isSame = (a: string, b: string) => {
+    const [x, y] = [this.known(a), this.known(b)];
+    return x === y || (!apart(x, y) && samePerson(x, y));
+  };
+  /** The names that this turn has told, before anything is written of who they are. */
+  private reveal(turnId: number, plan: Plan, players: Party[], text: string) {
+    for (const p of plan.persone) {
+      if (!p.era || this.isPlayer(players, p.nome) || this.isPlayer(players, p.era)) continue;
+      const was = p.nome;
+      const now = revealName(this.sql, p.era, p.nome, text, turnId, {
+        here: [...this.get("scene").presenti, ...(plan.scena?.presenti ?? [])],
+        rename: (to) => {
+          for (const key of WHERE as (keyof State)[]) this.set(key, storyToIds(key, this.get(key), { name: to, owner: () => undefined }) as State[typeof key]);
+        },
+      });
+      // The plan may still call them both ways. If the name was not said, who is there goes on as they were.
+      if (now === null) continue;
+      p.nome = now;
+      const other = now === was ? p.era : was;
+      const one = (n: string) => (shortName(n).toLowerCase() === shortName(other).toLowerCase() ? p.nome + n.slice(shortName(n).length) : n);
+      if (plan.scena) plan.scena.presenti = [...new Set(plan.scena.presenti.map(one))];
+      for (const s of plan.scopi) s.nome = one(s.nome);
+    }
+    for (const s of plan.scopi) if (s.tipo === "persona") s.nome = this.known(s.nome);
+  }
+  /** For the checks of a plan: whoever has a new name in it is the one of before. */
+  private scopiOf(p: Plan): Plan["scopi"] {
+    return p.scopi.map((s) => ({ ...s, nome: p.persone.find((x) => x.era && x.nome === s.nome)?.era ?? (s.tipo === "persona" ? this.known(s.nome) : s.nome) }));
+  }
 
   /** What time it is. A story of before the clock starts it from its own words. */
   private clock(): number {
@@ -989,7 +1020,7 @@ export class PokeroleStory {
     const c = checks.find((x) => x.done && !this.outcomeIn(p, x));
     if (c) return `in "esiti" manca che cosa comporta il tiro di ${c.who} (${OUTCOME[c.done!.outcome]})${won(c) ? "" : ": un prezzo vero, che si vede nei fatti e resta"}`;
     const mons = players.flatMap((q) => q.team.flatMap((m) => [m.pokemon.nickname, dex.species[m.pokemon.species]?.full_name ?? ""])).filter(Boolean);
-    const lost = aimless((p.scena?.presenti ?? []).filter((n) => !this.isPlayer(players, n) && !mons.some((m) => sameOne(m, n)) && !(p.lotta && sameOne(p.lotta.avversario, n))), [...this.get("purposes"), ...p.scopi.map((s) => ({ name: s.nome }))]);
+    const lost = aimless((p.scena?.presenti ?? []).filter((n) => !this.isPlayer(players, n) && !mons.some((m) => sameOne(m, n)) && !(p.lotta && sameOne(p.lotta.avversario, n))), [...this.get("purposes"), ...p.scopi.map((s) => ({ name: s.nome })), ...p.persone.filter((x) => x.era && this.get("purposes").some((y) => sameOne(y.name, x.era))).map((x) => ({ name: x.nome }))]);
     return lost.length ? `in "scopi" manca perché ci sono ${lost.join(", ")} e a che cosa portano: scrivilo (o "ruolo" "sfondo", se sono solo atmosfera), o toglili da "presenti" e dai fatti` : null;
   }
   private outcomeIn(p: Plan, c: CheckAsk): string {
@@ -1769,7 +1800,7 @@ export class PokeroleStory {
         return did("Riassunto riscritto");
       case "persona": {
         if (this.isPlayer(players, op.nome)) throw bad(`${op.nome} è di un giocatore: usa "allenatore"`);
-        const old = Object.keys(memory.people).find((n) => samePerson(n, op.nome)) ?? op.nome;
+        const old = Object.keys(memory.people).find((n) => same(n, op.nome)) ?? Object.keys(memory.people).find((n) => this.isSame(n, op.nome)) ?? op.nome;
         this.set("memory", { ...memory, people: { ...memory.people, [old]: op.scheda } });
         return did(`${old}: ${op.scheda}`);
       }
@@ -1779,8 +1810,8 @@ export class PokeroleStory {
         return did(`${op.nome} ${op.attivo ? "non si arrende mai" : "può arrendersi"}`);
       }
       case "togli_persona": {
-        const name = Object.keys(memory.people).find((n) => same(n, op.nome)) ?? Object.keys(memory.people).find((n) => samePerson(n, op.nome));
-        const here = scene.presenti.filter((n) => samePerson(shortName(n), op.nome));
+        const name = Object.keys(memory.people).find((n) => same(n, op.nome)) ?? Object.keys(memory.people).find((n) => this.isSame(n, op.nome));
+        const here = scene.presenti.filter((n) => this.isSame(shortName(n), op.nome));
         if (!name && !here.length) throw bad(`${op.nome} non c'è`);
         this.set("memory", { ...memory, people: Object.fromEntries(Object.entries(memory.people).filter(([n]) => n !== name)) });
         this.set("scene", { ...scene, presenti: scene.presenti.filter((n) => !here.includes(n)) });
@@ -2072,8 +2103,8 @@ export class PokeroleStory {
         if (o && !others.dex.species[o.species]!.moves.some(([id]) => others.dex.moves[id]?.name.toLowerCase() === x.mossa.toLowerCase())) return `${o.who} non può conoscere ${x.mossa}: conosce ${o.moves.map((id) => others.dex.moves[id]!.name).join(", ")}. Cambia anche i fatti`;
       }
       const done = from === null ? [] : over(endOf(p)).map((c) => c.name);
-      const problem = wrong(p, [...new Set([...acting, ...done])], past, rolled) ?? this.badFront(p, players) ?? this.unsettled(p, checks, players, dex) ?? (turn.mode === "opening" ? null : unprompted(p.scopi, this.get("purposes"), p.fatti)) ?? groundless(p.scopi, this.get("purposes"))
-        ?? (turn.mode === "opening" ? null : upstaged(p.scopi, this.get("purposes"), p.fatti, p.invito, [action, ...p.giocate.map((g) => g.fa)].join("\n")))
+      const problem = wrong(p, [...new Set([...acting, ...done])], past, rolled) ?? this.badFront(p, players) ?? this.unsettled(p, checks, players, dex) ?? (turn.mode === "opening" ? null : unprompted(this.scopiOf(p), this.get("purposes"), p.fatti)) ?? groundless(this.scopiOf(p), this.get("purposes"))
+        ?? (turn.mode === "opening" ? null : upstaged(this.scopiOf(p), this.get("purposes"), p.fatti, p.invito, [action, ...p.giocate.map((g) => g.fa)].join("\n")))
         ?? (turn.mode === "opening" ? null : outOfNowhere(p.fatti, p.scopi, this.get("purposes"), [action, ...recent.slice(-6), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti.map((e) => e.conseguenza), ...names, ...present, p.lotta?.avversario ?? "", ...hooksForTurn(this.get("drift"))]));
       if (problem) again.push(problem);
       if (problem || p.lotta || !/\b(accett\p{L}* la (sua )?sfida|pront[oaie] a(lla)? lott\p{L}*)/iu.test(p.invito) || this.get("encounters").some((e) => e.kind === "trainer")) return problem;
@@ -2172,6 +2203,7 @@ export class PokeroleStory {
     this.h.tx(() => {
       this.stillOn(turn.id);
       this.message("master", cut, { name: "Master", turn: turn.id, meta: { ...sceneFor, clock: { text: sayTime(time.to), passed: sayPassed(time.from, time.to) }, place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
+      this.reveal(turn.id, plan, players, cut);
       this.apply(turn.id, plan, effects, players, dex, settings, time, trained);
       // Said plainly after the telling too: nobody has to ask what a roll was for.
       for (const o of effects.outcomes) {
@@ -2270,7 +2302,7 @@ export class PokeroleStory {
     const present = (plan.scena?.presenti ?? this.get("scene").presenti).map((n) => ({ name: shortName(n), about: n.slice(shortName(n).length) }))
       .filter((x) => x.name && x.name !== rival && !this.isPlayer(players, x.name) && !/pok[eé]mon|selvatic/i.test(`${x.name}${x.about}`) && !mons.some((m) => samePerson(m, x.name)));
     const species = present.length ? await this.h.named("species", present.map((x) => x.name)) : [];
-    const about = (n: string) => said.find((k) => samePerson(k.name, n))?.about ?? "";
+    const about = (n: string) => said.find((k) => this.isSame(k.name, n))?.about ?? "";
     const names: Known[] = [
       ...(rival ? [{ name: rival, about: `${plan.lotta!.avversario.slice(rival.length)} ${about(rival)} ${plan.lotta!.presentazione}` }] : []),
       ...present.filter((_, i) => !species[i]).map((x) => ({ name: x.name, about: `${x.about} ${about(x.name)}` })),
@@ -2527,7 +2559,7 @@ export class PokeroleStory {
     const kept = new Set<string>();
     const challenged = (chi: string, opponent: string | null) => {
       const who = this.several(players, chi).map((p) => p.id);
-      const e = this.get("encounters").find((x) => x.kind === "trainer" && x.status === "aperto" && partyOf(x).some((id) => who.includes(id) && !closing.has(id)) && (opponent === null || samePerson(x.opponent ?? "", opponent) || x.opponent === this.known(opponent)));
+      const e = this.get("encounters").find((x) => x.kind === "trainer" && x.status === "aperto" && partyOf(x).some((id) => who.includes(id) && !closing.has(id)) && (opponent === null || this.isSame(x.opponent ?? "", opponent)));
       if (e) kept.add(e.id);
       return !!e;
     };
@@ -3326,10 +3358,10 @@ export class PokeroleStory {
   private steadfast(opponent: string | null, meant = false): boolean {
     const said = Object.entries(this.get("steadfast"));
     const cast = this.director.scenario()?.persone ?? [];
-    return voicesOf(opponent ?? "").flatMap((n) => [...new Set([n, this.known(n)])]).some((n) => said.find(([x]) => samePerson(x, n))?.[1] ?? ((cast.find((p) => samePerson(p.nome, n))?.mai_resa ?? false) || meant));
+    return voicesOf(opponent ?? "").some((n) => said.find(([x]) => this.isSame(x, n))?.[1] ?? ((cast.find((p) => this.isSame(p.nome, n))?.mai_resa ?? false) || meant));
   }
   setSteadfast(name: string, on: boolean) {
-    const others = Object.entries(this.get("steadfast")).filter(([x]) => !samePerson(x, name));
+    const others = Object.entries(this.get("steadfast")).filter(([x]) => !this.isSame(x, name));
     this.set("steadfast", Object.fromEntries([...others, [name, on]]));
     this.heedSteadfast();
   }
@@ -3373,8 +3405,8 @@ export class PokeroleStory {
     const settings = await this.h.settings();
     const cast = await this.h.cast(names.map((name) => ({ name, about: intro })), this.asking(this.players(), settings, this.lastTurn()?.id ?? 0));
     return names.flatMap((name, i) => {
-      const plot = this.director.scenario()?.persone.find((p) => samePerson(p.nome, name));
-      const sheet = Object.entries(this.get("memory").people).find(([n]) => samePerson(n, name))?.[1];
+      const plot = this.director.scenario()?.persone.find((p) => this.isSame(p.nome, name));
+      const sheet = Object.entries(this.get("memory").people).find(([n]) => this.isSame(n, name))?.[1];
       const person = cast[i]?.person;
       return [plot ? `- ${name}: ${plot.ruolo}. Parla così: ${plot.voce}.` : person ? voiceOf(person) : "", sheet ? `- ${name}: ${sheet}` : ""].filter((x) => x && !this.spoils(x, "")).map((x) => x.slice(0, 500));
     });

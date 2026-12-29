@@ -70,6 +70,13 @@ const SURE: Test[] = [
   (s, k) => !s.linked && !k.linked && s.words.length > 1 && k.words.length > 1 && s.words[0] === k.words[0] && s.words.at(-1) === k.words.at(-1),
 ];
 
+/** Two full names that cannot be of the same one: "Elio Conti" and "Carla Conti" share a surname, not a person. */
+export function apart(a: string, b: string): boolean {
+  const [x, y] = [takeApart(a), takeApart(b)];
+  const full = (c: Called) => c.own && !c.described && !c.linked && c.words.length > 1;
+  return full(x) && full(y) && !SURE.some((test) => test(x, y) || test(y, x)) && !inside(x, y) && !inside(y, x);
+}
+
 /** newId() of auth.ts, or one of ours. "Massimiliano" has twelve letters too: a capital or a digit inside tells them apart. */
 const looksLikeId = (s: string) => /^npc_\d+$/i.test(s) || (/^[A-Za-z0-9_-]{12}$/.test(s) && /[A-Z0-9_]/.test(s.slice(1)) && !/^\p{Lu}[\p{Ll}]+(?:-\p{Lu}\p{Ll}+)+$/u.test(s) && !/^\p{Lu}+$/u.test(s));
 

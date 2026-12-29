@@ -63,6 +63,8 @@ export const samePerson = (a: string, b: string) => {
   const [x, y] = [parts(a), parts(b)].sort((p, q) => p.length - q.length) as [string[], string[]];
   return x.length > 0 && x.every((w) => y.includes(w));
 };
+/** Whose name is exactly this comes first: "Conti" may be there beside "Carla Conti". */
+const agendaOf = (known: [string, NpcPlan][], name: string) => known.find(([, v]) => v.nome === name) ?? known.find(([, v]) => samePerson(v.nome, name));
 export const npcPlanKey = (name: string) => NPC_PLAN_PREFIX + plain(name).replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
 /** Watching, waiting, touching one's hat: presence, not initiative. */
@@ -135,8 +137,8 @@ export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, out
     return i < 0 ? p : { ...p, agenda: { ...p.agenda!, piano: p.agenda!.piano.map((x, k) => (k === i ? { ...x, fatto: true } : x)) } };
   };
   const act = (chi: string, x: { vuole?: string; fa: string; prossimo?: string; compiuto: boolean; blocco?: string; failed?: boolean }) => {
-    const name = party.find((n) => samePerson(n, chi)) ?? chi;
-    const [key, saved] = known.find(([, v]) => samePerson(v.nome, name)) ?? [npcPlanKey(name), null];
+    const name = party.find((n) => n === chi) ?? party.find((n) => samePerson(n, chi)) ?? chi;
+    const [key, saved] = agendaOf(known, name) ?? [npcPlanKey(name), null];
     const old = out[key] ?? saved;
     const { blocco: _old, ...rest } = old ?? ({} as NpcPlan);
     const next: NpcPlan = {
@@ -192,10 +194,10 @@ export function agendasToWorld(raw: unknown, kind: AgendaKind, world: Record<str
   const out: Record<string, NpcPlan | null> = {};
   for (const { nome: said, ...a } of list) {
     const nome = called(said);
-    const mine = party.find((n) => samePerson(n, nome));
+    const mine = party.find((n) => n === nome) ?? party.find((n) => samePerson(n, nome));
     if ((kind === "party") !== !!mine || !a.piano.some((x) => !x.fatto)) continue;
     const name = mine ?? nome;
-    const [key, old] = known.find(([, v]) => samePerson(v.nome, name)) ?? [npcPlanKey(name), null];
+    const [key, old] = agendaOf(known, name) ?? [npcPlanKey(name), null];
     // Every plot step has its hour, each after the one before.
     let from = now;
     if (kind === "trama" && now) for (const x of a.piano) if (!x.fatto) { const at = sameAge(x.entro, now); from = x.entro = at > from ? at : addMinutes(from, 60); }
@@ -203,7 +205,7 @@ export function agendasToWorld(raw: unknown, kind: AgendaKind, world: Record<str
   }
   // The minor ones, in the same answer: they keep what they did.
   if (kind === "trama") for (const m of some(MiniSchema, AGENDA.maxMinor).parse((raw as { secondari?: unknown } | null)?.secondari).map((x) => ({ ...x, nome: called(x.nome) }))) {
-    const [key, old] = known.find(([, v]) => samePerson(v.nome, m.nome)) ?? [npcPlanKey(m.nome), null];
+    const [key, old] = agendaOf(known, m.nome) ?? [npcPlanKey(m.nome), null];
     if (party.some((n) => samePerson(n, m.nome)) || Object.values(out).some((v) => v && samePerson(v.nome, m.nome))) continue;
     out[key] = { nome: old?.nome ?? m.nome, vuole: m.vuole, prossimo: old?.prossimo ?? "", fatto: old?.fatto ?? [], turno: turn, mini: { carattere: m.carattere, reazione: m.reazione } };
   }

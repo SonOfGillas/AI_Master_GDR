@@ -4,7 +4,7 @@
 // scenario writes them: they are of the gym, not of somebody met.
 
 import { Desk, keptById } from "../../match/ids";
-import { currentId, howNamed, loadPeople, peopleVersion, whoIs, type Person } from "../../match/registry";
+import { currentId, howNamed, learnName, loadPeople, peopleVersion, whoIs, type Person } from "../../match/registry";
 import { mainName } from "../../match/stakes";
 import { voicesOf } from "./banter";
 import { isOther, otherId, otherOwner, ownerKey } from "./others";
@@ -185,3 +185,32 @@ export function storyName(sql: SqlStorage, said: string): string {
   const m = whoIs(people, said);
   return m.is === "known" ? people.find((p) => p.id === m.id)!.name : said;
 }
+
+const whole = (s: string) => howNamed(headOf(s)).whole;
+/**
+ * The players have learned the name of somebody who was called `was`: from now on everything says `name`. Returns the name
+ * they go by after this turn, null when nothing is known of the two being one. `told`: the telling, which must have said the new name: before that nobody may read it.
+ * Two who are both known already stay two: only the admin joins people.
+ */
+export function revealName(sql: SqlStorage, was: string, name: string, told: string, turnId: number | null, story: { here: string[]; rename: (to: (said: string) => string | undefined) => void }): string | null {
+  const [from, to] = [onePerson(was), onePerson(name)];
+  if (!keptById(sql) || !from || !to || whole(from) === whole(to)) return null;
+  const desk = new Desk(sql, turnId);
+  const who = desk.look(from);
+  const other = desk.look(to);
+  // Said of anybody ("la guardia") they have no id yet: it is the one who is here.
+  const nameless = !howNamed(from).own && who === undefined && story.here.some((n) => whole(n) === whole(from));
+  if (!nameless && who?.kind !== "npc") return null;
+  if (other === null || (other && other.id !== who?.id)) return null;
+  const last = to.toLowerCase().split(/\s+/).at(-1)!;
+  const said = (told.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? ([] as string[])).includes(last.match(/[\p{L}\p{N}]+$/u)?.[0] ?? last);
+  if (!said || howNamed(to).described || !howNamed(to).own) return who?.name ?? from;
+  if (who) learnName(sql, who.id, to, turnId, { main: true });
+  else {
+    desk.name(to, true);
+    story.rename((x) => (whole(x) === whole(from) ? to : undefined));
+  }
+  return name;
+}
+/** The keys of the story where somebody may be written. */
+export const WHERE = WHO;

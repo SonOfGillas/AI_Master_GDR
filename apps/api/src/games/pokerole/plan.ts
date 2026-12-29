@@ -92,7 +92,8 @@ export const PlanSchema = z.object({
   scena_preparata: S(20).default(""),
   fronti: List(z.object({ id: Text(60) }), 3),
   ricorda: List(Text(300), 3),
-  persone: List(z.object({ nome: Text(60), scheda: Text(400) }), 4),
+  /** `era`: what somebody was called until now, when the players learn their name. */
+  persone: List(z.object({ nome: Text(60), scheda: Text(400), era: S(60).catch("").default("") }), 4),
   rifiuti: List(z.object({ chi: Text(60), motivo: Text(300) }), 4),
   chiusura: S(400).default(""),
   invito: S(400).catch("").default(""),

@@ -2,6 +2,8 @@
 // a roll must be worth its dice, with what success and failure bring decided before they fall; and whoever or
 // whatever is put in the scene must be there for a reason, that sooner or later comes to something.
 
+import { apart } from "./registry";
+
 // ---------- rolls ----------
 
 /** Written with the request, before the dice. The player reads none of it before the result (Riccardo, 29/12/2026); only a pushed roll announces its price. */
@@ -55,6 +57,7 @@ export const wordsOf = (t: string) => (t.normalize("NFD").replace(/\p{M}/gu, "")
 export const mainName = (n: string) => n.split(/[,(]|\s+con\s+/i)[0]!.trim();
 /** The same one, by what they are called: a word in common, not one that anybody has. */
 export function sameOne(a: string, b: string): boolean {
+  if (apart(mainName(a), mainName(b))) return false;
   const [x, y] = [wordsOf(mainName(a)), wordsOf(mainName(b))];
   const own = (ws: string[]) => ws.filter((w) => !ANYBODY.has(w));
   if (own(x).some((w) => own(y).includes(w))) return true;

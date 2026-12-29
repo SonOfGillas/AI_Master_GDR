@@ -142,7 +142,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V17",
+  version: "PK_PLANNER_V18",
   text: `${TONE}
 
 ${TABLE}
@@ -254,7 +254,7 @@ IL RESTO
 - L'evoluzione, le mosse nuove e il rango li sceglie il giocatore dalla scheda: non farli succedere e non dire che stanno per succedere. "evoluzioni": solo per un Pokémon che in <allenatori> ha scritto «si evolve con…», quando quella cosa è appena successa nella storia. Uno scambio, una prova o un oggetto raro puoi farli incontrare, se la storia lo permette.
 - Un Pokémon che «ubbidisce poco» o «non ubbidisce» fa di testa sua anche fuori dalla lotta. Lo si conquista con pazienza, o diventando più bravi.
 - "ricorda": 0-3 fatti che serviranno più avanti (promesse, nomi, scoperte, debiti). Niente di ovvio.
-- "persone": chi compare per la prima volta o cambia: chi è, com'è fatto, come parla, che cosa pensa degli allenatori.
+- "persone": chi compare per la prima volta o cambia: chi è, com'è fatto, come parla, che cosa pensa degli allenatori. "era": solo se in questo turno i giocatori scoprono il nome di qualcuno che finora chiamavi in un altro modo: come lo chiamavi, uguale a <scena> o <persone>. "nome" è quello vero, e i fatti lo dicono.
 - Se una giocata non è possibile, mettila in "rifiuti" con un motivo gentile, e non farla accadere, né nei fatti né in "giocate". Gli allenatori sono persone comuni: non volano, non hanno poteri, non usano cose che non hanno. Per queste cose niente tiro: i dadi non rendono possibile ciò che non lo è. Le giocate degli altri, e il resto della sua, succedono lo stesso.
 - <regia> sono indicazioni di chi conduce il tavolo: seguile sempre, senza dirlo.
 
@@ -291,7 +291,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "trama":{"passo":"avanti|fermo","perso":"","ripreso":""},
  "fronti":[{"id":""}],
  "ricorda":[""],
- "persone":[{"nome":"","scheda":""}],
+ "persone":[{"nome":"","scheda":"","era":""}],
  "rifiuti":[{"chi":"","motivo":""}],
  "chiusura":"la situazione aperta con cui lasci la parola ai giocatori",
  "invito":"sempre, tranne quando chiedi un tiro: una frase su ciò che adesso aspetta una loro mossa, e una domanda diretta che finisce con «?». Solo cose che hanno davanti: niente segreti, niente «forse c'è…», niente suggerimenti su cosa è giusto fare. Diverso da quello del turno prima"}`,

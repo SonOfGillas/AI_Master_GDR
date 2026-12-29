@@ -2794,6 +2794,7 @@ export class MatchDO extends DurableObject<Env> {
     const onStage = [...this.aroundNames(worldAtStart), ...plan.png.map((x) => called(x.nome)), ...plan.iniziative.map((x) => called(x.chi))];
     worldAfter.push(...Object.entries(nextNpcPlans(loadWorld(this.sql), plan, outcomes, partyNpcs, turnId, { now: time?.clock.ora, present: onStage, called })));
     if (calm && (plan.scopi.length || purposes.length)) {
+      for (const s of plan.scopi) if (s.tipo === "persona") s.nome = called(s.nome);
       worldAfter.push([PURPOSES_KEY, updatePurposes(purposes, plan, turnId, herePlace ?? "")]);
       const staged = (worldAtStart[STAGED_KEY] as Staged[] | undefined) ?? [];
       const next = updateStaged(staged, purposes, plan.scopi, turnId, herePlace ?? "");

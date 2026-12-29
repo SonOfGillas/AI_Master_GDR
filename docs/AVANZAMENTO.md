@@ -1885,7 +1885,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** fasi da 1 a 6 fatte e online dal 29/12/2026 (versioni `a0b655ba`, `fdf20a4f` con le descrizioni corrette, `a52fbb4e` con le fasi 4 e 5, `789d57c3` con la 6).
+**Stato:** tutte e 7 le fasi fatte. Da 1 a 6 online dal 29/12/2026, la 7 no (versioni `a0b655ba`, `fdf20a4f` con le descrizioni corrette, `a52fbb4e` con le fasi 4 e 5, `789d57c3` con la 6).
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1980,9 +1980,17 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 
 **Verifiche:** 607 test dell'API superati. Una partita inventata di quattro turni in due giocatori, con sfida e God mode, dà prompt identici con e senza ID (23 chiamate simulate): i token non cambiano. I piani dei turni della partita vera, riletti in sola lettura e ripetuti in locale, danno le stesse schede, gli stessi scopi e gli stessi presenti; cambia solo la grafia, sempre la stessa per ogni persona. Conversione e dodici annulla di fila riusciti su quella copia. Le copie per l'annulla vere non si possono scaricare: in locale erano ricostruite.
 
-### Fasi seguenti
+### Fase 7: nomi rivelati in Pokérole e confronti tra nomi
 
-7. Pulizia dei vecchi confronti tra nomi, dopo conferma, e nomi rivelati in Pokérole.
+**Stato:** fatta e provata con i test. Non è online.
+
+- **Nomi rivelati:** il pianificatore ha un campo facoltativo in "persone", `era`: come veniva chiamato finora chi in questo turno dice il suo nome. Da lì in poi la persona è una sola, con il nome nuovo, in schede, presenti, scopi, volti e sfide. Vale anche per chi era chiamato in modo generico («La guardia»), se è in scena.
+- Il nome cambia solo se il racconto lo ha detto davvero: altrimenti la scheda resta sotto il nome di prima e la pagina non lo mostra. L'annulla lo toglie.
+- Se i due nomi sono di due persone già note, restano due: le unisce solo l'admin.
+- **Confronti tra nomi:** due nomi completi con il solo cognome in comune («Elio Conti» e «Carla Conti») non sono più presi per la stessa persona negli scopi, in entrambi i giochi, e in Pokérole neanche da God mode, sfide e «non si arrende mai». I nomi scritti dal piano passano prima dal registro.
+- **Rimasto per scelta:** gli altri confronti leggono ciò che scrivono il modello e i giocatori, dove il nome può essere abbreviato. Non è stato cancellato niente: `sameName`, `samePerson` e `sameOne` servono ancora.
+
+**Verifiche:** 613 test dell'API superati. Con il modello vero, 8 chiamate al pianificatore su scene inventate: `era` compilato bene nelle 4 in cui qualcuno dice il suo nome (anche «La guardia»), vuoto nelle 4 in cui non succede, compresa una persona nuova che si presenta. Il prompt del pianificatore di Pokérole cresce di circa 60 token (+0,3%), approvati da Riccardo il 29/12/2026. Dalla prova è uscito un difetto, corretto: il modello lascia il nome vecchio in "scopi" nel turno in cui dà quello nuovo.
 
 ## Call of Cthulhu: soccorrere un ferito fuori dal combattimento (29/12/2026)
 
