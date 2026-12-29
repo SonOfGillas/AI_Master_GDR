@@ -1883,7 +1883,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** fasi 1, 2 e 3 fatte in locale, da pubblicare.
+**Stato:** fasi 1, 2 e 3 fatte. API pubblicata il 29/12/2026 (versione `a0b655ba`).
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1918,7 +1918,7 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 - `GET /admin/matches/:id/people` (`match/conversion.ts`), nei due giochi: chi diventerebbe chi, con i nomi e dove compaiono; i nomi dubbi, che restano persone a parte; i nomi generici, senza ID; le voci doppie da unire; gli ID di nessuno; le copie per l'annulla illeggibili.
 - Legge anche la storia delle modifiche e, in Pokérole, le copie per l'annulla. Prima i nomi più completi, così «Neri» trova «Bruno Neri». Le specie e i soprannomi dei Pokémon restano fuori.
 - Non scrive niente: i test confrontano la partita prima e dopo. Nessuna chiamata al modello. Non c'è ancora una pagina: è solo una risposta dell'API.
-- Da fare: pubblicare e leggere il rapporto delle partite vere, prima della fase 4.
+- Da fare: leggere il rapporto delle partite vere, prima della fase 4.
 
 ### Fasi seguenti
 
@@ -1929,7 +1929,7 @@ Prove con il modello vero (29/12/2026, 100 chiamate, circa 0,16 $, personaggi in
 
 ## Call of Cthulhu: soccorrere un ferito fuori dal combattimento (29/12/2026)
 
-**Stato:** fatto e provato con i test, in locale, da pubblicare.
+**Stato:** fatto e provato con i test. API pubblicata il 29/12/2026 (versione `a0b655ba`).
 
 **Difetto:** il pianificatore spesso chiede il tiro di First Aid ma non compila `cure` (la regola «FERITI E MORENTI» è solo nel testo del combattimento). Il tiro riusciva e la storia diceva che il ferito era salvo, ma nello stato restava morente a 0 PF.
 
