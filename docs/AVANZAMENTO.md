@@ -1885,7 +1885,7 @@ Misure in locale con una campagna di 450.000 caratteri (280 sezioni, 381 schede)
 
 ## ID stabili per le persone, in entrambi i giochi
 
-**Stato:** tutte e 7 le fasi fatte. Da 1 a 6 online dal 29/12/2026, la 7 no (versioni `a0b655ba`, `fdf20a4f` con le descrizioni corrette, `a52fbb4e` con le fasi 4 e 5, `789d57c3` con la 6).
+**Stato:** tutte e 7 le fasi fatte e online dal 29/12/2026 (versioni `a0b655ba`, `fdf20a4f` con le descrizioni corrette, `a52fbb4e` con le fasi 4 e 5, `789d57c3` con la 6, `a704835c` con la 7).
 
 **Regola:** il server tiene le persone per ID, il modello legge e scrive solo nomi. Nessun ID di persona entra in un prompt o viene chiesto al modello.
 
@@ -1982,7 +1982,7 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 
 ### Fase 7: nomi rivelati in Pokérole e confronti tra nomi
 
-**Stato:** fatta e provata con i test. Non è online.
+**Stato:** API pubblicata il 29/12/2026 (versione `a704835c`). Le tre partite in corso sono identiche a prima.
 
 - **Nomi rivelati:** il pianificatore ha un campo facoltativo in "persone", `era`: come veniva chiamato finora chi in questo turno dice il suo nome. Da lì in poi la persona è una sola, con il nome nuovo, in schede, presenti, scopi, volti e sfide. Vale anche per chi era chiamato in modo generico («La guardia»), se è in scena.
 - Il nome cambia solo se il racconto lo ha detto davvero: altrimenti la scheda resta sotto il nome di prima e la pagina non lo mostra. L'annulla lo toglie.
