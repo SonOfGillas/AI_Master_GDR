@@ -102,6 +102,16 @@ export function entry(x, team) {
   return words ? { look: "words", from: x.side === 1 ? "foe" : x.by === team ? "me" : "ally", who: words[1], text: words[2] } : { look: "deed", text: x.text };
 }
 
+/** A roll of the story with Will on it: the server puts the new die last. In the place of the failed one, as in battles. */
+export function rerolled(all, dice) {
+  const at = all.findIndex((x) => x < 4);
+  if (all.length <= dice || at < 0) return { rolled: all, swap: null };
+  const rolled = all.slice(0, dice);
+  const was = rolled[at];
+  rolled[at] = all[dice];
+  return { rolled, swap: { at, was } };
+}
+
 /** What has happened since the last choice: with companions, since one's own. */
 export const latest = (log, seq) => log.filter((x) => x.step >= seq && x.kind !== "round");
 
@@ -138,9 +148,9 @@ export function extraText(o, name = "") {
 }
 
 export const WILLS = {
-  pain: ["Stringi i denti", "Il dolore toglie 1 successo in meno in questo round"],
-  luck: ["Tenta la sorte", "In questo round ritiri un dado fallito a ogni tiro"],
-  fate: ["Sfida il destino", "Un successo sicuro nella prossima prova"],
+  pain: ["Stringi i denti", "Il dolore toglie 1 successo in meno fino alla fine della lotta. Al massimo tre volte"],
+  luck: ["Tenta la sorte", "Per questo round, in ogni prova un dado fallito si ritira. Non insieme a «Sfida il destino»"],
+  fate: ["Sfida il destino", "Un successo sicuro nella prossima prova, non nei danni"],
 };
 
 /** Mega, Dynamax, crystals and bond (docs/PIANO_POKEROLE.md, chapter 13), each with its own; what comes before the first «:» or «.» is the title. */

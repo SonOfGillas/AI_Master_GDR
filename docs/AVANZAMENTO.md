@@ -2014,3 +2014,19 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 - Nessun prompt e nessuna chiamata cambiano.
 
 **Resta fuori:** uno scopo scritto con parole molto diverse, e la prova sbagliata di un PNG del party. Se in partita capita, il passo seguente è dare al modello la regola «FERITI E MORENTI» quando qualcuno è morente.
+
+## Pokérole: regole di lotta verificate, oggetti di trama, Pensione, lotta animata (30/12/2026)
+
+**Stato:** fatto e provato con i test. Da pubblicare.
+
+- Le regole sono nel capitolo 29 di `PIANO_POKEROLE.md`.
+- **Verificato e già a posto:** danno delle mosse su più bersagli, manovre, spesa della Volontà, strumenti tenuti, MT e DT.
+- **Corretto:** Percezione con tre o più Pokémon (contano solo quelli in piedi, dolore e stati tolgono successi, fino a 6 in natura); Scontro per i Pokémon del giocatore; testo di «Stringi i denti»; MT legata a una sola mossa; strumenti restituiti dopo le lotte ufficiali.
+- **Nuovo:** mosse irregolari con arbitro nelle lotte ufficiali, oggetti di trama, Pensione Pokémon, lotta animata con interruttore (spento di partenza).
+- **Dado ritirato con la Volontà:** si vede sui dadi (il vecchio barrato, il nuovo accanto) e in una riga della chat.
+- **Strumenti:** confrontati con il manuale, 154 su 154, anche in produzione. Corretto uno strumento tenuto che valeva per una sola specie per un errore di lettura, e i testi con frammenti come «Aggiungi a:».
+- **Prompt:** pianificatore +193 token, God mode +45, gesti in lotta +91. Approvati da Riccardo il 30/12/2026.
+
+**Verifiche:** 629 test dell'API e quelli della pagina superati. Otto lotte intere contro un server locale con dati inventati: 579 frasi riprodotte, PS sempre uguali a quelli del server, nessun errore nel disegno della pagina.
+
+**Non verificato:** l'aspetto delle animazioni in un browser vero (non era disponibile) e i nuovi campi con il modello vero.

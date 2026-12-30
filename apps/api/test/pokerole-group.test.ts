@@ -305,7 +305,7 @@ describe("companions who do not wait for each other (chapter 26)", () => {
     const first = f.e.foresee("c")!;
     expect(first.options.find((o) => o.type === "move")).toMatchObject({ move: "spallata", need: 1 });
     const then = f.e.foresee("b", [{ type: "move", move: "spallata" }])!.options.filter((o) => o.type === "move") as { move: string; need: number; why?: string }[];
-    expect(then.map((o) => [o.move, o.need, !!o.why])).toEqual([["spallata", 2, true], ["raffica", 2, false]]);
+    expect(then.map((o) => [o.move, o.need, !!o.why])).toEqual([["spallata", 2, true], ["raffica", 2, false], ["~scontro", 2, false]]);
     expect(JSON.stringify(f.e.b)).toBe(before);
     f.mon("c").status.sonno = { n: 1, got: 0 };
     expect(f.e.foresee("c")).toBeNull();

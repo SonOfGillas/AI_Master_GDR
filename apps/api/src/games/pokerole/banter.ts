@@ -33,6 +33,8 @@ export const TrySchema = z.object({
   attributo: text(40), abilita: text(40), difficolta: z.coerce.number().int().min(1).max(4).catch(2).default(2), scopo: text(100),
   effetto: z.enum(EFFECTS).catch("scena"), su: text(60), contro: text(60), rischio: z.enum(RISKS).catch("niente"),
   se_riesce: text(260), se_fallisce: text(260),
+  /** The rule of the League it breaks, in an official battle. */
+  scorretto: text(120),
 });
 export const MOODS = ["continua", "attacca", "difende", "resa"] as const;
 export const MomentSchema = z.object({
@@ -45,7 +47,7 @@ export interface Attempt {
   text: string; at: number; status: "asking" | "ready" | "no";
   note?: string;
   label?: string; dice?: number; minus?: number; need?: number; purpose?: string;
-  effect?: Effect; on?: string; risk?: Risk; own?: string; foe?: string; win?: string; lose?: string;
+  effect?: Effect; on?: string; risk?: Risk; /** Why the referee would step in. */ foul?: string; own?: string; foe?: string; win?: string; lose?: string;
   done?: number;
 }
 export interface Talk {

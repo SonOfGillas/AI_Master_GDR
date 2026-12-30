@@ -143,7 +143,7 @@ describe("the crystals", () => {
   });
   it("the second one of the day costs Will to both", () => {
     const two = (will: number) => new Match([mon("a", BRUM, ["fiammella"], "cristallo-z-fuoco", [2, 2], { will })], [mon("b", GRAN, ["spallata"])], { gear: { zeta: { free: false, will: 4 } } }).turn("a");
-    expect(two(2).moves()).toHaveLength(1);
+    expect(two(2).moves().filter((o) => o.move !== "~scontro")).toHaveLength(1);
     const m = two(3).do({ type: "move", move: "~z:a:fiammella" });
     expect(m.mon("a").will).toBe(0);
     expect(m.e.b.teams[0]!.gear!.zeta).toMatchObject({ will: 1, paid: 3 });

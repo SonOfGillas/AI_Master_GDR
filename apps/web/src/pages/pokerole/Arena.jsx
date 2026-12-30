@@ -5,6 +5,7 @@ import { capital, TYPE_COLORS } from "./data.js";
 import { Dice } from "./dice.jsx";
 import { Face } from "./faces.jsx";
 import { HpBar, MoveIcons, PkImage, TypeTag } from "./parts.jsx";
+import { attacks, begin, follow, next, setWatched, skip, stay, watched } from "./replay.js";
 import { battleWeather, blows, placeClass } from "./scene.js";
 import "./arena.css";
 import "./scene.css";
@@ -155,8 +156,8 @@ export function SlotsFields({ able, slots, setSlots, inside, setInside, ambush, 
     <>
       {able > 1 && (
         <label className="pk-field"><span>Quanti ne mandi insieme</span>
-          <select value={Math.min(slots, able)} onChange={(e) => setSlots(Number(e.target.value))}>{[1, 2, 3].filter((n) => n <= able).map((n) => <option key={n} value={n}>{n}</option>)}</select>
-          <small>{slots > 2 ? "In tre è difficile farsi sentire: ogni ordine chiede un tiro di Percezione." : both ? "Anche l'altro ne manda altrettanti." : slots > 1 ? "Le tue azioni da allenatore restano le stesse." : "Gli altri aspettano il loro turno."}</small>
+          <select value={Math.min(slots, able)} onChange={(e) => setSlots(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6].filter((n) => n <= able).map((n) => <option key={n} value={n}>{n}</option>)}</select>
+          <small>{slots > 2 ? `In tanti è difficile farsi sentire: a ogni round ognuno tira Percezione e servono ${Math.min(slots, able)} successi, se no fa di testa sua. Il tiro non costa azioni.` : both ? "Anche l'altro ne manda altrettanti." : slots > 1 ? "Le tue azioni da allenatore restano le stesse." : "Gli altri aspettano il loro turno."}</small>
         </label>
       )}
       {wild && <label className="check"><input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} /> Scendi in campo anche tu: puoi agire, ma anche essere ferito</label>}
@@ -180,6 +181,22 @@ export function ReactionSelect({ value, onChange, disabled }) {
  */
 export function Battle({ b, busy, act, table, campaignId, scene = null, story = false, watching = false, rival = null }) {
   const [effects, setEffects] = useState(stored);
+  // Watched one thing at a time, or all at once as it is.
+  const [watch, setWatch] = useState(watched);
+  const [play, setPlay] = useState(() => begin(b, watch));
+  // While rendering, not after: otherwise the end would be seen for a moment before it is told.
+  if (play.seq !== b.seq || play.id !== b.id) setPlay(follow(play, b, watch));
+  const { line: told } = play;
+  useEffect(() => {
+    if (!told) return undefined;
+    const t = setTimeout(() => setPlay(next), stay(told));
+    return () => clearTimeout(t);
+  }, [told]);
+  const flipWatch = () => {
+    setWatched(!watch);
+    setWatch(!watch);
+    setPlay(begin(b, false));
+  };
   const top = useRef(null);
   const shown = useRef(b.seq);
   // In the story it opens in the middle of a long page.
@@ -213,17 +230,17 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
   const say = async (f) => (await act(f)) !== false && setLine("");
   const send = (choice) => (line.trim() && b.talk?.lines ? say(() => table.arenaChoose(b.seq, choice, line.trim())) : act(() => table.arenaChoose(b.seq, choice)));
   return (
-    <div className={`pk-battle ${effects ? "lively" : ""}`} aria-busy={busy}>
+    <div className={`pk-battle ${effects || watch ? "lively" : ""} ${watch ? "watch" : ""}`} aria-busy={busy}>
       <div className={`pk-stage pk-place ${placeClass(scene)}`} ref={top} tabIndex={-1} aria-label={`Round ${b.round}`}>
         {b.weather && <i className={`pk-weather ${battleWeather(b.weather)}`} aria-hidden="true" />}
         <div className="pk-battle-head">
-          <strong>Round {b.round}</strong>
+          <strong>Round {told ? told.round || 1 : b.round}</strong>
           {b.weather && <span className="chip">{b.weather.name}{b.weather.left ? ` (${b.weather.left})` : ""}</span>}
           {b.terrain && <span className="chip">{b.terrain.name}{b.terrain.left ? ` (${b.terrain.left})` : ""}</span>}
           {b.everywhere?.map((x) => <span key={x} className="chip">{x}</span>)}
-          {b.order.length > 1 && !b.over && <span className="muted">Ordine: {b.order.map((m) => m.name).join(" → ")}</span>}
+          {b.order.length > 1 && !b.over && !told && <span className="muted">Ordine: {b.order.map((m) => m.name).join(" → ")}</span>}
         </div>
-        <div className="pk-sides">
+        {watch && !(b.over?.caught && !told) ? <Staged play={play} b={b} rival={rival} campaignId={campaignId} /> : <div className="pk-sides">
           <div className={`pk-group foes ${foes.length > 1 ? "many" : ""}`}>
             {rival && <div className="pk-rival"><Face campaignId={campaignId} face={rival} name={b.foe.name} className="rival" /><strong>{b.foe.name}</strong></div>}
             {foes.length > 1
@@ -239,12 +256,18 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
                 </>
               : <Fighter m={ours[0] ?? human ?? allies[0]?.mons[0]} news={now} campaignId={campaignId} field={b.me.field} title={ours.length || human ? b.me.name : (allies[0]?.name ?? b.me.name)} part={!ours.length && !human && !!allies.length} />}
           </div>
-        </div>
+        </div>}
       </div>
-      {b.official && <p className="pk-note official">Lotta ufficiale: niente strumenti dalla borsa. Valgono solo quelli che i Pokémon tengono e le mosse che curano.</p>}
-      <Roster b={b} />
+      {told && <Line x={told} left={play.queue.length} onNext={() => setPlay(next)} onSkip={() => setPlay(skip)} />}
+      {watch && !told && b.tells?.length > 0 && <Told text={b.tells.at(-1).text} />}
+      <label className="check pk-watch"><input type="checkbox" checked={watch} onChange={flipWatch} /> Lotta animata: guarda ogni azione, una alla volta</label>
+      {b.official && !told && <Official fouls={b.fouls ?? []} />}
+      {!told && <Roster b={b} />}
       {b.place?.map((p) => <p key={p.id} className="pk-note">{p.text}.</p>)}
-      <Feed b={b} campaignId={campaignId} rival={rival} fresh={effects} />
+      {watch
+        ? <details className="pk-log pk-folded"><summary>Chat della lotta</summary><Feed b={{ ...b, log: b.log.slice(0, b.log.length - play.queue.length) }} campaignId={campaignId} rival={rival} fresh={false} /></details>
+        : <Feed b={b} campaignId={campaignId} rival={rival} fresh={effects} />}
+      {!told && <>
       {!watching && !b.over && b.talk && <Talk t={b.talk} busy={busy} line={line} setLine={setLine} moving={b.ask?.kind === "act"} onLine={() => say(() => table.say(line.trim()))} propose={(text) => act(() => table.propose(text))} roll={() => act(table.tryIt)} forget={() => act(table.forgetTry)} answer={(yes) => act(() => table.answerOffer(yes))} giveUp={() => say(() => table.giveUp(line.trim()))} />}
       {b.over ? (
         <div className={`pk-over ${b.over.result}`}>
@@ -272,6 +295,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
         </div>
       </div>}
       {ours.map((m) => <Details key={m.id} m={m} />)}
+      </>}
       <details className="pk-log">
         <summary>Diario della lotta</summary>
         {byRound(b.log).map((r) => <div key={r.round} className="pk-chat-round"><h4><span>Round {r.round}</span></h4>{r.lines.map((x, i) => <Entry key={i} x={x} b={b} campaignId={campaignId} rival={rival} />)}{b.tells?.some((t) => t.round === r.round) && <Told text={b.tells.find((t) => t.round === r.round).text} />}</div>)}
@@ -284,7 +308,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
  * The Master's telling of the last round. Until the battle is over it always takes the same room: it arrives
  * while one is choosing, and the buttons must not move under the finger.
  */
-const LOOKS = { hit: "hit", heal: "heal", faint: "down", over: "down", status: "status", roll: "roll" };
+const LOOKS = { luck: "luck", foul: "foul", hit: "hit", heal: "heal", faint: "down", over: "down", status: "status", roll: "roll" };
 
 /** The battle as a chat: words in bubbles, blows with what they cost, the Master's telling at the end of each round. */
 function Feed({ b, campaignId, rival, fresh }) {
@@ -324,8 +348,49 @@ function Entry({ x, b, campaignId, rival, fresh = false, wait = 0, isNew = false
     <div className={`pk-fact ${LOOKS[x.kind] ?? ""} ${x.side === 0 ? "ours" : x.side === 1 ? "theirs" : ""} ${isNew ? "new" : ""}`}>
       <p>{x.text}</p>
       {x.n > 0 && (x.kind === "hit" || x.kind === "heal") && <b className="pk-cost" aria-hidden="true">{x.kind === "hit" ? "−" : "+"}{x.n} PS</b>}
-      <Dice rolled={x.dice} fresh={fresh} wait={wait} plain={/^Iniziativa/.test(x.text)} />
+      <Dice rolled={x.dice} swap={x.swap} fresh={fresh} wait={wait} plain={/^Iniziativa/.test(x.text)} />
     </div>
+  );
+}
+
+/** What the League forbids, and what the referee has already seen. */
+function Official({ fouls }) {
+  return (
+    <div className={`pk-note official ${fouls.length ? "warned" : ""}`} role={fouls.length ? "status" : undefined}>
+      <p><strong>Lotta ufficiale.</strong> Vietati: medicine dalla borsa e un secondo problema di stato sullo stesso Pokémon. Le scelte irregolari hanno il segno <b className="pk-foul">Irregolare</b>: puoi farle, ma l&apos;arbitro ti vede. Prima ammonizione, poi multa di 5000 ₽, poi squalifica.</p>
+      {fouls.length > 0 && <p>{fouls.length === 1 ? "Un'irregolarità" : `${fouls.length} irregolarità`}: {fouls.join(" · ")}.{fouls.length === 2 && " Alla prossima sei fuori."}</p>}
+    </div>
+  );
+}
+
+/** The stage while things are told one by one. */
+function Staged({ play, b, rival, campaignId }) {
+  const { frame, line } = play;
+  const by = attacks(line);
+  const card = (m, i, foe) => <Fighter key={m.id} m={m} news={line ? [line] : []} campaignId={campaignId} field={i || line ? [] : foe ? b.foe.field : b.me.field} title={i && foe ? "" : m.title} foe={foe} part={!!m.part} turn={line ? line.mon === m.id : b.ask?.mon === m.id} lunge={by === m.id} ail={line?.kind === "status" && line.mon === m.id} />;
+  return (
+    <div className="pk-sides">
+      <div className={`pk-group foes ${frame.far.length > 1 ? "many" : ""}`}>
+        {rival && <div className="pk-rival"><Face campaignId={campaignId} face={rival} name={b.foe.name} className="rival" /><strong>{b.foe.name}</strong></div>}
+        {frame.far.map((m, i) => card(m, i, true))}
+      </div>
+      <div className={`pk-group ${frame.near.length > 1 ? "many" : ""}`}>{frame.near.map((m, i) => card(m, i, false))}</div>
+    </div>
+  );
+}
+
+/** What is happening, in large letters under the Pokémon. A tap goes on. */
+function Line({ x, left, onNext, onSkip }) {
+  return (
+    <section className={`pk-line ${LOOKS[x.kind] ?? x.kind}`} aria-label="Cosa succede">
+      <button type="button" className="pk-line-text" onClick={onNext}>
+        <span className="sr-only" aria-live="polite">{x.text}</span>
+        <span key={`${left}/${x.text}`} aria-hidden="true">{x.text.split(" ").map((w, i) => <i key={i} style={{ "--late": `${Math.min(i * 45, 1_600)}ms` }}>{w} </i>)}</span>
+        <Dice key={left} rolled={x.dice} swap={x.swap} fresh plain={/^Iniziativa/.test(x.text)} />
+        <b aria-hidden="true">▼</b>
+      </button>
+      <button type="button" onClick={onSkip}>Salta{left ? ` (${left})` : ""}</button>
+    </section>
   );
 }
 
@@ -342,7 +407,7 @@ function Roster({ b }) {
 }
 
 /** `part`: of a companion too only the bar is seen, as of an opponent. */
-function Fighter({ m: active, news, campaignId, field, title, caught = false, foe = false, part = foe, turn = false, aimed = false }) {
+function Fighter({ m: active, news, campaignId, field, title, caught = false, foe = false, part = foe, turn = false, aimed = false, lunge = false, ail = false }) {
   const before = useRef(null);
   const last = useRef(null);
   if (active) last.current = active;
@@ -360,7 +425,7 @@ function Fighter({ m: active, news, campaignId, field, title, caught = false, fo
   if (!m) return <div className={`pk-fighter-card card ${foe ? "foe" : ""}`}><span className="pk-stand gone">{caught ? <i className="pk-ball" aria-hidden="true" /> : <span />}</span><div><small className="muted">{title}</small><p className={caught ? "" : "muted"}>{caught ? <strong>Catturato!</strong> : "Nessuno in campo."}</p></div></div>;
   return (
     <div className={`pk-fighter-card card ${foe ? "foe" : ""} ${hp <= 0 ? "out" : ""} ${turn ? "turn" : ""} ${aimed ? "aimed" : ""}`}>
-      <span key={`${m.id}/${hp}`} className={`pk-stand ${entered ? "in" : ""} ${now.lost ? "hit" : ""} ${hp <= 0 ? "out" : ""}`} style={now.type ? { "--type": TYPE_COLORS[now.type] } : undefined}>
+      <span key={`${m.id}/${hp}`} className={`pk-stand ${lunge ? "lunge" : ""} ${ail ? "ail" : ""} ${entered ? "in" : ""} ${now.lost ? "hit" : ""} ${hp <= 0 ? "out" : ""}`} style={now.type ? { "--type": TYPE_COLORS[now.type] } : undefined}>
         {m.human ? <span className="pk-person" aria-hidden="true">{m.name.slice(0, 1)}</span> : <PkImage campaignId={campaignId} sha={m.portrait} alt={m.name} type={m.types[0]} />}
         {now.lost > 0 && <><i aria-hidden="true" /><b aria-hidden="true">−{now.lost}</b></>}
         {!now.lost && now.healed > 0 && <b className="up" aria-hidden="true">+{now.healed}</b>}
@@ -416,7 +481,7 @@ function Choices({ campaignId, b, mine, busy, send, aim, onAim, foes }) {
       <h3>{ask.unruly ? `${who?.name} fa di testa sua` : TITLES[ask.kind](who)}</h3>
       {g.own.length > 0 && (
         <div className="pk-incoming">
-          <p>In questo round non ti ascolta: è più forte di te. Puoi lasciarlo fare, oppure pensarci tu: cambiarlo, usare uno strumento, lanciare una Ball, andartene.</p>
+          <p>{ask.lost ? `In questo round il tuo ordine si è perso: guidi ${ask.lost} Pokémon insieme, e tra tante voci non ti ha capito.` : "In questo round non ti ascolta."} Puoi lasciarlo fare, oppure pensarci tu: cambiarlo, usare uno strumento, lanciare una Ball, andartene.</p>
           <button className="primary" disabled={busy} onClick={() => send(choiceOf(g.own[0]))}>Lascialo fare</button>
         </div>
       )}
@@ -554,6 +619,7 @@ function Talk({ t, busy, line, setLine, moving, onLine, propose, roll, forget, a
           <div className="pk-stakes">
             <p><strong>{capital(a.purpose || a.text)}</strong></p>
             <p>{a.label}: {a.dice} {a.dice === 1 ? "dado" : "dadi"}, {a.need === 1 ? "serve 1 successo" : `servono ${a.need} successi`}{a.minus ? `, ${a.minus} ${a.minus === 1 ? "tolto" : "tolti"} dal dolore` : ""}. Costa un&apos;azione tua.</p>
+            {a.foul && <p className="pk-why"><b className="pk-foul">Irregolare</b> {a.foul.replace(/^[^:]+: /, "")}. L&apos;arbitro ti vedrà, comunque vada.</p>}
             {t.why && <p className="muted">{capital(t.why)}.</p>}
             <div className="row-actions">
               <button className="primary" disabled={busy || !!t.why} onClick={roll}>Tira i dadi</button>
@@ -650,13 +716,16 @@ function MoveButton({ o, busy, send, aim, nameOf, campaignId }) {
   // What is shown is for the one it goes at.
   const seen = way.targets.find((t) => t.id === at?.[0]) ?? o;
   const e = o.category === "supporto" ? { text: "" } : effect(seen.eff);
+  // Only on those who already have a problem, and not when the added effects are held back.
+  const foul = !!o.foul && !soft.includes("clean") && (!at || way.targets.some((t) => t.foul && at.includes(t.id)));
   const flip = (id) => setOwn(at.includes(id) ? at.filter((x) => x !== id) : [...at, id]);
   const name = o.type === "clash" ? `Contrasta con ${o.name}` : o.type === "ice" ? `Rompi il ghiaccio con ${o.name}` : o.name;
   return (
     <div className={`pk-choice move ${o.why ? "off" : ""} ${o.power ? "power" : ""}`}>
       <button disabled={busy || !!o.why || at?.length === 0} onClick={() => send(choiceOf(o, { ...(o.hits > 1 ? { hits } : {}), ...(at ? { at } : {}), ...(o.modes ? { mode } : {}), ...(soft.length ? { soft } : {}) }))}>
-        <span className="pk-choice-head"><strong>{name}</strong><TypeTag type={o.move_type} /></span>
+        <span className="pk-choice-head"><strong>{name}</strong>{foul && <b className="pk-foul">Irregolare</b>}<TypeTag type={o.move_type} /></span>
         <small>{o.type === "ice" ? `${diceText(o.dice)} di danno al ghiaccio` : rollText(o)}{seen.damage ? ` · danno circa ${diceText(seen.damage)}` : ""}{o.level ? ` · reazione ${o.level}` : ""}</small>
+        {foul && <small className="pk-why">{o.foul}{o.category !== "supporto" ? ". Per evitarlo, sotto «Trattieni il colpo» togli gli effetti aggiunti" : ""}</small>}
         {o.random && <small>Colpisce uno a caso</small>}
         {e.text && !o.why && way.pick !== "many" && <small className={`pk-eff ${e.kind}`}>{e.text}</small>}
         {o.why && <small className="pk-why">{capital(o.why)}</small>}
@@ -730,7 +799,8 @@ function ItemRow({ o, nameOf, busy, send }) {
   if (o.why) return <div className="pk-choice item off"><strong>{o.name}</strong><small>{o.effect}</small><small className="pk-why">{capital(o.why)}</small></div>;
   return (
     <div className="pk-choice item">
-      <strong>{o.name}</strong>
+      <strong>{o.name}{o.foul && <> <b className="pk-foul">Irregolare</b></>}</strong>
+      {o.foul && <small className="pk-why">{o.foul}</small>}
       <small>{o.effect} · {o.doses === null ? `ne hai ${o.qty}` : `${o.doses} ${o.doses === 1 ? "dose" : "dosi"} in tutto`}</small>
       {o.dice && <small>Prova: {diceText(o.dice)}, {o.need === 1 ? "serve" : "servono"} {needText(o.need)} · ci riesci {Math.round(chance(o.dice, o.need) * 100)}%</small>}
       <div className="row-actions">

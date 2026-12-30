@@ -85,6 +85,8 @@ export const PlanSchema = z.object({
   usa: List(z.object({ chi: Text(60), strumento: Text(80), su: S(60).default("") }), 6),
   cura: List(Text(60), 6),
   premi: List(z.object({ chi: Text(60), tipo: z.enum(["soldi", "strumento"]), cosa: S(80).default(""), quanti: z.coerce.number().int().min(1).max(5_000).catch(1).default(1) }), 4),
+  /** Things of the story that change hands: not items of the rulebook. */
+  oggetti: List(z.object({ chi: Text(60), fa: z.preprocess((v) => (/lasci|perd|ced|usa/i.test(String(v)) ? "lascia" : "prende"), z.enum(["prende", "lascia"])), cosa: Text(60), che_cos_e: S(200).catch("").default("") }), 6),
   traguardi: List(z.object({ chi: Text(60), numero: z.coerce.number().int().min(1).max(8) }), 3),
   /** What an evolution was waiting for has happened: from now on its player may choose it. */
   evoluzioni: List(z.object({ chi: Text(60), pokemon: Text(60) }), 2),

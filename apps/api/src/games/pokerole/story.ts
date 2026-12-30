@@ -13,7 +13,7 @@ import { onlyTry, safePurpose } from "../../match/spoilers";
 import type { TurnInfo, TurnRow } from "../../match/turn";
 import { estimateTokens } from "../../text/normalize";
 import type { PokeroleArena, Foe } from "./arena";
-import { CHALLENGES, type Challenge, type Choice, type Engine, type Event, type Gear, type Mon, type Place } from "./battle";
+import { CHALLENGES, FINE, FOULS, type Challenge, type Choice, type Engine, type Event, type Gear, type Mon, type Place } from "./battle";
 import type { ItemEntry, Kind, MoveEntry, SpeciesEntry } from "./data";
 import { moveFx } from "./effects";
 import { foeCount, foeRank, groupRank, hordeCount, keyOf, crowd, type Habitat, outcomeOf, OUTCOME, moveCheck, pokemonCheck, prizeMoney, trainerCheck, trainingPoints, typesOf, type Level, type Outcome } from "./encounters";
@@ -28,7 +28,7 @@ import { parseGod, respend, type GodOp, type GodResult } from "./god";
 import { crystalOf, GEAR, MEGA_STONE, TERA_CRYSTAL, WORN } from "./powers";
 import { chart, findArea, firstMap, mapText, NO_MAP, type WorldMap } from "./map";
 import { ends, missions, roadSecrets, RoadSchema, roadsText, roadView, settle, unwritten, type Mission } from "./roads";
-import { evolutionNote, gapOf, HARDEST, SESSION_HOURS, trainTogether, trainerStep, type Machine } from "./growth";
+import { evolutionNote, gapOf, HARDEST, PENSION, SESSION_HOURS, trainTogether, trainerStep, type Machine } from "./growth";
 import { alike, goalDue, GoalsSchema, measureText, wrongGoal } from "./goals";
 import { calledBalls, freshen, inWords, onlyFacts, PlanSchema, staysDown, SummarySchema, wantsContest, whole, withoutAnimals, wrong, type Plan } from "./plan";
 import { BATTLE, EVOLUTION, GOALS, GOD, MOMENT, NARRATOR, OOG, PLANNER, ROAD, SUMMARY, TRY } from "./prompts";
@@ -1695,6 +1695,17 @@ export class PokeroleStory {
         else table.dropItem(p.id, id, -more, dex);
         return did(`${p.trainer.name}: ${dex.items[id]?.name ?? op.nome} ×${op.quanti}`, true);
       }
+      case "oggetto": {
+        const p = who(op.chi);
+        if (op.togli) {
+          const had = table.letGo(p.id, op.nome);
+          if (!had) throw bad(`${p.trainer.name} non ha «${op.nome}»`);
+          return did(`${p.trainer.name} non ha più ${had}`, true);
+        }
+        const had = (p.trainer.keepsakes ?? []).length;
+        if (!table.keep(p.id, op.nome, op.che_cos_e) && !op.che_cos_e) throw bad(had ? `${p.trainer.name} ce l'ha già` : "non può portare altro");
+        return did(`${p.trainer.name} ha con sé: ${op.nome}`, true);
+      }
       case "fuori": {
         const p = who(op.chi);
         if (this.inBattle(p.id)) throw bad(`${p.trainer.name} sta lottando`);
@@ -1892,6 +1903,7 @@ export class PokeroleStory {
         return [
           `${t.name}: rango ${t.rank}, Natura ${t.nature}, PS ${t.hp}/${s.hp}, Volontà ${t.will}/${s.will}, ${t.money} ₽. ${list({ ...s.attributes, ...s.social, ...s.skills })}. Medaglie: ${t.badges.join(", ") || "nessuna"}. Traguardi: ${t.goals.map((g, i) => `${i + 1}) ${g}${t.goals_done.includes(i) ? " (raggiunto)" : ""}`).join("; ") || "nessuno"}.`,
           `  Borsa: ${[...p.bag, ...p.big].map((i) => `${items[i.id]?.name ?? i.id}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(", ") || "vuota"}.`,
+          ...(t.keepsakes?.length ? [`  Oggetti di trama: ${t.keepsakes.map((k) => k.name).join(", ")}.`] : []),
           ...his.map(({ pokemon: m, place, id }) => {
             const kind = species[m.species];
             if (!kind) return `  - ${m.nickname || m.species}`;
@@ -2797,6 +2809,19 @@ export class PokeroleStory {
       if (a.rare) this.set("gifted", turnId);
       event(a.text, a.trainer, "award");
     }
+    // What is given goes first: passed from hand to hand in the same turn, it is never in two pockets.
+    for (const o of [...plan.oggetti].sort((a, b) => a.fa.localeCompare(b.fa))) {
+      const p = this.find(players, o.chi);
+      // Alone at the table any name is taken for the player's: not that of somebody who is there.
+      if (!p || (!samePerson(o.chi, p.trainer.name) && this.get("scene").presenti.some((x) => samePerson(x, o.chi)))) continue;
+      if (o.fa === "lascia") {
+        const had = this.h.table.letGo(p.id, o.cosa);
+        if (had) event(`${p.trainer.name} non ha più con sé: ${had}.`, p.id, "keepsake");
+        continue;
+      }
+      const what = this.spoils(o.che_cos_e, plan.fatti.join(" ")) ? "" : o.che_cos_e;
+      if (this.h.table.keep(p.id, o.cosa, what)) event(`${p.trainer.name} ora ha con sé: ${o.cosa}.${what ? ` ${what}` : ""}`, p.id, "keepsake");
+    }
     for (const g of plan.traguardi) {
       const p = this.find(players, g.chi);
       if (!p || !p.trainer.goals[g.numero - 1] || p.trainer.goals_done.includes(g.numero - 1)) continue;
@@ -2886,7 +2911,7 @@ export class PokeroleStory {
       const back = p.team.filter((m) => !out.includes(m.id) && was.includes(m.id)).map(name);
       const inside = p.team.filter((m) => !out.includes(m.id) && !was.includes(m.id)).map(name);
       const comes = p.team.filter((m) => out.includes(m.id) && !was.includes(m.id)).map(name);
-      return `${t.name}, ${t.idea}. ${out.length ? `Fuori dalla Ball: ${mons.filter(Boolean).join("; ")}.` : "Nessun Pokémon fuori."}${comes.length ? ` Esce dalla Ball in questo turno: ${comes.join(", ")}.` : ""}${back.length ? ` Rientra nella Ball in questo turno, e poi non si vede più: ${back.join(", ")}.` : ""}${inside.length ? ` Nella Ball, non si vedono: ${inside.join(", ")}.` : ""}`;
+      return `${t.name}, ${t.idea}. ${out.length ? `Fuori dalla Ball: ${mons.filter(Boolean).join("; ")}.` : "Nessun Pokémon fuori."}${comes.length ? ` Esce dalla Ball in questo turno: ${comes.join(", ")}.` : ""}${back.length ? ` Rientra nella Ball in questo turno, e poi non si vede più: ${back.join(", ")}.` : ""}${inside.length ? ` Nella Ball, non si vedono: ${inside.join(", ")}.` : ""}${t.keepsakes?.length ? ` Con sé: ${t.keepsakes.map((k) => k.name).join(", ")}.` : ""}`;
     }
     const st = trainerStats(t, settings);
     const best = Object.entries(st.skills).filter(([, n]) => n > 0).map(([k, n]) => `${label(k)} ${n}`).join(", ");
@@ -2895,6 +2920,7 @@ export class PokeroleStory {
       t.background ? `  Storia: ${t.background.replace(/\s+/g, " ").slice(0, background)}` : "",
       `  Attributi: ${Object.entries({ ...st.attributes, ...st.social }).map(([k, n]) => `${label(k)} ${n}`).join(", ")}. Abilità: ${best || "nessuna"}.`,
       t.goals.length ? `  Traguardi: ${t.goals.map((g, i) => `${i + 1}) ${g}${t.goals_done.includes(i) ? " (raggiunto)" : ""}`).join("; ")}` : "",
+      t.keepsakes?.length ? `  Oggetti di trama: ${t.keepsakes.map((k) => `${k.name}${k.what ? ` (${k.what.replace(/\.$/, "")})` : ""}`).join("; ")}` : "",
       p.bag.length + p.big.length ? `  Borsa: ${[...p.bag, ...p.big].map((b) => `${dex.items[b.id]?.name ?? b.id} ×${b.qty}`).join(", ")}` : "",
       ...mons,
     ].filter(Boolean).join("\n");
@@ -3304,6 +3330,7 @@ export class PokeroleStory {
       this.saveTry(trainerId, {
         ...start.t, status: "ready", label: c.label, dice: c.dice, minus: c.minus, need: r.difficolta, purpose: onlyTry(safe(r.scopo, "")).replace(/^(?!per )/i, "per ").replace(/^per $/, ""),
         effect, on: on.id, risk: r.rischio, own: own[0]!.id, foe: foe.id, win: safe(r.se_riesce, `${trainer.name} ci riesce.`), lose: safe(r.se_fallisce, `A ${trainer.name} non riesce.`),
+        ...(e.b.place?.official && r.scorretto ? { foul: `${trainer.name}: ${r.scorretto.replace(/[.\s]+$/, "")}` } : {}),
       });
     } catch (err) {
       console.error("pk_try", (err as Error).message);
@@ -3316,7 +3343,7 @@ export class PokeroleStory {
     const t = f.talk.tries[trainerId];
     if (t?.status !== "ready" || t.done) throw new Error("stale: questo tentativo non c'è più");
     const before = this.h.fights.waiting(trainerId);
-    const seq = this.h.fights.act(trainerId, (e, team) => void e.attempt(team, { who: e.b.teams[team]!.name, label: t.label!, dice: t.dice!, minus: t.minus!, need: t.need!, purpose: t.purpose ?? "", effect: t.effect!, on: t.on!, risk: t.risk!, own: t.own!, foe: t.foe!, win: t.win!, lose: t.lose! }));
+    const seq = this.h.fights.act(trainerId, (e, team) => void e.attempt(team, { who: e.b.teams[team]!.name, label: t.label!, dice: t.dice!, minus: t.minus!, need: t.need!, purpose: t.purpose ?? "", effect: t.effect!, on: t.on!, risk: t.risk!, own: t.own!, foe: t.foe!, win: t.win!, lose: t.lose!, ...(t.foul ? { foul: t.foul } : {}) }));
     this.saveTry(trainerId, { ...t, done: seq });
     this.after(trainerId, before);
   }
@@ -3460,7 +3487,7 @@ export class PokeroleStory {
     return {
       lines: Math.max(0, this.linesLeft(f.id, f.team, b.round)), why, yield: { wild: b.kind === "wild", why: f.engine.mayYield(f.team), others: b.teams.filter((x, i) => x.side === 0 && i !== f.team && !x.gone && Object.values(b.mons).some((m) => m.team === i && m.hp > 0)).map((x) => x.name) },
       attempt: !t || t.done ? null : t.status !== "ready" ? { status: t.status === "asking" && Date.now() - t.at >= ASK_MS ? "no" : t.status, text: t.text, note: t.note ?? null }
-        : { status: t.status, text: t.text, label: t.label, dice: t.dice, minus: t.minus, need: t.need! + spent, purpose: t.purpose },
+        : { status: t.status, text: t.text, label: t.label, dice: t.dice, minus: t.minus, need: t.need! + spent, foul: t.foul ?? null, purpose: t.purpose },
       offer: b.offer ? { said: b.offer.yes.includes(f.team), waits: b.teams.filter((x, i) => x.side === 0 && !x.gone && i !== f.team && !b.offer!.yes.includes(i)).map((x) => x.name) } : null,
     };
   }
@@ -3500,7 +3527,7 @@ export class PokeroleStory {
     const before = this.h.fights.tells(battleId).at(-1)?.text ?? "";
     const line = (x: Event) => `- ${inWords(x.text)}`;
     const words = events.filter((x) => x.kind === "said").map((x) => `- ${x.text}`);
-    const all = events.filter((x) => x.kind !== "round" && x.kind !== "said" && x.only === undefined && !/^Iniziativa/.test(x.text));
+    const all = events.filter((x) => x.kind !== "round" && x.kind !== "said" && x.kind !== "luck" && x.only === undefined && !/^Iniziativa/.test(x.text));
     // With many in the field: what happened stays, the tries go first.
     const facts = (estimateTokens(all.map(line).join("\n")) > LIMITS.battleFacts ? all.filter((x) => x.kind !== "roll" && x.kind !== "info") : all).map(line);
     const fallen = seen.filter((m) => m.hp <= 0).map((m) => m.name);
@@ -3568,6 +3595,10 @@ export class PokeroleStory {
         const rich = mine.some((m) => m.since > 0 && m.kit && book.items[m.kit]?.fx?.is?.includes("riches")) ? 2 : 1;
         // The League adds its own to the prize.
         const money = mineWon ? Math.round(prize * rich * (enc.official ? 1.5 : 1)) : 0;
+        // What the referee has seen: from the second time on it is paid for (p. 16), as far as the money goes.
+        const fouls = team.fouls ?? [];
+        const out = fouls.length >= FOULS.length;
+        const fine = fouls.length > 1 ? Math.min(FINE, (own?.trainer.money ?? 0) + money) : 0;
         const climb = this.get("climb");
         const cup = mineWon && enc.official && own ? reward(enc.official, enc.opponent ?? "", own.trainer.badges, climb[seat.id] ?? START) : null;
         if (cup) {
@@ -3579,7 +3610,7 @@ export class PokeroleStory {
           mons: mine.map((m) => ({ id: m.id, hp: m.hp, will: Math.max(m.will, Math.min(m.stats.will, m.will + (mineWon && m.since > 0 ? 1 : 0))), status: status(m), held: m.held, training: points.get(m.id) ?? 0, gave: (["classe", "bellezza"] as const).filter((k) => m.count[`gave_${k}`]) })),
           bag, gear: team.gear,
           // What cannot be used in a battle never left the bag.
-          carried: (Array.isArray(carried) ? carried : (carried[seat.id] ?? [])).filter((id) => book.items[id]?.remedy || book.items[id]?.seal), won: mineWon, money, ...(cup?.medal ? { badge: cup.medal } : {}), ...(human ? { hp: human.hp } : {}),
+          carried: (Array.isArray(carried) ? carried : (carried[seat.id] ?? [])).filter((id) => book.items[id]?.remedy || book.items[id]?.seal), won: mineWon, money: money - fine, ...(cup?.medal ? { badge: cup.medal } : {}), ...(human ? { hp: human.hp } : {}),
         }, settings);
         // Every other medal the leader adds a machine, the last one that never wears out (p. 15).
         const nth = cup?.medal && own ? own.trainer.badges.length + 1 : 0;
@@ -3588,6 +3619,13 @@ export class PokeroleStory {
           this.h.table.giveItem(seat.id, machine.id, 1, { species: {}, moves: {}, abilities: {}, items: machines });
           lines.push(`${team.name} riceve ${machine.name}.`);
           told.push(`${team.name} riceve in dono ${machine.name}.`);
+        }
+        if (fouls.length) {
+          const price = `${FOULS[Math.min(fouls.length, FOULS.length) - 1]!.split(",")[0]!.replace(/ di \d+ ₽/, "")}${fine ? `${out ? " e multa" : ""} di ${fine} ₽` : ""}`;
+          lines.push(`Irregolarità di ${team.name}: ${price}.`);
+          told.push(`IRREGOLARITÀ, da raccontare per prima cosa come un fatto che succede davanti a tutti: ${fouls.join("; ")}. L'arbitro della Lega ferma ${team.name} e gli dice che cosa ha fatto: ${price}. Chi ha visto reagisce, a cominciare dall'avversario, e ne resta il segno.`);
+          const m = this.get("memory");
+          this.set("memory", { ...m, facts: [...m.facts, `${team.name} ha violato le regole della Lega contro ${opponent}: ${price}.`].slice(-120) });
         }
         if (money) lines.push(seats.length > 1 ? `${team.name} vince ${money} ₽.` : `Vince ${money} ₽.`);
         const caught = (b.caught ?? []).filter((c) => c.team === seat.team);
@@ -3604,7 +3642,7 @@ export class PokeroleStory {
         const hurt = mine.filter((m) => m.hp > 0 && m.since > 0 && m.hp <= m.max / 2).map((m) => m.name);
         const of = seats.length > 1 ? ` di ${team.name}` : "";
         told.push(
-          caught.length ? `${caught.map((c) => b.mons[c.mon]!.name).join(" e ")} ${caught.length > 1 ? "sono catturati e ora sono" : "è catturato e ora è"} con ${team.name}.` : "", team.gone ? `${team.name} ha scelto di ${enc.kind === "trainer" ? "arrendersi" : "ritirarsi"} prima della fine.` : "",
+          caught.length ? `${caught.map((c) => b.mons[c.mon]!.name).join(" e ")} ${caught.length > 1 ? "sono catturati e ora sono" : "è catturato e ora è"} con ${team.name}.` : "", team.gone && !out ? `${team.name} ha scelto di ${enc.kind === "trainer" ? "arrendersi" : "ritirarsi"} prima della fine.` : "",
           down.length ? `Esausti${of}: ${down.join(", ")}.` : "", hurt.length ? `Feriti${of}: ${hurt.join(", ")}.` : "", mine.every((m) => m.hp <= 0) ? `Tutta la squadra${of} è esausta.` : "",
           human && human.hp <= 0 ? `${team.name} ha perso i sensi.` : human && human.hp <= human.max / 2 ? `${team.name} è ferito.` : "",
         );
@@ -3649,6 +3687,22 @@ export class PokeroleStory {
     if (!this.sceneOf(trainerId).centro) throw bad("qui non c'è un Centro Pokémon: chiedi al Master di raggiungerne uno");
     this.here(trainerId);
     this.message("system", this.h.table.center(trainerId, dex, settings), { who: trainerId, meta: { event: "center" } });
+  }
+
+  /** Where there is a Center there is a Pension too (p. 117): the days are those of the story's clock. */
+  async pension(trainerId: string, what: "leave" | "visit" | "take", pokemon: string): Promise<void> {
+    const dex = await this.h.data({ species: this.h.table.wanted(trainerId).species });
+    this.free(trainerId);
+    this.mustTell();
+    if (!this.sceneOf(trainerId).centro) throw bad("qui non c'è una Pensione: di solito è vicino a un Centro Pokémon");
+    this.here(trainerId);
+    const now = this.clockOf(trainerId);
+    const did = { leave: "board", visit: "visit", take: "collect" } as const;
+    this.h.tx(() => {
+      const text = this.h.table[did[what]](trainerId, pokemon, now, dex);
+      if (what === "leave") this.set("out", { ...this.get("out"), [trainerId]: (this.get("out")[trainerId] ?? []).filter((x) => x !== pokemon) });
+      this.message("system", text, { who: trainerId, meta: { event: "pension" } });
+    });
   }
 
   /** What the place offers is for who is there. */
@@ -3700,6 +3754,7 @@ export class PokeroleStory {
       messages: rows.map(({ meta_json, turn_id: _turn, ...m }) => ({ ...m, mine: m.character_id !== null && m.character_id === trainerId, meta: meta_json ? (JSON.parse(meta_json) as unknown) : null })),
       hidden,
       scene: { place: s.luogo, moment: r ? momentOf(at) : "", weather: s.meteo, center: s.centro, shop: s.negozio, people: this.facesHere(s.presenti), habitat: s.ambiente, day: r ? dayOf(at) : 1, hour: r ? hourOf(at) : "" },
+      pension: trainerId && this.h.table.trainerIds().includes(trainerId) ? { price: PENSION.price, points: PENSION.points, guests: r ? this.h.table.guests(trainerId, at) : [] } : null,
       no_training: r && trainerId ? this.noTraining(trainerId) : null,
       checks: this.get("checks").map(({ id, trainer, who, label: l, dice, minus, need, purpose, done, pokemon, luck, eased }) => ({ id, mine: trainer === trainerId, who, pokemon, label: l, dice, minus, need, purpose, done, luck: !!luck, eased: eased ?? 0 })),
       out: this.outside(),
@@ -3808,6 +3863,6 @@ export type StoryAct =
   | { do: "steadfast"; name: string; on: boolean } | { do: "proceed" } | { do: "stop"; trainer: string } | { do: "direct"; text: string } | { do: "god"; text: string } | { do: "undo" } | { do: "again" } | { do: "retry" }
   | { do: "long"; yes: boolean } | { do: "stop_long" } | { do: "hook"; id: string; decision: "recupera" | "lascia"; how: string }
   | ({ do: "train" } & TrainAct) | ({ do: "move" } & MoveAct)
-  | ({ do: "fight"; now?: boolean } & Going) | { do: "join"; encounter: string } | { do: "auto"; trainer: string; on: boolean } | { do: "center" } | { do: "treat"; item: string; pokemon: string } | { do: "trade"; action: "buy" | "sell"; item: string; qty: number; pocket?: Pocket };
+  | ({ do: "fight"; now?: boolean } & Going) | { do: "join"; encounter: string } | { do: "auto"; trainer: string; on: boolean } | { do: "center" } | { do: "pension"; what: "leave" | "visit" | "take"; pokemon: string } | { do: "treat"; item: string; pokemon: string } | { do: "trade"; action: "buy" | "sell"; item: string; qty: number; pocket?: Pocket };
 export type BattleAct =
   | { do: "book"; mon: string; choices: Choice[] } | { do: "choose"; seq: number; choice: Choice | { type: "let" }; line?: string } | { do: "line" | "propose"; text: string } | { do: "try" | "forget" } | { do: "yield"; line?: string } | { do: "offer"; yes: boolean } | { do: "undo"; seq: number } | { do: "react"; reactions: Order } | { do: "ball"; seq: number; item: string; target?: string } | { do: "auto"; on: boolean } | { do: "close"; seq: number };

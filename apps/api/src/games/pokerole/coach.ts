@@ -54,11 +54,14 @@ export class PokeroleCoach {
   }
 
   /** What a machine of the bag can teach it. */
-  private async taught(p: Pokemon, k: Known, item: string): Promise<{ machine: Known["machines"][number]; lessons: Lesson[]; moves: Dex["moves"] }> {
+  private async taught(pokemonId: string, p: Pokemon, k: Known, item: string): Promise<{ machine: Known["machines"][number] & { bound: string[]; open: boolean }; lessons: Lesson[]; moves: Dex["moves"] }> {
     const machine = k.machines.find((m) => m.item === item);
     if (!machine) throw bad("questa macchina non è nella borsa");
-    const ids = await this.h.teachable([...new Set([...k.s.types, "normale"])], machine.power);
-    return { machine, lessons: machineLessons(p, item, ids), moves: (await this.h.data({ moves: ids })).moves };
+    // A machine holds one move: the first it teaches is the one it teaches from then on (p. 114).
+    const { bound, open } = this.h.table.machine(pokemonId, item);
+    const all = await this.h.teachable([...new Set([...k.s.types, "normale"])], machine.power);
+    const ids = machine.once || open ? all : all.filter((id) => bound.includes(id));
+    return { machine: { ...machine, bound: machine.once ? [] : bound, open: machine.once || open }, lessons: machineLessons(p, k.s, item, ids), moves: (await this.h.data({ moves: ids })).moves };
   }
 
   /** The lessons with their moves as cards, the ones within reach first. */
@@ -69,13 +72,17 @@ export class PokeroleCoach {
     }).sort((a, b) => Number(!!a.why) - Number(!!b.why) || a.cost - b.cost || a.name.localeCompare(b.name));
   }
 
+  private async names(moves: string[]): Promise<string[]> {
+    const dex = moves.length ? (await this.h.data({ moves })).moves : {};
+    return moves.map((id) => dex[id]?.name ?? id);
+  }
   /** Only what one machine teaches: many moves, asked for when it is chosen. */
   async machine(pokemonId: string, viewer: string | null, item: string) {
     const settings = await this.h.settings();
     const { pokemon: p, owned } = this.h.table.one(pokemonId, viewer);
     const k = await this.known(p, owned, settings);
-    const t = await this.taught(p, k, item);
-    return { machine: t.machine, lessons: this.cards(t.lessons, p, { ...k, dex: { ...k.dex, moves: t.moves } }, settings) };
+    const t = await this.taught(pokemonId, p, k, item);
+    return { machine: { ...t.machine, bound: await this.names(t.machine.bound) }, lessons: this.cards(t.lessons, p, { ...k, dex: { ...k.dex, moves: t.moves } }, settings) };
   }
 
   private ways(p: Pokemon, k: Known, owned: string[], settings: PokeroleSettings): Way[] {
@@ -118,7 +125,7 @@ export class PokeroleCoach {
     const settings = await this.h.settings();
     const first = this.h.table.one(a.pokemon, trainerId);
     const k = await this.known(first.pokemon, first.owned, settings);
-    const taught = a.do === "learn" && a.machine ? await this.taught(first.pokemon, k, a.machine) : null;
+    const taught = a.do === "learn" && a.machine ? await this.taught(a.pokemon, first.pokemon, k, a.machine) : null;
     free();
     const { trainer, pokemon: p, owned } = this.h.table.one(a.pokemon, trainerId);
     if (p.species !== k.s.id) throw new Error("stale: è cambiato nel frattempo: riapri la scheda");
@@ -134,10 +141,11 @@ export class PokeroleCoach {
         return { text: `${name} sale al rango ${label(next.rank)}!${a.learn.length ? ` Impara ${list(a.learn)}.` : ""}` };
       }
       case "learn": {
-        const lesson = (taught ? machineLessons(p, taught.machine.item, taught.lessons.map((l) => l.id)) : lessons(p, s, k.past)).find((l) => l.id === a.move);
+        const lesson = (taught ? machineLessons(p, s, taught.machine.item, taught.lessons.map((l) => l.id)) : lessons(p, s, k.past)).find((l) => l.id === a.move);
         if (!lesson) throw bad("questa mossa non la può imparare");
         if (taught && !owned.includes(taught.machine.item)) throw bad("questa macchina non è più nella borsa");
         const next = learn(p, s, lesson, a.forget);
+        if (taught && !taught.machine.once) this.h.table.bindMachine(a.pokemon, taught.machine.item, a.move);
         save(next, taught?.machine.once ? taught.machine.item : null);
         const lost = p.moves.filter((id) => !next.moves.includes(id));
         return { text: `${name} impara ${move(a.move)}${taught ? ` con ${taught.machine.name}` : lesson.source === "limiti" ? ", superando i suoi limiti" : ""}${lost.length ? `, e dimentica ${list(lost)}` : ""}.` };

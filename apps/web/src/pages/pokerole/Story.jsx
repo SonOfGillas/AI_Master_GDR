@@ -4,10 +4,10 @@ import { api } from "../../api.js";
 import { groupsOf, offStage, stillBefore } from "../tableNow.js";
 import { BusyNote, GroupBar, LongAsk, ModeSwitch, PassButton, useRecent } from "../TableNow.jsx";
 import { Battle, ReactionSelect, SlotsFields } from "./Arena.jsx";
-import { chance, diceText, luckyChance, needText } from "./battle.js";
+import { chance, diceText, luckyChance, needText, rerolled } from "./battle.js";
 import Contest, { ContestCard } from "./Contest.jsx";
 import { capital, money, search } from "./data.js";
-import { Dice, landing } from "./dice.jsx";
+import { AGAIN_MS, Dice, landing } from "./dice.jsx";
 import { Face } from "./faces.jsx";
 import { EvolutionScene, GoalOffer } from "./Growth.jsx";
 import { HpBar, PkImage, TypeTag } from "./parts.jsx";
@@ -176,7 +176,7 @@ export default function Story({ table, campaignId, me, trainers, talking, isAdmi
           <div className="row-actions"><button disabled={busy} onClick={() => send({ do: "join", encounter: e.id })}>Affiancati nella lotta</button></div>
         </section>
       ))}
-      {canPlay && (v.scene.center || v.scene.shop) && <Services scene={v.scene} me={me} table={table} busy={busy} send={(b) => send(b).then((ok) => ok && onChange())} fail={fail} />}
+      {canPlay && (v.scene.center || v.scene.shop) && <Services scene={v.scene} pension={v.pension} me={me} table={table} busy={busy} send={(b) => send(b).then((ok) => ok && onChange())} fail={fail} />}
       {me && v.told && !v.fight && v.goal && <GoalOffer offer={v.goal} full={me.goals.length >= 8} busy={busy || running} onAnswer={(yes) => act(() => table.answerGoal(v.goal.text, yes)).then(onChange)} />}
       {canPlay && v.long && <LongAsk asks={v.long.asks} disabled={busy} onAnswer={(yes) => send({ do: "long", yes })} />}
       {canPlay && <BusyNote busy={v.busy} disabled={busy} onStop={() => send({ do: "stop_long" })} />}
@@ -317,15 +317,16 @@ function CheckResult({ text, c, fresh }) {
   useEffect(() => {
     if (fresh) box.current?.scrollIntoView({ block: "center" });
   }, [fresh]);
-  const again = c.done.rolled.length - c.dice;
-  const after = { "--after": `${landing(c.done.rolled.length) + (again > 0 ? 500 : 0)}ms` };
+  const { rolled, swap } = rerolled(c.done.rolled, c.dice);
+  const after = { "--after": `${landing(c.done.rolled.length) + (swap ? AGAIN_MS : 0)}ms` };
   const [word, kind] = outcomeText(c.done.outcome);
   return (
     <div ref={box} className={`pk-check-done ${kind} ${fresh ? "fresh" : ""}`} style={after}>
       <span>{c.who}{c.purpose ? `, ${c.purpose}` : ""}</span>
-      <Dice rolled={c.done.rolled} big fresh={fresh} again={Math.max(0, again)} text={text} />
+      <Dice rolled={rolled} big fresh={fresh} swap={swap} text={swap ? `${text} Dado ritirato con la Volontà: da ${swap.was} a ${rolled[swap.at]}.` : text} />
       <strong className={`verdict ${fresh ? "pk-reveal" : ""}`} style={after}>{word}</strong>
-      <small className={`muted ${fresh ? "pk-reveal" : ""}`} style={after}>{c.label}: {needText(c.done.net)} su {c.need}{c.minus ? `, ${c.minus} in meno per il dolore` : ""}{c.done.will ? ", 1 dalla Volontà" : ""}{again > 0 ? ", un dado ritirato tentando la sorte" : ""}</small>
+      <small className={`muted ${fresh ? "pk-reveal" : ""}`} style={after}>{c.label}: {needText(c.done.net)} su {c.need}{c.minus ? `, ${c.minus} in meno per il dolore` : ""}{c.done.will ? ", 1 dalla Volontà" : ""}</small>
+      {swap && <p className={`pk-luck ${fresh ? "pk-reveal" : ""}`} style={after}>Volontà: ritira un dado fallito, da {swap.was} a {rolled[swap.at]}. {rolled[swap.at] >= 4 ? "Un successo in più!" : "Fallito di nuovo."}</p>}
     </div>
   );
 }
@@ -441,7 +442,7 @@ function Watch({ table, trainerId, campaignId, scene, rival }) {
   return b ? <Battle b={b} busy={false} act={() => {}} table={null} campaignId={campaignId} scene={scene} rival={rival} watching /> : <p className="muted">Carico la lotta…</p>;
 }
 
-function Services({ scene, me, table, busy, send, fail }) {
+function Services({ scene, pension, me, table, busy, send, fail }) {
   const [shop, setShop] = useState(null);
   const hurt = [...me.team, ...me.box].some((p) => p.hp.now < p.hp.max || p.status.length);
   return (
@@ -451,7 +452,38 @@ function Services({ scene, me, table, busy, send, fail }) {
         {scene.shop && <button aria-expanded={!!shop} onClick={() => (shop ? setShop(null) : table.storyShop().then((d) => setShop(d.entries), fail))}>{shop ? "Esci dal negozio" : "Entra nel negozio"}</button>}
       </div>
       {scene.shop && shop && <Shop items={shop} me={me} busy={busy} send={send} />}
+      {scene.center && pension && <Pension p={pension} me={me} busy={busy} send={send} />}
     </section>
+  );
+}
+
+/** Left there it trains and is looked after, for so much a day; too long alone, it grows apart from its trainer. */
+function Pension({ p, me, busy, send }) {
+  const all = [...me.team, ...me.box];
+  const free = all.filter((x) => !x.pension && (me.team.length > 1 || !me.team.some((y) => y.id === x.id)));
+  const [who, setWho] = useState("");
+  const pick = free.find((x) => x.id === who)?.id ?? free[0]?.id ?? "";
+  const go = (what, pokemon) => send({ do: "pension", what, pokemon });
+  return (
+    <details className="pk-log pk-pension">
+      <summary>Pensione Pokémon{p.guests.length > 0 && ` (${p.guests.length})`}</summary>
+      <p className="muted">{money(p.price)} al giorno, da pagare al ritiro. Ogni giorno vale {p.points} Punti Allenamento, e la Felicità sale. Ma ogni 5 giorni senza una tua visita perde 1 punto di Lealtà.</p>
+      {p.guests.map((g) => {
+        const x = all.find((y) => y.id === g.id);
+        return (
+          <div key={g.id} className="card pk-item">
+            <span className="pk-name"><strong>{x?.name ?? "Pokémon"}</strong><small className="muted">{g.days === 1 ? "Da 1 giorno" : `Da ${g.days} giorni`}{g.points ? ` · +${g.points} Punti Allenamento` : ""}{g.loyalty ? ` · Lealtà −${g.loyalty}` : ""} · {money(g.cost)}{g.paid < g.days ? `: i soldi bastano per ${g.paid}` : ""}</small></span>
+            <span className="pk-goods"><button disabled={busy} onClick={() => go("visit", g.id)}>Vai a trovarlo</button><button className="primary" disabled={busy} onClick={() => go("take", g.id)}>Riprendi</button></span>
+          </div>
+        );
+      })}
+      {pick && (
+        <div className="pk-say">
+          <select value={pick} onChange={(e) => setWho(e.target.value)} aria-label="Chi lasci alla Pensione">{free.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          <button disabled={busy} onClick={() => go("leave", pick)}>Lascia alla Pensione</button>
+        </div>
+      )}
+    </details>
   );
 }
 

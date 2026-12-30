@@ -244,6 +244,11 @@ describe("dice that go away", () => {
     f.do({ type: "will", use: "luck" });
     f.do({ type: "move", move: "spallata" }, [1, 1, 1, 1], [4]);
     expect(f.ask).toMatchObject({ kind: "react", play: { net: 1 } });
+    // The die that was rolled again can be seen, and is told right after the roll.
+    const at = f.e.events.findIndex((x) => x.swap);
+    expect(f.e.events[at]).toMatchObject({ kind: "roll", dice: [4, 1, 1, 1], swap: { at: 0, was: 1 } });
+    expect(f.e.events[at + 1]).toMatchObject({ kind: "luck", text: expect.stringContaining("ritira un dado fallito, da 1 a 4. Un successo in più!") });
+    expect(f.e.events.filter((x) => x.kind === "luck")).toHaveLength(1);
   });
 
   it("a confused one that fails hurts itself, unless it clears its head at the start of the round", () => {

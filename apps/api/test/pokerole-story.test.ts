@@ -835,6 +835,82 @@ describe("the story in a match", () => {
     expect((await s.table()).badges).toEqual([]);
   });
 
+  it("a rule of the League broken: the referee, the fine, and the Master has it to tell", async () => {
+    let step = 0;
+    const lotta = { chi: "Ada", avversario: "Orsola", presentazione: "Orsola aspetta.", battuta: "Avanti!", specie: ["Granchione"], livello: "facile", gara: "torneo" };
+    const s = await story({ planner: () => (++step === 2 ? plan({ lotta }) : plan()) });
+    const url = `${s.base}/story/battle`;
+    await s.turn("Entro nello stadio");
+    await runInDurableObject(s.stub, (_: MatchDO, st) => { st.storage.sql.exec("UPDATE pk_pokemon SET data_json = json_set(data_json, '$.hp', 2)"); });
+    expect((await s.act({ do: "fight", team: [], reactions: "incassa" })).status).toBe(200);
+    let b = (await call("GET", url, undefined, s.a)).data.battle;
+    expect([b.official, b.fouls]).toEqual([true, []]);
+    // Hurt already: the bag is open, and marked. A dose at a time, until the referee has seen enough.
+    let used = 0;
+    for (let i = 0; i < 300 && !b.over; i++) {
+      const item = b.ask.options.find((o: any) => o.type === "item" && !o.why);
+      const o = item ?? b.ask.options.find((x: any) => ["take", "finish"].includes(x.type));
+      if (item) expect(item.foul).toContain("Lega");
+      const r = await call("POST", url, { do: "choose", seq: b.seq, choice: item ? { type: "item", item: item.item, target: item.targets[0], qty: 1 } : { type: o.type } }, s.a);
+      expect(r.status).toBe(200);
+      if (item) expect(r.data.battle.fouls).toHaveLength(++used);
+      b = r.data.battle;
+    }
+    expect([used, b.over.result, b.over.why]).toEqual([3, "lost", "squalifica di Ada Ferri"]);
+    const before = (await s.table()).money;
+    await call("POST", url, { do: "close", seq: b.seq }, s.a);
+    await s.drain();
+    const asked = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(asked).toContain("IRREGOLARITÀ");
+    expect(asked).toContain("ha violato le regole della Lega contro Orsola");
+    expect((await s.table()).money).toBe(Math.max(0, before - 5_000));
+  });
+
+  it("things of the story: taken, seen by the Master, handed over; God mode puts them right", async () => {
+    let step = 0;
+    const s = await story({ planner: () => {
+      step++;
+      if (step === 2) return plan({ oggetti: [{ chi: "Ada", fa: "prende", cosa: "Chiave arrugginita", che_cos_e: "Ha un granchio inciso sul manico." }] });
+      if (step === 3) return plan({ oggetti: [{ chi: "Ada", fa: "prende", cosa: "La chiave arrugginita" }] });
+      if (step === 4) return plan({ oggetti: [{ chi: "Ada", fa: "la usa", cosa: "chiave arrugginita" }] });
+      return plan();
+    } });
+    let v = await s.turn("Frugo nella rete");
+    expect(v.messages.some((m: any) => m.meta?.event === "keepsake" && m.content.includes("Chiave arrugginita"))).toBe(true);
+    expect((await s.table()).keepsakes).toEqual([{ name: "Chiave arrugginita", what: "Ha un granchio inciso sul manico." }]);
+    v = await s.turn("La guardo meglio");
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("Oggetti di trama: Chiave arrugginita (Ha un granchio inciso sul manico)");
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("Con sé: Chiave arrugginita");
+    expect((await s.table()).keepsakes).toHaveLength(1);
+    v = await s.turn("Apro la porta e la lascio lì");
+    expect((await s.table()).keepsakes).toEqual([]);
+    // Taken back, it is in the pocket again.
+    expect((await s.admin({ do: "undo" })).status).toBe(200);
+    expect((await s.table()).keepsakes).toHaveLength(1);
+  });
+
+  it("the Pension: left there it is out of the team, paid for by the day, and never the last one", async () => {
+    let step = 0;
+    const scena = { luogo: "Porto", momento: "mattina", meteo: "", presenti: [], centro: true, negozio: false };
+    const s = await story({ planner: () => (++step === 2 ? plan({ scena, incontro: { chi: "Ada", specie: ["Granchione"], livello: "facile" } }) : step === 3 ? plan({ scena, chiudi_incontri: [{ chi: "Ada", esito: "si_unisce" }] }) : step === 4 ? plan({ scena, minuti: 3 * 1_440 }) : plan({ scena })) });
+    await s.turn("Vado al porto");
+    await s.turn("Lo chiamo");
+    const guest = (await s.table()).team[1];
+    expect((await s.act({ do: "pension", what: "take", pokemon: guest.id })).status).toBe(400);
+    const left = await s.act({ do: "pension", what: "leave", pokemon: guest.id });
+    expect(left.status).toBe(200);
+    expect((await s.act({ do: "pension", what: "leave", pokemon: (await s.table()).team[0].id })).status).toBe(400);
+    let me = await s.table();
+    expect([me.team.length, me.box[0].pension]).toEqual([1, true]);
+    let v = await s.turn("Passano tre giorni");
+    expect(v.pension.guests).toEqual([expect.objectContaining({ id: guest.id, days: 3, points: expect.any(Number) })]);
+    const { cost, points } = v.pension.guests[0];
+    const { money } = me;
+    expect((await s.act({ do: "pension", what: "take", pokemon: guest.id })).status).toBe(200);
+    me = await s.table();
+    expect([me.team.length, me.money, me.team[1].points - guest.points]).toEqual([2, money - cost, points]);
+  });
+
   it("a challenger is introduced, and their Pokémon never becomes a wild one", async () => {
     let step = 0;
     const lotta = { chi: "Ada", avversario: "Mirta, una barcaiola", presentazione: "Mirta ha le maniche arrotolate e vuole il molo per sé", battuta: "«Vediamo se sai stare a galla!»", specie: ["Granchione"], livello: "facile" };

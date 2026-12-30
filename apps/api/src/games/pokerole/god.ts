@@ -37,6 +37,7 @@ const GodOpSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("passa_pokemon"), da: Name, pokemon: Name, a: Name }),
   // How many they have in the end, like every other value: a difference was read the wrong way round.
   z.object({ tipo: z.literal("strumento"), chi: Name, nome: Name, quanti: Count }),
+  z.object({ tipo: z.literal("oggetto"), chi: Name, nome: Name.max(60), che_cos_e: Words(200).default(""), togli: z.boolean().default(false) }),
   z.object({ tipo: z.literal("fuori"), chi: Name, pokemon: z.array(Name).max(6) }),
   // One of a battle under way, on either side.
   z.object({ tipo: z.literal("in_lotta"), chi: Name, ps: Count.optional(), volonta: Count.optional(), stato: Statuses.optional() }),

@@ -1,7 +1,7 @@
 import type { Gear } from "./battle";
 import { TERA_CRYSTAL, gearText, isStone } from "./powers";
 import { newId } from "../../auth";
-import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, SCUFFLE, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Booking, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side, type TeamInput } from "./battle";
+import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, isScuffle, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Booking, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side, type TeamInput } from "./battle";
 import { SCENE, type FieldKind, type Stat, type Status } from "./effects";
 import { gapOf } from "./growth";
 import { iconsOf } from "./icons";
@@ -47,7 +47,7 @@ export interface Fighter {
   order: { id: string; ability: string | null }[]; reactions: Order; slots?: number; inside?: boolean; ambush?: boolean; gear?: Gear;
 }
 /** Most Pokémon one player fields together; past two they may not make out the orders. */
-export const MOST_SLOTS = 3;
+export const MOST_SLOTS = 6;
 
 const bad = (text: string) => new Error(`bad_request: ${text}`);
 const now = () => new Date().toISOString();
@@ -531,15 +531,28 @@ export class PokeroleArena {
     const row = this.battle(trainerId);
     if (!row) return null;
     const step = this.step(row.id);
+    const e = this.engine(row, step);
     const steps = this.sql.exec<StepRow>("SELECT seq, NULL AS state_json, events_json, trainer_id FROM pk_battle_steps WHERE battle_id = ? ORDER BY seq DESC LIMIT 40", row.id).toArray().reverse();
     const log = steps.flatMap((s) => (JSON.parse(s.events_json) as Event[]).map((x) => ({ ...x, step: s.seq }))).filter((x) => x.only === undefined || x.only === 0).slice(-LINES);
     const back = this.sql.exec("SELECT 1 FROM pk_battle_steps WHERE battle_id = ? AND seq = ? AND state_json IS NOT NULL", row.id, step.seq - 1).toArray().length > 0;
     const seats = this.players(row.id);
     // With companions in it: everything since one's own last choice, not only the last step.
     const since = seats.length > 1 ? (steps.filter((s) => s.trainer_id === trainerId).at(-1)?.seq ?? 1) : step.seq;
-    return { id: row.id, seq: step.seq, since, reactions: row.reactions, auto: !!row.auto, can_undo: back && (!step.trainer_id || step.trainer_id === trainerId), seats: seats.map((x) => ({ team: x.team, auto: !!x.auto })), tells: this.kind === "story" ? this.tells(row.id) : [], ...battleView(this.engine(row, step), row.team), log };
+    return { id: row.id, seq: step.seq, since, reactions: row.reactions, auto: !!row.auto, can_undo: back && (!step.trainer_id || step.trainer_id === trainerId), seats: seats.map((x) => ({ team: x.team, auto: !!x.auto })), tells: this.kind === "story" ? this.tells(row.id) : [], ...battleView(e, row.team), log: log.map((x) => lineFor(x, e, row.team)) };
   }
 }
+
+/** A line as this player may read it: HP in numbers only for their own; of who comes in, what it looks like. */
+function lineFor(x: Event & { step: number }, e: Engine, team: number) {
+  const m = x.mon ? e.b.mons[x.mon] : undefined;
+  const looks = m?.guise && m.side === 1 ? e.mon(m.guise) : m;
+  return {
+    ...x, ...(m && x.hp !== undefined && m.team !== team ? { hp: barOf(x.hp, m.max) } : {}),
+    ...(looks && x.kind === "enter" ? { card: { name: looks.name, types: looks.types, portrait: looks.portrait, sprite: looks.sprite, human: !!m!.human, team: m!.team, side: m!.side } } : {}),
+  };
+}
+/** How full a bar is, by twentieths. */
+const barOf = (hp: number, max: number) => Math.ceil((hp / max) * 20) * 5;
 
 const STATUS_BADGE: Record<Status, string> = {
   bruciatura: "Bruciatura", paralisi: "Paralisi", congelamento: "Congelamento", veleno: "Avvelenamento", intossicazione: "Intossicazione", sonno: "Sonno", confusione: "Confusione", tentennamento: "Tentenna", infatuazione: "Infatuazione",
@@ -617,7 +630,7 @@ export function battleView(e: Engine, team = 0) {
     id: m.id, name: looks(m).name, species: looks(m).species, types: looks(m).types, portrait: looks(m).portrait, sprite: looks(m).sprite, rank: m.rank, acts: m.acts, done: m.done, human: !!m.human, badges: badges(m, book, b.round),
     guard: m.guard ? e.mon(m.guard).name : null,
   });
-  const bar = (m: Mon) => Math.ceil((m.hp / m.max) * 20) * 5;
+  const bar = (m: Mon) => barOf(m.hp, m.max);
   const all = Object.values(b.mons);
   const mine = all.filter((m) => m.team === team && !m.human);
   const theirs = all.filter((m) => m.side === 1);
@@ -634,8 +647,8 @@ export function battleView(e: Engine, team = 0) {
   const ball = (o: Extract<Option, { type: "ball" }>) => ({ ...o, name: book.items[o.item]!.name, qty: slot(o.item)?.qty ?? 0 });
   const option = (o: Option) => ("move" in o ? { ...o, ...move(o.move) } : o.type === "item" ? { ...o, name: book.items[o.item]!.name, effect: book.items[o.item]!.effect, doses: slot(o.item)?.doses ?? null, qty: slot(o.item)?.qty ?? 0 } : o.type === "ball" ? ball(o) : o);
   const ask = b.ask?.team === team ? {
-    kind: b.ask.kind, mon: b.ask.mon, unruly: !!b.ask.unruly, options: b.ask.unruly ? [{ type: "let" as const }, ...b.ask.options.filter((o) => !ITS_OWN.has(o.type)).map(option)] : b.ask.options.map(option),
-    ...(b.ask.play ? { play: { ...b.ask.play, by_name: looks(e.mon(b.ask.play.by)).name, name: book.moves[b.ask.play.move]!.name, move_type: book.moves[b.ask.play.move]!.type, category: book.moves[b.ask.play.move]!.category, effect: b.ask.play.move === SCUFFLE ? "" : book.moves[b.ask.play.move]!.effect } } : {}),
+    kind: b.ask.kind, mon: b.ask.mon, unruly: !!b.ask.unruly, ...(b.ask.unruly && b.ask.mon && e.mon(b.ask.mon).heard?.lost ? { lost: e.mon(b.ask.mon).heard!.lost } : {}), options: b.ask.unruly ? [{ type: "let" as const }, ...b.ask.options.filter((o) => !ITS_OWN.has(o.type)).map(option)] : b.ask.options.map(option),
+    ...(b.ask.play ? { play: { ...b.ask.play, by_name: looks(e.mon(b.ask.play.by)).name, name: book.moves[b.ask.play.move]!.name, move_type: book.moves[b.ask.play.move]!.type, category: book.moves[b.ask.play.move]!.category, effect: isScuffle(b.ask.play.move) ? "" : book.moves[b.ask.play.move]!.effect } } : {}),
   } : null;
   const actives = own.active.map((id) => e.mon(id)).filter((m) => !m.human);
   const human = all.find((m) => m.human && m.team === team);
@@ -644,7 +657,7 @@ export function battleView(e: Engine, team = 0) {
   const against = e.field(1);
   const facing = against.find((m) => m.id === b.ask?.play?.by || m.id === b.ask?.mon) ?? against[0];
   return {
-    kind: b.kind, round: b.round, team, official: !!b.place?.official,
+    kind: b.kind, round: b.round, team, official: !!b.place?.official, fouls: own.fouls ?? [],
     weather: b.weather && { kind: b.weather.kind, name: WEATHER_NAME[b.weather.kind], left: b.weather.left < SCENE ? b.weather.left : null },
     terrain: b.terrain && { kind: b.terrain.kind, name: TERRAIN_NAME[b.terrain.kind], left: b.terrain.left < SCENE ? b.terrain.left : null },
     everywhere: (Object.entries(b.field ?? {}) as [FieldKind, number][]).map(([k, n]) => `${FIELD_SHORT[k]}${n < SCENE ? ` (${n})` : ""}`),

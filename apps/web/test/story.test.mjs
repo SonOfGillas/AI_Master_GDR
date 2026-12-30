@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chance, luckyChance, sealText } from "../src/pages/pokerole/battle.js";
+import { chance, luckyChance, rerolled, sealText } from "../src/pages/pokerole/battle.js";
 import { canBuy, merge, statusText } from "../src/pages/pokerole/story.js";
 
 test("messages: the new ones are added, those taken back go away", () => {
@@ -31,6 +31,11 @@ test("the odds of a Ball are told before throwing it", () => {
   assert.equal(sealText({ seal: 4, wants: 8, bonus: 0 }), "Sigillo: 4 dadi, servono 8 successi · impossibile così");
   assert.equal(sealText({ seal: null }), "Sigillo: non fallisce mai");
   assert.deepEqual([canBuy(200, 500), canBuy(700, 500), canBuy(0, 500)], [2, 0, 0]);
+});
+
+test("the die rolled again takes the place of the first that failed", () => {
+  assert.deepEqual(rerolled([5, 2, 1, 6], 3), { rolled: [5, 6, 1], swap: { at: 1, was: 2 } });
+  assert.deepEqual(rerolled([5, 2, 1], 3), { rolled: [5, 2, 1], swap: null });
 });
 
 test("tempting fate: a failed die rolled again, once", () => {

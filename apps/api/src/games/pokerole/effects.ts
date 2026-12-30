@@ -1260,7 +1260,7 @@ const only = (m: RegExpExecArray) => { const w = /solo ([^:]+?) (?:una|un|guanto
 const ITEM: AbilityRule[] = [
   [/guadagnano l'effetto critico elevato|conferisce critico elevato|dà l'effetto critico elevato/, (m) => ({ sharp: true, ...only(m) })],
   [/aumenta la loro forza di (\d)|(?:adorano|la adorano) e ne aumenta (?:la )?(forza e speciale|forza) di (\d)/, (m) => ({ boost: [{ stats: m[2] ? statsIn(m[2]) : ["forza"], by: Number(m[1] ?? m[3]), always: true }], ...only(m) })],
-  [/aggiunge (\d) dadi al tiro di precisione/, (m) => ({ aim_dice: Number(m[1]), ...only(m) })],
+  [/aggiunge (\d) dadi al tiro di precisione/, (m) => ({ aim_dice: Number(m[1]) })],
   [/rimuove tutte le riduzioni di attributi e tratti\. monouso/, is("clears")],
   [/rimuove tutte le immunità del portatore/, is("exposed")],
   [/riduce la destrezza dell'utilizzatore di 1 e rimuove l'immunità/, () => ({ is: ["weighed"], boost: [{ stats: ["destrezza"], by: -1, always: true }] })],
@@ -1316,6 +1316,12 @@ function passive(text: string, rules: AbilityRule[]): Passive | null {
 }
 /** null: the engine does nothing with it, and says so. */
 export const abilityFx = (a: Pick<AbilityEntry, "effect">) => passive(a.effect, ABILITY);
+/**
+ * What an item does, in words. Of one to hold the column of the effects is drawn, and what was read there are
+ * scraps («Aggiungi a:»): the description says it all, but for the whole sentences.
+ */
+export const itemText = (i: Pick<ItemEntry, "effect" | "description" | "held">): string | null =>
+  i.held ? [i.description, /^.{20,}\.$/.test(i.effect ?? "") ? i.effect : ""].filter(Boolean).join(" ") : i.effect;
 export const heldFx = (i: Pick<ItemEntry, "effect" | "description" | "held">) => (i.held ? passive(`${i.effect ?? ""} ${i.description}`, ITEM) : null);
 
 /** What a medicine or a berry does when used. */

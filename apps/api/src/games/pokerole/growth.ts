@@ -116,8 +116,24 @@ export function machineOf(i: Pick<ItemEntry, "name" | "effect">): Machine | null
   const from = /^\d+/.exec(i.effect ?? "-");
   return kind ? { power: !from ? "supporto" : Number(from[0]) >= 4 ? "potente" : "base", once: kind === "D" } : null;
 }
-export const machineLessons = (p: Pokemon, item: string, moves: string[]): Lesson[] =>
-  moves.filter((id) => !p.moves.includes(id)).map((id) => ({ id, source: "macchina", rank: null, cost: MACHINE_COST, item, why: p.training < MACHINE_COST ? `servono ${pts(MACHINE_COST)}, ne ha ${p.training}` : null }));
+/** Nothing above its rank, where its species says at which rank a move is learned (p. 114). */
+export const machineLessons = (p: Pokemon, s: Pick<SpeciesEntry, "moves">, item: string, moves: string[]): Lesson[] =>
+  moves.filter((id) => !p.moves.includes(id)).map((id) => {
+    const ranks = s.moves.filter(([x]) => x === id).map(([, r]) => rankIndex(r));
+    const high = ranks.length > 0 && Math.min(...ranks) > rankIndex(p.rank);
+    return { id, source: "macchina", rank: null, cost: MACHINE_COST, item, why: high ? `la sua specie la impara dal rango ${label(RANKS[Math.min(...ranks)]!)}` : p.training < MACHINE_COST ? `servono ${pts(MACHINE_COST)}, ne ha ${p.training}` : null };
+  });
+
+// The Pension (p. 117): the rulebook gives the points, not the price. Ours, a day.
+export const PENSION = { price: 300, points: 6, away: 5, glad: 3 } as const;
+const DAY = 1_440;
+/** What a stay has come to: whole days, those one can pay for, and what they leave. */
+export function pensionOf(p: Pokemon, now: number, money: number) {
+  const days = Math.max(0, Math.floor((now - (p.pension?.since ?? now)) / DAY));
+  const paid = Math.min(days, Math.floor(money / PENSION.price));
+  const alone = Math.max(0, Math.floor((now - (p.pension?.seen ?? now)) / DAY));
+  return { days, paid, cost: paid * PENSION.price, points: paid * PENSION.points, happiness: Math.min(5 - p.happiness, paid ? 1 + Math.floor(paid / PENSION.glad) : 0), loyalty: Math.min(p.loyalty, Math.floor(alone / PENSION.away)) };
+}
 
 export function learn(p: Pokemon, s: SpeciesEntry, lesson: Lesson, forget: string | null): Pokemon {
   if (lesson.why) throw bad(lesson.why);

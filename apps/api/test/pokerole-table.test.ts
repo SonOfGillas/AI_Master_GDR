@@ -345,7 +345,7 @@ describe("the practice arena", () => {
     expect(r.status, JSON.stringify(r.data)).toBe(201);
     const b = r.data.battle;
     expect([b.foe.actives.length, b.me.human.name, b.me.human.inside, b.me.mons.length, b.place.map((x: { id: string }) => x.id), b.waits]).toEqual([3, "Ada Ferri", true, 1, ["nebbia"], null]);
-    expect((await call("POST", `${g.base}/arena`, start(t.team[0].id, { slots: 4 }), g.a)).status).toBe(400);
+    expect((await call("POST", `${g.base}/arena`, start(t.team[0].id, { slots: 7 }), g.a)).status).toBe(400);
   });
   const first = (v: { ask: { options: Opt[] } }) => {
     const o = v.ask.options.find((x) => x.type === "move" && !x.why) ?? v.ask.options.find((x) => ["finish", "take", "hold"].includes(x.type))!;

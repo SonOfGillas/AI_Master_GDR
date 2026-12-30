@@ -125,6 +125,7 @@
 .pk-fact.hit, .pk-fact.heal, .pk-fact.down, .pk-fact.status { color: #f0f0f6; }
 .pk-fact.down { background: #2a1b22; border-radius: 0 8px 8px 0; padding: 8px 10px; font-weight: 600; }
 .pk-fact .pk-dice { margin-left: 0; }
+.pk-fact.luck { --side: #f0b429; color: #ffdf94; font-weight: 600; }
 .pk-cost { font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 9px; white-space: nowrap; background: #4a2320; color: #ffc2b3; }
 .pk-fact.heal .pk-cost { background: #1d3b29; color: #a5ebbb; }
 .pk-bubble { display: flex; align-items: flex-end; gap: 8px; max-width: min(88%, 560px); align-self: flex-start; }
@@ -146,3 +147,39 @@
 }
 @keyframes pk-arrive { from { opacity: 0; transform: translateY(6px); } }
 .pk-talk button.danger { border-color: #7a3a3f; color: #f2b8b5; }
+
+/* The rules of the League. */
+.pk-foul { font-size: 12px; font-weight: 700; border-radius: 999px; padding: 1px 8px; background: #5a3a0c; color: #ffd98a; white-space: nowrap; }
+.pk-note.official { display: grid; gap: 4px; }
+.pk-note.official.warned { border: 1px solid #a8741a; border-radius: 10px; padding: 10px 12px; color: #f3dcae; background: #2b2212; }
+.pk-fact.foul { --side: #e0a030; background: #2b2212; color: #ffe2ab; border-radius: 0 8px 8px 0; padding: 8px 10px; font-weight: 600; }
+
+/* One thing at a time: the box under the Pokémon, as in the games. */
+.pk-watch { font-size: 14px; }
+.pk-line { display: flex; gap: 8px; align-items: stretch; }
+.pk-line .pk-line-text { flex: 1; min-width: 0; min-height: 112px; position: relative; text-align: left; font: inherit; font-size: clamp(18px, 4.6vw, 23px); line-height: 1.4; color: #fbfbff; background: #14141f; border: 3px solid #e9e6f7; border-radius: 14px; box-shadow: inset 0 0 0 3px #4a4286; padding: 14px 34px 14px 18px; display: flex; flex-direction: column; gap: 8px; justify-content: center; overflow-wrap: anywhere; }
+.pk-line .pk-line-text:hover { background: #1a1a29; }
+.pk-line .pk-line-text i { font-style: normal; }
+.pk-line .pk-line-text > b { position: absolute; right: 12px; bottom: 6px; font-size: 14px; }
+.pk-line.hit .pk-line-text { box-shadow: inset 0 0 0 3px #a4452f; }
+.pk-line.heal .pk-line-text { box-shadow: inset 0 0 0 3px #2f7a49; }
+.pk-line.luck .pk-line-text { box-shadow: inset 0 0 0 3px #f0b429; }
+.pk-line.foul .pk-line-text, .pk-line.status .pk-line-text { box-shadow: inset 0 0 0 3px #a8741a; }
+.pk-line.round .pk-line-text, .pk-line.over .pk-line-text { align-items: center; font-weight: 700; }
+.pk-line > button:last-child { flex: none; }
+.pk-folded .pk-chat { height: 220px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 560px) { .pk-line { flex-direction: column; } .pk-line > button:last-child { align-self: flex-end; } }
+@media (prefers-reduced-motion: no-preference) {
+  .pk-line-text i { animation: pk-word .12s linear var(--late) both; }
+  .pk-line-text > b { animation: pk-more .8s steps(2) infinite; }
+  .watch .pk-hp .bar i { transition: width .9s ease .3s; }
+  .watch .pk-stand.lunge { animation: pk-lunge .7s ease-in-out; }
+  .watch .foe .pk-stand.lunge { animation-name: pk-lunge-foe; }
+  .watch .pk-stand.ail > .pk-image { animation: pk-ail 1s ease; }
+}
+@keyframes pk-word { from { opacity: 0; } }
+@keyframes pk-more { 50% { opacity: 0; } }
+@keyframes pk-lunge { 30% { transform: translate(-10px, 6px); } 60% { transform: translate(34px, -22px) scale(1.06); } }
+@keyframes pk-lunge-foe { 30% { transform: translate(10px, -6px); } 60% { transform: translate(-34px, 22px) scale(1.08); } }
+@keyframes pk-ail { 0%, 100% { filter: none; } 25%, 75% { filter: hue-rotate(80deg) brightness(.7); } 50% { filter: hue-rotate(160deg) brightness(1.3); } }

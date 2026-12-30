@@ -3,10 +3,10 @@ import type { Gear } from "./battle";
 import { gearOf, gearText } from "./powers";
 import type { Face } from "./people";
 import { newId } from "../../auth";
-import { coverage, moveFx, remedy } from "./effects";
+import { coverage, itemText, moveFx, remedy } from "./effects";
 import { iconsOf } from "./icons";
 import { outsideOf, outsideView } from "./outside";
-import { EVOLUTION_COST, gapOf, rankStep, SESSION_WILL } from "./growth";
+import { EVOLUTION_COST, gapOf, PENSION, pensionOf, rankStep, SESSION_WILL } from "./growth";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "./data";
 import {
   abilityOf, buildPokemon, GOALS_MAX, moveDice, pokemonProblems, pokemonStats, START_MONEY, TEAM_SIZE, trainerProblems, trainerStats,
@@ -47,6 +47,11 @@ export const dosesOf = (i: ItemEntry) => {
 /** Where a new item goes: bottles in their own pocket, what is used in battle at hand, the rest in the big one. */
 export const pocketOf = (i: ItemEntry): Pocket =>
   dosesOf(i) ? "pozioni" : /^(cura|recuper|riprende|cattura|varia|\d+ dadi)/i.test(i.effect ?? "") ? "piccola" : "grande";
+/** Things of the story one can carry. */
+const KEEPSAKES = 30;
+/** «La chiave arrugginita» is «Chiave arrugginita». */
+const thing = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/^(?:il|lo|la|i|gli|le|un|uno|una)\s+|^(?:l|un)['’]\s*/, "").replace(/[^a-z0-9]+/g, " ").trim();
+const sameThing = (a: string, b: string) => thing(a) === thing(b);
 /** What a Pokémon can carry: held items, and berries (p. 123). */
 export const canHold = (i: ItemEntry) => i.held || i.id.startsWith("bacca");
 
@@ -158,14 +163,14 @@ export class PokeroleTable {
     const { rank } = this.trainer(r.trainer_id);
     // What its points are already enough for: the page shows it on the card. How it evolves in other ways, its own page says.
     const grows = { rank: rankStep(p, rank)?.why === null, evolution: !!p.evo_ready || (s.stage !== "finale" && !!s.evolution_time && !s.evolution_how && p.training >= EVOLUTION_COST[s.evolution_time]), retrain: !!p.free_retrain };
-    return { ...seen, ...(p.ribbons?.length ? { ribbons: p.ribbons } : {}), will: { now: p.will, max: stats.will }, held: p.held && (dex.items[p.held]?.name ?? p.held), points: p.training, grows, gap: gapOf(rank, p.rank) };
+    return { ...seen, ...(p.ribbons?.length ? { ribbons: p.ribbons } : {}), will: { now: p.will, max: stats.will }, held: p.held && (dex.items[p.held]?.name ?? p.held), ...(p.pension ? { pension: true } : {}), points: p.training, grows, gap: gapOf(rank, p.rank) };
   }
 
   private bag(trainerId: string, dex: Dex) {
     return this.sql.exec<BagRow>("SELECT * FROM pk_bag WHERE trainer_id = ?", trainerId).toArray().map((r) => {
       const i = dex.items[r.item_id];
       return {
-        id: r.item_id, name: i?.name ?? r.item_id, description: i?.description ?? "", effect: i?.effect ?? null, pocket: r.pocket, qty: r.qty, doses: r.doses,
+        id: r.item_id, name: i?.name ?? r.item_id, description: i?.description ?? "", effect: i ? itemText(i) : null, pocket: r.pocket, qty: r.qty, doses: r.doses,
         holdable: !!i && canHold(i), movable: r.pocket !== "pozioni", heals: !!i && !!remedy(i),
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
@@ -199,6 +204,92 @@ export class PokeroleTable {
       trainer: this.trainer(r.trainer_id), pokemon: JSON.parse(r.data_json) as Pokemon,
       owned: this.sql.exec<{ item_id: string }>("SELECT DISTINCT item_id FROM pk_bag WHERE trainer_id = ?", r.trainer_id).toArray().map((x) => x.item_id),
     };
+  }
+
+  /** What a machine of theirs already teaches, and whether a copy of it is still to be chosen. */
+  machine(pokemonId: string, item: string): { bound: string[]; open: boolean } {
+    const { trainer_id } = this.row(pokemonId);
+    const qty = this.sql.exec<{ n: number }>("SELECT coalesce(sum(qty), 0) AS n FROM pk_bag WHERE trainer_id = ? AND item_id = ?", trainer_id, item).one().n;
+    const bound = (this.trainer(trainer_id).machines?.[item] ?? []).slice(0, qty);
+    return { bound, open: bound.length < qty };
+  }
+  bindMachine(pokemonId: string, item: string, move: string) {
+    const { trainer_id } = this.row(pokemonId);
+    const { bound, open } = this.machine(pokemonId, item);
+    if (bound.includes(move)) return;
+    if (!open) throw bad("questa macchina insegna già un'altra mossa");
+    const t = this.trainer(trainer_id);
+    this.saveTrainer(trainer_id, { ...t, machines: { ...t.machines, [item]: [...bound, move] } });
+  }
+
+  // ---------- things of the story ----------
+
+  /** False when they already have it, or can carry no more. */
+  keep(trainerId: string, name: string, what: string): boolean {
+    const t = this.trainer(trainerId);
+    const old = t.keepsakes ?? [];
+    const at = old.findIndex((k) => sameThing(k.name, name));
+    if (at < 0 && old.length >= KEEPSAKES) return false;
+    // Something more is known of it: the card is written again, in silence.
+    if (at >= 0) {
+      if (what && what !== old[at]!.what) this.saveTrainer(trainerId, { ...t, keepsakes: old.map((k, i) => (i === at ? { ...k, what } : k)) });
+      return false;
+    }
+    this.saveTrainer(trainerId, { ...t, keepsakes: [...old, { name, what }] });
+    return true;
+  }
+  /** Its name, as it was written; null = they do not have it. */
+  letGo(trainerId: string, name: string): string | null {
+    const t = this.trainer(trainerId);
+    const had = (t.keepsakes ?? []).find((k) => sameThing(k.name, name));
+    if (had) this.saveTrainer(trainerId, { ...t, keepsakes: t.keepsakes!.filter((k) => k !== had) });
+    return had?.name ?? null;
+  }
+
+  // ---------- the Pension (rulebook p. 117) ----------
+
+  private nameOf = (p: Pokemon, dex: Dex) => p.nickname || dex.species[p.species]?.full_name || p.species;
+
+  board(trainerId: string, pokemonId: string, now: number, dex: Dex): string {
+    const p = JSON.parse(this.own(pokemonId, trainerId).data_json) as Pokemon;
+    if (p.pension) throw bad("è già alla Pensione");
+    return this.tx(() => {
+      this.place(pokemonId, trainerId, "box", null);
+      this.savePokemon(pokemonId, { ...p, pension: { since: now, seen: now } });
+      return `${this.trainer(trainerId).name} lascia ${this.nameOf(p, dex)} alla Pensione: ${PENSION.price} ₽ al giorno, da pagare al ritiro.`;
+    });
+  }
+  /** Seen now and then it does not feel left behind: what was lost until today stays lost. */
+  visit(trainerId: string, pokemonId: string, now: number, dex: Dex): string {
+    const p = this.boarded(trainerId, pokemonId);
+    const { loyalty } = pensionOf(p, now, 0);
+    this.savePokemon(pokemonId, { ...p, loyalty: p.loyalty - loyalty, pension: { ...p.pension!, seen: now } });
+    return `${this.trainer(trainerId).name} va a trovare ${this.nameOf(p, dex)} alla Pensione${loyalty ? `: si era sentito solo, Lealtà −${loyalty}` : ""}.`;
+  }
+  /** Taken back: the days are paid, as many as the money allows, and only those have been worth something. */
+  collect(trainerId: string, pokemonId: string, now: number, dex: Dex): string {
+    const p = this.boarded(trainerId, pokemonId);
+    const t = this.trainer(trainerId);
+    const s = pensionOf(p, now, t.money);
+    const { pension: _, ...rest } = p;
+    const team = this.count(trainerId, "team") < TEAM_SIZE;
+    this.tx(() => {
+      this.saveTrainer(trainerId, { ...t, money: t.money - s.cost });
+      this.savePokemon(pokemonId, { ...rest, training: p.training + s.points, happiness: p.happiness + s.happiness, loyalty: p.loyalty - s.loyalty });
+      if (team) this.place(pokemonId, trainerId, "team", null);
+    });
+    const got = [s.points && `+${s.points} Punti Allenamento`, s.happiness && `Felicità +${s.happiness}`, s.loyalty && `Lealtà −${s.loyalty}`].filter(Boolean).join(", ");
+    return `${t.name} riprende ${this.nameOf(p, dex)} dalla Pensione dopo ${s.days === 1 ? "1 giorno" : `${s.days} giorni`}${s.cost ? `, per ${s.cost} ₽` : ""}${s.paid < s.days ? ` (i soldi bastavano per ${s.paid})` : ""}${got ? `: ${got}` : ""}.${team ? "" : " La squadra è piena: va nel Box."}`;
+  }
+  private boarded(trainerId: string, pokemonId: string): Pokemon {
+    const p = JSON.parse(this.own(pokemonId, trainerId).data_json) as Pokemon;
+    if (!p.pension) throw bad("non è alla Pensione");
+    return p;
+  }
+  /** Those at the Pension, and what each would come to today. */
+  guests(trainerId: string, now: number) {
+    const { money } = this.trainer(trainerId);
+    return this.all(trainerId).flatMap(({ id, pokemon: p }) => (p.pension ? [{ id, ...pensionOf(p, now, money) }] : []));
   }
 
   /** The species the party has met. */
@@ -281,7 +372,7 @@ export class PokeroleTable {
       species: { id: s.id, num: s.num, name: s.full_name, types: s.types, category: s.category, description: s.description, height_m: s.height_m, weight_kg: s.weight_kg, portrait: s.portrait, stage: s.stage, evolution_time: s.evolution_time, evolution_how: s.evolution_how },
       nature: p.nature, rank: p.rank, hp: { now: p.hp, max: stats.hp }, will: { now: p.will, max: stats.will }, status: p.status, happiness: p.happiness, loyalty: p.loyalty,
       training: p.training, free_retrain: !!p.free_retrain, beyond: p.beyond ?? null, gap: gapOf(this.trainer(r.trainer_id).rank, p.rank), origin: p.origin, since: r.created_at, stats, matchups: matchups(s.types),
-      held: p.held ? { id: p.held, name: dex.items[p.held]?.name ?? p.held, effect: dex.items[p.held]?.effect ?? null, description: dex.items[p.held]?.description ?? "" } : null,
+      held: p.held ? { id: p.held, name: dex.items[p.held]?.name ?? p.held, effect: dex.items[p.held] ? itemText(dex.items[p.held]!) : null, description: dex.items[p.held]?.description ?? "" } : null,
       abilities: s.abilities.flatMap((a) => (dex.abilities[a] ? [{ id: a, chosen: a === abilityOf(p, s), name: dex.abilities[a].name, description: dex.abilities[a].description, effect: dex.abilities[a].effect }] : [])),
       moves: p.moves.map((id) => this.moveCard(id, dex, stats, p.rank, s)),
     };
@@ -429,6 +520,7 @@ export class PokeroleTable {
     this.tx(() => {
       const r = this.own(pokemonId, viewer);
       if (r.place !== place) {
+        if (place === "team" && (JSON.parse(r.data_json) as Pokemon).pension) throw bad("è alla Pensione: va ripreso da lì");
         if (place === "team" && this.count(r.trainer_id, "team") >= TEAM_SIZE) throw bad(`la squadra è piena: al massimo ${TEAM_SIZE} Pokémon. Prima mettine uno nel Box`);
         if (place === "box" && this.count(r.trainer_id, "team") <= 1) throw bad("in squadra deve restare almeno un Pokémon");
       }
@@ -454,6 +546,7 @@ export class PokeroleTable {
       const r = this.own(pokemonId, viewer);
       const p = JSON.parse(r.data_json) as Pokemon;
       if (p.held === item) return;
+      if (p.pension) throw bad("è alla Pensione: va ripreso prima");
       if (item) {
         const i = dex.items[item];
         if (!i || !canHold(i)) throw bad("questo strumento non si può tenere");
@@ -557,6 +650,8 @@ export class PokeroleTable {
   }
   handOver(pokemonId: string, to: string): Place {
     this.leaves(pokemonId);
+    const { pension: _, ...p } = JSON.parse(this.row(pokemonId).data_json) as Pokemon;
+    this.savePokemon(pokemonId, p);
     const place: Place = this.count(to, "team") < TEAM_SIZE ? "team" : "box";
     this.sql.exec("UPDATE pk_pokemon SET trainer_id = ?, place = ?, ord = ? WHERE id = ?", to, place, this.nextOrd(to, place), pokemonId);
     return place;

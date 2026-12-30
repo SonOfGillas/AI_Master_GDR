@@ -2,7 +2,7 @@ import { expected } from "./opponent";
 import type { Effect, Risk } from "./banter";
 import { seal, sealBonus, sealDice, sealNeed, type Seal } from "./capture";
 import { TYPES, type ItemEntry, type MoveEntry, type SpeciesEntry } from "./data";
-import { coverage, abilityFx, heldFx, moveFx, remedy, SCENE, type Coverage, type FieldKind, type Hazard, type MoveFx, type Op, type Passive, type Remedy, type Special, type Stat, type Trait, type Status, type Terrain, type Weather } from "./effects";
+import { coverage, abilityFx, heldFx, itemText, moveFx, remedy, SCENE, type Coverage, type FieldKind, type Hazard, type MoveFx, type Op, type Passive, type Remedy, type Special, type Stat, type Trait, type Status, type Terrain, type Weather } from "./effects";
 import { ATTRIBUTES, label, moveDice, RANK_POINTS, pokemonStats, rankIndex, type Pokemon, type PokemonStats } from "./rules";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
 import type { Dex } from "./table";
@@ -114,7 +114,7 @@ export function makeBook(dex: Dex): Book {
     ...(megas.length ? { megas: Object.fromEntries(megas.map((x) => [x.id, entry(x)])) } : {}),
     ...(forms.length ? { forms: Object.fromEntries(forms.map(({ id, num, name, form, full_name, types, attributes, hp, abilities: can, portrait, sprite, weight_kg, stage }) => [id, { id, num, name, form, full_name, types, attributes, hp, abilities: can, portrait, sprite, weight_kg, stage }])) } : {}),
     abilities,
-    items: Object.fromEntries(Object.values(dex.items).map((i: ItemEntry) => [i.id, { name: i.name, effect: i.effect ?? i.description, berry: i.id.startsWith("bacca"), fx: heldFx(i), remedy: remedy(i), seal: seal(i), thrown: !i.id.startsWith("bacca") ? 4 : /non comune/i.test(i.rarity ?? "") ? 2 : /rara/i.test(i.rarity ?? "") ? 3 : 1 }])),
+    items: Object.fromEntries(Object.values(dex.items).map((i: ItemEntry) => [i.id, { name: i.name, effect: itemText(i) ?? i.description, berry: i.id.startsWith("bacca"), fx: heldFx(i), remedy: remedy(i), seal: seal(i), thrown: !i.id.startsWith("bacca") ? 4 : /non comune/i.test(i.rarity ?? "") ? 2 : /rara/i.test(i.rarity ?? "") ? 3 : 1 }])),
   };
 }
 
@@ -166,7 +166,7 @@ export interface Mon {
   /** One alone against many: actions a round that cost it nothing, and those left. */
   boss?: { extra: number; left: number };
   bulky?: boolean;
-  gap?: number; heard?: { round: number; listens: boolean };
+  gap?: number; heard?: { round: number; listens: boolean; /** Its orders got lost among those of so many. */ lost?: number };
   /** A wild one that has left for good: chased away, run off, caught. */
   gone?: boolean;
   /** A wild one that will try to run off when the round ends. */
@@ -266,6 +266,8 @@ interface Ground {
   screens: Partial<Record<"fisica" | "speciale" | "stati" | "nebbia", number>>;
 }
 interface Team {
+  /** What the referee has seen, in an official battle. */
+  fouls?: string[];
   name: string;
   side: Side;
   /** null: a wild one, nobody gives it orders. */
@@ -328,8 +330,16 @@ export interface Play {
 /** Holding a blow back: half the damage, no added effects on who is hit, no dice for a critical hit. */
 export const SOFT = ["half", "clean", "plain"] as const;
 export type Soft = (typeof SOFT)[number];
-/** One a move may be aimed at, and what it would do to them. */
-export interface Aim { id: string; damage: number | null; eff: number | null; ally?: boolean }
+/** One a move may be aimed at, and what it would do to them. `foul`: on this one the rules of the League forbid it. */
+export interface Aim { id: string; damage: number | null; eff: number | null; ally?: boolean; foul?: boolean }
+
+/** In an official battle a Pokémon may have one of these at a time (rulebook p. 16). Confusion and the like are conditions, not problems. */
+export const PROBLEMS: readonly Status[] = ["bruciatura", "paralisi", "congelamento", "veleno", "intossicazione", "sonno"];
+/** What the referee does each time (p. 16): the last one ends the battle. */
+export const FOULS = ["ammonizione", "multa di 5000 ₽, si paga a fine lotta", "squalifica"] as const;
+export const FINE = 5_000;
+const FOUL_ITEM = "Vietato dalla Lega senza l'accordo di tutti";
+const FOUL_STATUS = "Vietato dalla Lega: aggiunge un secondo problema di stato";
 
 type Task =
   | { t: "start" } | { t: "round" } | { t: "next" } | { t: "end" } | { t: "after_end" }
@@ -348,10 +358,12 @@ export type Option =
       /** Something else to choose, when the move asks for it. */
       modes?: { id: string; text: string }[];
       /** It spends something of the trainer's: nobody chooses it for them. */
-      power?: boolean }
+      power?: boolean;
+      /** Against the rules of an official battle, though it can be done: why. */
+      foul?: string }
   | { type: "hold" } | { type: "finish" }
   | { type: "switch"; to: string; when: "now" | "end"; costs?: boolean; why?: string }
-  | { type: "item"; item: string; targets: string[]; max: number; /** The trainer's Medicine, and the successes it takes. */ dice?: number; need?: number; why?: string }
+  | { type: "item"; item: string; targets: string[]; max: number; /** The trainer's Medicine, and the successes it takes. */ dice?: number; need?: number; why?: string; foul?: string }
   | { type: "flames"; dice: number; need: number } | { type: "ice"; move: string; dice: number }
   | { type: "flee"; why?: string } | { type: "leave" }
   | { type: "ball"; item: string; dice: number; need: number; seal: number | null; wants: number; bonus: number;
@@ -398,16 +410,23 @@ export interface Booking {
   dropped?: string;
 }
 
+export interface Swap { at: number; was: number }
 export interface Event {
   round: number;
-  kind: "round" | "roll" | "hit" | "heal" | "faint" | "enter" | "status" | "info" | "over" | "said";
+  kind: "round" | "roll" | "hit" | "heal" | "faint" | "enter" | "status" | "info" | "over" | "said" | "foul" | "luck";
   text: string;
   side?: Side;
   mon?: string;
   dice?: number[];
+  /** The die that had failed and was rolled again: its place among the dice, and what it showed before. */
+  swap?: Swap;
   /** Of a hit or a cure: how many HP, and the type of the move. The page shows them on whoever they fall. */
   n?: number;
   type?: string;
+  /** HP left after a hit, a cure or a fall: for the page that shows them one after the other. */
+  hp?: number;
+  /** It goes back into its Ball. */
+  back?: boolean;
   /** Words of a player: the place of their team. */
   by?: number;
   /** A line only this side may read. */
@@ -435,7 +454,7 @@ export interface Battle {
   /** Who has fallen, when; whether someone has already avenged them. */
   falls?: { mon: string; side: Side; round: number; avenged?: boolean }[];
   /** Items used up so far. */
-  spent?: { item: string; side: Side }[];
+  spent?: { item: string; side: Side; /** From a bag, not from its hands. */ bag?: boolean }[];
   /** The round in which each trainer last tried something of their own (banter.ts). */
   tried?: Record<number, number>;
   /** The other side would stop here: who has already said yes. */
@@ -569,8 +588,13 @@ function makeMon(i: MonInput, side: Side, team: number, book: Book, settings: Po
 
 /** The one manoeuvre that hurts, for whoever has no moves of its own: any body can do it. */
 export const SCUFFLE = "~scontro";
-const scuffle = (): BookMove => {
-  const m = { id: SCUFFLE, name: "Scontro", type: "normale" as PkType, category: "fisica", power: "0", accuracy: { text: "Destrezza + Rissa o Lancio", traits: ["destrezza"], skills: ["rissa", "lancio"] }, damage: "Forza + 0", effect: "Bersaglio Singolo." };
+/** The same from afar, for who is better at that. */
+export const SCUFFLE_FAR = "~scontro-speciale";
+export const isScuffle = (id: string) => id === SCUFFLE || id === SCUFFLE_FAR;
+const scuffle = (far = false): BookMove => {
+  const how = far ? { id: SCUFFLE_FAR, category: "speciale", accuracy: { text: "Destrezza + Incanalare", traits: ["destrezza"], skills: ["incanalare"] }, damage: "Speciale + 0" }
+    : { id: SCUFFLE, category: "fisica", accuracy: { text: "Destrezza + Rissa o Lancio", traits: ["destrezza"], skills: ["rissa", "lancio"] }, damage: "Forza + 0" };
+  const m = { ...how, name: "Scontro", type: "normale" as PkType, power: "0", effect: "Bersaglio Singolo." };
   const fx = { ...moveFx(m), neutral: true };
   return { ...m, fx, coverage: "automatica" };
 };
@@ -671,6 +695,7 @@ export class Engine {
   constructor(b: Battle, readonly book: Book, private dice: Dice) {
     this.b = modern(b);
     book.moves[SCUFFLE] ??= scuffle();
+    book.moves[SCUFFLE_FAR] ??= scuffle(true);
     // The moves made along the way are not in the book that was saved: they are made again from their names.
     if (this.b.teams.some((t) => t.gear)) for (const id of new Set(JSON.stringify(this.b).match(/~(max|z):[^"\\]+/g) ?? [])) this.made(id);
   }
@@ -697,9 +722,16 @@ export class Engine {
 
   // ---------- small helpers ----------
 
+  /** Dice rolled again: by the roll they belong to, and the lines that tell of them. */
+  private swaps = new WeakMap<number[], Swap>();
+  private lucks: Event[] = [];
   private say(kind: Event["kind"], text: string, more: Partial<Event> = {}) {
     // "la capopalestra" begins with a small letter: not a sentence.
-    this.events.push({ round: this.b.round, kind, text: text.charAt(0).toUpperCase() + text.slice(1), ...more });
+    const hp = more.mon && (kind === "hit" || kind === "heal" || kind === "faint" || kind === "enter") ? this.b.mons[more.mon]?.hp : undefined;
+    const swap = more.dice && this.swaps.get(more.dice);
+    this.events.push({ round: this.b.round, kind, text: text.charAt(0).toUpperCase() + text.slice(1), ...more, ...(swap ? { swap } : {}), ...(hp === undefined ? {} : { hp }) });
+    // After the roll they are about.
+    for (const x of this.lucks.splice(0)) this.events.push({ ...x, ...(more.only === undefined ? {} : { only: more.only }) });
   }
   mon(id: string): Mon {
     return this.b.mons[id]!;
@@ -1208,12 +1240,14 @@ export class Engine {
       this.say("info", `${this.who(m)} ce la mette tutta: ritira ogni dado e tiene il risultato migliore (${good(rolled)} e ${good(again)}).`, { side: m.side, mon: m.id });
       if (good(again) > good(rolled)) rolled = again;
     }
-    if (m.luck) {
-      const i = rolled.findIndex((x) => x < 4);
-      if (i >= 0) rolled[i] = this.dice.dice(1)[0]!;
-    } else if (m.marks.charm && rolled.some((x) => x < 4)) {
-      delete m.marks.charm;
-      rolled[rolled.findIndex((x) => x < 4)] = this.dice.dice(1)[0]!;
+    const at = rolled.findIndex((x) => x < 4);
+    if (at >= 0 && (m.luck || m.marks.charm)) {
+      if (!m.luck) delete m.marks.charm;
+      const was = rolled[at]!;
+      const now = this.dice.dice(1)[0]!;
+      rolled[at] = now;
+      this.swaps.set(rolled, { at, was });
+      this.lucks.push({ round: this.b.round, kind: "luck", side: m.side, mon: m.id, text: `${m.luck ? "Volontà" : "Portafortuna"} di ${this.who(m)}: ritira un dado fallito, da ${was} a ${now}. ${now >= 4 ? "Un successo in più!" : "Fallito di nuovo."}` });
     }
     let net = Math.max(0, rolled.filter((x) => x >= 4).length - minus) + sure;
     if (m.fate) {
@@ -1331,7 +1365,7 @@ export class Engine {
     return { spent, why };
   }
   /** A trainer's own idea: it costs one of their actions, and does one of a few small things (rulebook pp. 24, 68). */
-  attempt(team: number, t: { who: string; label: string; dice: number; minus: number; need: number; purpose: string; effect: Effect; on: string; risk: Risk; own: string; foe: string; win: string; lose: string }): boolean {
+  attempt(team: number, t: { who: string; label: string; dice: number; minus: number; need: number; purpose: string; effect: Effect; on: string; risk: Risk; own: string; foe: string; win: string; lose: string; /** Against the rules of the League, as the Master sees it. */ foul?: string }): boolean {
     const { spent, why } = this.mayTry(team);
     if (why) throw new Error(`bad_request: ${why}`);
     const a = this.b.ask!;
@@ -1348,6 +1382,7 @@ export class Engine {
     this.say("roll", `${t.who}${t.purpose ? `, ${t.purpose}` : ""}. ${t.label}: ${plural(net, "successo", "successi")} su ${need}${ok ? ": ci riesce" : ": non ci riesce"}.`, { dice: rolled, side: 0 });
     const told = ok ? t.win : t.lose;
     if (told) this.speak(told, { side: 0 });
+    if (t.foul) this.foul(team, t.foul);
     if (ok) this.gain(t.effect, on);
     else {
       const m = t.risk === "scoperto" ? ready(t.own) : t.risk === "ira" ? ready(t.foe) : null;
@@ -1477,7 +1512,11 @@ export class Engine {
     switch (t.t) {
       case "start": return this.begin();
       case "round": return this.newRound();
-      case "next": return this.nextTurn();
+      case "next": {
+        const out = this.b.teams.findIndex((x) => !x.gone && (x.fouls?.length ?? 0) >= FOULS.length);
+        if (out >= 0) this.depart(out, 1, `squalifica di ${this.b.teams[out]!.name}`);
+        return this.b.over ? undefined : this.nextTurn();
+      }
       case "turn": return this.turn(this.mon(t.mon));
       case "back": {
         const m = this.mon(t.mon);
@@ -1719,12 +1758,12 @@ export class Engine {
   private listens(m: Mon): boolean {
     if (m.human) return true;
     if (this.exposed(m.team) && this.spent(m.team) >= MAX_ACTIONS) return false;
-    const led = this.team(m).trainer ? this.team(m).active.filter((id) => !this.mon(id).human).length : 0;
+    const led = this.team(m).trainer ? this.team(m).active.filter((id) => !this.mon(id).human && this.mon(id).hp > 0).length : 0;
     // Three or more under the same voice: each has to make out its own order (rulebook p. 70).
     if (led > 2 && m.heard?.round !== this.b.round && (!m.gap || m.gap === 1)) {
-      const r = this.roll(m, this.value(m, "percezione"), 0);
+      const r = this.roll(m, this.value(m, "percezione"), this.pain(m) + this.troubles(m));
       this.say("roll", `${this.who(m)} cerca di capire l'ordine tra ${led} Pokémon. Percezione: ${plural(r.net, "successo", "successi")} su ${led}${r.net >= led ? "" : ": fa di testa sua"}.`, { dice: r.rolled, side: m.side, mon: m.id });
-      if (r.net < led || !m.gap) m.heard = { round: this.b.round, listens: r.net >= led };
+      if (r.net < led || !m.gap) m.heard = { round: this.b.round, listens: r.net >= led, ...(r.net < led ? { lost: led } : {}) };
     }
     // Too much power for so thin a bond (p. 622): it has to find itself again, round by round.
     if (m.mega && !m.gap && bondOf(m) < 1 && m.heard?.round !== this.b.round) {
@@ -1912,7 +1951,7 @@ export class Engine {
     const a = this.aim(m, move);
     const on = (t: Mon): Aim => {
       const d = move.category !== "supporto" && t.id !== m.id ? this.damageDice(m, t, move, false, { guess: true }) : null;
-      return { id: t.id, damage: d ? (d.fixed ?? d.dice) : null, eff: d ? this.against(m, t, move, { seen: true }) : 0, ...(t.side === m.side ? { ally: true } : {}) };
+      return { id: t.id, damage: d ? (d.fixed ?? d.dice) : null, eff: d ? this.against(m, t, move, { seen: true }) : 0, ...(t.side === m.side ? { ally: true } : {}), ...(this.piles(m, move, t) ? { foul: true } : {}) };
     };
     const can = this.candidates(m, move);
     const foe = this.foeOf(m);
@@ -1922,8 +1961,25 @@ export class Engine {
       type: "move", move: move.id, dice: a ? Math.max(1, a.dice + (m.helped ?? 0)) : 0, minus: a?.minus ?? 0, need: m.acts + 1, damage: first?.damage ?? null, eff: first ? first.eff : 0,
       hits: Math.min(move.fx.repeat, MAX_ACTIONS - m.acts), coverage: move.coverage, ...(level ? { level } : {}), ...(why ? { why } : {}),
       ...(can.length > 1 ? { targets: can.map(on), max: this.most(m, move) } : {}),
+      ...(!why && can.some((t) => this.piles(m, move, t)) ? { foul: FOUL_STATUS } : {}),
       ...(modes.length ? { modes } : {}),
     };
+  }
+
+  /** In an official battle: it would add a problem to one that already has another. */
+  private piles(m: Mon, move: BookMove, t: Mon): boolean {
+    return !!this.b.place?.official && t.side !== m.side && move.fx.effects.some((e) => (e.op === "status" && e.who === "foe" && this.second(t, e.status)) || (e.op === "yawn" && this.second(t, "sonno")));
+  }
+  private second(t: Mon, status: Status): boolean {
+    const same = (k: Status) => k === status || (status === "intossicazione" && k === "veleno");
+    return PROBLEMS.includes(status) && !t.status[status] && PROBLEMS.some((k) => t.status[k] && !same(k));
+  }
+  /** Something the League forbids, seen by the referee: a warning, then a fine, then out (rulebook p. 16). */
+  private foul(team: number, why: string) {
+    const t = this.b.teams[team]!;
+    if (!this.b.place?.official || this.b.over || !t.trainer || t.side !== 0 || t.gone) return;
+    const n = (t.fouls ??= []).push(why);
+    this.say("foul", `Irregolarità: ${why}. L'arbitro: ${FOULS[Math.min(n, FOULS.length) - 1]}.`, { side: 0 });
   }
 
   private wills(m: Mon): Option[] {
@@ -1966,6 +2022,8 @@ export class Engine {
       }
     } else {
       for (const id of m.moves) options.push(this.option(m, this.book.moves[id]!));
+      // Any body can do it (p. 74): offered to whoever has a trainer to ask for it.
+      if (m.side === 0 && !m.human && !m.origin && team.trainer) options.push(this.option(m, this.book.moves[(m.stats.attributes.speciale ?? 0) > (m.stats.attributes.forza ?? 0) ? SCUFFLE_FAR : SCUFFLE]!));
       if (m.status.bruciatura) options.push({ type: "flames", dice: Math.max(1, this.value(m, "destrezza") + (m.stats.skills.atletica ?? 0)), need: [4, 6, 8][m.status.bruciatura.n - 1]! - m.status.bruciatura.got });
       options.push({ type: "hold" });
     }
@@ -2012,8 +2070,10 @@ export class Engine {
   /** The remedies of the bag, and who they would help. */
   private items(m: Mon): Option[] {
     const team = this.team(m);
-    // In an official battle nobody touches the bag (rulebook p. 16).
-    if (this.b.field?.magica || this.b.place?.official) return [];
+    // In an official battle nobody should touch the bag (rulebook p. 16): the player can, and the referee sees it.
+    const official = !!this.b.place?.official;
+    if (this.b.field?.magica || (official && team.side === 1)) return [];
+    const foul = official ? { foul: FOUL_ITEM } : {};
     const near = m.human ? this.friends(m).concat(m) : [m];
     return team.bag.flatMap((i): Option[] => {
       const r = this.book.items[i.id]?.remedy;
@@ -2022,7 +2082,7 @@ export class Engine {
       const targets = r.revives ? Object.values(this.b.mons).filter((x) => x.team === m.team && !x.human && x.hp <= 0 && !x.gone) : near.filter((x) => needs(x) && !x.marks["!no_items"]);
       const most = (x: Mon) => Math.min(i.doses ?? 0, HEAL_CAP - x.healed, x.max - x.hp);
       const roll = { dice: Math.max(1, team.trainer?.medicine ?? 0), need: this.spent(m.team) + 1 };
-      if (targets.length) return [{ type: "item", item: i.id, targets: targets.map((x) => x.id), max: r.hp === "doses" ? Math.max(...targets.map(most)) : 1, ...roll }];
+      if (targets.length) return [{ type: "item", item: i.id, targets: targets.map((x) => x.id), max: r.hp === "doses" ? Math.max(...targets.map(most)) : 1, ...roll, ...foul }];
       // It would help, but not now: said, instead of a medicine that vanishes from the list.
       const hurt = r.revives || !r.hp ? [] : near.filter((x) => x.hp < x.max);
       if (!hurt.length) return [];
@@ -2040,7 +2100,7 @@ export class Engine {
       if (!m.times["~guard"]) out.push({ type: "guard", targets: friends, dice: Math.max(1, m.human ? this.value(m, "percezione") + 3 : m.stats.will), need: m.acts + 1, ...(m.loyalty <= 2 ? { why: "non ti è abbastanza leale per rischiare al posto di un altro" } : {}) });
     }
     const near = this.foes(m).filter((x) => !x.human).map((x) => x.id);
-    if (near.length && !m.human && this.team(m).trainer && !m.grips && !m.times["~grab"]) out.push({ type: "grab", targets: near, dice: Math.max(1, this.value(m, "forza") + Math.max(m.stats.skills.atletica ?? 0, m.stats.skills.rissa ?? 0)), need: m.acts + 1 });
+    if (near.length && this.team(m).trainer && !m.grips && !m.times["~grab"]) out.push({ type: "grab", targets: near, dice: Math.max(1, this.value(m, "forza") + Math.max(m.stats.skills.atletica ?? 0, m.stats.skills.rissa ?? 0)), need: m.acts + 1 });
     if (m.human && m.cover?.level !== 4) {
       if (m.spotted) out.push({ type: "hide", level: 4 });
       else out.push({ type: "search", dice: Math.max(1, this.value(m, "percezione") + (m.stats.skills.allerta ?? 0)), need: m.acts + 1 });
@@ -2210,6 +2270,7 @@ export class Engine {
     const need = this.spent(m.team);
     const ok = net >= need;
     this.say("roll", `${team.name} usa ${item.name} su ${this.who(target)}. Medicina: ${plural(net, "successo", "successi")} su ${need}${ok ? "" : ": non riesce a darglielo, e se lo tiene"}.`, { dice: rolled, side: m.side });
+    this.foul(m.team, `${team.name} ha usato ${item.name} in una lotta ufficiale, senza un accordo`);
     if (!ok) return;
     const at = team.bag.findIndex((x) => x.id === o.item);
     const slot = team.bag[at]!;
@@ -2221,7 +2282,7 @@ export class Engine {
       slot.qty = Math.ceil(slot.doses! / Math.max(1, per));
     } else slot.qty--;
     if (slot.qty <= 0) team.bag.splice(at, 1);
-    (this.b.spent ??= []).push({ item: o.item, side: m.side });
+    (this.b.spent ??= []).push({ item: o.item, side: m.side, bag: true });
     target.ate = this.b.round;
     for (const s of r.cures) delete target.status[s];
     if (r.cures.length) this.say("heal", `${this.who(target)} sta meglio.`, { side: target.side, mon: target.id });
@@ -2346,7 +2407,7 @@ export class Engine {
       m.last = move.id;
     }
     if (p.hit === 1 && this.trait(m, "one_move")) m.only ??= move.id;
-    if (p.hit === 1) for (const x of this.passives(m)) if (x.choice && move.id !== SCUFFLE && (x.choice.category ? move.category !== "supporto" && (x.choice.category === "fisica") === this.physical(m, move) : true)) m.choice ??= move.id;
+    if (p.hit === 1) for (const x of this.passives(m)) if (x.choice && !isScuffle(move.id) && (x.choice.category ? move.category !== "supporto" && (x.choice.category === "fisica") === this.physical(m, move) : true)) m.choice ??= move.id;
     m.times[move.id] = (m.times[move.id] ?? 0) + 1;
     this.toll(m);
     if (p.hit === 1) this.broods(m, move);
@@ -2517,7 +2578,7 @@ export class Engine {
         options.push({ type: "dodge", dice: Math.max(1, m.stats.evasion - m.stats.attributes.destrezza! + this.value(m, "destrezza") + (m.marks.evasive ? 1 : 0)), need: p.net, minus });
       }
       const harms = move.category !== "supporto" && !move.fx.ignore_defence && move.fx.fixed === null && !this.social(move);
-      if (harms && !m.marks.reckless && !m.max_form && !move.fx.no_clash && !m.bide && !m.echo && !m.clashed && !m.human && p.move !== SCUFFLE && !this.is("prova")) for (const id of m.moves) {
+      if (harms && !m.marks.reckless && !m.max_form && !move.fx.no_clash && !m.bide && !m.echo && !m.clashed && !m.human && !isScuffle(p.move) && !this.is("prova")) for (const id of m.moves) {
         const mine = this.book.moves[id]!;
         const frenzied = m.frenzy?.move === id && m.frenzy.n < 3;
         if (mine.category === "supporto" || this.barred(m, mine) || mine.fx.bide || mine.fx.gift || mine.fx.shell || mine.fx.finishes || (m.marks["!gag"] && mine.fx.tags.includes("suono")) || (m.used.includes(id) && !frenzied) || m.disabled === id || (move.fx.area && !mine.fx.area)) continue;
@@ -2885,7 +2946,7 @@ export class Engine {
       return null;
     }
     const spotted = !!m.spots?.includes(t.id);
-    if (this.trait(m, "protean") && move.id !== SCUFFLE && (m.types.length !== 1 || m.types[0] !== type)) {
+    if (this.trait(m, "protean") && !isScuffle(move.id) && (m.types.length !== 1 || m.types[0] !== type)) {
       keep(m);
       m.types = [type];
       this.say("status", `${this.abilityName(m)}: ${this.who(m)} ora è di tipo ${label(type)}.`, { side: m.side, mon: m.id });
@@ -3072,7 +3133,7 @@ export class Engine {
       const c = t.charge ? this.book.moves[t.charge.move]!.fx : null;
       if (n > 0 && c?.charge_flinch) this.afflict(t, "tentennamento", 0, by);
       if (c?.charge_burn && this.contact(move)) this.afflict(by, "bruciatura", 2, t);
-      if (n > 0 && t.marks.adapt && move.id !== SCUFFLE) {
+      if (n > 0 && t.marks.adapt && !isScuffle(move.id)) {
         delete t.marks.adapt;
         const type = this.typeOf(by, move);
         const safe = TYPES.filter((x) => (effectiveness(type, [x]) ?? -1) < 0);
@@ -3157,7 +3218,7 @@ export class Engine {
         t.boosted = { type: "elettro", dice: 2 };
         said(t, `${this.who(t)} si carica di elettricità`);
       }
-      if (this.trait(t, "chameleon") && move.id !== SCUFFLE) {
+      if (this.trait(t, "chameleon") && !isScuffle(move.id)) {
         const type = this.typeOf(by, move);
         if (t.types.length !== 1 || t.types[0] !== type) {
           keep(t);
@@ -3165,7 +3226,7 @@ export class Engine {
           said(t, `${this.who(t)} ora è di tipo ${label(type)}`);
         }
       }
-      if (this.trait(t, "cursed") && move.id !== SCUFFLE && by.disabled !== move.id && (t.count.cursed ?? 0) < 3 && this.lucky(3).hit) {
+      if (this.trait(t, "cursed") && !isScuffle(move.id) && by.disabled !== move.id && (t.count.cursed ?? 0) < 3 && this.lucky(3).hit) {
         t.count.cursed = (t.count.cursed ?? 0) + 1;
         by.disabled = move.id;
         said(t, `${move.name} di ${this.who(by)} è inibita`);
@@ -3602,9 +3663,27 @@ export class Engine {
       m.held ??= m.lost;
       delete m.lost;
     }
+    if (this.b.place?.official) this.giveBack();
     this.b.ask = null;
     this.b.tasks = [];
     this.say("over", `La lotta è finita: ${why}.`);
+  }
+
+  /** After an official battle what was stolen, swapped or knocked off returns to whose it was (p. 130); what was used up does not. */
+  private giveBack() {
+    const all = Object.values(this.b.mons).filter((m) => !m.human);
+    const left: Record<string, number> = {};
+    for (const m of all) if (m.kit) left[m.kit] = (left[m.kit] ?? 0) + 1;
+    for (const x of this.b.spent ?? []) if (!x.bag && left[x.item]) left[x.item]!--;
+    for (const m of all) if (m.kit && m.held === m.kit && left[m.kit]) left[m.kit]!--;
+    for (const m of all) if (m.held !== (m.kit ?? null)) {
+      const back = m.kit && left[m.kit] ? m.kit : null;
+      if (back) {
+        left[back]!--;
+        this.say("info", `${m.name} riprende ${this.book.items[back]?.name ?? "il suo strumento"}.`, { side: m.side, mon: m.id });
+      }
+      m.held = back;
+    }
   }
 
   heal(m: Mon, n: number, limit: number): number {
@@ -3809,7 +3888,11 @@ export class Engine {
         on.blur = e.by;
         return this.say("status", `${this.who(on)}: ${plural(e.by, "successo", "successi")} in meno in ogni prova di Precisione.`, { side: on.side, mon: on.id, dice: chance });
       case "status":
-        if (on && on.hp > 0) this.afflict(on, e.status, e.degree ?? (e.status === "bruciatura" ? 1 : 0), e.who === "self" ? null : m, chance);
+        if (on && on.hp > 0) {
+          const piled = on.side !== m.side && this.second(on, e.status);
+          const done = this.afflict(on, e.status, e.degree ?? (e.status === "bruciatura" ? 1 : 0), e.who === "self" ? null : m, chance);
+          if (done && piled) this.foul(m.team, `${m.name} ha dato a ${on.name} un secondo problema di stato`);
+        }
         return;
       case "heal": {
         const w = this.weather(m);
@@ -3881,6 +3964,7 @@ export class Engine {
       case "yawn":
         if (!t || t.yawn || t.status.sonno) return;
         t.yawn = 1;
+        if (t.side !== m.side && this.second(t, "sonno")) this.foul(m.team, `${m.name} fa addormentare ${t.name}, che ha già un problema di stato`);
         return this.say("status", `${this.who(t)} ha sonno: si addormenterà all'inizio del prossimo round.`, { side: t.side, mon: t.id });
       case "switch": return this.moveSwitch(e.who === "self" ? m : t, m, move);
       case "cure": {
@@ -4339,7 +4423,7 @@ export class Engine {
     delete team.next[old.id];
     team.active = team.active.map((id) => (id === old.id ? to : id));
     if (this.b.last === old.id) this.b.last = to;
-    this.say("info", `${team.name} richiama ${this.named(old)}.`, { side: old.side });
+    this.say("info", `${team.name} richiama ${this.named(old)}.`, { side: old.side, mon: old.id, back: true });
     if (o.baton) Object.assign(m, { up: { ...old.up }, down: {} });
     if (old.wish) m.wish = old.wish;
     rest(old);

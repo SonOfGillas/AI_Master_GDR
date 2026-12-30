@@ -192,6 +192,7 @@ function Lessons({ g, p, busy, grow, table, campaignId }) {
           <h4>Con una macchina</h4>
           <div className="row-actions">{g.machines.map((m) => <button key={m.item} aria-expanded={machine?.item === m.item} onClick={() => open(m.item)}>{m.name}{m.once ? " (una volta sola)" : ""}</button>)}</div>
           {said && <p className="warn-text">{said}</p>}
+          {machine?.machine && !machine.machine.once && <p className="muted">{machine.machine.open ? "Una MT insegna sempre la stessa mossa: quella che scegli la prima volta." : ""}{machine.machine.bound?.length ? ` ${machine.machine.open ? "Un'altra che hai insegna" : "Questa MT insegna"} ${machine.machine.bound.join(", ")}.` : ""}</p>}
           {machine && <MoveList key={machine.item} list={machine.lessons} campaignId={campaignId} busy={busy} choose={full && !out} onLearn={learn} />}
         </>
       )}

@@ -123,6 +123,7 @@ const StoryBody = z.union([
   z.object({ do: z.literal("join"), encounter: Id }),
   z.object({ do: z.literal("center") }),
   z.object({ do: z.literal("treat"), item: Id, pokemon: Id }),
+  z.object({ do: z.literal("pension"), what: z.enum(["leave", "visit", "take"]), pokemon: Id }),
   z.object({ do: z.literal("trade"), action: z.enum(["buy", "sell"]), item: Id, qty: z.number().int().min(1).max(99), pocket: Pocket.optional() }),
 ]);
 const AdminBody = z.discriminatedUnion("do", [

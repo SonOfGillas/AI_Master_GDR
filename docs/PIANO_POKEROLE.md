@@ -669,3 +669,44 @@ Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra,
 
 - Interruttore «In gioco / Fuori gioco» e «Non faccio nulla» uguali nei due giochi. Barra dei gruppi con posto, ora e di chi è la parola. In Call of Cthulhu, anche la fascia con luogo e ora.
 - La chat mostra gli ultimi 15 messaggi. Gli altri si aprono con un pulsante.
+
+## 29. Regole di lotta verificate, oggetti di trama, Pensione, lotta animata (30/12/2026)
+
+### Lotta
+
+- **Tre o più Pokémon.** In natura se ne possono guidare fino a 6. A ogni round ognuno tira Percezione, e deve fare tanti successi quanti sono i Pokémon che guidi ancora in piedi. Il tiro non costa azioni. Dolore e problemi di stato tolgono successi come in ogni prova. Chi fallisce non segue l'ordine, e la pagina ne dice il motivo.
+- **Più bersagli.** Un solo tiro di Precisione e un solo tiro di danni, che parte da chi ha la difesa più alta. Chi ha una difesa più bassa riceve in più i dadi della differenza.
+- **Manovre.** Anche i Pokémon del giocatore possono usare Scontro, con Forza o Speciale. L'allenatore in campo può afferrare. «Stabilizzare un alleato» manca: serve la regola facoltativa dei danni letali, che l'app non applica.
+- **Volontà.** «Stringi i denti» vale fino alla fine della lotta, «Tenta la sorte» per il round, «Sfida il destino» per la prova successiva.
+- **Lotte ufficiali.** Sono vietati le medicine dalla borsa, un secondo problema di stato sullo stesso Pokémon e i gesti sleali. Le scelte irregolari sono segnate, ma si possono fare. L'arbitro interviene: ammonizione, poi multa di 5000 ₽, poi squalifica. Il Master riceve le irregolarità come prima cosa da raccontare e restano nella memoria della storia. Gli avversari non ne commettono.
+- Alla fine di una lotta ufficiale gli strumenti rubati, scambiati o fatti cadere tornano al loro posto, se non sono stati consumati.
+
+### MT e DT
+
+- Una MT insegna sempre la stessa mossa: quella scelta la prima volta. Una DT si consuma. In entrambi i casi la mossa deve essere alla portata del rango.
+
+### Oggetti di trama
+
+- Il Master fa prendere e lasciare cose della storia (`oggetti` nel piano). Stanno nella Borsa, e il Master sa sempre che cosa ha addosso ogni allenatore. L'annulla li rimette a posto, il God mode li corregge.
+
+### Pensione Pokémon
+
+- Si trova nei Centri Pokémon. Si lascia un Pokémon, ma mai l'ultimo della squadra.
+- Costa 300 ₽ al giorno, da pagare al ritiro. Il manuale non dà un prezzo: questo è scelto da noi. Se i soldi non bastano, valgono solo i giorni pagati.
+- Ogni giorno vale 6 Punti Allenamento, e la Felicità sale di 1, più 1 ogni 3 giorni. Ogni 5 giorni senza una visita si perde 1 punto di Lealtà.
+- Uova e allevamento restano affidati al racconto.
+
+### Dado ritirato
+
+- Con «Tenta la sorte» (o con un portafortuna) il dado fallito resta visibile e barrato, con accanto quello nuovo, in un riquadro dorato. Subito dopo il tiro la chat dice da quanto a quanto è passato e se ha dato un successo. Vale in lotta e nelle prove della storia.
+- Il Master non riceve queste righe: i token non cambiano.
+
+### Strumenti
+
+- I 154 strumenti del manuale (pp. 120-133) sono tutti nel database. Dei tenuti si mostra la descrizione, non i pezzi letti dalla colonna disegnata.
+
+### Lotta animata
+
+- Interruttore nella pagina della lotta, spento di partenza e ricordato dal dispositivo. Spento: tutto compare subito, come prima.
+- Acceso: ogni azione, anche degli avversari e dei compagni, compare in grande in un riquadro sotto i Pokémon, una frase alla volta, con dadi, scatto di chi attacca, colpo, barra dei PS, entrate e uscite. Un tocco va avanti, «Salta» va alla fine. Le frasi già lette finiscono nella chat, che resta chiusa sotto. Le scelte tornano alla fine.
+- La logica è in `apps/web/src/pages/pokerole/replay.js`, senza stato e con i suoi test.

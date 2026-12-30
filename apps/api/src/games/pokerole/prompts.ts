@@ -142,7 +142,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V18",
+  version: "PK_PLANNER_V19",
   text: `${TONE}
 
 ${TABLE}
@@ -248,6 +248,7 @@ IL RESTO
 - La mappa: "area" in "scena" è la zona in cui sta "luogo": città, strada, bosco, grotta, collina, spiaggia, isola. Ognuna è un'area a sé anche se è vicina: chi entra nel bosco sopra la collina è nell'area del bosco. Edifici, vie, stanze e barche stanno dentro la loro area. Nome breve, con parole che si leggono nel racconto («Bosco del crinale»), uguale a <mappa> se c'è già. "mappa": ogni area che non è ancora in <mappa>, se ci si arriva o se in questo turno qualcuno dice che esiste: "da" è un'area vicina già nota, "direzione" dove sta rispetto a lei. Una regione vera ha la sua geografia: rispettala. Mai aree segrete.
 - Il tempo: <scena> dice che giorno e che ora sono adesso. Scrivi in "minuti" quanto dura questo turno (uno scambio di battute 2-5, cercare in una stanza 15, un sentiero 60), oppure in "fino_a" l'ora in cui finisce, per una notte o un lungo viaggio ("07:30"). Luce, gente e negozi seguono l'ora. Se la storia comincia adesso, "fino_a" è l'ora d'inizio. Non saltare avanti se i giocatori non lo chiedono o non hanno finito.
 - "premi": solo per qualcosa che hanno fatto. soldi: pochi (50-500). strumento: uno comune. Le vincite delle lotte le dà già il server.
+- "oggetti": le cose della storia che un allenatore raccoglie, riceve o cede e che possono servire dopo: chiavi, lettere, mappe, tessere, prove, regali. Dalle ai giocatori quando le trovano o le chiedono e la scena lo permette. "fa": "prende" nel turno in cui la cosa è davvero in mano sua, "lascia" quando la dà, la consuma o la perde. "cosa": nome breve, sempre lo stesso. "che_cos_e": ciò che si vede e si sa, in una frase, senza segreti. Gli strumenti di gioco vanno in "premi". Ciò che ha addosso è in Oggetti di trama: può mostrarlo e usarlo, e chi lo vede reagisce; ciò che non c'è, non ce l'ha.
 - "usa": se un giocatore usa uno strumento di cura della sua borsa su un suo Pokémon. Solo strumenti scritti in Borsa: se non ce l'ha, è un rifiuto. I PS che recupera li conta il server.
 - "cura": i nomi degli allenatori che in questo turno fanno curare la squadra in un Centro Pokémon e ci restano fino alla fine delle cure. Senza questo nessuno guarisce: non scrivere che stanno bene.
 - "traguardi": il numero del traguardo di un allenatore, quando lo raggiunge davvero.
@@ -282,6 +283,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "chiudi_incontri":[{"chi":"","esito":"evitato|fugge|si_unisce"}],
  "si_uniscono":[{"chi":"","pokemon":"specie"}],
  "premi":[{"chi":"","tipo":"soldi|strumento","cosa":"","quanti":1}],
+ "oggetti":[{"chi":"","fa":"prende|lascia","cosa":"","che_cos_e":""}],
  "usa":[{"chi":"","strumento":"","su":"nome del Pokémon"}],
  "cura":[""],
  "traguardi":[{"chi":"","numero":1}],
@@ -337,7 +339,7 @@ Restituisci solo il racconto.`,
 
 /** A trainer's own idea in the middle of a battle, turned into a roll with stakes (banter.ts). */
 export const TRY: Prompt = {
-  version: "PK_TRY_V1",
+  version: "PK_TRY_V2",
   text: `Un allenatore, nel mezzo di una lotta Pokémon, tenta qualcosa che non è una mossa. Decidi quale tiro serve e che cosa c'è in gioco, prima dei dadi. Non sai come andrà.
 - "possibile": false solo se una persona comune non può farlo, se lì non c'è ciò che serve, o se il giocatore decide da sé l'esito o vuole ferire qualcuno senza usare una mossa. Allora "perche" lo dice al giocatore in una frase, e il resto resta vuoto. Un'idea strana ma fattibile è possibile.
 - Tira sempre l'allenatore, anche quando chiede al suo Pokémon qualcosa che non è una mossa. "attributo" e "abilita": quelli delle liste più vicini a ciò che fa davvero.
@@ -346,7 +348,8 @@ export const TRY: Prompt = {
 - "rischio", se fallisce: "scoperto" (il suo Pokémon resta esposto), "ira" (l'avversario ci mette più rabbia) o "niente" (tempo perso).
 - "scopo": che cosa vuole ottenere, comincia con «per».
 - "se_riesce" e "se_fallisce": una frase per uno, al presente, su ciò che succede nella scena; l'avversario reagisce secondo il suo carattere. Devono andare d'accordo con effetto e rischio. Niente numeri, dadi o PS; nessuno sviene, viene catturato o usa una mossa. Non svelare ciò che l'avversario sa o nasconde: se la domanda è quella, si vede solo che lo ha colpito.
-Rispondi solo con JSON: {"possibile":true,"perche":"","attributo":"","abilita":"","difficolta":2,"scopo":"per ","effetto":"","su":"","contro":"","rischio":"","se_riesce":"","se_fallisce":""}`,
+- "scorretto": solo in una lotta ufficiale, se il gesto viola le regole della Lega (disturbare o colpire l'allenatore avversario, ordini falsi per ingannare, armi, aiuti da fuori): quale, in poche parole («disturba l'allenatore avversario»). Provocare, parlare e incoraggiare sono leciti. Altrimenti "".
+Rispondi solo con JSON: {"possibile":true,"perche":"","attributo":"","abilita":"","difficolta":2,"scopo":"per ","effetto":"","su":"","contro":"","rischio":"","se_riesce":"","se_fallisce":"","scorretto":""}`,
 };
 
 /** The opponents, when it matters: someone falls or comes in, a terrible blow, words of the players, defeat at hand. */
@@ -429,7 +432,7 @@ Come funziona: i tiri sono Attributo + Abilità, ogni dado da 4 in su è un succ
 
 /** God mode (Riccardo, 26/12/2026): the admin's words become checked operations on the whole match (god.ts). */
 export const GOD: Prompt = {
-  version: "PK_GOD_V2",
+  version: "PK_GOD_V3",
   text: `Sei lo strumento di correzione di una partita di ruolo nel mondo dei Pokémon, gestita da un Master LLM. L'amministratore ti scrive in <istruzione>, a parole sue, che cosa cambiare: di solito corregge un errore del Master. Puoi cambiare tutto. Non narrare e non far avanzare la storia.
 Rispondi SOLO con un oggetto JSON:
 {"risposta":"in italiano, breve: che cosa cambi, o che cosa non puoi fare e perché","operazioni":[ ... ]}
@@ -440,6 +443,7 @@ SCHEDE
 - {"tipo":"pokemon","chi":"allenatore","pokemon":"nome","soprannome":"","ps":4,"volonta":3,"stato":["bruciatura|paralisi|congelamento|veleno|intossicazione|sonno"],"felicita":3,"lealta":3,"allenamento":6,"rango":"","natura":"","specie":"","abilita":"","mosse":["tutte quelle che deve avere"],"valori":{"Destrezza":3},"tiene":"strumento, o vuoto","posto":"squadra|box"}. "stato": [] = guarito.
 - {"tipo":"dai_pokemon","chi":"","specie":"","rango":"principiante","soprannome":""}; {"tipo":"togli_pokemon","chi":"","pokemon":""}; {"tipo":"passa_pokemon","da":"","pokemon":"","a":""}
 - {"tipo":"strumento","chi":"","nome":"","quanti":2}: quanti ne ha in tutto alla fine, contando quelli già in Borsa (senza numero = 1). 0 = non ne ha più.
+- {"tipo":"oggetto","chi":"","nome":"","che_cos_e":"","togli":false}: una cosa della storia che ha con sé (chiave, lettera, prova), non uno strumento di gioco.
 - {"tipo":"fuori","chi":"","pokemon":["tutti quelli fuori dalla Ball"]}
 Ranghi: iniziale, principiante, standard, avanzato, esperto, asso, maestro, campione.
 

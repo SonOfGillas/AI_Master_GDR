@@ -1,4 +1,5 @@
 import type { Aim, Ask, BookMove, Choice, Engine, Mon, Option } from "./battle";
+import { isScuffle } from "./battle";
 import type { Op, Special } from "./effects";
 import { rankIndex } from "./rules";
 import { effectiveness, type PkType } from "./types";
@@ -170,6 +171,14 @@ function aimed(engine: Engine, me: Mon, foe: Mon, o: Extract<Option, { type: "mo
 
 /** The opponent's answer. `rng` gives it the mistakes of its rank. */
 export function decide(engine: Engine, ask: Ask, rng: () => number): Choice {
+  // Nobody but a person breaks the rules of the League, and a scuffle is for who has no move left.
+  const support = (id: string) => engine.book.moves[id]?.category === "supporto";
+  const fair = ask.options.filter((o) => !(o.type === "move" && o.foul && support(o.move)));
+  const moves = fair.some((o) => o.type === "move" && !o.why && !isScuffle(o.move));
+  const c = weigh(engine, { ...ask, options: moves ? fair.filter((o) => !(o.type === "move" && isScuffle(o.move) && !engine.b.mons[ask.mon ?? ""]?.human)) : fair }, rng);
+  return c.type === "move" && fair.some((o) => o.type === "move" && o.move === c.move && o.foul) ? { ...c, soft: ["clean"] } : c;
+}
+function weigh(engine: Engine, ask: Ask, rng: () => number): Choice {
   const b = engine.b;
   const foeSide = ask.side === 0 ? 1 : 0;
   if (ask.kind === "send") {

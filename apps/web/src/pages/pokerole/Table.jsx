@@ -72,7 +72,7 @@ export function Team({ me, campaignId, open, run, out }) {
       <div className="pk-grid">
         {found.map((p) => (
           <PokemonCard key={p.id} p={p} campaignId={campaignId} onOpen={open}>
-            <div className="pk-slot-actions"><button onClick={() => place(p.id, { place: "team" })} disabled={full} title={full ? "La squadra è piena" : undefined}>In squadra</button></div>
+            {p.pension ? <p className="pk-inout">Alla Pensione: si riprende da un Centro Pokémon</p> : <div className="pk-slot-actions"><button onClick={() => place(p.id, { place: "team" })} disabled={full} title={full ? "La squadra è piena" : undefined}>In squadra</button></div>}
           </PokemonCard>
         ))}
       </div>
@@ -165,6 +165,11 @@ export function Bag({ me, run }) {
   return (
     <>
       <p>Hai <strong>{money(me.money)}</strong>.</p>
+      <section className="pk-pocket">
+        <h3>Oggetti di trama <small className="muted">Cose della storia: si trovano e si usano raccontandolo al Master</small></h3>
+        {!me.keepsakes?.length && <p className="muted">Ancora nessuno. Scrivi al Master che cosa raccogli o chiedi.</p>}
+        <div className="pk-rows">{me.keepsakes?.map((k) => <div key={k.name} className="card pk-item"><span className="pk-name"><strong>{k.name}</strong>{k.what && <small>{k.what}</small>}</span></div>)}</div>
+      </section>
       {Object.entries(POCKETS).map(([k, name]) => {
         const items = me.bag.filter((i) => i.pocket === k);
         return (

@@ -110,6 +110,10 @@ export interface Trainer extends TrainerDraft {
   goal_offer?: { text: string; why: string; at: number } | null;
   /** The last turn at which the Master thought of one. */
   goal_at?: number;
+  /** Things of the story they carry (keys, letters, clues): not items of the rulebook, only what the Master gives and takes. */
+  keepsakes?: { name: string; what: string }[];
+  /** The one move each machine of theirs teaches, chosen the first time it is used; one for each copy. */
+  machines?: Record<string, string[]>;
   /** Among `goals`, those accepted: they count like the others, and never make the climb longer. */
   story_goals?: string[];
   goals_refused?: string[];
@@ -146,6 +150,8 @@ export interface Pokemon extends PokemonDraft {
   past?: string[];
   /** Contests won (contest.ts). */
   ribbons?: string[];
+  /** At the Pension (p. 117), in minutes of the story's clock: since when, and the last visit. */
+  pension?: { since: number; seen: number };
 }
 
 /** The ability it fights with: the chosen one, or the first of its species. */

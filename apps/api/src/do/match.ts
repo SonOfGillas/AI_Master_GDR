@@ -6816,6 +6816,7 @@ export class MatchDO extends DurableObject<Env> {
       case "stop_long": this.story.stopLong(mine()); break;
       case "center": await this.story.center(mine()); break;
       case "treat": await this.story.treat(mine(), act.item, act.pokemon); break;
+      case "pension": await this.story.pension(mine(), act.what, act.pokemon); break;
       case "trade": await this.story.trade(mine(), act); break;
     }
     return this.pkStory(keyHash, after, admin);
