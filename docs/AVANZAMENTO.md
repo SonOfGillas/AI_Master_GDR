@@ -2026,6 +2026,7 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 - **Dado ritirato con la Volontà:** si vede sui dadi (il vecchio barrato, il nuovo accanto) e in una riga della chat.
 - **Strumenti:** confrontati con il manuale, 154 su 154, anche in produzione. Corretto uno strumento tenuto che valeva per una sola specie per un errore di lettura, e i testi con frammenti come «Aggiungi a:».
 - **Mosse scudo:** durano tutto il round (lettura scelta da Riccardo); la chat dice quanti danni fermano. API pubblicata il 30/12/2026 (versione `c99ce690`). Circa 10 token in più per riga nel racconto della lotta, approvati il 30/12/2026.
+- **Extra info (30/12/2026):** interruttore nella pagina della lotta che mostra da dove viene ogni dado e che cosa diventano i successi. Provato su 730 lotte con i dati del manuale: 24.087 tiri, somme sempre esatte. Nessun token in più. Da pubblicare: prima l'API, poi la pagina. Aspetto non ancora visto in un browser.
 - **Prompt:** pianificatore +193 token, God mode +45, gesti in lotta +91. Approvati da Riccardo il 30/12/2026.
 
 **Verifiche:** 629 test dell'API e quelli della pagina superati. Otto lotte intere contro un server locale con dati inventati: 579 frasi riprodotte, PS sempre uguali a quelli del server, nessun errore nel disegno della pagina.

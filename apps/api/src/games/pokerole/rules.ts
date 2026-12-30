@@ -282,6 +282,10 @@ export type PokemonStats = ReturnType<typeof pokemonStats>;
 
 const DAMAGE_TRAITS: Record<string, string> = { forza: "forza", destrezza: "destrezza", speciale: "speciale", vitalità: "vitalita", vitalita: "vitalita", percezione: "percezione" };
 
+/** The attributes a move's damage may come from: the best one counts. */
+export const damageTraits = (damage: string): string[] =>
+  (/^([\p{L}/]+)\s*\+/u.exec(damage)?.[1] ?? "").toLowerCase().split("/").flatMap((k) => DAMAGE_TRAITS[k] ?? []);
+
 /**
  * The dice of a move in this Pokémon's hands. null where the rulebook gives no plain sum: the printed text
  * is shown instead. `variable`: the power depends on something the text explains.

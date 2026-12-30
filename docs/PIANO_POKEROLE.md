@@ -698,6 +698,14 @@ Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra,
 
 - **Mosse scudo.** Durano fino alla fine del round, contro ogni colpo. Il manuale non dice la durata in modo esplicito: è la lettura scelta da Riccardo il 30/12/2026 (a favore, Fintoattacco che ne toglie gli effetti «per il resto del Round»). La chat dice quanti danni toglie lo scudo e quanti ne ha fermati a ogni colpo.
 
+### Extra info: da dove vengono i dadi
+
+- Interruttore nella pagina della lotta («Extra info»), spento all'inizio, ricordato dal browser (`aimaster.pk_extra`). Vale per la chat, il diario e la lotta animata, che lascia 3,5 secondi in più per leggere.
+- Per precisione, danno, schivata, contrasto e le prove di attributo e abilità mostra due righe: i dadi pezzo per pezzo (attributo, abilità, potenza, stesso tipo, aumenti, meteo, difesa del bersaglio…) e che cosa diventano i successi (dolore, efficacia, protezione…).
+- I pezzi nascono dentro il calcolo del motore (`Tally` in `battle.ts`): ognuno è la differenza dal valore precedente, quindi la somma è sempre il numero vero. Stanno in `Event.calc`.
+- Degli altri, avversari e compagni, i valori restano un pezzo solo (`piecesFor` in `arena.ts`): il server non manda alla pagina il dettaglio.
+- Non arriva al modello: il Master legge solo il testo delle righe.
+
 ### Dado ritirato
 
 - Con «Tenta la sorte» (o con un portafortuna) il dado fallito resta visibile e barrato, con accanto quello nuovo, in un riquadro dorato. Subito dopo il tiro la chat dice da quanto a quanto è passato e se ha dato un successo. Vale in lotta e nelle prove della storia.

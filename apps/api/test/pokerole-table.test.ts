@@ -363,6 +363,7 @@ describe("the practice arena", () => {
     let r = await call("POST", `${g.base}/arena`, start(t.team[0].id), g.a);
     expect(r.status).toBe(201);
     let v = r.data.battle;
+    const lines: any[] = [];
     // Of the opponent only what shows.
     expect(v.foe.active).toMatchObject({ name: expect.stringContaining("Granchione"), hp: 100 });
     for (const k of ["max", "will", "ability", "held", "moves", "stats"]) expect(v.foe.active).not.toHaveProperty(k);
@@ -373,7 +374,15 @@ describe("the practice arena", () => {
       expect(r.status, JSON.stringify(r.data)).toBe(200);
       expect(r.data.battle.seq).toBe(v.seq + 1);
       v = r.data.battle;
+      lines.push(...v.log.filter((x: any) => x.step === v.seq && x.calc));
     }
+    // Where the dice come from: one's own values one by one, the opponent's all in one.
+    const aims = (side: number) => lines.filter((x) => x.kind === "roll" && x.side === side && / usa /.test(x.text));
+    expect(aims(0).length).toBeGreaterThan(0);
+    expect(aims(0).every((x) => x.calc.pool.length > 1 && x.calc.pool.every((p: any) => !p.hidden))).toBe(true);
+    expect(aims(1).length).toBeGreaterThan(0);
+    expect(aims(1).every((x) => x.calc.pool[0].hidden && x.calc.pool.filter((p: any) => p.hidden).length === 1)).toBe(true);
+    expect(JSON.stringify(lines)).not.toMatch(/"(of|as)":/);
     expect(v.over).not.toBeNull();
     expect(v.ask).toBeNull();
     expect((await call("GET", g.base, undefined, g.a)).data).toEqual(before);

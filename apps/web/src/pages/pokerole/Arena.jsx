@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { aimOf, aheadText, bookedText, chat, choiceOf, entry, unbooked, powerGroups, byRound, chance, diceText, effect, extraText, field, groupOptions, latest, MAX_ACTIONS, needText, REACTIONS, rollText, sealText, WILLS } from "./battle.js";
 import { capital, TYPE_COLORS } from "./data.js";
 import { Dice } from "./dice.jsx";
 import { Face } from "./faces.jsx";
 import { HpBar, MoveIcons, PkImage, TypeTag } from "./parts.jsx";
+import { Calc, Extra } from "./calc.jsx";
+import { extraOn, setExtra } from "./calc.js";
 import { attacks, begin, follow, next, setWatched, skip, stay, watched } from "./replay.js";
 import { battleWeather, blows, placeClass } from "./scene.js";
 import "./arena.css";
@@ -183,15 +185,20 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
   const [effects, setEffects] = useState(stored);
   // Watched one thing at a time, or all at once as it is.
   const [watch, setWatch] = useState(watched);
+  const [extra, setExtraInfo] = useState(extraOn);
   const [play, setPlay] = useState(() => begin(b, watch));
   // While rendering, not after: otherwise the end would be seen for a moment before it is told.
   if (play.seq !== b.seq || play.id !== b.id) setPlay(follow(play, b, watch));
   const { line: told } = play;
   useEffect(() => {
     if (!told) return undefined;
-    const t = setTimeout(() => setPlay(next), stay(told));
+    const t = setTimeout(() => setPlay(next), stay(told, extra));
     return () => clearTimeout(t);
-  }, [told]);
+  }, [told, extra]);
+  const flipExtra = () => {
+    setExtra(!extra);
+    setExtraInfo(!extra);
+  };
   const flipWatch = () => {
     setWatched(!watch);
     setWatch(!watch);
@@ -230,6 +237,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
   const say = async (f) => (await act(f)) !== false && setLine("");
   const send = (choice) => (line.trim() && b.talk?.lines ? say(() => table.arenaChoose(b.seq, choice, line.trim())) : act(() => table.arenaChoose(b.seq, choice)));
   return (
+    <Extra.Provider value={extra}>
     <div className={`pk-battle ${effects || watch ? "lively" : ""} ${watch ? "watch" : ""}`} aria-busy={busy}>
       <div className={`pk-stage pk-place ${placeClass(scene)}`} ref={top} tabIndex={-1} aria-label={`Round ${b.round}`}>
         {b.weather && <i className={`pk-weather ${battleWeather(b.weather)}`} aria-hidden="true" />}
@@ -259,8 +267,10 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
         </div>}
       </div>
       {told && <Line x={told} left={play.queue.length} onNext={() => setPlay(next)} onSkip={() => setPlay(skip)} />}
+      {told && extra && <Calc x={told} />}
       {watch && !told && b.tells?.length > 0 && <Told text={b.tells.at(-1).text} />}
       <label className="check pk-watch"><input type="checkbox" checked={watch} onChange={flipWatch} /> Lotta animata: guarda ogni azione, una alla volta</label>
+      <label className="check pk-watch"><input type="checkbox" checked={extra} onChange={flipExtra} /> Extra info: mostra come si calcolano i dadi di ogni tiro</label>
       {b.official && !told && <Official fouls={b.fouls ?? []} />}
       {!told && <Roster b={b} />}
       {b.place?.map((p) => <p key={p.id} className="pk-note">{p.text}.</p>)}
@@ -301,6 +311,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
         {byRound(b.log).map((r) => <div key={r.round} className="pk-chat-round"><h4><span>Round {r.round}</span></h4>{r.lines.map((x, i) => <Entry key={i} x={x} b={b} campaignId={campaignId} rival={rival} />)}{b.tells?.some((t) => t.round === r.round) && <Told text={b.tells.find((t) => t.round === r.round).text} />}</div>)}
       </details>
     </div>
+    </Extra.Provider>
   );
 }
 
@@ -336,6 +347,7 @@ function Feed({ b, campaignId, rival, fresh }) {
 const Told = ({ text }) => <blockquote className="pk-told"><small>Il Master</small>{text}</blockquote>;
 
 function Entry({ x, b, campaignId, rival, fresh = false, wait = 0, isNew = false }) {
+  const extra = useContext(Extra);
   const e = entry(x, b.team);
   if (e.look === "words") return (
     <div className={`pk-bubble ${e.from} ${isNew ? "new" : ""}`}>
@@ -349,6 +361,7 @@ function Entry({ x, b, campaignId, rival, fresh = false, wait = 0, isNew = false
       <p>{x.text}</p>
       {x.n > 0 && (x.kind === "hit" || x.kind === "heal") && <b className="pk-cost" aria-hidden="true">{x.kind === "hit" ? "−" : "+"}{x.n} PS</b>}
       <Dice rolled={x.dice} swap={x.swap} fresh={fresh} wait={wait} plain={/^Iniziativa/.test(x.text)} />
+      {extra && <Calc x={x} />}
     </div>
   );
 }

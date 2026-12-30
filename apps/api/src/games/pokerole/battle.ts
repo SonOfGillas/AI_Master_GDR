@@ -3,7 +3,7 @@ import type { Effect, Risk } from "./banter";
 import { seal, sealBonus, sealDice, sealNeed, type Seal } from "./capture";
 import { TYPES, type ItemEntry, type MoveEntry, type SpeciesEntry } from "./data";
 import { coverage, abilityFx, heldFx, itemText, moveFx, remedy, SCENE, type Coverage, type FieldKind, type Hazard, type MoveFx, type Op, type Passive, type Remedy, type Special, type Stat, type Trait, type Status, type Terrain, type Weather } from "./effects";
-import { ATTRIBUTES, label, moveDice, RANK_POINTS, pokemonStats, rankIndex, type Pokemon, type PokemonStats } from "./rules";
+import { ATTRIBUTES, label, moveDice, RANK_POINTS, pokemonStats, rankIndex, type Pokemon, type PokemonStats, damageTraits } from "./rules";
 import { RANKS, type PokeroleSettings, type Rank } from "./settings";
 import type { Dex } from "./table";
 import { baseOf, bondOf, crystalOf, isMade, isMax, isStone, isZeta, maxId, maxMove, MEGA_STONE, TERA_CRYSTAL, zetaId, zetaMove } from "./powers";
@@ -411,6 +411,27 @@ export interface Booking {
 }
 
 export interface Swap { at: number; was: number }
+/** A piece of a number. `of`: a value of this one, that only its player may read; the others see `as`, all in one. */
+export interface Part { text: string; by: number; of?: string; as?: string }
+/** Where a roll comes from: the dice, piece by piece, then what becomes of the successes. */
+export interface Calc { pool: Part[]; out: Part[]; need?: number }
+
+/** Each line is what has changed since the one before: the pieces always add up to the number itself. */
+class Tally {
+  parts: Part[] = [];
+  at = 0;
+  mark(text: string, now: number, more: { of?: string; as?: string } = {}) {
+    if (now !== this.at) this.parts.push({ text, by: now - this.at, ...more });
+    this.at = now;
+  }
+  add(parts: Part[], sign = 1) {
+    for (const p of parts) this.mark(p.text, this.at + sign * p.by, { ...(p.of ? { of: p.of } : {}), ...(p.as ? { as: p.as } : {}) });
+  }
+}
+interface Why { pool: Tally; minus: Tally; need?: number }
+const OWN = "Attributo, abilità e altro";
+const named = (stat: string) => ({ difesa_speciale: "Difesa speciale", volonta: "Volontà" })[stat] ?? label(stat);
+
 export interface Event {
   round: number;
   kind: "round" | "roll" | "hit" | "heal" | "faint" | "enter" | "status" | "info" | "over" | "said" | "foul" | "luck";
@@ -420,6 +441,8 @@ export interface Event {
   dice?: number[];
   /** The die that had failed and was rolled again: its place among the dice, and what it showed before. */
   swap?: Swap;
+  /** How the dice and the result were reached, for who wants to see it. */
+  calc?: Calc;
   /** Of a hit or a cure: how many HP, and the type of the move. The page shows them on whoever they fall. */
   n?: number;
   type?: string;
@@ -724,12 +747,14 @@ export class Engine {
 
   /** Dice rolled again: by the roll they belong to, and the lines that tell of them. */
   private swaps = new WeakMap<number[], Swap>();
+  private calcs = new WeakMap<number[], Calc>();
   private lucks: Event[] = [];
   private say(kind: Event["kind"], text: string, more: Partial<Event> = {}) {
     // "la capopalestra" begins with a small letter: not a sentence.
     const hp = more.mon && (kind === "hit" || kind === "heal" || kind === "faint" || kind === "enter") ? this.b.mons[more.mon]?.hp : undefined;
     const swap = more.dice && this.swaps.get(more.dice);
-    this.events.push({ round: this.b.round, kind, text: text.charAt(0).toUpperCase() + text.slice(1), ...more, ...(swap ? { swap } : {}), ...(hp === undefined ? {} : { hp }) });
+    const calc = more.dice && this.calcs.get(more.dice);
+    this.events.push({ round: this.b.round, kind, text: text.charAt(0).toUpperCase() + text.slice(1), ...more, ...(swap ? { swap } : {}), ...(calc ? { calc } : {}), ...(hp === undefined ? {} : { hp }) });
     // After the roll they are about.
     for (const x of this.lucks.splice(0)) this.events.push({ ...x, ...(more.only === undefined ? {} : { only: more.only }) });
   }
@@ -964,6 +989,27 @@ export class Engine {
     const n = add > 0 ? Math.max(base, m.mega ? base + add : cap(base + add)) : cap(base + add);
     return stat === "destrezza" && m.status.paralisi ? Math.max(0, n - 2) : n;
   }
+  /** What a value is made of. */
+  private pieces(m: Mon, stat: Stat, as = OWN, plain = false): Part[] {
+    const t = new Tally();
+    const by = { of: m.id, as };
+    t.mark(named(stat), stat === "difesa" ? m.stats.defense : stat === "difesa_speciale" ? m.stats.special_defense : (m.stats.attributes[stat] ?? 0), by);
+    t.mark("Abilità, strumenti e ambiente", this.value(m, stat, true), by);
+    t.mark("Aumenti e riduzioni", this.value(m, stat, plain), by);
+    return t.parts;
+  }
+  /** A roll of attribute and skill, for who wants to see where the dice come from. */
+  private why(m: Mon, dice: number, minus: number, stat: Stat | null, skill?: string, need?: number): Why {
+    const by = { of: m.id, as: OWN };
+    const pool = new Tally();
+    if (stat) pool.add(this.pieces(m, stat));
+    if (skill) pool.mark(label(skill), pool.at + (m.stats.skills[skill] ?? 0), by);
+    pool.mark(stat ? "Altri effetti" : "Volontà", dice, by);
+    const less = new Tally();
+    less.mark("Dolore", Math.min(minus, this.pain(m)));
+    less.mark("Confusione o maledizione", minus);
+    return { pool, minus: less, ...(need === undefined ? {} : { need }) };
+  }
   private attributes(m: Mon) {
     return Object.fromEntries(ATTRIBUTES.map((a) => [a, this.value(m, a)]));
   }
@@ -984,30 +1030,55 @@ export class Engine {
   }
 
   /** The accuracy roll of a move: dice, and successes that go away. */
-  aim(m: Mon, move: BookMove, at?: Mon[], hit = 1): { dice: number; minus: number } | null {
+  aim(m: Mon, move: BookMove, at?: Mon[], hit = 1, why?: Why): { dice: number; minus: number } | null {
     // One that is played exactly like the move it copies.
     if (move.fx.copy && !move.accuracy.traits?.length) {
       const real = this.copyable(m, move)[0];
-      return real ? this.aim(m, real, at) : { dice: 1, minus: 0 };
+      return real ? this.aim(m, real, at, 1, why) : { dice: 1, minus: 0 };
     }
     const will = move.fx.missing ? (m.count[`gave_${move.fx.missing}`] ? 5 : Math.max(0, 5 - (m.stats.social[move.fx.missing] ?? 0))) : m.stats.will;
     const how = move.fx.missing || move.fx.by_will ? { traits: ["volonta"], skills: ["-"] } : move.fx.either && !move.accuracy.traits?.length ? (this.physical(m, move) ? { traits: ["forza"], skills: ["rissa"] } : { traits: ["speciale"], skills: ["incanalare"] }) : null;
     const base = moveDice(how ? { ...this.entry(move), accuracy: { ...move.accuracy, ...how } } as MoveEntry : this.entry(move), { ...m.stats, will, attributes: this.attributes(m) } as PokemonStats, m.rank, m.types).accuracy;
     if (base === null) return null;
+    if (why) {
+      const read = (k: string) => (k === "volonta" ? will : k in m.stats.attributes ? this.value(m, k as Stat) : (m.stats.social[k] ?? 0));
+      const best = (list: readonly string[], of: (k: string) => number) => [...list].sort((a, b) => of(b) - of(a))[0]!;
+      const trait = best(how?.traits ?? move.accuracy.traits ?? [], read);
+      const skill = best(how?.skills ?? move.accuracy.skills ?? [], (k) => m.stats.skills[k] ?? 0);
+      const own = { of: m.id, as: OWN };
+      if (trait in m.stats.attributes) why.pool.add(this.pieces(m, trait as Stat));
+      else why.pool.mark(named(trait), read(trait), own);
+      why.pool.mark(label(skill), why.pool.at + (m.stats.skills[skill] ?? 0), own);
+      why.pool.mark("Grado", base, own);
+      if (isMax(move.id) && move.category !== "supporto") why.pool.mark("Mossa Dynamax", base + 2);
+    }
     let dice = base + (isMax(move.id) && move.category !== "supporto" ? 2 : 0) + this.value(m, "precisione") + this.sum(m, "aim_dice");
     if (move.fx.repeat > 1) dice += this.sum(m, "multi_accuracy");
+    why?.pool.mark("Precisione, abilità e strumenti", dice, { of: m.id, as: OWN });
     const aimed = at ?? this.foes(m).slice(0, 1);
     const physical = this.physical(m, move);
     const sky = move.fx.low_on?.find((x) => x.weather.includes(this.weather(m)!));
     let low = Math.max(0, (sky ? sky.low : move.fx.low) - this.sum(m, "low_less")) + (move.fx.steps ? hit - 1 : 0) + (this.b.field?.gravita && move.type === "volante" && physical ? 2 : 0) + (physical ? this.sum(m, "low") : 0);
+    why?.minus.mark("Mossa poco precisa", low);
     if (low > 0) dice += this.sum(m, "low_dice");
+    why?.pool.mark("Abilità o strumento", dice, { of: m.id, as: OWN });
     // One roll for everyone: who is hard to see hides only itself.
     if (aimed.length && move.fx.target === "foe") low += Math.min(...aimed.map((x) => this.sum(x, "blurred") + (x.status.confusione && this.trait(x, "tangled") ? 1 : 0)));
+    why?.minus.mark("Bersaglio difficile da colpire", low);
     if (move.fx.target === "foe" && this.is("nebbia")) low++;
+    why?.minus.mark("Nebbia", low);
     if (move.fx.shield) low += 2 * this.streak(m);
+    why?.minus.mark("Scudo usato di nuovo", low);
     if (m.marks.reckless) low -= Math.max(0, (sky ? sky.low : move.fx.low) - this.sum(m, "low_less"));
+    why?.minus.mark("Attacco senza riserve", low);
     const pinch = this.passives(m).some((p) => p.pinch === move.type);
     const blur = this.has(m, "no_blur") || m.marks.keen ? 0 : m.blur;
+    if (why) {
+      why.pool.mark("Almeno 1 dado", Math.max(1, dice));
+      why.minus.mark("Precisione ridotta", low + blur);
+      why.minus.mark("Dolore", low + blur + (pinch ? 0 : this.pain(m)));
+      why.minus.mark("Confusione o maledizione", low + blur + (pinch ? 0 : this.pain(m)) + this.troubles(m));
+    }
     return { dice: Math.max(1, dice), minus: low + blur + (pinch ? 0 : this.pain(m)) + this.troubles(m) };
   }
   private entry(m: BookMove): MoveEntry {
@@ -1079,7 +1150,7 @@ export class Engine {
   }
 
   /** The damage roll; `fixed` when there is nothing to roll. `guess`: the defence anyone could suppose, for the opponent. */
-  damageDice(user: Mon, target: Mon, move: BookMove, crit: boolean, o: { guess?: boolean; last?: boolean; hit?: number; power?: number; bare?: boolean } = {}): { dice: number; fixed: number | null } | null {
+  damageDice(user: Mon, target: Mon, move: BookMove, crit: boolean, o: { guess?: boolean; last?: boolean; hit?: number; power?: number; bare?: boolean; why?: Tally } = {}): { dice: number; fixed: number | null } | null {
     const fx = move.fx;
     if (fx.fixed !== null) return { dice: 0, fixed: fx.fixed };
     if (fx.finishes) return { dice: 0, fixed: (o.guess ? Math.max(1, Math.round((target.hp / target.max) * target.guess.hp)) : target.hp) + 1 };
@@ -1090,6 +1161,10 @@ export class Engine {
     const native = user.tera ? [...new Set([...user.types, ...user.tera.was])] : user.types;
     const stabbed = native.includes(type) ? 1 : 0;
     let n: number;
+    const why = o.why;
+    const own = { of: user.id, as: OWN };
+    // What is of a kind that nobody has seen yet stays its own business.
+    const shown = user.guise ? own : {};
     if (fx.dice) {
       if (fx.dice === "rank") n = this.rankDice(user.rank);
       else if (fx.dice === "half_left") n = Math.min(10, Math.floor((o.guess ? Math.round((target.hp / target.max) * target.guess.hp) : target.hp) / 2));
@@ -1110,20 +1185,35 @@ export class Engine {
       if (this.b.mute[type] || user.marks[`!spent_${type}`]) n -= Number.parseInt(move.power, 10) || 0;
     }
     if (move.category === "supporto") return null;
+    if (why) {
+      if (fx.dice) why.mark("Dadi della mossa", n, own);
+      else {
+        const from = fx.power_dice ? [physical ? "forza" : "speciale"] : fx.either ? ["forza", "speciale"] : damageTraits(move.damage);
+        const trait = [...from].sort((a, b) => this.value(user, b as Stat) - this.value(user, a as Stat))[0] as Stat;
+        why.add(this.pieces(user, trait));
+        why.mark("Potenza della mossa", n - stabbed);
+        why.mark("Stesso tipo del Pokémon", n, shown);
+      }
+    }
 
     for (const x of fx.bonus) {
       const times = this.times(x, user, target, move, !!o.last, !!o.guess);
       if (x.when === "bare_hands") n -= times * x.dice;
       else n += Math.sign(x.dice) * Math.min(x.max ?? 99, times * Math.abs(x.dice));
     }
+    why?.mark("Effetto della mossa", n);
     if (fx.tags.includes("curl") && user.marks.curled) n++;
     if (fx.steps) n += (o.hit ?? 1) - 1;
     if (user.marks.edge && this.contact(move)) n++;
+    why?.mark("Preparazione", n);
     n += user.cheered ?? 0;
+    why?.mark("Incoraggiamento", n);
     const stab = native.includes(type) || this.trait(user, "protean");
     if (stab && !native.includes(type)) n++;
     if (user.tera) n += !user.tera.first ? 2 : !user.tera.was.includes(user.tera.type) ? 3 : type === user.tera.type ? 5 : 0;
+    why?.mark("Teracristallo e tipo", n, shown);
     if (user.marks.spurred) n += 3;
+    why?.mark("Legame", n);
     if (user.mode === "forza" && this.sheer(user, move)) n += 2;
     for (const p of this.passives(user)) if (p.choice && !isMade(move.id)) {
       const mine = user.choice ? user.choice === move.id : !p.choice.category || (p.choice.category === "fisica") === physical;
@@ -1131,6 +1221,7 @@ export class Engine {
       else n += p.choice.power ?? 0;
     }
     if (this.trait(user, "slower_dice") && this.times({ when: "slower", dice: 1 }, user, target, move, false)) n++;
+    why?.mark("Abilità e strumenti", n, own);
     // What others spread around them; the same thing twice does not add up.
     const auras = new Map<string, number>();
     const turned = this.everyone().flatMap((x) => this.passives(x).flatMap((p) => p.inverts ?? []));
@@ -1139,8 +1230,10 @@ export class Engine {
       if ((!a.types || a.types.includes(type)) && (!a.special || !physical)) auras.set(x.ability ?? "", x.id === user.id && turned.includes(this.abilityName(x).toLowerCase()) ? -a.by : a.by);
     }
     for (const by of auras.values()) n += by;
+    why?.mark("Auree in campo", n);
     // Blind to whatever has changed in the one in front.
     if (this.trait(target, "unaware")) n += this.value(user, physical ? "forza" : "speciale", true) - this.value(user, physical ? "forza" : "speciale");
+    why?.mark("Il bersaglio ignora i cambiamenti", n);
     for (const p of this.passives(user)) {
       for (const d of p.dice ?? []) {
         const ok = (!d.types || d.types.includes(type)) && (!d.tags || d.tags.some((t) => fx.tags.includes(t))) && (!d.power || (Number.parseInt(move.power, 10) || 99) <= d.power) && (!d.stab || stab)
@@ -1152,20 +1245,29 @@ export class Engine {
     if (user.marks[`fired_${type}`]) n++;
     if (this.trait(user, "ripe") && (fx.only_if?.some((k) => k === "berry" || k === "ate") || fx.effects.some((e) => e.op === "item" && e.what === "eat"))) n += 2;
     if (physical && user.sex !== undefined && target.sex !== undefined && this.trait(user, "rivalry")) n += user.sex === target.sex ? 1 : -1;
+    why?.mark("Abilità e strumenti", n, own);
     if (user.boosted?.type === type) n += user.boosted.dice;
+    why?.mark("Tipo potenziato", n);
     const w = this.weather(user);
     if ((w === "sole" && type === "fuoco") || (w === "pioggia" && type === "acqua") || (w === "neve" && type === "ghiaccio")) n++;
     if (GREAT[w ?? ("" as Weather)]?.feeds === type) n += 2;
+    why?.mark("Meteo", n);
     const t = this.b.terrain?.kind;
     if ((t === "erboso" && type === "erba") || (t === "elettrico" && type === "elettro") || (t === "psichico" && type === "psico")) n++;
     if (t === "nebbioso" && type === "drago") n -= Number.parseInt(move.power, 10) || 0;
+    why?.mark("Terreno", n);
     if (type === "elettro" && this.is("scariche")) n++;
+    why?.mark("Luogo della lotta", n);
     if (target.cover && target.cover.level < 4 && !fx.ignore_shield && !fx.ignore_defence) n -= target.cover.level;
+    why?.mark("Riparo del bersaglio", n);
     if (crit && !target.marks.no_crit) n += this.passives(user).find((p) => p.crit_dice)?.crit_dice ?? 2;
+    why?.mark("Brutto colpo", n);
     if (!fx.ignore_defence && !o.bare) {
       const by = physical || fx.uses_defence ? "difesa" : "difesa_speciale";
+      if (why) why.add(this.pieces(target, by, `${named(by)} del bersaglio`, this.trait(user, "unaware")), -1);
       n -= o.guess ? cap(target.guess[by === "difesa" ? "defense" : "special_defense"] + (target.up[by] ?? 0) - (target.down[by] ?? 0)) : this.value(target, by, this.trait(user, "unaware"));
     }
+    why?.mark("Almeno 1 dado", Math.max(1, n));
     return { dice: Math.max(1, n), fixed: null };
   }
 
@@ -1231,7 +1333,7 @@ export class Engine {
   // ---------- rolls ----------
 
   /** A roll of an action: successes left after what takes them away, and what remains certain. */
-  private roll(m: Mon, dice: number, minus: number, sure = 0): { rolled: number[]; net: number } {
+  private roll(m: Mon, dice: number, minus: number, sure = 0, why?: Why): { rolled: number[]; net: number } {
     let rolled = this.dice.dice(dice);
     if (m.redo) {
       delete m.redo;
@@ -1250,11 +1352,26 @@ export class Engine {
       this.lucks.push({ round: this.b.round, kind: "luck", side: m.side, mon: m.id, text: `${m.luck ? "Volontà" : "Portafortuna"} di ${this.who(m)}: ritira un dado fallito, da ${was} a ${now}. ${now >= 4 ? "Un successo in più!" : "Fallito di nuovo."}` });
     }
     let net = Math.max(0, rolled.filter((x) => x >= 4).length - minus) + sure;
+    const out = new Tally();
+    if (why) {
+      out.mark("Dadi riusciti", rolled.filter((x) => x >= 4).length);
+      out.add(why.minus.parts, -1);
+      out.mark("Non si va sotto 0", net - sure);
+      out.mark("Successi sicuri", net);
+    }
     if (m.fate) {
       net++;
       m.fate = false;
     }
+    if (why) {
+      out.mark("Volontà: successo sicuro", net);
+      this.calcs.set(rolled, { pool: why.pool.parts, out: out.parts, ...(why.need === undefined ? {} : { need: why.need }) });
+    }
     return { rolled, net };
+  }
+  private sense(m: Mon) {
+    const [dice, minus] = [this.value(m, "percezione"), this.pain(m) + this.troubles(m)];
+    return this.roll(m, dice, minus, 0, this.why(m, dice, minus, "percezione"));
   }
   private lucky(n: number): { hit: boolean; rolled: number[] } {
     const rolled = this.dice.dice(n);
@@ -1655,7 +1772,7 @@ export class Engine {
       }
       if (m.yawn && --m.yawn === 0) this.afflict(m, "sonno", 0, null);
       if (m.status.confusione) {
-        const r = this.roll(m, this.value(m, "percezione"), this.troubles(m) + this.pain(m));
+        const r = this.sense(m);
         if (r.net >= 2) m.marks.clear_head = 1;
         this.say("roll", `${this.who(m)} è confuso. Percezione: ${plural(r.net, "successo", "successi")} su 2: ${r.net >= 2 ? "per questo round agisce normalmente" : "le sue prove perdono successi"}.`, { dice: r.rolled, side: m.side, mon: m.id });
       }
@@ -1738,7 +1855,7 @@ export class Engine {
   private wake(m: Mon) {
     m.acts++;
     const s = m.status.sonno!;
-    const r = this.roll(m, this.value(m, "percezione"), this.pain(m) + this.troubles(m));
+    const r = this.sense(m);
     s.got += r.net;
     const need = this.trait(m, "light_sleep") ? 2 : 5;
     const up = s.got >= need;
@@ -1761,7 +1878,7 @@ export class Engine {
     const led = this.team(m).trainer ? this.team(m).active.filter((id) => !this.mon(id).human && this.mon(id).hp > 0).length : 0;
     // Three or more under the same voice: each has to make out its own order (rulebook p. 70).
     if (led > 2 && m.heard?.round !== this.b.round && (!m.gap || m.gap === 1)) {
-      const r = this.roll(m, this.value(m, "percezione"), this.pain(m) + this.troubles(m));
+      const r = this.sense(m);
       this.say("roll", `${this.who(m)} cerca di capire l'ordine tra ${led} Pokémon. Percezione: ${plural(r.net, "successo", "successi")} su ${led}${r.net >= led ? "" : ": fa di testa sua"}.`, { dice: r.rolled, side: m.side, mon: m.id });
       if (r.net < led || !m.gap) m.heard = { round: this.b.round, listens: r.net >= led, ...(r.net < led ? { lost: led } : {}) };
     }
@@ -2153,7 +2270,7 @@ export class Engine {
     else if (o.type === "flames") {
       m.acts++;
       const s = m.status.bruciatura!;
-      const r = this.roll(m, o.dice, this.pain(m) + this.troubles(m));
+      const r = this.roll(m, o.dice, this.pain(m) + this.troubles(m), 0, this.why(m, o.dice, this.pain(m) + this.troubles(m), "destrezza", "atletica"));
       s.got += r.net;
       const need = [4, 6, 8][s.n - 1]!;
       const out = s.got >= need;
@@ -2183,7 +2300,7 @@ export class Engine {
     if (o.type === "grab") {
       m.times["~grab"] = 1;
       const t = this.mon(c.target!);
-      const mine = this.roll(m, o.dice, this.pain(m) + this.troubles(m));
+      const mine = this.roll(m, o.dice, this.pain(m) + this.troubles(m), 0, this.why(m, o.dice, this.pain(m) + this.troubles(m), "forza", (m.stats.skills.rissa ?? 0) > (m.stats.skills.atletica ?? 0) ? "rissa" : "atletica", o.need));
       const theirs = mine.net >= o.need ? this.roll(t, Math.max(1, this.value(t, "forza"), this.value(t, "destrezza")), this.pain(t) + this.troubles(t)) : null;
       const ok = !!theirs && theirs.net < mine.net;
       if (ok) m.grips = t.id;
@@ -2198,12 +2315,12 @@ export class Engine {
     } else if (o.type === "guard") {
       m.times["~guard"] = 1;
       const t = this.mon(c.target!);
-      const r = this.roll(m, o.dice, this.pain(m) + this.troubles(m));
+      const r = this.roll(m, o.dice, this.pain(m) + this.troubles(m), 0, this.why(m, o.dice, this.pain(m) + this.troubles(m), m.human ? "percezione" : null, undefined, o.need));
       const ok = r.net >= o.need;
       if (ok) t.guard = m.id;
       this.say("roll", `${this.who(m)} si mette davanti a ${this.who(t)}. Volontà: ${plural(r.net, "successo", "successi")} su ${o.need}${ok ? ": fino al suo prossimo turno i colpi arrivano a lui" : ": non fa in tempo"}.`, { ...at, dice: r.rolled });
     } else if (o.type === "search") {
-      const r = this.roll(m, o.dice, this.pain(m) + this.troubles(m));
+      const r = this.roll(m, o.dice, this.pain(m) + this.troubles(m), 0, this.why(m, o.dice, this.pain(m) + this.troubles(m), "percezione", "allerta", o.need));
       if (r.net >= o.need) m.spotted = true;
       this.say("roll", `${this.who(m)} cerca un riparo. Percezione: ${plural(r.net, "successo", "successi")} su ${o.need}${m.spotted ? ": ne ha trovato uno, ora deve arrivarci" : ": non ne vede"}.`, { ...at, dice: r.rolled });
     } else if (o.type === "hide") {
@@ -2439,7 +2556,8 @@ export class Engine {
       delete m.guard;
       if (m.cover && !m.human) delete m.cover;
     }
-    const a = this.aim(m, real && !copy.accuracy.traits?.length ? real : copy, this.targets(p), p.hit)!;
+    const why: Why = { pool: new Tally(), minus: new Tally() };
+    const a = this.aim(m, real && !copy.accuracy.traits?.length ? real : copy, this.targets(p), p.hit, why)!;
     if (real) {
       this.say("info", `${copy.name} diventa ${real.name}.`, { side: m.side, mon: m.id });
       [move, fx] = [real, real.fx];
@@ -2458,6 +2576,7 @@ export class Engine {
     }
     if (m.helped) {
       a.dice = Math.max(1, a.dice + m.helped);
+      why.pool.mark("Aiuto di un compagno", a.dice);
       delete m.helped;
     }
     const need = m.acts;
@@ -2465,7 +2584,7 @@ export class Engine {
     const lock = m.lock;
     if (fx.target === "foe") m.lock = 0;
     const paid = m.fate;
-    const r = this.roll(m, a.dice, a.minus, fx.target === "foe" ? lock : 0);
+    const r = this.roll(m, a.dice, a.minus, fx.target === "foe" ? lock : 0, { ...why, need });
     const ok = r.net >= need;
     if (paid) this.trusted(m, r.net - need);
     p.net = r.net;
@@ -2635,7 +2754,8 @@ export class Engine {
     m.acts++;
     this.toll(m);
     const paid = m.fate;
-    const r = this.roll(m, o.dice, o.minus);
+    const using = o.type === "clash" ? this.book.moves[o.move]! : null;
+    const r = this.roll(m, o.dice, o.minus, 0, this.why(m, o.dice, o.minus, using ? (this.physical(m, using) ? "forza" : "speciale") : "destrezza", using ? "contrasto" : "evasione", p.net));
     const ok = r.net >= p.net && r.net > 0;
     if (paid) this.trusted(m, r.net - p.net);
     if (o.type === "dodge") {
@@ -2956,13 +3076,17 @@ export class Engine {
       t.up = {};
       this.say("status", `${this.who(m)} ruba gli aumenti di ${this.who(t)}.`, { side: m.side, mon: m.id });
     }
-    const d = this.damageDice(m, t, move, crit && !p.soft?.includes("plain"), { hit: p.hit, power: p.power, bare: !!m.marks.poised && (p.margin ?? 0) >= 5, last: p.hits >= Math.max(3, fx.repeat) && p.hit === p.hits && p.landed >= p.hits });
+    const from_dice = new Tally();
+    const out = new Tally();
+    const d = this.damageDice(m, t, move, crit && !p.soft?.includes("plain"), { why: from_dice, hit: p.hit, power: p.power, bare: !!m.marks.poised && (p.margin ?? 0) >= 5, last: p.hits >= Math.max(3, fx.repeat) && p.hit === p.hits && p.landed >= p.hits });
     if (!d) return null;
     let n: number;
     let rolled: number[] = [];
     let hits = 0;
-    if (d.fixed !== null) n = d.fixed;
-    else {
+    if (d.fixed !== null) {
+      n = d.fixed;
+      out.mark("Danno fisso della mossa", n);
+    } else {
       if (pool.length < d.dice) pool.push(...this.dice.dice(d.dice - pool.length));
       rolled = pool.slice(0, d.dice);
       const pinch = this.passives(m).some((x) => x.pinch === type);
@@ -2972,29 +3096,39 @@ export class Engine {
         const more = Math.max(0, again.filter((x) => x >= 4).length - (pinch ? 0 : this.pain(m)));
         if (more > hits) [hits, rolled] = [more, again];
       }
+      out.mark("Dadi riusciti", rolled.filter((x) => x >= 4).length);
+      out.mark("Dolore", hits);
       n = Math.max(1, hits);
+      out.mark("Un colpo a segno fa almeno 1", n);
       // Always at least 1, but what is added for the type needs a success; a resistance can take it to nothing.
       if (eff > 0 && hits > 0) n += eff + this.sum(m, "strong_plus");
       if (eff < 0) n += eff;
+      out.mark(eff > 1 ? "Estremamente efficace" : eff > 0 ? "Super efficace" : eff < -1 ? "Quasi per niente efficace" : "Non molto efficace", n);
       if (held) n = Math.floor(n / 2);
+      out.mark("Infatuato: si trattiene", n);
       if ((this.weather(t) === "sole" && type === "acqua" && !fx.sun_proof) || (this.weather(t) === "pioggia" && type === "fuoco")) n--;
+      out.mark("Meteo", n);
       for (const x of this.passives(t)) for (const l of x.less ?? []) {
         if ((!l.types || l.types.includes(type)) && (!l.tags || l.tags.some((g) => fx.tags.includes(g))) && (!l.category || move.category.startsWith(l.category)) && (!l.strong || eff > 0) && (!l.contact || this.contact(move, m)) && (!l.full || t.hp === t.max)) n -= l.by;
       }
+      out.mark("Abilità o strumento del bersaglio", n);
       // Out of reach, but found all the same.
       if (t.marks.hidden) n += 2;
       if (t.marks.open) n += 2;
       if (fx.tags.includes("minimo") && t.marks.minimised) n += 2;
+      out.mark("Bersaglio scoperto", n);
     }
     if (spotted) {
       m.spots = m.spots?.filter((id) => id !== t.id);
       n++;
+      out.mark("Lo aspettava al varco", n);
     }
     const side = this.b.sides[t.side];
     const kind = this.physical(m, move) ? "fisica" : "speciale";
     delete t.marks.open;
     const over = fx.ignore_shield || this.pierces(m, move);
     if (!over && !fx.tags.includes("suono") && side.screens[kind]) n--;
+    out.mark("Barriera del bersaglio", n);
     if (fx.bonus.some((x) => x.when === "screen")) {
       delete side.screens.fisica;
       delete side.screens.speciale;
@@ -3002,8 +3136,11 @@ export class Engine {
     const shield = !over ? t.shield : null;
     const stopped = shield?.reduce ? Math.min(Math.max(0, n), shield.reduce) : 0;
     n -= stopped;
+    out.mark("Scudo attivo", n);
     if (p.soft?.includes("half")) n = Math.floor(n / 2);
+    out.mark("Colpo trattenuto", n);
     n = Math.max(0, n);
+    out.mark("Non si va sotto 0", n);
     if (n > 0 && this.trait(t, "phantom") && !t.once.includes("phantom")) {
       t.once.push("phantom");
       n = 0;
@@ -3011,6 +3148,8 @@ export class Engine {
     }
     if (fx.spares) n = Math.min(n, Math.max(0, t.hp - 1));
     if (fx.dice === "difference") n = Math.min(n, Math.max(0, t.hp - m.hp));
+    out.mark("Limite di questo colpo", n);
+    this.calcs.set(rolled, { pool: from_dice.parts, out: out.parts });
     t.took = { dice: d.dice, category: kind };
     if (m.boosted?.type === type) m.boosted = null;
     const how = eff > 1 ? " Estremamente efficace!" : eff > 0 ? " Super efficace!" : eff < -1 ? " Quasi per niente efficace." : eff < 0 ? " Non molto efficace." : "";

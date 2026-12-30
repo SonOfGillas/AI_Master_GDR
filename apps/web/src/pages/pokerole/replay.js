@@ -84,8 +84,9 @@ export function follow(st, b, on) {
 
 /** Who makes a move in this line, and how long the line stays. */
 export const attacks = (x) => (x?.kind === "roll" && x.mon && / usa /.test(x.text) ? x.mon : null);
-export function stay(x) {
+/** `extra`: there is also where the dice come from to be read. */
+export function stay(x, extra = false) {
   const read = 800 + x.text.length * 34 + (x.dice?.length ? 700 : 0) + (x.swap ? 1_200 : 0);
   const least = { hit: 1_900, faint: 2_200, enter: 1_800, round: 1_000 }[x.kind] ?? 1_400;
-  return Math.min(6_000, Math.max(least, read));
+  return Math.min(6_000, Math.max(least, read)) + (extra && x.calc ? 3_500 : 0);
 }

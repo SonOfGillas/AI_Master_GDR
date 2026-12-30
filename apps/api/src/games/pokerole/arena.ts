@@ -1,7 +1,7 @@
 import type { Gear } from "./battle";
 import { TERA_CRYSTAL, gearText, isStone } from "./powers";
 import { newId } from "../../auth";
-import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, isScuffle, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Booking, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Place, type Side, type TeamInput } from "./battle";
+import { CHALLENGES, Engine, FIELD_SHORT, makeBook, randomDice, isScuffle, TERRAIN_NAME, WEATHER_NAME, type Battle, type Book, type Booking, type Choice, type Event, type Mon, type Body, type MonInput, type Option, type Part, type Place, type Side, type TeamInput } from "./battle";
 import { SCENE, type FieldKind, type Stat, type Status } from "./effects";
 import { gapOf } from "./growth";
 import { iconsOf } from "./icons";
@@ -542,12 +542,33 @@ export class PokeroleArena {
   }
 }
 
+/** The pieces of a number: the values of the others, opponents or companions, stay one single piece. */
+function piecesFor(parts: Part[], e: Engine, team: number) {
+  const out: { text: string; by: number; hidden?: true }[] = [];
+  const kept = new Map<string, { text: string; by: number; hidden?: true }>();
+  for (const { text, by, of, as } of parts) {
+    if (!of || e.b.mons[of]?.team === team) {
+      out.push({ text, by });
+      continue;
+    }
+    const key = `${of}/${as}`;
+    const same = kept.get(key);
+    if (same) same.by += by;
+    else {
+      const one = { text: as ?? text, by, hidden: true as const };
+      kept.set(key, one);
+      out.push(one);
+    }
+  }
+  return out.filter((x) => x.by !== 0);
+}
+
 /** A line as this player may read it: HP in numbers only for their own; of who comes in, what it looks like. */
 function lineFor(x: Event & { step: number }, e: Engine, team: number) {
   const m = x.mon ? e.b.mons[x.mon] : undefined;
   const looks = m?.guise && m.side === 1 ? e.mon(m.guise) : m;
   return {
-    ...x, ...(m && x.hp !== undefined && m.team !== team ? { hp: barOf(x.hp, m.max) } : {}),
+    ...x, ...(x.calc ? { calc: { ...x.calc, pool: piecesFor(x.calc.pool, e, team), out: piecesFor(x.calc.out, e, team) } } : {}), ...(m && x.hp !== undefined && m.team !== team ? { hp: barOf(x.hp, m.max) } : {}),
     ...(looks && x.kind === "enter" ? { card: { name: looks.name, types: looks.types, portrait: looks.portrait, sprite: looks.sprite, human: !!m!.human, team: m!.team, side: m!.side } } : {}),
   };
 }

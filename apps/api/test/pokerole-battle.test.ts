@@ -174,6 +174,9 @@ describe("clashes, shields, reactions", () => {
     expect(f.mon("b")).toMatchObject({ hp: 7, status: {} });
     expect(f.text()).toContain("nessun danno.");
     expect(f.text()).toContain("La protezione ferma 3 danni.");
+    const { calc } = f.e.events.find((x) => x.kind === "hit")!;
+    expect(calc!.pool.map((x) => [x.text, x.by, x.of])).toEqual([["Speciale", 3, "a"], ["Potenza della mossa", 2, undefined], ["Stesso tipo del Pokémon", 1, undefined], ["Difesa speciale", -3, "b"]]);
+    expect(calc!.out).toEqual([{ text: "Dadi riusciti", by: 3 }, { text: "Scudo attivo", by: -3 }]);
     f.do({ type: "finish" });
     f.do({ type: "finish" });
     expect(f.e.b.round).toBe(2);
@@ -583,6 +586,7 @@ describe("who answers for them", () => {
       return { ...base, species: s, pokemon: { ...buildPokemon(s, byId(MOVES), "standard", rng), rank: "standard", happiness: 2, loyalty: 2 }, ability: ABILITIES[Math.floor(rng() * ABILITIES.length)]!.id, held: rng() < 0.3 ? "baccarossa" : null };
     };
     let ended = 0;
+    let told = 0;
     for (let n = 0; n < 300; n++) {
       const wild = n % 2 === 0;
       const e = Engine.start(wild ? "wild" : "trainer", [
@@ -598,11 +602,19 @@ describe("who answers for them", () => {
           c = { ...o, target: o.type === "item" || o.type === "grab" ? o.targets[0] : undefined, qty: 2 } as Choice;
         }
         e.choose(a.side, c ?? decide(e, a, rng));
+        // Whoever wants to see where the dice come from finds pieces that add up to them, and to the result.
+        for (const x of e.events.splice(0)) if (x.calc) {
+          const total = (list: { by: number }[]) => list.reduce((n, p) => n + p.by, 0);
+          if (x.dice?.length) expect(total(x.calc.pool), x.text).toBe(x.dice.length);
+          expect(total(x.calc.out), x.text).toBe(x.kind === "hit" ? (x.n ?? 0) : Number(/(\d+) success/.exec(x.text)?.[1]));
+          told++;
+        }
         for (const m of Object.values(e.b.mons)) if (m.hp < 0 || m.hp > m.max || m.will < 0 || m.acts > 5) throw new Error(JSON.stringify(m));
       }
       expect(e.b.round).toBeLessThanOrEqual(MAX_ROUNDS);
       ended++;
     }
     expect(ended).toBe(300);
+    expect(told).toBeGreaterThan(3_000);
   });
 });
