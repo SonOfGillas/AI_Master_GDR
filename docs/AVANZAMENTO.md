@@ -2017,7 +2017,7 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 
 ## Pokérole: regole di lotta verificate, oggetti di trama, Pensione, lotta animata (30/12/2026)
 
-**Stato:** fatto e provato con i test. Da pubblicare.
+**Stato:** fatto e provato con i test. API pubblicata il 30/12/2026 (versione `42187984`).
 
 - Le regole sono nel capitolo 29 di `PIANO_POKEROLE.md`.
 - **Verificato e già a posto:** danno delle mosse su più bersagli, manovre, spesa della Volontà, strumenti tenuti, MT e DT.
