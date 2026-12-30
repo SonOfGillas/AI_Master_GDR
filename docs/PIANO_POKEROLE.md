@@ -696,6 +696,8 @@ Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra,
 - Ogni giorno vale 6 Punti Allenamento, e la Felicità sale di 1, più 1 ogni 3 giorni. Ogni 5 giorni senza una visita si perde 1 punto di Lealtà.
 - Uova e allevamento restano affidati al racconto.
 
+- **Mosse scudo.** Durano fino alla fine del round, contro ogni colpo. Il manuale non dice la durata in modo esplicito: è la lettura scelta da Riccardo il 30/12/2026 (a favore, Fintoattacco che ne toglie gli effetti «per il resto del Round»). La chat dice quanti danni toglie lo scudo e quanti ne ha fermati a ogni colpo.
+
 ### Dado ritirato
 
 - Con «Tenta la sorte» (o con un portafortuna) il dado fallito resta visibile e barrato, con accanto quello nuovo, in un riquadro dorato. Subito dopo il tiro la chat dice da quanto a quanto è passato e se ha dato un successo. Vale in lotta e nelle prove della storia.

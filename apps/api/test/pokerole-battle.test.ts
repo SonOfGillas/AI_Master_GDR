@@ -172,6 +172,8 @@ describe("clashes, shields, reactions", () => {
     // 3 + 2 + 1 − 3 (its special defence is Percezione) = 3 dice, all good: 3 − 3 = 0, and no chance dice at all.
     f.do({ type: "move", move: "guscio" }, ones(1, 5), ones(3, 3));
     expect(f.mon("b")).toMatchObject({ hp: 7, status: {} });
+    expect(f.text()).toContain("nessun danno.");
+    expect(f.text()).toContain("La protezione ferma 3 danni.");
     f.do({ type: "finish" });
     f.do({ type: "finish" });
     expect(f.e.b.round).toBe(2);

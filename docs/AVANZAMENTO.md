@@ -2025,6 +2025,7 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 - **Nuovo:** mosse irregolari con arbitro nelle lotte ufficiali, oggetti di trama, Pensione Pokémon, lotta animata con interruttore (spento di partenza).
 - **Dado ritirato con la Volontà:** si vede sui dadi (il vecchio barrato, il nuovo accanto) e in una riga della chat.
 - **Strumenti:** confrontati con il manuale, 154 su 154, anche in produzione. Corretto uno strumento tenuto che valeva per una sola specie per un errore di lettura, e i testi con frammenti come «Aggiungi a:».
+- **Mosse scudo:** durano tutto il round (lettura scelta da Riccardo); la chat dice quanti danni fermano. Aggiunto dopo la pubblicazione `42187984`, da pubblicare. Circa 10 token in più per riga nel racconto della lotta, approvati il 30/12/2026.
 - **Prompt:** pianificatore +193 token, God mode +45, gesti in lotta +91. Approvati da Riccardo il 30/12/2026.
 
 **Verifiche:** 629 test dell'API e quelli della pagina superati. Otto lotte intere contro un server locale con dati inventati: 579 frasi riprodotte, PS sempre uguali a quelli del server, nessun errore nel disegno della pagina.

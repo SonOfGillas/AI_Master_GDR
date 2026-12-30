@@ -2754,7 +2754,7 @@ export class Engine {
     const helped = (mine.length ? mine : [m]).map((x) => (fx.shield && x.robbed ? this.mon(x.robbed) : x));
     if (fx.shield) for (const x of helped) {
       x.shield = { move: move.id, reduce: fx.shield.reduce, plain: fx.shield.plain, endure: fx.shield.endure };
-      this.say("info", `${this.who(x)} ${x === m ? "si protegge" : "è protetto"} fino alla fine del round.`, { side: x.side, mon: x.id });
+      this.say("info", `${this.who(x)} ${x === m ? "si protegge" : "è protetto"} fino alla fine del round${fx.shield.reduce ? `: ogni colpo fa ${plural(fx.shield.reduce, "danno", "danni")} in meno` : ""}.`, { side: x.side, mon: x.id });
     }
     if (fx.target === "ally" && !mine.length) {
       this.say("info", "Non c'è più nessuno da aiutare.");
@@ -3000,7 +3000,8 @@ export class Engine {
       delete side.screens.speciale;
     }
     const shield = !over ? t.shield : null;
-    if (shield?.reduce) n -= shield.reduce;
+    const stopped = shield?.reduce ? Math.min(Math.max(0, n), shield.reduce) : 0;
+    n -= stopped;
     if (p.soft?.includes("half")) n = Math.floor(n / 2);
     n = Math.max(0, n);
     if (n > 0 && this.trait(t, "phantom") && !t.once.includes("phantom")) {
@@ -3013,11 +3014,12 @@ export class Engine {
     t.took = { dice: d.dice, category: kind };
     if (m.boosted?.type === type) m.boosted = null;
     const how = eff > 1 ? " Estremamente efficace!" : eff > 0 ? " Super efficace!" : eff < -1 ? " Quasi per niente efficace." : eff < 0 ? " Non molto efficace." : "";
+    const kept = stopped ? ` La protezione ferma ${plural(stopped, "danno", "danni")}.` : "";
     if (t.cover && --t.cover.hp <= 0) {
       delete t.cover;
       this.say("info", `Il riparo di ${this.who(t)} va in pezzi.`, { side: t.side, mon: t.id });
     }
-    this.hurt(t, n, `${crit ? "Brutto colpo! " : ""}${move.name} colpisce ${this.who(t)}`, rolled, m, move, how);
+    this.hurt(t, n, `${crit ? "Brutto colpo! " : ""}${move.name} colpisce ${this.who(t)}`, rolled, m, move, how + kept);
 
     if (shield && this.contact(move) && m.hp > 0) {
       const c = this.book.moves[shield.move]!.fx.shield!;
