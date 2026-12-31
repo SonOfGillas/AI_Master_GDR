@@ -48,7 +48,7 @@ export default function HomePage({ isAdmin, refresh, fail, campaigns }) {
 
       <a className="card card-btn tutorial-card" href={TUTORIAL}>
         <div className="card-title"><strong>Impara a giocare a Pokérole</strong></div>
-        <div className="card-meta">15 lezioni con dadi, quiz e una lotta di prova. Per tutti, anche senza invito.</div>
+        <div className="card-meta">14 lezioni con dadi, quiz e una lotta di prova. Per tutti, anche senza invito.</div>
       </a>
 
       {isAdmin && (

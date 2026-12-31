@@ -16,12 +16,14 @@ test("every step of every lesson can be drawn, played and left", () => {
   const node = () => ({ innerHTML: "", textContent: "", style: {}, value: "2", offsetTop: 0 });
   const on = {};
   const document = { querySelector: (s) => (s === "#alog" || s === "#pvchk" ? null : (nodes[s] ??= node())), addEventListener: (k, f) => { on[k] = f; }, querySelectorAll: () => [] };
-  const store = new Map();
+  // Someone who had left off in a lesson that is no longer there.
+  const store = new Map([["pokerole-master-v1", JSON.stringify({ L: 13, st: 4, id: "concorsi", rev: 2, done: { dadi: 1, concorsi: 1 }, v: {} })]]);
   const env = { document, window: { scrollTo() {} }, location: { hash: "" }, addEventListener() {}, MutationObserver: class { observe() {} }, localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }, setTimeout: () => 0 };
   const body = `${script.trimEnd().replace(/\}$/, "")}\nreturn { L, S, render };\n}`;
   const { L, S, render } = new Function(...Object.keys(env), body)(...Object.values(env));
-  assert.equal(L.length, 15);
-  assert.ok(!L.some((l) => l.id === "icone"));
+  assert.equal(L.length, 14);
+  assert.deepEqual([S.L, S.st, S.done], [0, 0, { dadi: 1 }]);
+  assert.ok(!L.some((l) => ["icone", "concorsi"].includes(l.id)));
   const press = (a, v = "") => { const b = { dataset: { a, v } }; on.click({ target: { closest: () => b } }); };
   let steps = 0;
   L.forEach((l, i) => {
@@ -40,5 +42,5 @@ test("every step of every lesson can be drawn, played and left", () => {
     render();
   });
   assert.ok(steps > 100);
-  assert.match(nodes["#pt"].textContent, /su 15$/);
+  assert.match(nodes["#pt"].textContent, /su 14$/);
 });

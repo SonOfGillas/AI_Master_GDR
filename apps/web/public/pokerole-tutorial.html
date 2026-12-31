@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Tutorial di Pokérole (Riccardo, 31/12/2026): aperto a tutti, senza invito. Una pagina sola che non chiama nessun server: lo vieta la riga qui sotto. I progressi restano nel browser. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="description" content="Impara a giocare a Pokérole: 15 lezioni con dadi, quiz e una lotta di prova. Senza invito.">
+<meta name="description" content="Impara a giocare a Pokérole: 14 lezioni con dadi, quiz e una lotta di prova. Senza invito.">
 <link rel="icon" type="image/png" href="favicon.png">
 <title>Scuola del Master Pokérole</title>
 <style>
@@ -155,7 +155,7 @@ aside .sec h3{font-size:18px;margin-bottom:6px}
   <a class="home" href="./">← Torna ad AI Master</a>
   <h1>Scuola del Master Pokérole</h1>
   <p>Impara le regole del manuale v3 come al tavolo: il Master ti guida passo passo, tu tiri i dadi e prendi le decisioni.</p>
-  <div class="prog"><span id="pt">0 lezioni su 15</span><div class="pbar"><i id="pb" style="width:0"></i></div></div>
+  <div class="prog"><span id="pt">0 lezioni su 14</span><div class="pbar"><i id="pb" style="width:0"></i></div></div>
  </div>
  <svg viewBox="0 0 220 150" aria-hidden="true">
   <ellipse cx="112" cy="138" rx="96" ry="9" fill="rgba(0,0,0,.22)"/>
@@ -501,40 +501,7 @@ L.push({id:'zaino',title:'Zaino e negozio',sub:'Soldi, medicine, Strumenti Tenut
  say(()=>`<p>Infine, le macchine per insegnare mosse che il Pokémon non imparerebbe da solo:</p>${tab(['Mossa','DT (un solo Pokémon)','MT (più Pokémon)'],[['Supporto','5000','15 000'],['Potenza da 1 a 3','10 000','20 000'],['Potenza 4 o più','25 000','50 000']])}<p>Oltre ai soldi servono 5 PA. Quali MT e DT si trovano nella regione lo decide il Narratore.</p>`)
 ]});
 
-/* 14. Concorsi */
-const CAT={Classe:['Classe','carisma e sicurezza'],Bellezza:['Bellezza','aspetto, eleganza e portamento'],Grazia:['Grazia','tenerezza e simpatia'],Acume:['Acume','astuzia e idee brillanti'],Grinta:['Grinta','forza e determinazione']};
-const RIV=[{n:'Evie (Marta)',so:MON.evie.so,sk:MON.evie.sk,t:3},{n:'Petalo, il Roselia di Dario',so:{Grinta:1,Classe:2,Bellezza:3,Grazia:2,Acume:2},sk:{Fascino:1,Esibire:2},t:3}];
-const PH=['Presentazione','Esibizione: 1ª mossa','Esibizione: 2ª mossa','Esibizione: 3ª mossa','Gran finale'];
-const fits=(k,c)=>MV[k].acc.includes(c);
-function cPool(c,mk){const m=MN(),t=TR(),k=c.cat;if(c.ph===0)return[[k,val(m,k)],['Fascino',val(m,'Fascino')],['Toelettatura',1]];if(c.ph===4)return[[k+' di '+(t.name||'Allenatore'),val(t,k)],['Esibire',val(t,'Esibire')]];const p=[[k,val(m,k)],['Esibire',val(m,'Esibire')]];if(fits(mk,k))p.push(['Mossa a tema',1]);return p}
-const cNeed=ph=>ph>=1&&ph<=3?ph:1;
-const pts=(d,need)=>{const s=cnt(d);return s>=need?s:0};
-function cRoll(mk){const x=sv(),c=x.c;if(!c||c.ph>4)return;if(c.ph>=1&&c.ph<=3&&(!mk||c.used.includes(mk)))return;
- const need=cNeed(c.ph),p=cPool(c,mk),d=R(sum(p)),got=pts(d,need);c.tot[0]+=got;
- const o=RIV.map((r,i)=>{const n=c.ph===4?r.t:(r.so[c.cat]||1)+(r.sk[c.ph===0?'Fascino':'Esibire']||0)+(c.ph===0?1:0),g=pts(R(n),need);c.tot[i+1]+=g;return g});
- if(mk)c.used.push(mk);c.log.push({ph:c.ph,mk,d,got,need,s:cnt(d),o});c.ph++;if(c.ph>4)x.ok=true}
-function contestStep(){
- const x=sv(),c=x.c,m=MN();
- if(!c)return master(`<p>Il sipario si alza! Scegli la <b>categoria</b> del concorso. ${m.nick} userà quell’Attributo Sociale per tutta la gara: conviene puntare su quello più alto.</p>`,`<div class="mons">${TSO.map(k=>`<button class="mon" data-a="ccat" data-v="${k}"><h3>${k}</h3><p>${CAT[k][1]}</p><p>${m.nick}: <b>${val(m,k)}</b> · ${esc(TR().name)}: <b>${val(TR(),k)}</b></p></button>`).join('')}</div>`);
- const names=[m.nick+' (tu)',...RIV.map(r=>r.n)],mx=Math.max(1,...c.tot);
- const board='<h3>Classifica</h3>'+bars(names.map((n,i)=>[esc(n),c.tot[i],c.tot[i]+(c.tot[i]===1?' punto':' punti')]),Math.max(mx,6),'y');
- const log=c.log.slice().reverse().map(e=>`<div class="le"><b>${PH[e.ph]}${e.mk?': '+MV[e.mk].n:''}</b>${diceH(e.d)}<div class="res ${e.got?'r':'w'}">${e.s} successi su ${e.need}: ${e.got?'+'+e.got+(e.got===1?' punto':' punti'):'nessun punto'}</div><span class="note">Evie +${e.o[0]} · Petalo +${e.o[1]}</span></div>`).join('');
- let act='';
- if(c.ph>4){const best=Math.max(...c.tot),win=c.tot[0]===best,tie=win&&c.tot.filter(t=>t===best).length>1;
-  act=`<div class="tip">${win&&!tie?`Primo posto! ${m.nick} vince il Fiocco da Gara di ${c.cat}. Segnalo sulla sua scheda.`:tie?'Pareggio in testa! Al tavolo si spareggia con un altro tiro del Gran finale.':'Stavolta il fiocco va a un rivale. Prova un’altra categoria o cambia l’ordine delle mosse.'}</div><div class="row" style="margin-top:10px"><button class="btn" data-a="cnew">Nuovo concorso</button></div>`}
- else if(c.ph===0||c.ph===4){const p=cPool(c),n=sum(p);act=`<h3>${PH[c.ph]}</h3><p>${c.ph?`Tocca a te, Allenatore: chiudi la scena con ${m.nick}.`:`${m.nick} sfila davanti ai giudici, pettinato di fresco.`} Serve <b>1 successo</b>.</p>${poolChips(p)}<button class="btn y" data-a="croll">Tira ${n} ${n===1?'dado':'dadi'}</button>`}
- else act=`<h3>${PH[c.ph]}</h3><p>Scegli la mossa. ${c.ph===1?'Serve <b>1 successo</b>.':`Servono <b>${c.ph} successi</b>.`}</p><div class="aopt">${m.moves.map(k=>{const u=c.used.includes(k),n=sum(cPool(c,k));return `<button class="btn" data-a="croll" data-v="${k}" ${u?'disabled':''}>${MV[k].n}<small>${n} ${n===1?'dado':'dadi'}${fits(k,c.cat)?' · a tema':''}${u?' · già usata':''}</small></button>`}).join('')}</div>`;
- return master(`<p>Concorso di <b>${c.cat}</b>. ${c.ph>4?'I giudici hanno deciso!':'Ogni successo vale 1 punto, ma solo se raggiungi il minimo richiesto.'}</p>`,`<div class="card">${act}</div><div class="card">${board}${log}</div>`)}
-L.push({id:'concorsi',title:'Concorsi di bellezza',sub:'Attributi Sociali, esibizione, fiocchi',steps:[
- say(()=>`<div class="scene">Luci, musica, un palco pieno di petali. Oggi non si lotta: oggi ${MN().nick} deve incantare il pubblico.</div><p><b>Attenzione, però:</b> il manuale <b>nomina</b> i concorsi ma <b>non ne dà le regole</b>. Dice solo che:</p><ul><li>le <b>Abilità Sociali</b> servono per ottenere ottimi risultati nei concorsi (pag. 26);</li><li>sulla scheda del Pokémon c’è posto per <b>accessori e Fiocchi da Gara</b> (pag. 44).</li></ul><div class="tip">Le regole di questa lezione sono una <b>proposta della casa</b>, costruita con i tiri normali del gioco. Chiedi al tuo Narratore se vuole usarle o cambiarle.</div>`),
- say(()=>`<p>Un concorso ha una <b>categoria</b>, cioè uno dei cinque Attributi Sociali:</p><ul>${TSO.map(k=>`<li><b>${k}</b>: ${CAT[k][1]}. ${MN().nick} ha ${val(MN(),k)}.</li>`).join('')}</ul><p>Le Abilità che contano sono <b>Fascino</b> (conquistare chi guarda) ed <b>Esibire</b> (ballare, cantare, recitare). Etichetta e Intimidire possono sostituirle, se il Narratore è d’accordo: un Pokémon di Grinta può intimidire i giudici!</p>`),
- say(()=>`<p>La gara ha <b>tre fasi</b> (regole della casa):</p><table class="stack"><thead><tr><th>Fase</th><th>Tiro</th><th>Successi richiesti</th></tr></thead><tbody><tr><td>1. Presentazione</td><td>Categoria + Fascino, +1 dado se il Pokémon è stato toelettato</td><td>1</td></tr><tr><td>2. Esibizione</td><td>Tre mosse diverse: Categoria + Esibire, +1 dado se la mossa è a tema</td><td>1, poi 2, poi 3</td></tr><tr><td>3. Gran finale</td><td>L’Allenatore: Categoria + Esibire</td><td>1</td></tr></tbody></table><ul><li>Se raggiungi il minimo, <b>ogni successo vale 1 punto</b>. Altrimenti prendi 0.</li><li>Una mossa è <b>a tema</b> se il suo tiro di Precisione usa l’Attributo della categoria: Colpocoda usa Grazia, quindi è a tema nei concorsi di Grazia.</li><li>Vince chi ha più punti. Il premio è un <b>Fiocco da Gara</b>.</li></ul>`),
- quiz('In un concorso di Grazia hai una mossa a tema da 5 dadi e due mosse da 4. Dove conviene mettere quella a tema?',['Per prima, dove basta 1 successo','Per terza, dove servono 3 successi','È indifferente'],1,'È la stessa logica delle azioni multiple in lotta: la riserva più grande va dove servono più successi.'),
- {t:'contest'},
- say(()=>`<p>Idee per portare i concorsi al tuo tavolo:</p><ul><li><b>Punti Volontà:</b> come in ogni tiro, puoi Sfidare il destino con 1 PV per avere 1 successo in più.</li><li><b>Accessori e costumi:</b> si comprano nei negozi del manuale; il Narratore può dare un dado in più a chi li sceglie bene.</li><li><b>Descrivi la scena!</b> Un Tuonoshock che disegna stelle nel buio merita un dado bonus più di un tiro senza racconto.</li><li><b>Premi:</b> un fiocco, denaro, la stima di una città. Che cosa dare lo decide il Narratore.</li></ul>`)
-]});
-
-/* 15. Arena */
+/* 14. Arena */
 L.push({id:'arena',title:'Arena del Master',sub:'Una lotta completa contro un selvatico',steps:[
  say(()=>`<p>È il momento dell’esame. Nell’arena valgono tutte le regole che hai visto: iniziativa, azioni multiple, una mossa per round, schivate e contrasti, danni con STAB e Tipi, Penalità da Dolore, Dadi Opportunità, Punti Volontà, Pozioni e cattura.</p><p>Il Master gestisce il selvatico e commenta ogni tiro nel registro. Vinci, cattura o fuggi: alla fine vedrai quanti Punti Allenamento hai guadagnato.</p>`),
  {t:'arena'}
@@ -592,7 +559,6 @@ const STEP={
  react:()=>reactStep(),
  train:()=>trainStep(),
  arena:()=>arenaStep(),
- contest:()=>contestStep(),
  multi:()=>multiStep(),
  nature:()=>natureStep(),
  shop:()=>shopStep(),
@@ -909,9 +875,6 @@ document.addEventListener('click',e=>{
  if(a==='buy'){const [i,q]=v.split('|').map(Number),n=SHOP[i][0],b=x.b;const w=Math.max(0,(b[n]||0)+q);if(q<0||2000-spent(b)>=SHOP[i][1])b[n]=w;x.ok=false;return render()}
  if(a==='pay'){x.ok=true;return render()}
  if(a==='held'){x.h=v;x.ok=true;return render()}
- if(a==='ccat'){x.c={cat:v,ph:0,tot:[0,0,0],used:[],log:[]};return render()}
- if(a==='croll'){cRoll(v);return render()}
- if(a==='cnew'){delete x.c;return render()}
  const A0=S.ar;if(!A0||A0.over)return;
  if(a==='am'){pMove(v);return render()}
  if(a==='ar'){const [k,m]=v.split('|');pReact(k,m);return render()}
@@ -949,7 +912,9 @@ function start(data){
    d.v=nv;d.id=old[d.L]}
   /* le lezioni 2 e 3 hanno passi nuovi: si azzerano solo le loro risposte */
   if(!d.rev){for(const k in d.v)if(/^(allenatore|compagno):/.test(k))delete d.v[k];if(d.id==='allenatore'||d.id==='compagno')d.st=0}
-  S=Object.assign(S,d);const j=L.findIndex(l=>l.id===d.id);if(j>=0)S.L=j}
+  S=Object.assign(S,d);const j=L.findIndex(l=>l.id===d.id);if(j>=0)S.L=j;else{S.L=0;S.st=0}
+  /* lezioni che non ci sono più */
+  for(const k in S.done)if(!L.some(l=>l.id===k))delete S.done[k]}
  const i=L.findIndex(l=>'#'+l.id===location.hash);if(i>=0&&i!==S.L){S.L=i;S.st=0}
  if(S.L>=L.length)S.L=0;
  render();

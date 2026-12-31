@@ -700,7 +700,7 @@ Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra,
 
 ### Tutorial aperto a tutti
 
-- `apps/web/public/pokerole-tutorial.html`: la «Scuola del Master» fornita da Riccardo il 31/12/2026, 15 lezioni con dadi, quiz e una lotta di prova. Senza la lezione sulle icone delle mosse, tolta su sua richiesta.
+- `apps/web/public/pokerole-tutorial.html`: la «Scuola del Master» fornita da Riccardo il 31/12/2026, 14 lezioni con dadi, quiz e una lotta di prova. Senza le lezioni sulle icone delle mosse e sui concorsi di bellezza, tolte su sua richiesta.
 - Si apre senza invito dalla pagina iniziale e dalla barra laterale. È una pagina sola che non chiama nessun server (né la nostra API né il modello): la regola `Content-Security-Policy` lo vieta anche al browser. I progressi restano in `localStorage`.
 - Usa alcuni nomi veri di specie, mosse e strumenti come esempi: eccezione voluta alla regola dei nomi inventati, solo per questo file.
 - `apps/web/test/tutorial.test.mjs` disegna ogni passo di ogni lezione.
