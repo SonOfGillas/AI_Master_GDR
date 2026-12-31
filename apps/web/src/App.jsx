@@ -8,7 +8,7 @@ import ContentPage from "./pages/ContentPage.jsx";
 import HomePage from "./pages/HomePage.jsx";
 import JoinPage from "./pages/JoinPage.jsx";
 import MatchPage from "./pages/MatchPage.jsx";
-import { byGame } from "./games.js";
+import { byGame, TUTORIAL } from "./games.js";
 import { go, useRoute } from "./router.js";
 
 // Pages of one game only: whoever plays the other never downloads them.
@@ -126,6 +126,7 @@ export default function App() {
           </div>
         </div>
 
+        <a className="tutorial-link" href={TUTORIAL}>Impara Pokérole <small>Tutorial, senza invito</small></a>
         <InstallButton />
         <NotificationsToggle />
         <PlayerBox routeKey={route.name + route.params.join("/")} />

@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Tutorial di Pokérole (Riccardo, 31/12/2026): aperto a tutti, senza invito. Una pagina sola che non chiama nessun server: lo vieta la riga qui sotto. I progressi restano nel browser. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Impara a giocare a Pokérole: 15 lezioni con dadi, quiz e una lotta di prova. Senza invito.">
+<link rel="icon" type="image/png" href="favicon.png">
+<title>Scuola del Master Pokérole</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#16110f);--ink:light-dark(#1c1613,#f6efe9);--mut:light-dark(#685e58,#b8aca4);
+--pan:light-dark(#f5f1ed,#221a17);--pan2:light-dark(#ece6e0,#2d2320);--line:light-dark(#e2d9d2,#3b2f2a);
+--red:#d3261b;--red2:light-dark(#a91b12,#ff6b5e);--yel:#ffc61a;--yelink:#3a2a00;--ok:light-dark(#1d7a3e,#6fd896);--bad:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fredoka,Nunito,sans-serif;line-height:1.08;margin:0;font-weight:600}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+.scroll{overflow-x:auto}
+header{background:var(--red);color:#fff;padding:22px max(4vw,16px) 22px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center}
+header h1{font-size:clamp(32px,4.6vw,50px);font-weight:700}
+header p{margin:8px 0 0;max-width:60ch;opacity:.95}
+.home{display:inline-flex;align-items:center;min-height:44px;color:#fff;font-weight:700}.home:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+.prog{margin-top:14px;display:flex;gap:10px;align-items:center;font-weight:700;font-size:14px}
+.pbar{flex:0 1 260px;height:10px;background:rgba(0,0,0,.25);border-radius:6px;overflow:hidden}
+.pbar i{display:block;height:100%;background:var(--yel)}
+header svg{width:clamp(120px,18vw,210px);height:auto}
+@media(max-width:560px){header{grid-template-columns:1fr}header svg{display:none}}
+.wrap{display:grid;grid-template-columns:250px minmax(0,1fr) 300px;gap:0;max-width:1440px;margin:0 auto}
+nav{padding:18px 14px;border-right:1px solid var(--line)}
+nav h2{font-size:15px;color:var(--mut);margin:4px 6px 10px;font-family:Nunito,system-ui,sans-serif;font-weight:800}
+nav ol{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+nav button{width:100%;text-align:left;background:none;border:0;border-radius:10px;padding:9px 10px;display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px;align-items:center;min-height:44px}
+nav button:hover{background:var(--pan)}
+nav button.on{background:var(--pan2);font-weight:800}
+nav b{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--pan2);font-family:Fredoka,Nunito,system-ui,sans-serif;font-size:14px}
+nav .ok b{background:var(--yel);color:var(--yelink)}
+nav small{display:block;color:var(--mut);font-size:13px;line-height:1.25}
+main{padding:22px clamp(16px,3vw,36px) 40px}
+aside{padding:18px 16px;border-left:1px solid var(--line);background:var(--pan)}
+@media(max-width:1180px){.wrap{grid-template-columns:220px minmax(0,1fr)}aside{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:800px){.wrap{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line);padding:10px 12px}nav h2{display:none}nav ol{display:flex;overflow-x:auto;gap:6px;padding-bottom:4px}nav li{flex:none}nav button{width:auto;grid-template-columns:28px auto;white-space:nowrap}nav small{display:none}}
+.lhead{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:14px}
+.lhead h2{font-size:clamp(26px,3.2vw,36px)}
+.lhead p{margin:4px 0 0;color:var(--mut)}
+.steps{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 18px}
+.steps i{width:22px;height:6px;border-radius:3px;background:var(--pan2)}
+.steps i.d{background:var(--red)}.steps i.c{background:var(--yel)}
+.master{display:grid;grid-template-columns:54px minmax(0,1fr);gap:14px;align-items:start}
+.av{width:54px;height:54px;border-radius:50%;background:var(--red);display:grid;place-items:center}
+.av svg{width:34px;height:34px}
+.bub{background:var(--pan);border-radius:4px 18px 18px 18px;padding:16px 18px;position:relative}
+.bub .who{font-weight:800;color:var(--red2);font-size:14px;margin-bottom:4px}
+.bub p{margin:0 0 10px;max-width:68ch}.bub p:last-child{margin-bottom:0}
+.bub ul{margin:4px 0 10px;padding-left:20px;max-width:66ch}
+.scene{border-left:4px solid var(--yel);padding:8px 12px;margin:0 0 12px;background:var(--bg);border-radius:0 10px 10px 0;font-style:italic}
+.card{margin-top:16px;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{background:var(--red);color:#fff;border:0;border-radius:12px;padding:10px 18px;min-height:44px;font-weight:800}
+.btn:hover{filter:brightness(1.08)}
+.btn.y{background:var(--yel);color:var(--yelink)}
+.btn.g{background:var(--pan2);color:var(--ink)}
+.btn:disabled{opacity:.45;cursor:not-allowed;filter:none}
+.nextbar{display:flex;justify-content:space-between;gap:10px;margin-top:18px}
+.opts{display:grid;gap:8px;margin-top:10px}
+.opt{text-align:left;background:var(--pan);border:2px solid transparent;border-radius:12px;padding:10px 14px;min-height:44px}
+.opt:hover{border-color:var(--line)}
+.opt.r{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,var(--bg))}
+.opt.w{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,var(--bg))}
+.fb{margin-top:10px;padding:10px 14px;border-radius:12px;background:var(--pan)}
+.fb.r{background:color-mix(in srgb,var(--ok) 14%,var(--bg))}.fb.w{background:color-mix(in srgb,var(--bad) 12%,var(--bg))}
+.pool{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-weight:700;margin:6px 0 10px}
+.chip{background:var(--pan2);border-radius:999px;padding:3px 11px;font-size:14px;font-weight:700}
+.chip.y{background:var(--yel);color:var(--yelink)}.chip.r{background:var(--red);color:#fff}
+.dice{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.die{width:44px;height:44px;border-radius:10px;background:var(--pan2);display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);padding:7px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18)}
+.die.s{background:var(--yel)}
+.die.six{background:var(--yel);outline:3px solid var(--red)}
+.die span{width:8px;height:8px;border-radius:50%;background:var(--ink);place-self:center}
+.die.s span{background:var(--yelink)}
+.die.auto{background:var(--red);place-items:center;display:grid;grid-template:1fr/1fr;color:#fff;font:700 13px Fredoka,Nunito,system-ui,sans-serif}
+@media(prefers-reduced-motion:no-preference){.die.new{animation:tumble .45s ease-out}}
+@keyframes tumble{from{transform:rotate(-120deg) scale(.5);opacity:.2}to{transform:none;opacity:1}}
+.res{font-weight:800;font-size:18px}
+.res.r{color:var(--ok)}.res.w{color:var(--bad)}
+.bars{display:grid;gap:6px;margin:8px 0 12px}
+.bar{display:grid;grid-template-columns:minmax(90px,150px) minmax(0,1fr);gap:10px;align-items:center;font-size:15px}
+.bar>div{background:var(--pan2);border-radius:8px;height:30px;overflow:hidden}
+.bar>div i{display:flex;align-items:center;height:100%;padding:0 10px;background:var(--red);color:#fff;font-weight:800;font-style:normal;font-size:14px;white-space:nowrap}
+.bar>div i.y{background:var(--yel);color:var(--yelink)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-weight:800;color:var(--mut);font-size:14px}
+input[type=number],input[type=text],select{font:inherit;font-size:16px;background:var(--bg);color:var(--ink);border:2px solid var(--line);border-radius:10px;padding:8px 10px;min-height:44px}
+input[type=number]{width:96px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
+.stat{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.stat:last-child{border:0}
+.pips{display:flex;gap:3px;align-items:center}
+.pips i{width:12px;height:12px;border-radius:50%;border:2px solid var(--mut)}
+.pips i.f{background:var(--red);border-color:var(--red)}
+.pm{display:flex;gap:4px;align-items:center}
+.pm button{width:44px;height:36px;border-radius:9px;border:0;background:var(--pan2);font-weight:800}
+.pm button:disabled{opacity:.35}
+.cnt{font-weight:800;padding:4px 10px;border-radius:999px;background:var(--pan2)}
+.cnt.z{background:var(--yel);color:var(--yelink)}.cnt.o{background:var(--bad);color:#fff}
+.mons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin-top:10px}
+.mon{text-align:left;background:var(--pan);border:3px solid transparent;border-radius:16px;padding:14px;min-height:44px}
+.mon.on{border-color:var(--red)}
+.mon h3{font-size:22px}
+.mon .t{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
+.ty{font-size:12px;font-weight:800;border-radius:6px;padding:2px 8px;color:#fff;background:#777}
+.mon p{margin:4px 0;font-size:14px;color:var(--mut)}
+aside h2{font-size:20px;margin-bottom:8px}
+aside .sec{background:var(--bg);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+aside .sec h3{font-size:18px;margin-bottom:6px}
+.hp{height:12px;background:var(--pan2);border-radius:6px;overflow:hidden;margin:4px 0 6px}
+.hp i{display:block;height:100%;background:var(--ok)}
+.hp i.m{background:var(--yel)}.hp i.l{background:var(--bad)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:14px}
+.kv b{font-weight:800}
+.note{font-size:13px;color:var(--mut);margin-top:8px}
+.arena .fs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:520px){.arena .fs{grid-template-columns:1fr}}
+.fc{background:var(--pan);border-radius:16px;padding:12px 14px}
+.fc h3{font-size:20px}
+.acts{display:flex;gap:4px;margin:6px 0}
+.acts i{width:16px;height:16px;border-radius:4px;background:var(--pan2);border:2px solid var(--line)}
+.acts i.u{background:var(--red);border-color:var(--red)}
+.st{display:inline-block;font-size:12px;font-weight:800;border-radius:6px;padding:1px 7px;background:var(--yel);color:var(--yelink);margin-right:4px}
+.aopt{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px;margin-top:12px}
+.aopt .btn{text-align:left;font-weight:700}
+.aopt .btn small{display:block;font-weight:600;opacity:.9;font-size:13px}
+.alog{margin-top:14px;max-height:460px;overflow:auto;background:var(--pan);border-radius:14px;padding:6px 12px}
+.le{padding:9px 0;border-bottom:1px solid var(--line)}
+.le:last-child{border:0}
+.le .dice{margin:6px 0}.le .die{width:32px;height:32px;padding:5px;border-radius:8px}.le .die span{width:6px;height:6px}
+.le.m{color:var(--mut);font-style:italic}
+.le.h{font-family:Fredoka,Nunito,system-ui,sans-serif;font-size:18px;color:var(--red2);font-style:normal}
+.tip{background:var(--yel);color:var(--yelink);border-radius:12px;padding:10px 14px;margin-top:12px;font-weight:600}
+.done{text-align:center;padding:30px 10px}
+.done h2{font-size:clamp(28px,4vw,40px);margin-bottom:10px}
+.shop{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:0 22px;margin-top:8px}.shop .stat:last-child{border-bottom:1px solid var(--line)}
+.lv{display:grid;gap:6px}.lvr{padding:7px 12px;border-radius:10px;background:var(--pan)}.lvr.on{background:color-mix(in srgb,var(--ok) 16%,var(--bg));box-shadow:inset 0 0 0 2px var(--ok)}.pm{flex:none}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:800;color:var(--mut)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header>
+ <div>
+  <a class="home" href="./">← Torna ad AI Master</a>
+  <h1>Scuola del Master Pokérole</h1>
+  <p>Impara le regole del manuale v3 come al tavolo: il Master ti guida passo passo, tu tiri i dadi e prendi le decisioni.</p>
+  <div class="prog"><span id="pt">0 lezioni su 15</span><div class="pbar"><i id="pb" style="width:0"></i></div></div>
+ </div>
+ <svg viewBox="0 0 220 150" aria-hidden="true">
+  <ellipse cx="112" cy="138" rx="96" ry="9" fill="rgba(0,0,0,.22)"/>
+  <g transform="rotate(-14 62 86)"><rect x="22" y="46" width="80" height="80" rx="16" fill="#ffc61a"/><rect x="22" y="112" width="80" height="14" rx="7" fill="#d9a400"/><g fill="#3a2a00"><circle cx="42" cy="66" r="7"/><circle cx="82" cy="66" r="7"/><circle cx="42" cy="86" r="7"/><circle cx="82" cy="86" r="7"/><circle cx="42" cy="106" r="7"/><circle cx="82" cy="106" r="7"/></g></g>
+  <g transform="rotate(12 158 70)"><rect x="122" y="34" width="72" height="72" rx="14" fill="#fff"/><rect x="122" y="94" width="72" height="12" rx="6" fill="#e3d6cc"/><g fill="#1c1613"><circle cx="140" cy="52" r="6.5"/><circle cx="158" cy="70" r="6.5"/><circle cx="176" cy="88" r="6.5"/></g></g>
+  <g transform="rotate(-6 150 128)"><rect x="128" y="104" width="44" height="40" rx="10" fill="#ffc61a"/><g fill="#3a2a00"><circle cx="140" cy="116" r="4.5"/><circle cx="160" cy="132" r="4.5"/><circle cx="160" cy="116" r="4.5"/><circle cx="140" cy="132" r="4.5"/><circle cx="150" cy="124" r="4.5"/></g></g>
+ </svg>
+</header>
+<div class="wrap">
+ <nav aria-label="Lezioni"><h2>Lezioni</h2><ol id="nav"></ol></nav>
+ <main id="stage" aria-live="polite"></main>
+ <aside id="sheet"></aside>
+</div>
+<script>
+{
+/* ---------- utilità ---------- */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const R=n=>Array.from({length:Math.max(0,n)},()=>1+Math.floor(Math.random()*6));
+const cnt=d=>d.filter(x=>x>=4).length;
+const PIPS={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
+const die=(v,cls='')=>'<div class="die '+cls+(v>=4?' s':'')+'" aria-label="'+v+'">'+Array.from({length:9},(_,i)=>PIPS[v].includes(i)?'<span></span>':'<b></b>').join('')+'</div>';
+const diceH=(d,o={})=>'<div class="dice">'+d.map(v=>die(v,(o.opp&&v===6?'six ':'')+(o.anim?'new':''))).join('')+(o.auto?Array.from({length:o.auto},()=>'<div class="die auto">+1</div>').join(''):'')+'</div>';
+const pips=(n,max=5)=>'<span class="pips">'+Array.from({length:Math.max(max,n)},(_,i)=>'<i class="'+(i<n?'f':'')+'"></i>').join('')+'</span>';
+const ord=n=>n+'ª';
+
+/* ---------- tipi ---------- */
+const TYPES=['Normale','Fuoco','Acqua','Elettro','Erba','Ghiaccio','Lotta','Veleno','Terra','Volante','Psico','Coleottero','Roccia','Spettro','Drago','Buio','Acciaio','Folletto'];
+const TCOL={Normale:'#8a8a6c',Fuoco:'#e2621b',Acqua:'#3a78d8',Elettro:'#c79a00',Erba:'#4c9a2a',Ghiaccio:'#3aa6b8',Lotta:'#b22d24',Veleno:'#8a3a96',Terra:'#a7782a',Volante:'#6f7fd8',Psico:'#e0457a',Coleottero:'#7f9a10',Roccia:'#9a8530',Spettro:'#5b4a8f',Drago:'#5532d8',Buio:'#5a4636',Acciaio:'#6f7f90',Folletto:'#d0609a'};
+const EFS={Normale:'-Roccia -Acciaio 0Spettro',Fuoco:'+Erba +Ghiaccio +Coleottero +Acciaio -Fuoco -Acqua -Roccia -Drago',Acqua:'+Fuoco +Terra +Roccia -Acqua -Erba -Drago',Elettro:'+Acqua +Volante -Elettro -Erba -Drago 0Terra',Erba:'+Acqua +Terra +Roccia -Fuoco -Erba -Veleno -Volante -Coleottero -Drago -Acciaio',Ghiaccio:'+Erba +Terra +Volante +Drago -Fuoco -Acqua -Ghiaccio -Acciaio',Lotta:'+Normale +Ghiaccio +Roccia +Buio +Acciaio -Veleno -Volante -Psico -Coleottero -Folletto 0Spettro',Veleno:'+Erba +Folletto -Veleno -Terra -Roccia -Spettro 0Acciaio',Terra:'+Fuoco +Elettro +Veleno +Roccia +Acciaio -Erba -Coleottero 0Volante',Volante:'+Erba +Lotta +Coleottero -Elettro -Roccia -Acciaio',Psico:'+Lotta +Veleno -Psico -Acciaio 0Buio',Coleottero:'+Erba +Psico +Buio -Fuoco -Lotta -Veleno -Volante -Spettro -Acciaio -Folletto',Roccia:'+Fuoco +Ghiaccio +Volante +Coleottero -Lotta -Terra -Acciaio',Spettro:'+Psico +Spettro -Buio 0Normale',Drago:'+Drago -Acciaio 0Folletto',Buio:'+Psico +Spettro -Lotta -Buio -Folletto',Acciaio:'+Ghiaccio +Roccia +Folletto -Fuoco -Acqua -Elettro -Acciaio',Folletto:'+Lotta +Drago +Buio -Fuoco -Veleno -Acciaio'};
+const EF={};for(const k in EFS){EF[k]={};EFS[k].split(' ').forEach(t=>{EF[k][t.slice(1)]=t[0]==='+'?1:t[0]==='-'?-1:'i'})}
+const tmod=(atk,defs)=>{let m=0,im=false;defs.forEach(d=>{const v=EF[atk][d];if(v==='i')im=true;else if(v)m+=v});return{m,im}};
+const tmName=t=>t.im?'Immunità: nessun danno':t.m>=2?'Estremamente efficace: +2 danni':t.m===1?'Super efficace: +1 danno':t.m===-1?'Non molto efficace: −1 danno':t.m<=-2?'Quasi per niente efficace: −2 danni':'Danno neutrale';
+const ty=t=>'<span class="ty" style="background:'+TCOL[t]+'">'+t+'</span>';
+
+/* ---------- mosse (dal Mossedex del manuale) ---------- */
+const MV={
+ azione:{n:'Azione',type:'Normale',cat:'fis',acc:['Destrezza','Forza'],sk:'Atletica',dmg:['Forza'],pow:2,melee:1},
+ graffio:{n:'Graffio',type:'Normale',cat:'fis',acc:['Destrezza'],sk:'Rissa',dmg:['Forza'],pow:2,melee:1},
+ attrap:{n:'Attacco Rapido',type:'Normale',cat:'fis',acc:['Destrezza'],sk:'Rissa',dmg:['Forza','Destrezza'],pow:2,melee:1,note:'Reazione 1'},
+ tuonoshock:{n:'Tuonoshock',type:'Elettro',cat:'spe',acc:['Destrezza'],sk:'Incanalare',dmg:['Speciale'],pow:2,opp:[1,'PAR']},
+ braciere:{n:'Braciere',type:'Fuoco',cat:'spe',acc:['Destrezza'],sk:'Incanalare',dmg:['Speciale'],pow:2,opp:[1,'BRU']},
+ pistolacqua:{n:'Pistolacqua',type:'Acqua',cat:'spe',acc:['Destrezza','Speciale'],sk:'Incanalare',dmg:['Speciale'],pow:2},
+ raffica:{n:'Raffica',type:'Volante',cat:'spe',acc:['Destrezza'],sk:'Incanalare',dmg:['Speciale'],pow:2},
+ sassata:{n:'Sassata',type:'Roccia',cat:'fis',acc:['Destrezza','Forza'],sk:'Incanalare',dmg:['Forza'],pow:2,low:1},
+ colpocoda:{n:'Colpocoda',type:'Normale',cat:'sup',acc:['Grazia'],sk:'Esibire',deb:['Difesa',1],social:1},
+ ruggito:{n:'Ruggito',type:'Normale',cat:'sup',acc:['Grinta','Grazia'],sk:'Intimidire',deb:['Forza',1],social:1},
+ turbosabbia:{n:'Turbosabbia',type:'Terra',cat:'sup',acc:['Destrezza'],sk:'Furtività',accpen:1}
+};
+const catName={fis:'Fisica',spe:'Speciale',sup:'Supporto'};
+
+/* ---------- Pokémon d'esempio ---------- */
+const MON={
+ sparky:{nick:'Sparky',sp:'Pikachu',types:['Elettro'],hpb:4,rank:2,a:{Forza:2,Destrezza:4,Vitalità:1,Speciale:3,Percezione:2},so:{Grinta:1,Classe:1,Bellezza:1,Grazia:3,Acume:1},sk:{Rissa:1,Incanalare:2,Evasione:2,Contrasto:1,Allerta:2,Atletica:1,Esibire:1},ab:'Statico',abd:'Chi lo colpisce in mischia rischia la Paralisi: 3 Dadi Opportunità.',moves:['tuonoshock','attrap','colpocoda'],main:'tuonoshock',desc:'Veloce e preciso, colpisce da lontano.'},
+ brace:{nick:'Brace',sp:'Charmander',types:['Fuoco'],hpb:3,rank:2,a:{Forza:3,Destrezza:3,Vitalità:2,Speciale:3,Percezione:1},so:{Grinta:3,Classe:1,Bellezza:1,Grazia:1,Acume:1},sk:{Rissa:2,Incanalare:2,Evasione:1,Contrasto:1,Allerta:2,Atletica:1,Intimidire:1},ab:'Aiutofuoco',abd:'Abilità legata alle mosse Fuoco: leggi la sua voce nell’Abilidex.',moves:['braciere','graffio','ruggito'],main:'braciere',desc:'Equilibrato, bravo sia da vicino sia a distanza.'},
+ guscio:{nick:'Guscio',sp:'Squirtle',types:['Acqua'],hpb:3,rank:2,a:{Forza:2,Destrezza:2,Vitalità:3,Speciale:2,Percezione:2},so:{Grinta:1,Classe:1,Bellezza:1,Grazia:3,Acume:1},sk:{Rissa:1,Incanalare:2,Evasione:1,Contrasto:2,Allerta:1,Atletica:2,Esibire:1},ab:'Acquaiuto',abd:'Abilità legata alle mosse Acqua: leggi la sua voce nell’Abilidex.',moves:['pistolacqua','azione','colpocoda'],main:'pistolacqua',desc:'Robusto: incassa bene e contrasta.'},
+ evie:{nick:'Evie',sp:'Eevee',types:['Normale'],hpb:3,rank:2,a:{Forza:2,Destrezza:3,Vitalità:3,Speciale:2,Percezione:2},so:{Grinta:1,Classe:1,Bellezza:2,Grazia:2,Acume:1},sk:{Rissa:1,Atletica:2,Evasione:1,Allerta:2,Contrasto:1,Esibire:1},ab:'Adattabilità',abd:'Le sue mosse dello stesso Tipo aggiungono 1 dado extra alla Riserva di Danni.',moves:['azione','colpocoda'],main:'azione'},
+ rattata:{nick:'Rattata selvatico',sp:'Rattata',types:['Normale'],hpb:3,rank:2,a:{Forza:2,Destrezza:3,Vitalità:1,Speciale:1,Percezione:1},so:{Grinta:1,Classe:1,Bellezza:1,Grazia:2,Acume:1},sk:{Rissa:1,Atletica:1,Evasione:1,Allerta:1,Esibire:1},moves:['azione','attrap','colpocoda'],desc:'Rango Principiante. Rapido ma fragile.'},
+ pidgey:{nick:'Pidgey selvatico',sp:'Pidgey',types:['Normale','Volante'],hpb:3,rank:1,a:{Forza:1,Destrezza:3,Vitalità:1,Speciale:2,Percezione:1},so:{Grinta:1,Classe:1,Bellezza:1,Grazia:1,Acume:1},sk:{Incanalare:1,Atletica:1,Evasione:2,Allerta:1,Furtività:1},moves:['raffica','azione','turbosabbia'],desc:'Rango Iniziale. Schiva molto, facile da catturare.'},
+ geodude:{nick:'Geodude selvatico',sp:'Geodude',types:['Roccia','Terra'],hpb:3,rank:3,a:{Forza:3,Destrezza:1,Vitalità:3,Speciale:1,Percezione:1},so:{Grinta:2,Classe:1,Bellezza:1,Grazia:1,Acume:1},sk:{Incanalare:2,Atletica:2,Contrasto:1,Allerta:1},moves:['azione','sassata'],desc:'Rango Standard. Duro e lento: occhio ai Tipi!'}
+};
+const RANKS=['Starter','Iniziale','Principiante','Standard','Avanzato','Esperto','Asso','Maestro','Campione'];
+const CATCH={1:3,2:4,3:6,4:8,5:9,6:10};
+const hpMax=m=>m.hpb+m.a['Vitalità'];
+const val=(m,k)=>(m.a&&m.a[k]!=null)?m.a[k]:(m.so&&m.so[k]!=null)?m.so[k]:(m.sk&&m.sk[k])||0;
+const best=(m,list)=>list.reduce((b,k)=>val(m,k)>val(m,b)?k:b,list[0]);
+const accParts=(m,mv)=>{const a=best(m,mv.acc);return[[a,val(m,a)],[mv.sk,val(m,mv.sk)]]};
+const sum=p=>p.reduce((s,x)=>s+x[1],0);
+const poolChips=p=>'<div class="pool">'+p.map((x,i)=>(i?'<span>+</span>':'')+'<span class="chip">'+esc(x[0])+' '+x[1]+'</span>').join('')+'<span>=</span><span class="chip y">'+Math.max(0,sum(p))+(Math.max(0,sum(p))===1?' dado':' dadi')+'</span></div>';
+
+/* ---------- Allenatore ---------- */
+const TSK={Combattimento:['Rissa','Lancio','Evasione','Armi'],Sopravvivenza:['Allerta','Atletica','Natura','Furtività'],Sociali:['Empatia','Etichetta','Intimidire','Esibire'],Conoscenza:['Artigianato','Storia','Medicina','Scienza']};
+const PSK={Combattimento:['Rissa','Incanalare','Contrasto','Evasione'],Sopravvivenza:['Allerta','Atletica','Natura','Furtività'],Sociali:['Fascino','Etichetta','Intimidire','Esibire']};
+const HINT={Forza:'potenza, danni fisici',Destrezza:'agilità, mira, schivate',Vitalità:'salute, PS e difese',Percezione:'intuito, Punti Volontà',Grinta:'determinazione',Classe:'carisma amichevole',Bellezza:'aspetto ed eleganza',Grazia:'dolcezza, tenerezza',Acume:'intelligenza, memoria'};
+const TAT=['Forza','Destrezza','Vitalità','Percezione'];
+const TSO=['Grinta','Classe','Bellezza','Grazia','Acume'];
+const NAT=['Allegra','Ardente','Ardita','Audace','Birbona','Calma','Cauta','Decisa','Docile','Fiacca','Furba','Gentile','Ingenua','Lesta','Mite','Modesta','Placida','Quieta','Ritrosa','Scaltra','Schiva','Seria','Sicura','Timida','Vivace'];
+const DEF_TR={name:'Alex',nat:'Audace',sample:1,a:{Forza:1,Destrezza:2,Vitalità:2,Percezione:3},so:{Grinta:1,Classe:2,Bellezza:1,Grazia:2,Acume:3},sk:{Lancio:2,Allerta:2,Natura:2,Atletica:1,Medicina:2,Empatia:1}};
+
+/* ---------- stato ---------- */
+const KEY='pokerole-master-v1';
+let S={L:0,st:0,done:{},tr:null,mon:null,hp:null,tp:0,v:{},ar:null};
+const TR=()=>S.tr||DEF_TR;
+const MN=()=>MON[S.mon||'sparky'];
+const monHp=()=>S.hp==null?hpMax(MN()):S.hp;
+const hurt=()=>Math.max(1,Math.min(monHp(),hpMax(MN())-2));
+const sv=()=>{const k=L[S.L].id+':'+S.st;return S.v[k]||(S.v[k]={})};
+const save=()=>{S.id=L[S.L].id;S.rev=2;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+/* ---------- testi ricorrenti ---------- */
+const DIFF=[['Fastidioso',1],['Impegnativo',2],['Difficile',3],['Molto difficile',4],['Quasi impossibile',5]];
+const bars=(rows,max,cls='')=>'<div class="bars">'+rows.map(r=>'<div class="bar"><span>'+r[0]+'</span><div><i class="'+cls+'" style="width:'+Math.max(14,r[1]/max*100)+'%">'+(r[2]??r[1])+'</i></div></div>').join('')+'</div>';
+
+/* ---------- LEZIONI ---------- */
+const L=[];
+const say=(x,o={})=>Object.assign({t:'say',x},o);
+const quiz=(q,o,a,why,x={})=>Object.assign({t:'quiz',q,o,a,why},x);
+const num=(q,a,why,x={})=>Object.assign({t:'num',q,a,why},x);
+
+/* 1. Dadi */
+L.push({id:'dadi',title:'Il primo tiro',sub:'Riserve di dadi, successi, difficoltà, Volontà',steps:[
+ say(()=>`<p>Benvenuto al tavolo! Io sarò il tuo <b>Master</b> (il manuale lo chiama <b>Narratore</b>): descrivo il mondo, interpreto i Pokémon e le persone che incontri e ti dico quando tirare i dadi. Tu interpreti un <b>Allenatore</b>.</p><p>Per queste prime prove useremo un personaggio d’esempio, <b>Alex</b>. Nella lezione 2 creerai il tuo.</p>`),
+ say(()=>`<p>Pokérole usa solo <b>dadi a sei facce (d6)</b>. Ogni personaggio ha <b>Attributi</b> (Forza, Destrezza, Vitalità, Percezione e, solo per i Pokémon, Speciale) e <b>Attributi Sociali</b> (Grinta, Classe, Bellezza, Grazia, Acume). Gli umani partono da 1 punto in ognuno e arrivano al massimo a 5.</p><p>Poi ci sono le <b>Abilità</b> (Atletica, Natura, Medicina…). Regola d’oro: <b>ogni punto è un dado</b>. Per quasi ogni azione sommi <b>Attributo + Abilità</b> e ottieni la tua <b>Riserva di Dadi</b>. Un’Abilità non si tira mai da sola.</p>`+poolChips([['Percezione',3],['Natura',2]])),
+ quiz('Alex vuole arrampicarsi su un albero: Destrezza 2 + Atletica 1. Quanti dadi tira?',['1','2','3','4'],2,'Esatto: 2 + 1 = 3 dadi. I numeri sulla scheda diventano direttamente dadi da tirare.'),
+ say(()=>`<p>Tiri la riserva e <b>conti i successi</b>: ogni dado che mostra <b>4, 5 o 6</b> è un successo. I numeri non si sommano. Ogni dado ha quindi il 50% di riuscita.</p><p>Fuori dalla lotta sono io a stabilire quanti successi servono, in base alla difficoltà:</p>`+bars(DIFF.map(d=>[d[0],d[1],d[1]+(d[1]>1?' successi':' successo')+(d[1]===5?' o più':'')]),5)),
+ {t:'roll',x:()=>`<div class="scene">Sei nel bosco. Un ramo si spezza e sul fango compaiono impronte piccole e tonde: un Teddiursa è passato di qui da poco.</div><p>Seguire le tracce è <b>Impegnativo</b>: servono <b>2 successi</b>. Tira Percezione + Natura.</p>`,pool:()=>[['Percezione',val(TR(),'Percezione')],['Natura',val(TR(),'Natura')]],need:()=>2,
+  after:(r)=>r.ok?`<p>Le tracce ti portano a un tronco cavo: il Teddiursa sta leccando del miele, ignaro di te. Ben fatto!</p>`:`<p>Le impronte si perdono tra le foglie. Nessun disastro: con una difficoltà così bassa fallire costa solo tempo.</p>`},
+ {t:'roll',x:()=>`<div class="scene">Il tronco ronza. Uno sciame di Beedrill arrabbiati esce all’improvviso e il Teddiursa scappa tra i cespugli!</div><p>Ritrovarlo adesso, con gli insetti alle calcagna, è <b>Molto difficile</b>: <b>4 successi</b>. Tira di nuovo Percezione + Natura.</p>`,pool:()=>[['Percezione',val(TR(),'Percezione')],['Natura',val(TR(),'Natura')]],need:()=>4,
+  after:(r)=>r.ok?`<p>Incredibile: scorgi il pelo marrone tra le felci e lo raggiungi prima dei Beedrill.</p>`:r.crit?`<p><b>Fallimento critico!</b> Hai fatto 3 o più successi in meno del necessario. Non solo lo perdi di vista: un Beedrill ti punge (subisci 1 danno). Ecco cosa succede quando si rischia troppo.</p>`:`<p>Mancato, ma senza conseguenze gravi: ti sono mancati ${r.need-r.succ} successi, non 3.</p>`},
+ say(()=>`<p>Quello che hai appena rischiato si chiama <b>Fallimento critico</b>: se ottieni <b>3 successi in meno</b> di quelli richiesti fallisci e succede qualcosa di brutto, a scelta del Master: subisci danni, ferisci un alleato, l’impresa diventa impossibile o subisci un Problema di Stato.</p><p>Per questo le prove Fastidiose e Impegnative si tentano in sicurezza, mentre da Difficile in su il pericolo è reale.</p>`),
+ quiz('La difficoltà è 4 e ottieni 1 solo successo. Cosa succede?',['Successo parziale','Fallimento semplice','Fallimento critico','Puoi ritirare gratis'],2,'Ti mancano 3 successi: 4 − 1 = 3. È un Fallimento critico, quindi il Master introduce una conseguenza negativa.'),
+ say(()=>`<p>Per i momenti in cui “non puoi proprio sbagliare” ci sono i <b>Punti Volontà (PV)</b> = <b>Percezione + 3</b>. Alex ne ha ${val(TR(),'Percezione')+3}. Si spendono in 3 modi:</p><ul><li><b>Resistere al dolore</b>: ignori 1 successo tolto dalla Penalità da Dolore per il resto della scena (fino a 3 volte).</li><li><b>Tentare la sorte</b>: in lotta ritiri 1 insuccesso in tutti i tuoi tiri azione del round; fuori dalla lotta vale per l’intera scena.</li><li><b>Sfidare il destino</b>: ottieni 1 successo automatico che nessuno può togliere, in un singolo tiro. Non vale per i tiri di danno né per i Dadi Opportunità.</li></ul><p>Tentare la sorte e Sfidare il destino non si usano nello stesso round. Se spendi tutti i PV svieni a fine scena. Li recuperi riposando qualche giorno, allenandoti, vincendo una lotta, raggiungendo un traguardo o interpretando bene il tuo personaggio e la sua Natura.</p>`),
+ {t:'roll',pv:1,x:()=>`<div class="scene">Il Teddiursa si ferma sull’altra riva di un torrente e ti guarda incuriosito. Per raggiungerlo devi saltare da un sasso viscido all’altro.</div><p>È <b>Difficile</b>: <b>3 successi</b>, con Destrezza + Atletica. Con pochi dadi conviene spendere 1 PV per <b>Sfidare il destino</b>: spunta la casella prima di tirare.</p>`,pool:()=>[['Destrezza',val(TR(),'Destrezza')],['Atletica',val(TR(),'Atletica')]],need:()=>3,
+  after:(r)=>r.ok?`<p>Atterri sull’ultimo sasso con un’acrobazia. Il Teddiursa ti annusa la mano: è l’inizio di un’amicizia.</p>`:r.crit?`<p>Splash! Fallimento critico: finisci in acqua e la corrente ti trascina per qualche metro.</p>`:`<p>Scivoli e torni indietro bagnato fino alle ginocchia. Puoi riprovare più tardi.</p>`},
+ say(()=>`<p><b>Riassunto della lezione</b></p><ul><li>Riserva = Attributo + Abilità; ogni punto è un d6.</li><li>4, 5 e 6 sono successi; si contano, non si sommano.</li><li>La difficoltà va da 1 a 5+ successi; 3 successi in meno del richiesto è un Fallimento critico.</li><li>I Punti Volontà (Percezione + 3) ti salvano nei momenti decisivi.</li></ul>`)
+]});
+
+/* 2. Allenatore */
+const ATT={
+Forza:['Potenza muscolare: sollevare, spingere, colpire duro.','I danni delle mosse Fisiche, il Contrasto con una mossa Fisica, afferrare, sollevare pesi.',['Un vento forte potrebbe farti cadere.','Nella media: di solito apri i barattoli.','Ti chiamano per spostare i mobili.','Forza straordinaria, da mostrare in palestra.','Come un culturista professionista.','Come un Ursaring che spezza un albero.']],
+Destrezza:['Agilità, velocità, equilibrio e coordinazione.','La Precisione di molte mosse, la Schivata, l’Iniziativa, la fuga.',['Inciampi spesso anche solo camminando.','Sali su un albero, ma scendere fa paura.','Il parkour ti riesce bene.','Ballerini e atleti ti invidiano.','Salto con l’asta… senza asta.','Lo scatto di un Jolteon dietro a un’auto.']],
+Vitalità:['Salute e resistenza a dolore e fatica.','I PS e la Difesa. Con l’Opzione 1, che usiamo qui, anche la Difesa Speciale.',['Ti stanchi presto e un taglietto ti fa piangere.','Reggi un ginocchio sbucciato.','Potresti finire una maratona.','Potresti fare la controfigura nei film d’azione.','Usciresti illeso da un crash test.','Il fisico di un Ferrothorn.']],
+Percezione:['Capire sé stessi, gli altri e ciò che sta intorno: istinto e intuito.','I Punti Volontà e quante mosse un Pokémon può conoscere. Serve anche a notare pericoli e tracce.',['Non cogli il sarcasmo né ciò che hai davanti.','Sei abbastanza perspicace.','Il tuo istinto ha quasi sempre ragione.','Capisci bene cosa vuole dirti un Pokémon.','Ti senti in contatto con gli altri e con il mondo.','Come un Blissey, senti le emozioni altrui.']],
+Speciale:['L’energia del Tipo: fuoco, elettricità, ombre… Ce l’hanno solo i Pokémon.','I danni delle mosse Speciali e il Contrasto con una mossa Speciale.',['Una fiammella o una piccola scossa.','Una discreta quantità di energia.','Un’esplosione che crepa la pietra.','Fermerebbe un’auto in corsa.','Potente come un’esplosione.','Le forze della natura gli obbediscono.']],
+Grinta:['Determinazione e sicurezza: affrontare le cose a testa alta.','Intimidire, tenere testa a chi è aggressivo, non arrendersi.',['Intimidatorio quanto un Cutiefly.','Con la faccia arrabbiata fai un po’ di effetto.','Meglio non incontrarti in una brutta giornata.','Gli altri ti temono e ti rispettano.','Anche un drago furioso ci penserebbe due volte.']],
+Classe:['Carisma e modi amichevoli e affidabili.','Calmare un litigio, convincere con le buone, fare amicizia.',['Un po’ goffo, parli poco con gli altri.','Sei di buona compagnia.','Socievole e popolare.','Il carisma di una superstar.','Rallegreresti un Voltorb che sta per esplodere.']],
+Bellezza:['Aspetto, eleganza e portamento.','Fare colpo e ottenere favori più facilmente.',['Ti scambiano per un Garbodor.','Carino quando ti vesti bene.','La gente ti nota subito.','Attiri gli sguardi come un principe o una principessa.','Pagherebbero per stare nella tua stessa stanza.']],
+Grazia:['Sembrare innocente, tenero e affettuoso.','Abbassare le difese degli altri e farsi proteggere. Anche manipolare con la dolcezza!',['Quando sorridi fai paura.','Sai fare gli occhioni da cucciolo.','Sciogli i cuori con facilità.','Dolce come lo zucchero filato.','L’innocenza in persona.']],
+Acume:['Intelligenza: capire, ricordare, risolvere problemi.','Trovare la soluzione giusta, studiare, curare con Medicina.',['I problemi ti sfuggono quasi sempre.','Capisci, con qualche ripetizione.','Memoria e analisi acute.','Giudizio rapido e preciso.','Solo i misteri dell’universo ti mettono in difficoltà.']]};
+const ABT={
+Rissa:['combattere corpo a corpo','Colpire con un pugno: Destrezza + Rissa'],Lancio:['lanciare con mira','Tirare una Poké Ball: Destrezza + Lancio'],Evasione:['scansarsi e ripararsi','Schivare un attacco: Destrezza + Evasione'],Armi:['usare armi e trappole','Rare: decide il Narratore come funzionano'],
+Incanalare:['controllare l’energia del Tipo a distanza','Colpire con Tuonoshock: Destrezza + Incanalare'],Contrasto:['fermare un attacco con un attacco','Forza o Speciale + Contrasto'],
+Allerta:['vista, udito e olfatto pronti','Accorgersi di un agguato: Percezione + Allerta'],Atletica:['correre, saltare, nuotare, scalare','Arrampicarsi: Destrezza + Atletica'],Natura:['cavarsela all’aperto','Seguire delle tracce: Percezione + Natura'],Furtività:['muoversi senza farsi notare','Tendere un’imboscata: Destrezza + Furtività'],
+Empatia:['capire le emozioni degli altri','Capire perché qualcuno è triste: Percezione + Empatia'],Fascino:['fingersi interessato per conquistare qualcuno','Fare le fusa a un estraneo: Grazia + Fascino'],Etichetta:['buone maniere e raffinatezza','Una cena elegante: Classe + Etichetta'],Intimidire:['minacciare o mettere pressione','Far arretrare un bullo: Grinta + Intimidire'],Esibire:['ballare, cantare, recitare, bluffare','Uno spettacolo: Bellezza + Esibire'],
+Artigianato:['creare e riparare oggetti','Riparare la tenda: Acume + Artigianato'],Storia:['leggende, miti e specie rare','Ricordare una leggenda: Acume + Storia'],Medicina:['curare ferite e dare medicine','Usare una Pozione: Acume + Medicina'],Scienza:['un campo di studio a tua scelta','Usare un computer: Acume + Scienza']};
+const abTab=G=>Object.entries(G).map(([g,ks])=>'<p style="margin:14px 0 2px"><b>'+g+'</b></p><div class="scroll"><table class="stack"><thead><tr><th>Abilità</th><th>Cosa rappresenta</th><th>Esempio di tiro</th></tr></thead><tbody>'+ks.map(k=>'<tr><td><b>'+k+'</b></td><td>'+ABT[k][0]+'</td><td>'+ABT[k][1]+'</td></tr>').join('')+'</tbody></table></div>').join('');
+function attrStep(s){const x=sv(),P=s.who==='M',c=P?MN():TR(),nm=P?MN().nick:esc(TR().name),ks=s.keys(),k=ks.includes(x.k)?x.k:ks[0],own=val(c,k),A_=ATT[k];
+ return master(txt(s.x),'<div class="card"><div class="row">'+ks.map(n=>'<button class="btn '+(n===k?'y':'g')+'" data-a="attr" data-v="'+n+'" aria-pressed="'+(n===k)+'">'+n+'</button>').join('')+'</div><h3 style="margin:16px 0 6px">'+k+'</h3><p style="margin:0 0 6px">'+A_[0]+'</p><p style="margin:0 0 12px"><b>In gioco serve per:</b> '+A_[1]+'</p><div class="lv">'+A_[2].map((t,i)=>'<div class="lvr '+(i+1===own?'on':'')+'"><b>'+(i===5?'6+':i+1)+'</b> '+t+(i+1===own?' <span class="chip">'+nm+'</span>':'')+'</div>').join('')+'</div></div>')}
+L.push({id:'allenatore',title:'Nasce un Allenatore',sub:'Attributi, Abilità, età e Rango',steps:[
+ say(()=>`<p>Prima dei numeri, la persona. Il manuale ti chiede di rispondere a queste domande: come ti chiami, quanti anni hai, qual è la tua Natura, che lavoro o interesse hai, chi è il tuo compagno Pokémon, cosa ti aspetti dal mondo Pokémon. E soprattutto: <b>qual è il tuo obiettivo, cosa ti motiva e come puoi aiutare il gruppo</b>.</p><p>Io userò le tue risposte per costruirti sfide su misura. Un buon Allenatore ha anche un mestiere: pescatore, medico, aspirante modello…</p>`),
+ say(()=>`<p>Sulla scheda ci sono due tipi di numeri. Prima di distribuire i punti, vediamo cosa raccontano.</p><ul><li><b>Attributi: come sei fatto.</b> Sono le doti naturali: quanto sei forte, agile, sveglio, simpatico. Tutti ne hanno almeno 1.</li><li><b>Abilità: cosa hai imparato.</b> Sono pratica ed esperienza: nuotare, curare, lanciare, recitare. Si può anche avere 0.</li></ul><p>Per esempio, due persone con Destrezza 3 sono agili allo stesso modo. Ma se solo una ha Atletica 2, sarà lei ad arrampicarsi meglio: tira 5 dadi invece di 3.</p><p>Nel tiro li sommi: <b>Attributo + Abilità</b>. Con Abilità 0 puoi provarci lo stesso, usando solo i dadi dell’Attributo. L’Abilità da sola, invece, non si tira mai.</p><p>La stessa Abilità può unirsi ad Attributi diversi, secondo <b>come</b> agisci. Con Atletica: per scalare in fretta usi <b>Destrezza</b>, per spingere un masso usi <b>Forza</b>.</p>`),
+ {t:'attr',keys:()=>TAT,x:()=>`<p>Gli <b>Attributi Fisici e Mentali</b> dicono cosa sa fare il tuo corpo e quanto è attenta la tua mente. Per gli umani vanno da 1 a 5: 1 è scarso, 2 è medio, 3 è buono, 4 è eccellente, 5 è eccelso. Da 6 in su si è <b>sovrumani</b>, e ci arrivano solo alcuni Pokémon.</p><p>Tocca un Attributo per vedere cosa significa ogni punteggio. In verde trovi quello di ${esc(TR().name)}.</p>`},
+ {t:'attr',keys:()=>TSO,x:()=>`<p>Gli <b>Attributi Sociali</b> dicono che effetto fai sugli altri. Anche questi vanno da 1 a 5.</p><p>Se interpreti bene la scena, spesso non serve tirare. Il tiro arriva quando vuoi <b>far cambiare idea</b> a qualcuno o superare una sfida sociale.</p>`},
+ say(()=>`<p>Ecco le <b>Abilità</b> di un Allenatore, in quattro gruppi. Gli esempi mostrano un Attributo adatto, ma l’ultima parola è del Narratore.</p>${abTab(TSK)}<p style="margin-top:12px">Se ti serve qualcosa che non c’è, come agricoltura o poesia, puoi chiedere al Narratore un’<b>Abilità Extra</b>. A Rango Principiante ogni Abilità arriva al massimo a 2.</p>`),
+ quiz('Due Allenatori litigano e vuoi calmarli con parole gentili. Quale Attributo Sociale usi?',['Grinta','Classe','Bellezza','Acume'],1,'La Classe è il carisma amichevole: serve proprio a placare i litigi. Con la Grinta li faresti smettere mettendoli in soggezione.'),
+ quiz('Una frana blocca il sentiero e vuoi spostare un masso a spinta. Cosa tiri?',['Destrezza + Atletica','Forza + Atletica','Vitalità + Natura','Solo Atletica'],1,'Muovere il corpo è Atletica, ma qui conta la potenza e quindi si unisce alla Forza. L’Abilità da sola non si tira mai.'),
+ say(()=>`<p>I punti da distribuire dipendono da <b>età</b> e <b>Rango</b>. Una partita normale parte con un <b>Adolescente</b> di <b>Rango Principiante</b>.</p><div class="scroll"><table class="stack"><thead><tr><th>Età</th><th>Punti Attributo</th><th>Punti Sociali</th></tr></thead><tbody><tr><td>Bambino</td><td>0</td><td>0</td></tr><tr><td>Adolescente</td><td>2</td><td>2</td></tr><tr><td>Adulto</td><td>4</td><td>4</td></tr><tr><td>Anziano</td><td>3</td><td>6</td></tr></tbody></table></div><p style="margin-top:10px">Il Rango Principiante aggiunge <b>2 punti Attributo, 2 Sociali e 10 punti Abilità</b>, con <b>limite 2</b> per Abilità. Tutti gli Attributi partono da 1 e arrivano al massimo a 5.</p>`),
+ quiz('Un Adolescente di Rango Principiante: quanti punti Attributo distribuisce in tutto?',['2','4','6','10'],1,'2 dall’età + 2 dal Rango = 4 punti, che si aggiungono all’1 di partenza di ogni Attributo. Lo stesso vale per gli Attributi Sociali.'),
+ {t:'trainer'},
+ num(()=>`Gli umani hanno 4 PS Base e ogni punto di Vitalità aggiunge 1 PS. Con Vitalità ${val(TR(),'Vitalità')}, quanti Punti Salute ha ${esc(TR().name)}?`,()=>4+val(TR(),'Vitalità'),()=>`4 PS Base + ${val(TR(),'Vitalità')} di Vitalità = ${4+val(TR(),'Vitalità')} PS.`),
+ num(()=>`E i Punti Volontà? Ricorda: Percezione + 3, e ${esc(TR().name)} ha Percezione ${val(TR(),'Percezione')}.`,()=>3+val(TR(),'Percezione'),()=>`${val(TR(),'Percezione')} + 3 = ${3+val(TR(),'Percezione')} PV.`),
+ say(()=>`<p>Il <b>Rango</b> misura la crescita. Gli Allenatori salgono di Rango completando dei <b>Traguardi</b> scelti con il Master; i Pokémon invece si allenano e spendono Punti Allenamento.</p>`+bars([['Iniziale',1,'limite 1 · 1 bersaglio'],['Principiante',2,'limite 2 · 2 bersagli'],['Standard',3,'limite 3 · 3 bersagli'],['Avanzato',4,'limite 4 · 4 bersagli'],['Esperto',5,'limite 5 · 5 bersagli'],['Asso',5,'limite 5 · 6 bersagli'],['Maestro',5,'+2 dadi alle Abilità · 8'],['Campione',5,'come Maestro · 10']],5,'y')+`<p>Traguardi suggeriti per diventare Standard: far evolvere un Pokémon, vincere la prima Medaglia, aumentare Lealtà o Felicità di un Pokémon. Si parte con 2000 Pokédollari, Pozioni e uno zaino.</p>`),
+ quiz('Il tuo Allenatore è Principiante e cattura un Pokémon di Rango Standard. Come si comporta in lotta?',['Obbedisce sempre','Scarsa obbedienza: a inizio round tira Lealtà e obbedisce solo con 3 successi','Disobbedienza estrema: non segue nessun ordine','Diventa subito di Rango Principiante'],1,'Un Rango sopra di te = Scarsa obbedienza: a inizio round tira la Lealtà e obbedisce per quel round solo con 3+ successi, altrimenti agisce secondo Natura e specie; in allenamento guadagna metà Punti Allenamento. Due o più Ranghi sopra = Disobbedienza estrema.'),
+ say(()=>`<p><b>Riassunto</b></p><ul><li>Età e Rango danno i punti; un nuovo Allenatore è di solito un Adolescente Principiante: +4 Attributi, +4 Sociali, 10 Abilità (massimo 2 l’una).</li><li>PS = 4 + Vitalità; PV = Percezione + 3.</li><li>Si sale di Rango con i Traguardi; i Pokémon più forti di te non ti obbediscono del tutto.</li><li>La Natura dell’Allenatore non cambia: interpretarla ti fa guadagnare PV.</li></ul>`)
+]});
+
+/* 3. Pokémon */
+L.push({id:'compagno',title:'Il tuo compagno',sub:'Attributi, Abilità, mosse, difese',steps:[
+ say(()=>`<p>È il momento di scegliere il tuo Pokémon iniziale. Ha <b>lo stesso Rango del suo Allenatore</b> e i suoi dati si copiano dalla voce del Pokédex: Attributi iniziali con i loro limiti, PS Base, Abilità e mosse per Rango.</p><p>Fuori dalla lotta i Pokémon li interpreto io, secondo specie e Natura; tu li comandi in battaglia tirando con la loro scheda. Un Pokémon iniziale parte con <b>Felicità 2 e Lealtà 2</b>.</p>`),
+ {t:'starter'},
+ say(()=>`<p>Anche i Pokémon hanno <b>Attributi</b> e <b>Abilità</b>, con lo stesso significato: come è fatto e cosa ha imparato. Ci sono però tre differenze.</p><ul><li><b>Hanno un Attributo in più, lo Speciale:</b> è la potenza dell’energia del loro Tipo.</li><li><b>Ogni specie parte da valori suoi e ha limiti suoi.</b> Il valore iniziale dice com’è oggi, il <b>limite</b> dove può arrivare. Alcuni superano il 5 degli umani, e l’evoluzione alza i limiti.</li><li><b>Gli Attributi Sociali</b> partono da 1 e arrivano a 5, come per gli umani.</li></ul>`),
+ {t:'attr',who:'M',keys:()=>['Forza','Destrezza','Vitalità','Speciale','Percezione'],x:()=>`<p>Guarda com’è fatto <b>${MN().nick}</b>. Tocca un Attributo: in verde c’è il suo punteggio.</p>`},
+ say(()=>`<p>Le <b>Abilità</b> di un Pokémon sono dodici. Rispetto all’Allenatore ha <b>Incanalare</b> e <b>Contrasto</b> al posto di Lancio e Armi, e <b>Fascino</b> al posto di Empatia. Sulla sua scheda non ci sono quelle di Conoscenza.</p>${abTab(PSK)}<div class="tip">Da non confondere: lo <b>Speciale</b> dice quanto è <b>forte</b> l’energia, e conta per i danni. <b>Incanalare</b> dice quanto bene il Pokémon la <b>controlla</b>, e conta per colpire.</div>`),
+ quiz('Un Pokémon ha Speciale 5 ma Incanalare 0. Come saranno i suoi attacchi speciali a distanza?',['Precisi ma deboli','Potenti, ma meno facili da mandare a segno','Potenti e precisi','Non può usarli'],1,'Tanta energia e poco controllo: i danni sono alti, ma alla Precisione mancano i dadi di Incanalare e tira solo quelli dell’Attributo.'),
+ say(()=>{const m=MN();return `<p>Ecco come si leggono i numeri della scheda di <b>${m.nick}</b>:</p><ul><li><b>PS</b> = PS Base del Pokédex (${m.hpb}) + Vitalità (${m.a['Vitalità']}) = <b>${hpMax(m)}</b>.</li><li><b>PV</b> = Percezione + 3 = <b>${m.a.Percezione+3}</b>.</li><li><b>Iniziativa</b> = Destrezza + Allerta: decide chi agisce prima.</li><li><b>Difesa e Difesa Speciale</b>: il Master sceglie un’opzione per tutto il gruppo. Opzione 1 (quella che useremo): entrambe valgono quanto la Vitalità. Opzione 2: Difesa = Vitalità, Difesa Speciale = Percezione.</li><li><b>Mosse</b>: al massimo Percezione + 3, scelte tra quelle del suo Rango o inferiori.</li></ul>`}),
+ num(()=>`Qual è il Punteggio di Iniziativa di ${MN().nick}? (Destrezza ${MN().a.Destrezza} + Allerta ${val(MN(),'Allerta')})`,()=>MN().a.Destrezza+val(MN(),'Allerta'),()=>`${MN().a.Destrezza} + ${val(MN(),'Allerta')} = ${MN().a.Destrezza+val(MN(),'Allerta')}. In lotta tirerai 1d6 e lo sommerai a questo numero.`),
+ say(()=>{const m=MN(),mv=MV[m.main];return `<p>Ogni mossa ha <b>Tipo</b>, <b>Categoria</b>, <b>Potenza</b> (da 1 a 10), un <b>tiro di Precisione</b> e una <b>Riserva di Danni</b>. La mossa preferita di ${m.nick}:</p><div class="card"><b>${mv.n}</b> ${ty(mv.type)} · ${catName[mv.cat]} · Potenza ${mv.pow}<br>Precisione: ${mv.acc.join('/')} + ${mv.sk}<br>Danni: ${mv.dmg.join('/')} + ${mv.pow}</div><p style="margin-top:12px"><b>Fisica</b>: danno con la Forza, ridotto dalla Difesa. <b>Speciale</b>: danno con lo Speciale, ridotto dalla Difesa Speciale. <b>Supporto</b>: nessun danno, solo effetti. Quando la precisione dà la scelta (Destrezza/Forza) usi l’Attributo più alto.</p><p>Le <b>Manovre</b> (Schivata, Contrasto, Difendi un alleato…) sono mosse di tipo Neutrale che tutti, anche gli umani, possono usare.</p>`}),
+ num(()=>{const m=MN(),mv=MV[m.main];return `Calcola la Riserva di Precisione di ${mv.n} per ${m.nick}: ${mv.acc.join('/')} + ${mv.sk}.`},()=>{const m=MN();return sum(accParts(m,MV[m.main]))},()=>{const m=MN(),p=accParts(m,MV[m.main]);return `${p[0][0]} ${p[0][1]} + ${p[1][0]} ${p[1][1]} = ${sum(p)} dadi.`}),
+ num(()=>`Quante mosse può conoscere al massimo ${MN().nick}? (Percezione ${MN().a.Percezione})`,()=>MN().a.Percezione+3,()=>`Percezione + 3 = ${MN().a.Percezione+3}. Per impararne altre dovrà dimenticarne qualcuna.`),
+ quiz('Braciere è una mossa Speciale. Quale valore del bersaglio riduce i suoi danni?',['Difesa','Difesa Speciale','Destrezza','Nessuno'],1,'Le mosse Speciali sono frenate dalla Difesa Speciale, quelle Fisiche dalla Difesa.'),
+ say(()=>`<p>Un’ultima cosa: ogni Pokémon ha un’<b>Abilità</b> innata che funziona senza usare mosse. Quella di ${MN().nick} è <b>${MN().ab}</b>: ${MN().abd}</p><p>Le Abilità del Pokémon (nell’Abilidex) non vanno confuse con le Abilità della scheda come Rissa o Atletica.</p>`),
+ say(()=>`<p>Alcune specie hanno <b>più Abilità innate</b>. Le regole:</p><ul><li>In lotta ne funziona <b>una sola</b>: la dichiari al Narratore <b>all’inizio</b> e non puoi più cambiarla. Fuori dalla lotta le usi tutte liberamente.</li><li>I loro bonus agli Attributi <b>si sommano</b> con quelli di mosse e strumenti, ma <b>non con altre Abilità innate</b>, nemmeno di un altro Pokémon.</li><li>Alcune sono sempre attive, altre scattano quando il Pokémon entra in campo, usa una mossa o viene colpito.</li><li>Con l’evoluzione possono cambiare, ma quelle della forma precedente restano disponibili.</li><li>Le <b>Abilità Nascoste</b> non sono nel Pokédex: rare, si ottengono solo d’accordo con il Narratore.</li></ul>`),
+ quiz('Il tuo Pokémon ha due Abilità innate. A metà lotta ti accorgi che l’altra sarebbe più utile. Cosa fai?',['La cambio: è gratis','La cambio spendendo 1 azione','Niente: l’ho scelta all’inizio e vale per tutta la lotta','Le uso entrambe'],2,'In lotta ne vale una sola, dichiarata all’inizio. Per questo conviene pensare prima a chi hai davanti.')
+]});
+
+/* 4. Lotta */
+const ev=()=>MON.evie;
+L.push({id:'lotta',title:'Prima lotta',sub:'Iniziativa, azioni multiple, precisione, danni',steps:[
+ say(()=>`<div class="scene">La tua amica Marta ti sfida a un’amichevole: lei manda in campo <b>Evie</b>, un Eevee. Tu chiami <b>${MN().nick}</b>!</div><p>Ogni lotta segue sempre gli stessi passi:</p>`+bars([['1 Iniziativa',1,'chi agisce prima'],['2 Precisione',2,'l’attacco va a segno?'],['3 Reazione',3,'il bersaglio schiva o contrasta?'],['4 Danni',4,'quanti PS perde'],['5 Risoluzione',5,'effetti aggiuntivi e Abilità'],['6–7 Turni',6,'si alterna e si ripete'],['8 Fine round',7,'effetti di fine round, cambi']],7)+`<p>Un <b>round</b> dura circa un minuto: ogni combattente può fare <b>fino a 5 azioni</b>, a turni alterni, e ogni mossa si usa <b>una sola volta per round</b>.</p>`),
+ {t:'roll',kind:'init',x:()=>`<p><b>Passo 1: Iniziativa.</b> Tira 1d6 e sommalo al Punteggio di Iniziativa di ${MN().nick} (${MN().a.Destrezza+val(MN(),'Allerta')}). Il risultato più alto agisce per primo.</p>`,pool:()=>[['Dado',1]],need:()=>null,
+  set:(r)=>{const e=R(1)[0];S.v.init={p:r.dice[0]+MN().a.Destrezza+val(MN(),'Allerta'),e:e+ev().a.Destrezza+val(ev(),'Allerta'),ed:e}},
+  after:()=>{const i=S.v.init;return `<p>${MN().nick}: <b>${i.p}</b>. Evie: ${i.ed} + 5 = <b>${i.e}</b>.</p>`+(i.p>=i.e?`<p>Tocchi tu per primo! (In caso di pareggio vince chi ha il Punteggio di Iniziativa più alto.)</p>`:`<p>Evie è più veloce… ma Marta le dice di <b>trattenere l’azione</b>: vuole vedere cosa fai. Trattenere significa saltare il turno aspettando il momento giusto. Tocca a te.</p>`)}},
+ say(()=>`<p><b>Passo 2: Precisione.</b> Ogni tiro di Precisione consuma un’azione, e più azioni fai nello stesso round più successi servono:</p>`+bars([['1ª azione',1,'1 successo'],['2ª azione',2,'2 successi'],['3ª azione',3,'3 successi'],['4ª azione',4,'4 successi'],['5ª azione',5,'5 successi']],5)+`<p>Non sei obbligato a usare tutte e 5 le azioni: spesso la tua riserva non basta. Scegliere l’ordine giusto è metà della strategia.</p>`),
+ quiz('Hai tre mosse con riserve di 2, 4 e 6 dadi e vuoi usarle tutte in questo round. In che ordine conviene usarle?',['6, 4, 2','2, 4, 6','4, 2, 6','È indifferente'],1,'La difficoltà sale a 1, 2 e 3 successi: la riserva più piccola va dove serve meno, la più grande dove serve di più. Il manuale mostra proprio questo esempio con Danzaspada, Braciere e Graffio.'),
+ {t:'roll',x:()=>{const mv=MV[MN().main];return `<p>Ordina: <i>“${MN().nick}, usa ${mv.n}!”</i> È la tua <b>1ª azione</b>, quindi basta <b>1 successo</b>.</p>`},pool:()=>accParts(MN(),MV[MN().main]),need:()=>1,set:(r)=>{S.v.acc={s:r.succ,n:1}},
+  after:(r)=>r.ok?`<p>Va a segno con ${r.succ} successi!`+(r.succ>=4?` Sono almeno 3 in più del richiesto: <b>Brutto Colpo</b>! Vedremo tra poco cosa comporta.`:'')+`</p>`:`<p>Mancato: l’azione è consumata comunque. Riprova con la 2ª azione (ma ogni mossa vale una volta per round: qui fingiamo che ${MN().nick} usi un’altra mossa simile).</p>`},
+ {t:'roll',skip:()=>S.v.acc&&S.v.acc.s>=1,x:()=>`<p><b>2ª azione</b>: ora servono <b>2 successi</b>.</p>`,pool:()=>accParts(MN(),MV[MN().main]),need:()=>2,set:(r)=>{S.v.acc=r.ok?{s:r.succ,n:2}:{s:2,n:2,forced:1}},
+  after:(r)=>r.ok?`<p>Stavolta colpisci!</p>`:`<p>Doppio errore: capita anche ai campioni. Per non bloccare la lezione, il Master ti concede il colpo con il minimo indispensabile (2 successi).</p>`},
+ {t:'roll',who:'m',x:()=>`<p><b>Passo 3: Reazione.</b> Marta urla: <i>“Evie, schiva!”</i> La Schivata tira Destrezza + Evasione e deve <b>eguagliare o superare</b> i tuoi ${S.v.acc.s} successi. Non segue la tabella delle azioni multiple, ma consuma comunque un’azione di Evie.</p>`,pool:()=>[['Destrezza',3],['Evasione',1]],need:()=>S.v.acc.s,set:(r)=>{S.v.dodge=r.ok},
+  after:(r)=>r.ok?`<p>Evie balza di lato: nessun danno e nessun effetto. Per imparare il calcolo dei danni il Master ti fa comunque proseguire <b>come se il colpo fosse arrivato</b>.</p>`:`<p>Evie non fa in tempo: il colpo arriva!</p>`},
+ num(()=>{const m=MN(),mv=MV[m.main],a=S.v.acc,br=a.s>=a.n+3,d=mv.cat==='fis'?'Difesa':'Difesa Speciale';return `<b>Passo 4: Danni.</b> Riserva di Danni = ${mv.dmg[0]} (${val(m,best(m,mv.dmg))}) + Potenza (${mv.pow}) + 1 dado di <b>STAB</b> se la mossa è del Tipo del Pokémon${br?' + 2 dadi di <b>Brutto Colpo</b>':''} − ${d} di Evie (3). Quanti dadi tiri?`},()=>dmgPool(MN(),ev(),MV[MN().main],S.v.acc.s,S.v.acc.n).pool,()=>{const d=dmgPool(MN(),ev(),MV[MN().main],S.v.acc.s,S.v.acc.n);return d.parts.map(p=>p[0]+' '+(p[1]>=0?'+'+p[1]:p[1])).join(', ')+' = '+d.pool+' dadi. Lo STAB (Bonus per Attacchi dello Stesso Tipo) aggiunge 1 dado quando il Tipo della mossa coincide con quello del Pokémon.'}),
+ {t:'roll',kind:'dmg',x:()=>`<p>Tira i dadi di danno: <b>ogni successo è 1 danno</b>. Anche con zero successi infliggi comunque 1 danno.</p>`,pool:()=>dmgPool(MN(),ev(),MV[MN().main],S.v.acc.s,S.v.acc.n).parts,poolAdj:()=>dmgPool(MN(),ev(),MV[MN().main],S.v.acc.s,S.v.acc.n).pool,need:()=>null,
+  set:(r)=>{const t=tmod(MV[MN().main].type,ev().types);S.v.dmg=finalDmg(r.succ,t)},
+  after:()=>{const hp=hpMax(ev()),left=Math.max(0,hp-S.v.dmg);return `<p>Evie subisce <b>${S.v.dmg} danni</b>: ha ${left}/${hp} PS.`+(left===0?' È svenuta!':left<=Math.floor(hp/2)?' Ora è sotto metà PS: soffre la <b>Penalità da Dolore</b> (−1 successo ai suoi tiri). Ne parleremo nella lezione 7.':'')+`</p>`}},
+ say(()=>`<p>Regole sui danni da ricordare:</p><ul><li><b>Brutto Colpo</b>: con almeno 3 successi oltre il richiesto alla Precisione aggiungi 2 dadi ai danni (le mosse a Critico Elevato ne chiedono solo 2 in più).</li><li>Le difese non possono portare la riserva sotto 1 dado: <b>tiri sempre almeno 1 dado</b>. Per esempio Forza 2 + Potenza 2 contro Difesa 6 farebbe −2, ma tiri comunque 1 dado.</li><li>Anche i <b>Tipi</b> cambiano i danni (il bonus “Super efficace”): lo vedremo nella lezione 5, Tipi ed efficacia.</li><li>Il <b>Danno Fisso</b> non si tira: infligge il valore indicato e ignora le difese.</li><li>Ogni 8 ore di gioco si guarisce da soli 1 danno.</li></ul>`),
+ {t:'roll',who:'m',kind:'dmg',x:()=>`<p><b>Passi 6–7: il turno passa.</b> Ora tocca a Evie: <i>“Evie, Azione!”</i> Marta tira la precisione (Forza/Destrezza + Atletica) e va a segno. Qui ${MN().nick} incassa: le reazioni le impari nella lezione 6. Il Master tira i danni: Forza 2 + Potenza 2 + STAB 1 + <b>Adattabilità</b> 1 (l’Abilità di Evie) − Difesa di ${MN().nick} (${MN().a['Vitalità']}).</p>`,pool:()=>[['Forza',2],['Potenza',2],['STAB',1],['Adattabilità',1],['Difesa',-MN().a['Vitalità']]],poolAdj:()=>Math.max(1,6-MN().a['Vitalità']),need:()=>null,
+  set:(r)=>{const d=finalDmg(r.succ,tmod('Normale',MN().types));S.hp=Math.max(0,hpMax(MN())-d);S.v.edmg=d;S.v.stat=MN().ab==='Statico'?R(3):null},
+  after:()=>`<p>${MN().nick} perde <b>${S.v.edmg} PS</b> (${S.hp}/${hpMax(MN())}).</p>`+(S.v.stat?`<p><b>Passo 5, la Risoluzione:</b> Azione è una mossa fisica da mischia, quindi scatta <b>Statico</b>! 3 Dadi Opportunità: ${S.v.stat.join(', ')}. `+(S.v.stat.includes(6)?'È uscito un 6: <b>Evie è Paralizzata</b> (−2 Destrezza)!':'Nessun 6: niente paralisi stavolta.')+`</p>`:'')},
+ say(()=>`<p><b>Passo 8: Fine del round.</b> Quando tutti hanno finito le azioni (o le trattengono), si applicano gli effetti di fine round (scottature, veleno, meteo) ed è il momento migliore per cambiare Pokémon. Poi un nuovo round azzera il contatore delle azioni.</p><p>Marta alza la mano: <i>“Basta così, bella lotta!”</i> Hai visto il ciclo completo. Nell’Arena finale lo giocherai tutto da solo.</p>`)
+]});
+
+/* 5. Tipi */
+L.push({id:'tipi',title:'Tipi ed efficacia',sub:'Debolezze, resistenze, immunità',steps:[
+ say(()=>`<p>Il Tipo dell’energia usata dalla mossa decide se il bersaglio è debole o resistente. In Pokérole i moltiplicatori dei videogiochi diventano <b>danni in più o in meno</b>, applicati al totale:</p>`+bars([['Estremamente efficace',5,'+2 danni (entrambi i Tipi deboli)'],['Super efficace',4,'+1 danno'],['Neutrale',3,'nessuna modifica'],['Non molto efficace',2,'−1 danno'],['Quasi per niente',1,'−2 danni (entrambi resistono)']],5)+`<p>Con l’<b>Immunità</b> le mosse Fisiche e Speciali di quel Tipo non fanno danni, ma gli effetti delle mosse di Supporto possono colpire lo stesso.</p>`),
+ {t:'types'},
+ quiz('È apparso un Larvitar selvatico (Roccia/Terra)! Chi mandi in campo?',['Skorupi (Coleottero/Veleno)','Swirlix (Folletto)','Pikachu (Elettro)','Lotad (Acqua/Erba)'],3,'Lotad! Erba resiste alla Terra e le sue mosse Acqua ed Erba sono Estremamente efficaci contro Roccia/Terra. Pikachu sarebbe la scelta peggiore: Larvitar è immune all’Elettro. È l’esempio del manuale.'),
+ quiz('Tuonoshock colpisce un Geodude (Roccia/Terra). Cosa succede?',['+2 danni','Danno neutrale','Nessun danno: immunità','−1 danno'],2,'La Terra è immune all’Elettro: anche se l’altro Tipo fosse debole, l’immunità azzera il danno.'),
+ quiz('Braciere colpisce uno Squirtle e il tiro di danno fa 2 successi. Quanti danni subisce?',['3','2','1','0'],2,'Fuoco su Acqua è Non molto efficace: 2 − 1 = 1 danno.'),
+ say(()=>`<p>Vediamo bene <b>quando</b> si applica il bonus. Super efficace non aggiunge dadi: aggiunge <b>danni al totale, dopo il tiro</b>, e solo se il tiro dei danni ha dato <b>almeno 1 successo</b>.</p><p>Esempio: Pistolacqua contro Charmander (Super efficace, +1).</p><table class="stack"><thead><tr><th>Successi</th><th>Calcolo</th><th>Danni</th></tr></thead><tbody><tr><td>0</td><td>minimo garantito, niente bonus</td><td><b>1</b></td></tr><tr><td>1</td><td>1 + 1</td><td><b>2</b></td></tr><tr><td>3</td><td>3 + 1</td><td><b>4</b></td></tr></tbody></table><p>Se il bersaglio <b>resiste</b>, invece, togli 1 o 2 danni dal totale: così si può arrivare anche a <b>0</b>.</p><p><b>Da non confondere:</b> STAB (+1) e Brutto Colpo (+2) aggiungono <b>dadi</b>, quindi li conti <b>prima</b> di tirare.</p>`),
+ quiz('La Difesa del bersaglio è altissima: tiri un solo dado di danno con una mossa Super efficace (+1) ed esce 2. Quanti danni infliggi?',['0','1','2','3'],1,'Il 2 è un fallimento: zero successi, quindi niente bonus. Resta il minimo garantito di 1 danno. Con 4, 5 o 6 avresti fatto 1 + 1 = 2 danni.'),
+ say(()=>`<p>Ricorda anche lo <b>STAB</b>: una mossa del tuo stesso Tipo aggiunge 1 dado ai danni. Un Pokémon ben scelto sfrutta entrambe le cose: STAB in attacco e resistenze in difesa. Conoscere i Tipi ti aiuta a vincere già prima che la lotta inizi.</p>`)
+]});
+
+/* 6. Reazioni */
+L.push({id:'reazioni',title:'Schivare o contrastare',sub:'Reazioni, reazioni tardive, ripari',steps:[
+ say(()=>`<p>Le <b>Reazioni</b> sono azioni fulminee fatte nel turno di qualcun altro. Ce ne sono due famiglie:</p><ul><li><b>Reazione</b>: si risolve <b>prima</b> che l’azione nemica vada a segno. Si dichiara dopo il tiro di Precisione dell’avversario e prima dei danni.</li><li><b>Reazione Tardiva</b>: si risolve <b>dopo</b> l’azione nemica, prima che il turno finisca.</li></ul><p>Ogni Pokémon può usarne <b>una per turno</b> e ognuna <b>consuma una delle sue 5 azioni</b> del round. Di solito reagiscono solo i coinvolti: chi attacca e chi è bersagliato. Gli alleati possono intervenire solo con mosse di Supporto (Altruismo, Difendi un alleato…).</p>`),
+ say(()=>`<p>Le due reazioni base, disponibili a tutti:</p><ul><li><b>Schivata</b>: Destrezza + Evasione. Se eguagli o superi i successi di Precisione del nemico eviti danni ed effetti.</li><li><b>Contrasto</b>: usi una tua mossa Fisica o Speciale per scontrarti con l’attacco; tiri Forza (o Speciale, secondo la categoria della tua mossa) + Contrasto. Se riesci, <b>entrambi subite 1 danno</b>, modificato dai Tipi. La mossa usata conta come usata nel round e i suoi effetti aggiuntivi non si attivano.</li></ul><p>Schivata e Contrasto <b>non seguono la tabella delle azioni multiple</b>: valgono anche alla 5ª azione. Non si possono schivare le mosse che usano Attributi Sociali in Precisione, quelle Inevitabili e quelle che bersagliano il campo. Non si possono contrastare quelle Sociali, di Supporto, a Danno Fisso, le Manovre e le mosse sul campo.</p>`),
+ {t:'react'},
+ quiz('Un Rattata usa Colpocoda (Precisione: Grazia + Esibire) contro di te. Puoi schivarla?',['Sì, come ogni mossa','No: usa un Attributo Sociale','Solo con un Contrasto','Solo se hai più Iniziativa'],1,'Le mosse con Attributi Sociali nella Precisione non si possono né schivare né contrastare: sono una provocazione, non un colpo.'),
+ say(()=>`<p>Quando più reazioni si incrociano conta il loro <b>numero</b> (da 1 a 6, scritto nella mossa). Le Reazioni con numero più alto si risolvono <b>prima</b>; le Reazioni Tardive con numero più alto si risolvono <b>dopo</b>.</p>`+bars([['Reazione 6',6,'Schivata, Contrasto, Fintoattacco'],['Reazione 5',5,'Protezione, Altruismo'],['Reazione 1',1,'Attacco Rapido'],['Azione',3,'danni ed effetti'],['Tardiva 1',1,'Fintoattacco, Ribaltiro'],['Tardiva 5',5,'Contrattacco'],['Tardiva 6',6,'Boato, Turbine']],6)+`<p>A una Reazione si risponde solo con una Reazione di numero più alto (o con una Tardiva). A pari numero passa chi ha più Iniziativa, ma Schivata e Contrasto possono usarli tutti insieme.</p>`),
+ quiz('Pikachu usa Tuonoshock; Eevee reagisce con Attacco Rapido (Reazione 1); Pikachu risponde con Fintoattacco (Reazione 6). In che ordine si risolvono?',['Tuonoshock, Attacco Rapido, Fintoattacco','Attacco Rapido, Fintoattacco, Tuonoshock','Fintoattacco, Attacco Rapido, Tuonoshock','Tutto insieme'],2,'Le Reazioni si risolvono prima dell’azione principale, dal numero più alto: Fintoattacco (6), poi Attacco Rapido (1), infine Tuonoshock.'),
+ quiz('Puoi rispondere a una Reazione Tardiva con una Reazione normale?',['Sì, sempre','No: solo con un’altra Reazione Tardiva di numero più alto','Sì, se costa 2 azioni','Solo gli alleati'],1,'Quando arriva una Tardiva il tempo delle Reazioni è finito. Per questo le Tardive sono rischiose ma insidiose: si possono controbattere solo con una Tardiva di numero più alto.'),
+ say(()=>`<p>Altre difese utili:</p>`+bars([['Riparo 1/4',1,'+1 Dif/Dif. Sp.'],['Riparo 1/2',2,'+2 Dif/Dif. Sp.'],['Riparo 3/4',3,'+3 Dif/Dif. Sp.'],['Riparo completo',4,'nessun danno finché regge']],4,'y')+`<ul><li><b>Difendi un alleato</b> (Reazione 1): diventi tu il bersaglio. I Pokémon con Lealtà 2 o meno non la eseguono.</li><li><b>Mosse Scudo</b> (Protezione…): una sola per round; usarle in round consecutivi dà Bassa Precisione 2 cumulativa.</li><li><b>Trattenere un’azione</b>: salti il turno e aspetti. Se entrambe le parti trattengono, il round finisce.</li></ul>`)
+]});
+
+/* 7. Dolore e cure */
+L.push({id:'dolore',title:'Ferite, dolore e cure',sub:'Penalità da Dolore, svenire, Pozioni',steps:[
+ say(()=>`<p>Le ferite fanno male, e il dolore peggiora le prestazioni: è la <b>Penalità da Dolore</b>, che toglie successi ai tuoi tiri.</p>`+bars([['PS sopra metà',0.3,'nessuna penalità'],['Metà PS o meno',1,'−1 successo'],['1 PS rimasto',3,'−3 successi']],3)+`<p>La metà si arrotonda per difetto. Colpisce i tiri di Precisione, Danni, Attributi Sociali, Forza, Destrezza, Speciale e Percezione; non quelli di Vitalità e Volontà. Con 1 PV ignori 1 successo tolto per il resto della scena (fino a 3 PV). Sparisce appena curi abbastanza PS.</p>`),
+ num('Un Pokémon con 6 PS massimi ne ha ancora 3. Quanti successi perde su ogni tiro di Precisione?',()=>1,()=>'Metà di 6 è 3: con 3 PS o meno la penalità è −1 successo.'),
+ num('E se gli resta 1 solo PS?',()=>3,()=>'Con 1 PS la penalità è −3 successi: tutto è offuscato. Per ignorarla tutta servirebbero 3 PV.'),
+ say(()=>`<p>A <b>0 PS si sviene</b>: per circa 8 ore, poi si guarisce 1 danno e si riprende conoscenza (un Revitalizzante lo fa in pochi secondi). Il danno si ferma a 0 anche se il colpo era più forte.</p><p>Far combattere spesso un Pokémon fino allo svenimento <b>riduce Felicità e Lealtà</b>. E un Allenatore svenuto ha bisogno di altri umani: i Pokémon non sanno applicare medicine.</p><p><i>Regola opzionale:</i> con i Danni Letali, i colpi su chi è già svenuto diventano letali e possono uccidere. Si sceglie al tavolo; nelle lotte ufficiali è vietato.</p>`),
+ say(()=>`<p>Per curarsi in lotta:</p><ul><li><b>Strumenti curativi</b>: ogni dose di Pozione cura 1 danno. L’Allenatore spende 1 azione e tira <b>Acume + Medicina</b>; se resta nell’Area Allenatore, il Pokémon spende 1 azione per avvicinarsi.</li><li><b>Strumenti tenuti</b> come Bacche o Avanzi: il Pokémon li usa senza spendere azioni.</li><li><b>Mosse di cura</b>: costano 1 PV quando vanno a segno.</li></ul><p>In lotta si recuperano <b>al massimo 3 PS per round</b> (tranne Cura Completa, Pozione Max e Ricarica Totale). Fuori dalla lotta il Centro Pokémon cura gratis.</p>`),
+ {t:'roll',x:()=>`<div class="scene">${MN().nick} è ferito (${hurt()}/${hpMax(MN())} PS). Si avvicina a te e gli spruzzi una Pozione da 2 dosi.</div><p>${esc(TR().name)} tira Acume + Medicina. È la sua 1ª azione del round: basta <b>1 successo</b>.</p>`,pool:()=>[['Acume',val(TR(),'Acume')],['Medicina',val(TR(),'Medicina')]],need:()=>1,
+  set:(r)=>{const h0=hurt();S.hp=h0;if(r.ok){S.v.heal=Math.min(2,hpMax(MN())-h0);S.hp=h0+S.v.heal}},
+  after:(r)=>r.ok?`<p>Cura riuscita: +${S.v.heal} PS. ${MN().nick} ora ha ${monHp()}/${hpMax(MN())} PS.</p>`:`<p>Le mani ti tremano e la Pozione finisce a terra. Un Allenatore con Medicina alta è prezioso per il gruppo!</p>`},
+ quiz('In questo round hai già curato 3 PS al tuo Pokémon. Usi un’altra Pozione?',['Sì, cura normalmente','Sì, ma cura la metà','No: non avrebbe effetto e la sprecheresti','Solo se spendi 1 PV'],2,'Il limite è 3 PS per round: oltre, la cura semplicemente non ha effetto. Aspetta il prossimo round.'),
+ say(()=>`<p>Cosa può fare l’Allenatore durante la lotta (anche lui ha 5 azioni):</p><ul><li><b>Dare ordini</b>: gratis dall’Area Allenatore o da un riparo completo; 1 azione se è sceso in campo.</li><li><b>Cambiare Pokémon</b>: fino a 2 per round gratis dall’area. Chi entra a metà round è disorientato e agisce dal round dopo: meglio cambiare a fine round.</li><li><b>Cercare riparo</b>: Percezione + Allerta.</li><li><b>Entrare in campo</b>: tira Iniziativa, ha un turno e può usare Manovre, ma rischia di farsi male. Vietato nelle lotte ufficiali.</li><li><b>Fuggire</b>: a fine round richiami tutti e tiri Destrezza + Atletica contro l’avversario.</li><li>Comandare 3+ Pokémon insieme: ognuno tira Percezione e deve fare tanti successi quanti sono i Pokémon comandati.</li></ul>`)
+]});
+
+/* 8. Stati e meteo */
+L.push({id:'stati',title:'Stati e meteo',sub:'Dadi Opportunità, problemi di stato, meteo',steps:[
+ say(()=>`<p>Molti effetti aggiuntivi dipendono dai <b>Dadi Opportunità</b>: non contano i successi, basta che <b>almeno un dado mostri 6</b>. Più dadi, più probabilità.</p>`+bars([['1 dado',17,'circa 17%'],['2 dadi',31,'circa 31%'],['3 dadi',42,'circa 42%'],['5 dadi',60,'circa 60%']],100,'y')+`<p>Braciere tira 1 dado per bruciare; Morso ne tira 3 per far tentennare; Statico ne tira 3 per paralizzare.</p>`),
+ {t:'roll',kind:'opp',x:()=>`<p>Braciere è andato a segno: tira <b>1 Dado Opportunità</b> per infliggere Bruciatura di 1° grado.</p>`,pool:()=>[['Dadi Opportunità',1]],need:()=>null,after:(r)=>r.hit?`<p>Un 6! Il bersaglio è <b>bruciato</b>: 1 danno subito e 1 a fine di ogni round.</p>`:`<p>Niente 6: nessuna scottatura. Con 1 solo dado succede raramente.</p>`},
+ {t:'roll',kind:'opp',x:()=>`<p>Ora Morso: <b>3 Dadi Opportunità</b> per far tentennare.</p>`,pool:()=>[['Dadi Opportunità',3]],need:()=>null,after:(r)=>r.hit?`<p>Almeno un 6: il bersaglio <b>tentenna</b>, perde la prossima azione e non può reagire fino al suo turno.</p>`:`<p>Nessun 6 su tre dadi: sfortuna!</p>`},
+ say(()=>`<div class="scroll"><table class="stack"><thead><tr><th>Stato</th><th>Effetto</th><th>Immuni</th></tr></thead><tbody>
+<tr><td>Bruciatura 1°/2°/3°</td><td>1 danno, 2 o 3 letali all’inizio e a ogni fine round; si cura con Destrezza + Atletica (4/6/8 successi sommati)</td><td>Fuoco</td></tr>
+<tr><td>Avvelenamento</td><td>2 danni all’inizio e a ogni fine round; dura 8 ore</td><td>Veleno, Acciaio</td></tr>
+<tr><td>Intossicazione</td><td>2 danni letali, +1 ogni round</td><td>Veleno, Acciaio</td></tr>
+<tr><td>Paralisi</td><td>−2 Destrezza; dura 12 ore</td><td>Elettro</td></tr>
+<tr><td>Sonno</td><td>Nessuna azione; a ogni turno tira Percezione, ti svegli con 5 successi sommati</td><td>—</td></tr>
+<tr><td>Congelamento</td><td>Chiuso in un blocco di ghiaccio (5 PS, difese 2) da rompere</td><td>Ghiaccio</td></tr>
+<tr><td>Confusione</td><td>−1/−2/−3 successi secondo il Rango; se fallisci subisci 1 danno; Percezione con 2 successi per agire</td><td>—</td></tr>
+<tr><td>Tentennamento</td><td>Perde l’azione successiva, niente reazioni fino al suo turno</td><td>—</td></tr>
+<tr><td>Infatuazione</td><td>Si trattiene contro chi ama; servono 3 successi di Lealtà/Percezione per colpire a pieno</td><td>—</td></tr>
+<tr><td>Inibizione</td><td>Non può usare una mossa specifica</td><td>—</td></tr></tbody></table></div><p class="note">Gli stati si accumulano. Per i danni letali serve la regola opzionale.</p>`),
+ quiz('Un Tuonoshock tira un 6 sul Dado Opportunità contro un Pikachu. Che succede?',['Pikachu è paralizzato','Niente: il Tipo Elettro è immune alla Paralisi','Pikachu perde 2 PS','Si ritira il dado'],1,'I Pokémon Elettro sono immuni alla Paralisi, i Fuoco alla Bruciatura, i Veleno e Acciaio al Veleno, i Ghiaccio al Congelamento.'),
+ say(()=>`<p>Il <b>meteo</b> cambia la lotta:</p><ul><li><b>Sole cocente</b>: mosse Fuoco +1 dado di danno, mosse Acqua −1 danno, niente Congelamento.</li><li><b>Pioggia</b>: mosse Acqua +1 dado, mosse Fuoco −1 danno, niente bruciature di 2° e 3° grado.</li><li><b>Tempesta di sabbia</b>: 1 danno a fine round a chi non è Roccia, Terra o Acciaio; +1 Dif. Sp. ai Roccia.</li><li><b>Neve</b>: mosse Ghiaccio +1 dado, +1 Difesa ai Ghiaccio, +1 Dado Opportunità per congelare.</li><li><b>Bufera</b>: 1 danno a fine round a chi non è Ghiaccio.</li><li>Meteo estremi (Desertico, Temporale, Vento misterioso) danno +2 dadi e bloccano gli altri meteo.</li></ul><p>Se due mosse cambiano il meteo vince l’ultima; se sono due Abilità, si tira la Volontà.</p>`),
+ quiz('Sta piovendo e Braciere colpisce con 3 successi su un bersaglio neutrale. Quanti danni?',['4','3','2','0'],2,'La Pioggia riduce di 1 il danno totale delle mosse Fuoco: 3 − 1 = 2.'),
+ say(()=>`<p><b>Aumenti e riduzioni</b> degli Attributi: quelli che vengono da mosse e strumenti <b>non si sommano</b>, vale solo il più alto; si sommano invece con quelli delle Abilità. Una riduzione non porta mai un valore sotto 1, un aumento non lo porta sopra 10. Durano per l’intera scena o finché il Pokémon non viene richiamato.</p>`),
+ quiz('Shellder ha Difesa 5. Usa Ritirata (+1 Difesa) e poi Ferroscudo (+2 Difesa). Quanto vale la sua Difesa?',['8','7','6','5'],1,'Gli aumenti da mosse non si sommano: resta il più alto, +2. Difesa 5 + 2 = 7.')
+]});
+
+/* 9. Cattura */
+const pg=()=>MON.pidgey;
+L.push({id:'cattura',title:'Catturare un Pokémon',sub:'Rango, indebolire, lancio e sigillo',steps:[
+ say(()=>`<p>Più un Pokémon è forte, più è difficile da catturare. Il suo <b>Rango</b> dice quanti successi servono al tiro di cattura:</p>`+bars([['Iniziale',3],['Principiante',4],['Standard',6],['Avanzato',8],['Esperto',9],['Asso',10]],10)+`<p>Il sigillo della sfera tira dadi propri: <b>Poké Ball 4 dadi, Mega Ball 6, Ultra Ball 8</b>.</p>`),
+ quiz('Quanti successi servono per catturare uno Starly di Rango Standard?',['4','5','6','8'],2,'Rango Standard: 6 successi. Con una sola Poké Ball da 4 dadi è impossibile senza prima indebolirlo.'),
+ say(()=>`<p>Per questo prima si <b>indebolisce</b> il Pokémon in lotta, ottenendo successi bonus che si sommano:</p>`+bars([['A metà PS',1,'+1 successo'],['Con 1 PS',2,'+2 successi'],['Ogni problema di stato',1,'+1 ciascuno']],2,'y')+`<p>Attenzione: se il Pokémon <b>sviene</b> perdi tutti i bonus e, anche se lo catturi, la sua Felicità e Lealtà diventano 0. Ordina al tuo Pokémon di <b>trattenersi</b>: infligge metà danno e puoi rinunciare agli effetti aggiuntivi.</p>`),
+ num('Un Pidgey selvatico ha 2 PS su 4 ed è paralizzato. Quanti successi bonus hai?',()=>2,()=>'+1 per essere a metà PS e +1 per la Paralisi = 2 successi bonus.'),
+ {t:'roll',x:()=>`<div class="scene">Dopo uno scambio di colpi, il Pidgey selvatico (Rango Iniziale) è a metà PS e paralizzato. Prendi la Poké Ball dalla cintura…</div><p><b>Lancio</b>: ${esc(TR().name)} tira Destrezza/Forza + Lancio. È la sua 1ª azione: <b>1 successo</b>. (Il selvatico potrebbe anche provare a schivare!)</p>`,pool:()=>{const t=TR(),a=best(t,['Destrezza','Forza']);return[[a,val(t,a)],['Lancio',val(t,'Lancio')]]},need:()=>1,set:(r)=>{S.v.thr=r.ok},
+  after:(r)=>r.ok?`<p>Centro! La sfera si apre e il Pidgey diventa un lampo rosso.</p>`:`<p>La sfera rimbalza a terra. La recupererai a fine scena: riprova con la 2ª azione.</p>`},
+ {t:'roll',skip:()=>S.v.thr,x:()=>`<p><b>2ª azione</b>: ora il lancio richiede <b>2 successi</b>.</p>`,pool:()=>{const t=TR(),a=best(t,['Destrezza','Forza']);return[[a,val(t,a)],['Lancio',val(t,'Lancio')]]},need:()=>2,set:(r)=>{S.v.thr=true;S.v.thrf=!r.ok},
+  after:(r)=>r.ok?`<p>Stavolta lo prendi in pieno!</p>`:`<p>Mancato di nuovo… Il Master è generoso: il Pidgey, paralizzato, non riesce a evitare la terza sfera. Si passa al sigillo.</p>`},
+ {t:'roll',kind:'seal',x:()=>`<p><b>Sigillo</b>: la Poké Ball tira <b>4 dadi</b>, più <b>2 successi bonus</b> per l’indebolimento. Servono <b>3 successi</b> (Rango Iniziale).</p>`,pool:()=>[['Poké Ball',4]],bonus:()=>2,need:()=>3,
+  after:(r)=>r.ok?`<p>Click! <b>Pidgey catturato!</b> Compila la sua scheda: un Pokémon appena catturato ha <b>Felicità 2 e Lealtà 1</b>; Attributi e mosse li decide il Master.</p>`:r.crit?`<p>La sfera si spacca: fallimento critico, la Poké Ball è inutilizzabile.</p>`:`<p>Il Pidgey si libera! Indebolirlo ancora (1 PS = +2) renderebbe tutto più facile.</p>`},
+ say(()=>`<p>Si può portare con sé fino a <b>6 Pokémon</b>. Altri modi per averne uno:</p><ul><li><b>Scambio</b> al Centro Pokémon: il Pokémon perde 1 Felicità e 1 Lealtà, anche se era tuo in origine.</li><li><b>Adozione</b> da un rifugio: gratis per gli Allenatori registrati.</li><li><b>Acquisto</b> da un allevatore: costoso.</li><li><b>Liberare</b> un Pokémon: solo se lo desidera.</li></ul><p>Conviene catturare Pokémon del tuo Rango o inferiore, per non avere problemi di obbedienza.</p>`)
+]});
+
+/* 10. Allenamento */
+L.push({id:'allenamento',title:'Allenamento e crescita',sub:'Punti Allenamento, Rango, evoluzione',steps:[
+ say(()=>`<p>I Pokémon crescono con i <b>Punti Allenamento</b> (PA). Dopo ogni lotta, se hanno partecipato almeno a un round, si sommano:</p>`+bars([['Rango più alto del nemico più forte',0.2,'0'],['Stesso Rango',1],['Un Rango sotto',2],['Due o più Ranghi sotto',3],['Hai vinto',2],['Hai vinto ma il tuo Pokémon è svenuto o ritirato',1],['Hai perso',1],['Due o più nemici',2]],3,'y')),
+ num('Il tuo Pokémon Principiante batte da solo un Rattata Principiante, senza svenire. Quanti PA guadagna?',()=>3,()=>'Stesso Rango = 1, più vittoria = 2: totale 3 PA.'),
+ {t:'train'},
+ say(()=>`<p>Come si spendono i PA? Per <b>salire di Rango</b> (mai oltre il Rango del tuo Allenatore):</p>`+bars([['→ Principiante',5],['→ Standard',15],['→ Avanzato',25],['→ Esperto',30],['→ Asso',35],['→ Maestro',40],['→ Campione',50]],50)+`<p>Per <b>evolversi</b> servono 10 PA (Tempo di evoluzione Rapido), 30 (Medio) o 50 (Lento), oppure una pietra, uno scambio o un momento chiave della storia.</p><p><b>Nuove mosse</b>: gratis quando sali di Rango se hai posti liberi; altrimenti una mossa del Rango attuale costa 2/4/6 PA (stadio base/intermedio/finale) e una di Rango precedente 1/2/3. Con MT o DT costa 5 PA. <b>Superare i Limiti</b> (Felicità + Lealtà ≥ 7) insegna una mossa di Rango superiore; <b>Riallenare</b> ridistribuisce i punti. La Pensione dà fino a 6 PA al giorno ma toglie 1 Lealtà ogni 5 giorni.</p>`),
+ quiz('Quanti PA servono per far passare un Pokémon da Principiante a Standard?',['5','10','15','25'],2,'15 PA. E ricorda: il tuo Allenatore deve essere almeno Standard.'),
+ quiz('Il tuo Pokémon è un Rango sopra di te. Cosa succede in allenamento?',['Niente di diverso','Guadagna metà PA, arrotondati per difetto','Non guadagna PA','Guadagna il doppio'],1,'Con Scarsa obbedienza i PA dell’allenamento si dimezzano; con Disobbedienza estrema non si allena proprio.')
+]});
+
+/* 11. Lotta in Doppio */
+const tab=(h,rows)=>`<div class="scroll"><table class="stack"><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const MT_={base:6,t:[['Zubat A',4],['Zubat B',3],['Zubat C',1]]};
+function multiStep(){const x=sv(),d=x.d||[],n=d.length;
+ const rows=MT_.t.map(([nm,df],i)=>{const tot=MT_.base-df,prev=i?MT_.base-MT_.t[i-1][1]:0,all=d.slice(0,i+1).flat();return i<n?`<div class="le"><b>${nm}, Difesa ${df}</b>: ${i?`tieni i ${prev} ${prev===1?'dado':'dadi'} di prima e ne aggiungi ${tot-prev}`:`6 − ${df} = ${tot} dadi`}${diceH(all)}<div class="res">${cnt(all)} ${cnt(all)===1?'successo':'successi'}: ${Math.max(1,cnt(all))} ${Math.max(1,cnt(all))===1?'danno':'danni'}${cnt(all)?'':' (il minimo garantito)'}</div></div>`:''}).join('');
+ const nx=MT_.t[n],add=n<3?(MT_.base-nx[1])-(n?MT_.base-MT_.t[n-1][1]:0):0;
+ return master(`<p>Prova tu! La tua mossa ha colpito tre Zubat con un solo tiro di Precisione. La Riserva di Danni, prima delle difese, è di <b>6 dadi</b>. Parti da chi ha la Difesa più alta.</p>`,`<div class="card">${n<3?`<button class="btn y" data-a="multi">${n?'Aggiungi':'Tira'} ${add} ${add===1?'dado':'dadi'} per ${nx[0]} (Difesa ${nx[1]})</button>`:'<div class="tip">Fatto: con lo stesso attacco, chi ha meno Difesa non subisce mai meno danni degli altri.</div>'}${rows}</div>`)}
+L.push({id:'doppio',title:'Lotta in Doppio',sub:'Alleati, bersagli multipli, Manovre',steps:[
+ say(()=>`<div class="scene">Dalla grotta escono tre Zubat. Marta ti si affianca con Evie: “Insieme?” ${MN().nick} è già pronto.</div><p>Le regole della lotta restano le stesse, ma ora ci sono più combattenti:</p><ul><li>Ogni Pokémon ha la <b>sua Iniziativa</b> e le <b>sue 5 azioni</b>.</li><li>Tutti quelli dal tuo lato del campo sono <b>alleati</b>, anche i Pokémon degli amici.</li><li>In Doppio ci sono due Allenatori con un Pokémon a testa, oppure uno che ne guida due.</li><li>Nelle lotte ufficiali un Allenatore guida <b>al massimo 2 Pokémon</b> insieme.</li></ul><p>In natura puoi comandarne anche 3 o più, ma nella confusione gli ordini si perdono: ognuno tira <b>Percezione</b> e deve fare tanti successi quanti sono i Pokémon che guidi. Il tiro non costa azioni; chi fallisce non esegue l’ordine come volevi.</p>`),
+ num('Stai guidando 3 Pokémon insieme. Quanti successi di Percezione servono a ciascuno per capire l’ordine?',()=>3,()=>'Tanti successi quanti sono i Pokémon comandati: 3.'),
+ say(()=>`<p>Le mosse che colpiscono più bersagli hanno un limite: il <b>Rango</b> di chi le usa.</p>${bars([['Iniziale',1],['Principiante',2],['Standard',3],['Avanzato',4],['Esperto',5],['Asso',6],['Maestro',8],['Campione',10]],10)}<ul><li><b>Tutti gli avversari a portata:</b> puoi anche sceglierne di meno.</li><li><b>Utilizzatore e alleati a portata:</b> chi usa la mossa conta come uno dei bersagli.</li><li><b>Mossa ad Area:</b> colpisce <b>sempre</b> il numero massimo. Prima gli avversari; se avanza posto, anche i <b>tuoi alleati</b>.</li></ul>`),
+ quiz('Il tuo Pokémon è di Rango Standard (3 bersagli) e usa una mossa ad Area. In campo ci sono 2 avversari e il tuo alleato. Chi viene colpito?',['Solo i 2 avversari','I 2 avversari e il tuo alleato','Un avversario a caso','Chi scegli tu'],1,'L’Area colpisce sempre il massimo: 2 avversari, poi resta un posto e tocca all’alleato.'),
+ quiz('Stessa scena, ma il tuo Pokémon è Principiante (2 bersagli). Chi viene colpito?',['I 2 avversari','Un avversario e l’alleato','Tutti e tre','Nessuno'],0,'Le mosse ad Area danno la precedenza al lato avversario: i 2 posti sono già occupati e l’alleato è salvo.'),
+ say(()=>`<p>Per colpire più bersagli basta <b>un solo tiro di Precisione</b>. Anche i danni sono un tiro unico, che però cresce man mano:</p><ul><li>Parti dal bersaglio con la <b>Difesa più alta</b> e tira i suoi dadi.</li><li><b>Tieni quei dadi</b> e aggiungi quelli in più per il bersaglio successivo, che ha meno Difesa.</li><li>Continua fino a quello con la Difesa più bassa.</li></ul>`),
+ {t:'multi'},
+ num('La tua Riserva di Danni è di 7 dadi. Il primo bersaglio ha Difesa 5, il secondo Difesa 2. Dopo il primo tiro, quanti dadi aggiungi per il secondo?',()=>3,()=>'Primo: 7 − 5 = 2 dadi. Secondo: 7 − 2 = 5 dadi. Ne hai già 2, quindi ne aggiungi 3.'),
+ say(()=>`<p>In gruppo diventano preziose le <b>Manovre</b>. Le possono usare tutti, umani compresi, una volta per round. Non hanno Tipo, fanno danni Neutrali e non si possono contrastare.</p>${tab(['Manovra','Tiro','A cosa serve'],[['<b>Scontro</b>','Destrezza + Rissa, Incanalare o Lancio','Attacco base: danni con Forza o Speciale, Potenza 0'],['<b>Difendi un alleato</b> (Reazione 1)','Volontà','Diventi tu il bersaglio degli attacchi contro di lui, fino al tuo prossimo turno'],['<b>Aiutare un altro</b> (Reazione 1)','Lo stesso tiro dell’alleato','Conti solo i 6: ognuno dà 1 dado alla sua Precisione. Al massimo 3 aiutanti e 6 dadi'],['<b>Afferrare</b>','Forza + Atletica o Rissa','Blocca il bersaglio, che resiste con Forza o Destrezza. Finché tieni la presa non puoi fare altro'],['<b>Imboscata</b>','Destrezza + Furtività','Prima della lotta: se riesce hai 1 azione gratuita. Il bersaglio resiste con Percezione + Allerta'],['<b>Fuga</b>','Destrezza + Atletica','Termina la lotta. L’avversario può impedirlo con lo stesso tiro; se sei Bloccato fallisce'],['<b>Stabilizzare un alleato</b>','Acume + Medicina','Soccorre un alleato svenuto. Una volta all’ora sullo stesso bersaglio']])}<p class="note">Schivata e Contrasto sono anch’esse Manovre: le hai già viste nella lezione 6.</p>`),
+ quiz(()=>`Evie usa Aiutare un altro per ${MN().nick} e tira 4 dadi: 6, 6, 5, 3. Quanti dadi riceve ${MN().nick} sulla Precisione?`,['1','2','3','4'],1,'Si tirano come Dadi Opportunità: contano solo i 6. Sono due, quindi +2 dadi.'),
+ quiz(()=>`Ordini a ${MN().nick}, che ha Lealtà 2, di fare da scudo a Evie con Difendi un alleato. Cosa succede?`,['Lo fa, tirando Volontà','Lo fa, ma perde 1 PS','Non lo fa: serve Lealtà 3 o più','Lo fa solo se è più veloce'],2,'I Pokémon con Lealtà 2 o meno non usano questa Manovra. Come si guadagna la Lealtà? Lo vediamo nella prossima lezione.')
+]});
+
+/* 12. Il legame */
+const NATK={Allegra:'gioiosa, affascinante, energica',Ardente:'spericolata, rozza, temeraria',Ardita:'affidabile, resiliente, piena di risorse',Audace:'intrepida, lucida, protettrice',Birbona:'subdola, ribelle, astuta',Calma:'ragionevole, pacifica, equilibrata',Cauta:'analitica, scettica, riservata',Decisa:'determinata, fiera, implacabile',Docile:'gentile, collaborativa, ben disposta',Fiacca:'indifferente, indolente, semplice',Furba:'insolita, originale, di mente aperta',Gentile:'graziosa, carismatica, estroversa',Ingenua:'curiosa, spensierata, innocente',Lesta:'ardente, entusiasta, frettolosa',Mite:'mansueta, serena, confortante',Modesta:'misurata, sicura di sé, gran lavoratrice',Placida:'spensierata, riflessiva, imperturbabile',Quieta:'silenziosa, riservata, passiva',Ritrosa:'compassionevole, vulnerabile, legata alla famiglia',Scaltra:'maliziosa, arguta, giocosa',Schiva:'indipendente, introspettiva, solitaria',Seria:'costante, rigorosa, determinata',Sicura:'avventurosa, sicura, audace',Timida:'schiva, apprensiva, sensibile',Vivace:'vivace, irriverente, chiacchierona'};
+function natureStep(){const x=sv(),n=x.n||TR().nat;return master(`<p>La <b>Natura</b> è il carattere: non dà bonus ai dadi, ma dice come reagisce un personaggio. Ce ne sono 25 e nessuna è migliore delle altre.</p><ul><li><b>Allenatore:</b> la sua Natura non cambia. Se la interpreti bene, il Narratore può ridarti <b>1 o 2 Punti Volontà</b>. Non sei obbligato a seguirla sempre.</li><li><b>Pokémon:</b> si comporta sempre secondo la sua Natura. Può cambiarla con l’evoluzione, con allenamenti speciali o se lo decide il Narratore.</li></ul>`,`<div class="card"><label>Scegli una Natura<br><select id="natsel">${NAT.map(k=>`<option ${k===n?'selected':''}>${k}</option>`).join('')}</select></label><div class="fb"><b>${n}:</b> ${NATK[n]}.${n===TR().nat?` È la Natura di ${esc(TR().name)}.`:''}</div><p class="note">Le descrizioni complete sono alle pagine 46–49 del manuale.</p></div>`)}
+L.push({id:'legame',title:'Il legame con il Pokémon',sub:'Felicità, Lealtà, Nature, Morfosintonia',steps:[
+ say(()=>`<div class="scene">Sera, fuoco acceso. ${MN().nick} si accoccola vicino al tuo zaino, un po’ più vicino di ieri.</div><p>Il rapporto con un Pokémon si misura con due valori <b>da 0 a 5</b>:</p>${tab(['Punti','Felicità: quanto sta bene','Lealtà: quanto farebbe per te'],[['<b>0</b>','Arrabbiato o depresso','Gli sei indifferente'],['<b>1</b>','Non è contento di vivere con te','Si affeziona, ma non ti difende di sua iniziativa'],['<b>2</b>','Sereno','Ti sta vicino, ma non corre grandi rischi'],['<b>3</b>','Soddisfatto','Ti considera un amico e ti aiuta nel pericolo'],['<b>4</b>','Appagato','Siete una famiglia'],['<b>5</b>','Felicità autentica','Niente gli impedirà di venire a salvarti']])}<p>Il tuo Pokémon iniziale parte con <b>2 e 2</b>. Uno catturato parte di solito con <b>Felicità 2 e Lealtà 1</b>. Un Pokémon felice non è per forza leale, e viceversa.</p>`),
+ say(()=>`<p>Questi punti <b>non si comprano salendo di Rango</b>: cambiano con quello che fai nella storia.</p><p><b>Salgono</b></p><ul><li>Passando del tempo insieme e trattandolo bene: decide il Narratore.</li><li>Circa <b>10 dolcetti</b> per 1 punto di Felicità.</li><li>Circa <b>10 sessioni di toelettatura</b> per 1 punto di Felicità. Si sommano con cibo e dolcetti.</li></ul><p><b>Scendono</b></p><ul><li>Se lo fai svenire spesso in lotta.</li><li>Con uno scambio: −1 a entrambe.</li><li>Alla Pensione: −1 Lealtà ogni 5 giorni.</li><li>Con radici ed erbe amare date di continuo, che possono togliere Felicità.</li></ul>`),
+ num(()=>`Vuoi portare la Felicità di ${MN().nick} da 2 a 3 usando solo Cioccolatini, che costano 100 l’uno. Quanto spendi, all’incirca?`,()=>1000,()=>'Servono circa 10 dolcetti per 1 punto: 10 × 100 = 1000 Pokédollari. Una coccola nella storia costa meno!'),
+ say(()=>`<p>A cosa servono Felicità e Lealtà nelle regole?</p><ul><li><b>Obbedienza:</b> un Pokémon un Rango sopra di te tira la Lealtà a inizio round e obbedisce con 3 successi.</li><li><b>Difendi un alleato:</b> richiede Lealtà 3 o più.</li><li><b>Superare i Limiti:</b> con Felicità + Lealtà almeno 7 impara una mossa di Rango superiore.</li><li><b>Infatuazione:</b> per colpire a piena forza servono 3 successi di Lealtà o Percezione.</li><li><b>Evoluzione:</b> alcune specie si evolvono grazie al legame.</li><li><b>Morfosintonia:</b> la vediamo tra poco.</li></ul>`),
+ quiz(()=>`Un Pokémon ha Felicità 4 e Lealtà 2. Può Superare i Limiti?`,['Sì, basta che una sia almeno 4','No: 4 + 2 fa 6, serve almeno 7','Sì, se spende 1 PV','No, servono due 5'],1,'Conta la somma: gli manca 1 punto.'),
+ {t:'nature'},
+ quiz('Il tuo Allenatore Audace scappa lasciando indietro un amico, e poi vorresti cambiargli Natura. Si può?',['Sì, quando vuoi','Sì, spendendo 1 PV','No: la Natura dell’Allenatore non cambia','Solo salendo di Rango'],2,'Un umano può agire contro la sua Natura, ma non cambiarla. Il Pokémon invece può, per esempio evolvendosi.'),
+ say(()=>`<p>La <b>Morfosintonia</b> è una regola <b>opzionale</b>: quando il legame è forte, il Pokémon dà il massimo per te. Chiedi al Narratore se la usate. Per ogni livello scegli <b>uno</b> dei due vantaggi:</p>${tab(['Livello','Primo vantaggio','Secondo vantaggio'],[['<b>1</b>','Ritiri tutti i dadi di un tiro e tieni il risultato migliore','PA extra a fine lotta, secondo il Rango dell’Allenatore'],['<b>2</b>','5 Dadi Opportunità per liberarsi dai Problemi di Stato','Dopo un Contrasto riuscito infligge il suo danno pieno'],['<b>3</b>','Recuperi il PV speso per il successo automatico, se il tiro supera il richiesto di 3','+3 dadi di danno a una mossa andata a segno'],['<b>4</b>','Agisce per primo','Puoi combattere al suo fianco o in sella senza gli svantaggi del campo'],['<b>5</b>','Si trasforma e recupera PS, PV e stati','Non ha alternative']])}<ul><li>Ogni livello si attiva <b>una volta per lotta</b> per ciascun Pokémon.</li><li>Solo <b>un Pokémon della squadra</b> può avere il livello più alto.</li><li>I Pokémon disobbedienti non possono usarla.</li></ul><p class="note">Ogni livello chiede un minimo di Felicità e di Lealtà. I minimi sono nella tabella del manuale, a pag. 615.</p>`),
+ quiz('Hai già usato il livello 1 di Morfosintonia per ritirare i dadi di una schivata. Nella stessa lotta puoi rifarlo con lo stesso Pokémon?',['Sì, una volta per round','Sì, spendendo 1 PV','No: ogni livello vale una volta per lotta','Solo se è il più leale'],2,'Una volta per lotta e per Pokémon. Tienila per il momento decisivo.')
+]});
+
+/* 13. Zaino e negozio */
+const SHOP=[['Poké Ball',200,'sigillo da 4 dadi'],['Mega Ball',600,'sigillo da 6 dadi'],['Ultra Ball',1200,'sigillo da 8 dadi'],['Pozione',400,'2 dosi'],['Superpozione',700,'4 dosi'],['Iperpozione',1200,'14 dosi'],['Antidoto',100,'cura veleno e intossicazione'],['Antiparalisi',200,'cura la paralisi'],['Antiscottatura',250,'cura ogni bruciatura'],['Sveglia',250,'cura il sonno'],['Antigelo',250,'cura il congelamento'],['Cura Totale',600,'cura tutti i problemi di stato'],['Revitalizzante',1500,'fa rinvenire con 1 PS'],['Repellente',350,'tiene lontani i selvatici per 8 ore'],['Mappa Regionale',150,'vie, città e Centri Pokémon'],['Sacco a pelo',1000,'dormi caldo e asciutto']];
+const spent=b=>SHOP.reduce((s,i)=>s+(b[i[0]]||0)*i[1],0);
+function shopStep(){const x=sv(),b=x.b||(x.b={}),left=2000-spent(b),has=/Ball/,ball=SHOP.some(i=>has.test(i[0])&&b[i[0]]),heal=['Pozione','Superpozione','Iperpozione'].some(k=>b[k]);
+ return master(`<p>Entri nel Pokémarket con i tuoi primi <b>2000 Pokédollari</b>. Prepara lo zaino per il primo viaggio, poi paga: ti dirò cosa ne penso.</p>`,`<div class="card"><div class="row" style="justify-content:space-between"><h3>Pokémarket</h3><span class="cnt ${left?'':'z'}">${left} rimasti</span></div><div class="shop">${SHOP.map(([n,c,d],i)=>`<div class="stat"><span><b>${n}</b> · ${c}<br><span class="note">${d}</span></span><span class="pm"><button data-a="buy" data-v="${i}|-1" ${b[n]?'':'disabled'} aria-label="Togli ${n}">−</button><b style="min-width:1.5em;text-align:center">${b[n]||0}</b><button data-a="buy" data-v="${i}|1" ${left<c?'disabled':''} aria-label="Aggiungi ${n}">+</button></span></div>`).join('')}</div><div class="row" style="margin-top:14px"><button class="btn y" data-a="pay" ${spent(b)?'':'disabled'}>Paga ${spent(b)}</button></div>${x.ok?`<div class="fb ${ball&&heal?'r':'w'}">${ball&&heal?'<b>Ben fatto:</b> hai di che curare e di che catturare.':ball?'<b>Attento:</b> hai le sfere ma nessuna Pozione. Indebolire un selvatico senza curarti è rischioso.':heal?'<b>Prudente,</b> ma senza Poké Ball non catturerai nessuno.':'<b>Coraggioso!</b> Niente sfere e niente Pozioni: spero che il Centro Pokémon sia vicino.'} ${left>=200?`Ti restano ${left} Pokédollari per gli imprevisti.`:'Hai speso quasi tutto: vincere lotte contro altri Allenatori ti farà guadagnare.'}</div>`:''}</div>`)}
+const BOO={Acqua:'Acqua Magica',Coleottero:'Argenpolvere',Volante:'Beccaffilato',Elettro:'Calamita',Fuoco:'Carbonella',Lotta:'Cinturanera',Psico:'Cucchiaio Torto',Drago:'Dente di drago',Ghiaccio:'Gelomai',Acciaio:'Metalcopertura',Erba:'Miracolseme',Buio:'Occhialineri',Roccia:'Pietradura',Folletto:'Piuma Fatata',Terra:'Sabbia Soffice',Normale:'Sciarpa Seta',Spettro:'Spettrotarga',Veleno:'Velenaculeo'};
+function heldStep(){const x=sv(),m=MN(),mv=MV[m.main],T=mv.type,O=T==='Erba'?'Buio':'Erba',ac=sum(accParts(m,mv)),dm=val(m,best(m,mv.dmg))+mv.pow+1;
+ const it={a:[BOO[T],0,1,`+1 dado di danno alle mosse ${T}: ${mv.n} ne approfitta sempre.`],b:[BOO[O],0,0,`+1 dado di danno alle mosse ${O}, ma ${m.nick} non ne conosce: è sprecato.`],c:['Grandelente',2,0,'+2 dadi alla Precisione: ottimo per le azioni dalla terza in poi.'],d:['Assorbisfera',0,2,'+2 dadi di danno, ma aggiunge il Contraccolpo: ti ferisci anche tu.'],e:['Avanzi',0,0,'Cura 1 danno a fine round. Si consuma dopo 3 danni curati.']},p=it[x.h];
+ return master(`<p>${m.nick} può tenere <b>un solo</b> strumento. Prova a dargliene uno e guarda come cambia <b>${mv.n}</b> (i danni sono prima della difesa del bersaglio).</p>`,`<div class="card"><div class="aopt">${Object.entries(it).map(([k,v])=>`<button class="btn ${x.h===k?'y':'g'}" data-a="held" data-v="${k}" aria-pressed="${x.h===k}">${v[0]}</button>`).join('')}</div>${p?`<div class="pool" style="margin-top:14px"><span class="chip ${p[1]?'y':''}">Precisione ${ac+p[1]} dadi</span><span class="chip ${p[2]?'y':''}">Danni ${dm+p[2]} dadi</span></div><div class="fb"><b>${p[0]}:</b> ${p[3]}</div>`:''}</div>`)}
+L.push({id:'zaino',title:'Zaino e negozio',sub:'Soldi, medicine, Strumenti Tenuti',steps:[
+ say(()=>`<div class="scene">La porta del Pokémarket si apre con un “din don”. Gli scaffali sono pieni, il tuo portafoglio molto meno.</div><p>Un nuovo Allenatore parte con <b>2000 Pokédollari</b>. Ne guadagni vincendo lotte contro altri Allenatori o lavorando.</p><ul><li>Al Pokémarket puoi <b>rivendere</b> un oggetto al massimo a <b>metà prezzo</b>.</li><li>Gli oggetti grandi viaggiano dentro una Poké Ball: il peso non è un problema.</li><li>Per usare un oggetto in lotta devi averlo in una <b>tasca dello zaino</b>. Usarlo costa <b>1 azione</b>.</li></ul>`),
+ {t:'shop'},
+ say(()=>`<p>Le cure, in breve:</p>${tab(['Oggetto','Effetto','Da ricordare'],[['<b>Pozioni</b>','1 dose cura 1 danno','Pozione 2 dosi, Superpozione 4, Iperpozione 14. Un Danno Letale costa 2 dosi'],['<b>Pozione Max, Ricarica Totale</b>','Tutti i PS','Vietate nelle lotte ufficiali. Poi niente cure ai PS fino al giorno dopo'],['<b>Revitalizzante</b>','Fa rinvenire con 1 PS','Una Pozione stabilizza chi è svenuto, ma non lo sveglia'],['<b>Bevande</b>','Da 2 a 8 PS','Agiscono dopo circa 1 ora: inutili in lotta'],['<b>Bacche</b>','Curano danni o stati','Non costano azioni, se il Pokémon le tiene con sé'],['<b>Erbe</b>','Come le medicine, a volte meglio','Sono amare: a lungo andare tolgono Felicità']])}`),
+ num(()=>`${MN().nick} ha perso 4 PS. In lotta usi una Superpozione da 4 dosi. Quanti PS può recuperare al massimo in questo round?`,()=>3,()=>'In lotta si recuperano al massimo 3 PS per round. La quarta dose tienila per il round dopo.'),
+ say(()=>`<p>Ogni Pokémon può portare <b>uno Strumento Tenuto</b>. Le regole:</p><ul><li>Non si vendono nei negozi: <b>si trovano durante l’avventura</b>.</li><li>Usarli <b>non costa azioni</b>. Sugli umani non hanno effetto.</li><li>Se modificano un Attributo o Tratto, <b>non si sommano con le mosse</b> (vale il più alto), ma <b>si sommano con le Abilità innate</b>.</li><li>Quelli monouso, come le Bacche, dopo l’uso sono persi.</li><li>In lotta ufficiale riavrai uno strumento rubato; in natura devi riprendertelo.</li></ul><p>Le <b>Bacche</b> tenute si attivano da sole: quelle per gli stati appena lo stato arriva, quelle per i danni quando il Pokémon scende sotto metà PS.</p>`),
+ {t:'held'},
+ say(()=>`<p>Per ogni Tipo esiste uno strumento che dà <b>+1 dado di danno</b> alle mosse di quel Tipo:</p><div class="row" style="gap:8px 14px">${Object.entries(BOO).map(([t,n])=>`<span>${ty(t)} ${n}</span>`).join('')}</div><p style="margin-top:12px">Altri da conoscere:</p>${tab(['Strumento','Effetto'],[['<b>Abilcintura</b>','+1 danno con le mosse Superefficaci'],['<b>Rapidartiglio</b>','+2 Iniziativa'],['<b>Eviolite</b>','+1 Difesa e Dif. Sp. a chi può ancora evolversi'],['<b>Focalnastro</b>','La prima volta che andresti KO per una mossa resti a 1 PS'],['<b>Dado Truccato</b>','+2 Dadi Opportunità agli effetti delle mosse'],['<b>Bitorzolelmo</b>','1 danno a chi ti colpisce in mischia'],['<b>Bendascelta e Lentiscelta</b>','+3 Potenza a una mossa scelta, −3 a tutte le altre']])}<p class="note">L’elenco completo è alle pagine 131–133.</p>`),
+ num('Un Eevee tiene Eviolite (+1 Difesa) e usa una mossa che dà +2 Difesa. Di quanto aumenta in tutto la sua Difesa?',()=>2,()=>'Strumenti e mosse non si sommano: vale solo il bonus più alto, +2.'),
+ say(()=>`<p>Infine, le macchine per insegnare mosse che il Pokémon non imparerebbe da solo:</p>${tab(['Mossa','DT (un solo Pokémon)','MT (più Pokémon)'],[['Supporto','5000','15 000'],['Potenza da 1 a 3','10 000','20 000'],['Potenza 4 o più','25 000','50 000']])}<p>Oltre ai soldi servono 5 PA. Quali MT e DT si trovano nella regione lo decide il Narratore.</p>`)
+]});
+
+/* 14. Concorsi */
+const CAT={Classe:['Classe','carisma e sicurezza'],Bellezza:['Bellezza','aspetto, eleganza e portamento'],Grazia:['Grazia','tenerezza e simpatia'],Acume:['Acume','astuzia e idee brillanti'],Grinta:['Grinta','forza e determinazione']};
+const RIV=[{n:'Evie (Marta)',so:MON.evie.so,sk:MON.evie.sk,t:3},{n:'Petalo, il Roselia di Dario',so:{Grinta:1,Classe:2,Bellezza:3,Grazia:2,Acume:2},sk:{Fascino:1,Esibire:2},t:3}];
+const PH=['Presentazione','Esibizione: 1ª mossa','Esibizione: 2ª mossa','Esibizione: 3ª mossa','Gran finale'];
+const fits=(k,c)=>MV[k].acc.includes(c);
+function cPool(c,mk){const m=MN(),t=TR(),k=c.cat;if(c.ph===0)return[[k,val(m,k)],['Fascino',val(m,'Fascino')],['Toelettatura',1]];if(c.ph===4)return[[k+' di '+(t.name||'Allenatore'),val(t,k)],['Esibire',val(t,'Esibire')]];const p=[[k,val(m,k)],['Esibire',val(m,'Esibire')]];if(fits(mk,k))p.push(['Mossa a tema',1]);return p}
+const cNeed=ph=>ph>=1&&ph<=3?ph:1;
+const pts=(d,need)=>{const s=cnt(d);return s>=need?s:0};
+function cRoll(mk){const x=sv(),c=x.c;if(!c||c.ph>4)return;if(c.ph>=1&&c.ph<=3&&(!mk||c.used.includes(mk)))return;
+ const need=cNeed(c.ph),p=cPool(c,mk),d=R(sum(p)),got=pts(d,need);c.tot[0]+=got;
+ const o=RIV.map((r,i)=>{const n=c.ph===4?r.t:(r.so[c.cat]||1)+(r.sk[c.ph===0?'Fascino':'Esibire']||0)+(c.ph===0?1:0),g=pts(R(n),need);c.tot[i+1]+=g;return g});
+ if(mk)c.used.push(mk);c.log.push({ph:c.ph,mk,d,got,need,s:cnt(d),o});c.ph++;if(c.ph>4)x.ok=true}
+function contestStep(){
+ const x=sv(),c=x.c,m=MN();
+ if(!c)return master(`<p>Il sipario si alza! Scegli la <b>categoria</b> del concorso. ${m.nick} userà quell’Attributo Sociale per tutta la gara: conviene puntare su quello più alto.</p>`,`<div class="mons">${TSO.map(k=>`<button class="mon" data-a="ccat" data-v="${k}"><h3>${k}</h3><p>${CAT[k][1]}</p><p>${m.nick}: <b>${val(m,k)}</b> · ${esc(TR().name)}: <b>${val(TR(),k)}</b></p></button>`).join('')}</div>`);
+ const names=[m.nick+' (tu)',...RIV.map(r=>r.n)],mx=Math.max(1,...c.tot);
+ const board='<h3>Classifica</h3>'+bars(names.map((n,i)=>[esc(n),c.tot[i],c.tot[i]+(c.tot[i]===1?' punto':' punti')]),Math.max(mx,6),'y');
+ const log=c.log.slice().reverse().map(e=>`<div class="le"><b>${PH[e.ph]}${e.mk?': '+MV[e.mk].n:''}</b>${diceH(e.d)}<div class="res ${e.got?'r':'w'}">${e.s} successi su ${e.need}: ${e.got?'+'+e.got+(e.got===1?' punto':' punti'):'nessun punto'}</div><span class="note">Evie +${e.o[0]} · Petalo +${e.o[1]}</span></div>`).join('');
+ let act='';
+ if(c.ph>4){const best=Math.max(...c.tot),win=c.tot[0]===best,tie=win&&c.tot.filter(t=>t===best).length>1;
+  act=`<div class="tip">${win&&!tie?`Primo posto! ${m.nick} vince il Fiocco da Gara di ${c.cat}. Segnalo sulla sua scheda.`:tie?'Pareggio in testa! Al tavolo si spareggia con un altro tiro del Gran finale.':'Stavolta il fiocco va a un rivale. Prova un’altra categoria o cambia l’ordine delle mosse.'}</div><div class="row" style="margin-top:10px"><button class="btn" data-a="cnew">Nuovo concorso</button></div>`}
+ else if(c.ph===0||c.ph===4){const p=cPool(c),n=sum(p);act=`<h3>${PH[c.ph]}</h3><p>${c.ph?`Tocca a te, Allenatore: chiudi la scena con ${m.nick}.`:`${m.nick} sfila davanti ai giudici, pettinato di fresco.`} Serve <b>1 successo</b>.</p>${poolChips(p)}<button class="btn y" data-a="croll">Tira ${n} ${n===1?'dado':'dadi'}</button>`}
+ else act=`<h3>${PH[c.ph]}</h3><p>Scegli la mossa. ${c.ph===1?'Serve <b>1 successo</b>.':`Servono <b>${c.ph} successi</b>.`}</p><div class="aopt">${m.moves.map(k=>{const u=c.used.includes(k),n=sum(cPool(c,k));return `<button class="btn" data-a="croll" data-v="${k}" ${u?'disabled':''}>${MV[k].n}<small>${n} ${n===1?'dado':'dadi'}${fits(k,c.cat)?' · a tema':''}${u?' · già usata':''}</small></button>`}).join('')}</div>`;
+ return master(`<p>Concorso di <b>${c.cat}</b>. ${c.ph>4?'I giudici hanno deciso!':'Ogni successo vale 1 punto, ma solo se raggiungi il minimo richiesto.'}</p>`,`<div class="card">${act}</div><div class="card">${board}${log}</div>`)}
+L.push({id:'concorsi',title:'Concorsi di bellezza',sub:'Attributi Sociali, esibizione, fiocchi',steps:[
+ say(()=>`<div class="scene">Luci, musica, un palco pieno di petali. Oggi non si lotta: oggi ${MN().nick} deve incantare il pubblico.</div><p><b>Attenzione, però:</b> il manuale <b>nomina</b> i concorsi ma <b>non ne dà le regole</b>. Dice solo che:</p><ul><li>le <b>Abilità Sociali</b> servono per ottenere ottimi risultati nei concorsi (pag. 26);</li><li>sulla scheda del Pokémon c’è posto per <b>accessori e Fiocchi da Gara</b> (pag. 44).</li></ul><div class="tip">Le regole di questa lezione sono una <b>proposta della casa</b>, costruita con i tiri normali del gioco. Chiedi al tuo Narratore se vuole usarle o cambiarle.</div>`),
+ say(()=>`<p>Un concorso ha una <b>categoria</b>, cioè uno dei cinque Attributi Sociali:</p><ul>${TSO.map(k=>`<li><b>${k}</b>: ${CAT[k][1]}. ${MN().nick} ha ${val(MN(),k)}.</li>`).join('')}</ul><p>Le Abilità che contano sono <b>Fascino</b> (conquistare chi guarda) ed <b>Esibire</b> (ballare, cantare, recitare). Etichetta e Intimidire possono sostituirle, se il Narratore è d’accordo: un Pokémon di Grinta può intimidire i giudici!</p>`),
+ say(()=>`<p>La gara ha <b>tre fasi</b> (regole della casa):</p><table class="stack"><thead><tr><th>Fase</th><th>Tiro</th><th>Successi richiesti</th></tr></thead><tbody><tr><td>1. Presentazione</td><td>Categoria + Fascino, +1 dado se il Pokémon è stato toelettato</td><td>1</td></tr><tr><td>2. Esibizione</td><td>Tre mosse diverse: Categoria + Esibire, +1 dado se la mossa è a tema</td><td>1, poi 2, poi 3</td></tr><tr><td>3. Gran finale</td><td>L’Allenatore: Categoria + Esibire</td><td>1</td></tr></tbody></table><ul><li>Se raggiungi il minimo, <b>ogni successo vale 1 punto</b>. Altrimenti prendi 0.</li><li>Una mossa è <b>a tema</b> se il suo tiro di Precisione usa l’Attributo della categoria: Colpocoda usa Grazia, quindi è a tema nei concorsi di Grazia.</li><li>Vince chi ha più punti. Il premio è un <b>Fiocco da Gara</b>.</li></ul>`),
+ quiz('In un concorso di Grazia hai una mossa a tema da 5 dadi e due mosse da 4. Dove conviene mettere quella a tema?',['Per prima, dove basta 1 successo','Per terza, dove servono 3 successi','È indifferente'],1,'È la stessa logica delle azioni multiple in lotta: la riserva più grande va dove servono più successi.'),
+ {t:'contest'},
+ say(()=>`<p>Idee per portare i concorsi al tuo tavolo:</p><ul><li><b>Punti Volontà:</b> come in ogni tiro, puoi Sfidare il destino con 1 PV per avere 1 successo in più.</li><li><b>Accessori e costumi:</b> si comprano nei negozi del manuale; il Narratore può dare un dado in più a chi li sceglie bene.</li><li><b>Descrivi la scena!</b> Un Tuonoshock che disegna stelle nel buio merita un dado bonus più di un tiro senza racconto.</li><li><b>Premi:</b> un fiocco, denaro, la stima di una città. Che cosa dare lo decide il Narratore.</li></ul>`)
+]});
+
+/* 15. Arena */
+L.push({id:'arena',title:'Arena del Master',sub:'Una lotta completa contro un selvatico',steps:[
+ say(()=>`<p>È il momento dell’esame. Nell’arena valgono tutte le regole che hai visto: iniziativa, azioni multiple, una mossa per round, schivate e contrasti, danni con STAB e Tipi, Penalità da Dolore, Dadi Opportunità, Punti Volontà, Pozioni e cattura.</p><p>Il Master gestisce il selvatico e commenta ogni tiro nel registro. Vinci, cattura o fuggi: alla fine vedrai quanti Punti Allenamento hai guadagnato.</p>`),
+ {t:'arena'}
+]});
+
+/* ---------- calcoli danni ---------- */
+function dmgPool(att,def,mv,accS,need,extra={}){
+ const k=best(att,mv.dmg),parts=[[k,val(att,k)],['Potenza',mv.pow]];
+ if(att.types.includes(mv.type)){parts.push(['STAB',1]);if(att.ab==='Adattabilità')parts.push(['Adattabilità',1])}
+ if(accS>=need+3)parts.push(['Brutto Colpo',2]);
+ const dv=mv.cat==='fis'?Math.max(1,def.a['Vitalità']-((extra.deb&&extra.deb.Difesa)||0)):def.a['Vitalità'];
+ parts.push([mv.cat==='fis'?'Difesa':'Dif. Sp.',-dv]);
+ return{parts,pool:Math.max(1,sum(parts))};
+}
+function finalDmg(succ,t){if(t.im)return 0;let d=succ>0?succ:1;if(t.m>0&&succ>0)d+=t.m;if(t.m<0)d+=t.m;return Math.max(0,d)}
+
+/* ---------- render ---------- */
+function render(){
+ const done=Object.keys(S.done).length;
+ $('#pt').textContent=done+(done===1?' lezione':' lezioni')+' su '+L.length;
+ $('#pb').style.width=(done/L.length*100)+'%';
+ $('#nav').innerHTML=L.map((l,i)=>`<li><button data-a="go" data-v="${i}" class="${i===S.L?'on':''} ${S.done[l.id]?'ok':''}"><b>${S.done[l.id]?'✓':i+1}</b><span>${l.title}<small>${l.sub}</small></span></button></li>`).join('');
+ renderStage();renderSheet();save();
+}
+function visible(i){const s=L[S.L].steps[i];return s&&!(s.skip&&s.skip())}
+function renderStage(){
+ const l=L[S.L],steps=l.steps;
+ if(S.st>=steps.length){
+  $('#stage').innerHTML=`<div class="lhead"><div><h2>${l.title}</h2></div></div><div class="done"><h2>Lezione completata!</h2><p>Hai finito “${l.title}”. ${S.L<L.length-1?'Pronto per la prossima?':'Hai completato tutta la scuola: ora sei pronto per sederti a un vero tavolo.'}</p><div class="row" style="justify-content:center;margin-top:14px"><button class="btn g" data-a="restart">Rifai la lezione</button>${S.L<L.length-1?`<button class="btn" data-a="go" data-v="${S.L+1}">Lezione ${S.L+2}: ${L[S.L+1].title}</button>`:''}</div></div>`;return}
+ const s=steps[S.st];
+ const dots=steps.map((_,i)=>`<i class="${i<S.st?'d':i===S.st?'c':''}"></i>`).join('');
+ let body='';
+ try{body=STEP[s.t](s)}catch(e){body='<p>Errore: '+esc(e.message)+'</p>'}
+ const canNext=s.t==='say'||s.t==='types'||s.t==='attr'||s.t==='nature'||sv().ok;
+ $('#stage').innerHTML=`<div class="lhead"><div><h2>${S.L+1}. ${l.title}</h2><p>${l.sub}</p></div></div><div class="steps" aria-label="Passo ${S.st+1} di ${steps.length}">${dots}</div>${body}<div class="nextbar"><button class="btn g" data-a="prev" ${S.st===0?'disabled':''}>Indietro</button><button class="btn" data-a="next" ${canNext?'':'disabled'}>${S.st===steps.length-1?'Concludi':'Avanti'}</button></div>`;
+}
+const master=(html,extra='')=>`<div class="master"><div class="av"><svg viewBox="0 0 34 34"><rect x="3" y="3" width="28" height="28" rx="7" fill="#fff"/><circle cx="11" cy="11" r="3" fill="#d3261b"/><circle cx="17" cy="17" r="3" fill="#d3261b"/><circle cx="23" cy="23" r="3" fill="#d3261b"/></svg></div><div><div class="bub"><div class="who">Il Master</div>${html}</div>${extra}</div></div>`;
+const txt=f=>typeof f==='function'?f():f;
+
+const STEP={
+ say:s=>master(txt(s.x)),
+ quiz:s=>{const v=sv();return master('<p>'+txt(s.q)+'</p>','<div class="card"><div class="opts">'+s.o.map((o,i)=>`<button class="opt ${v.p===i?(i===s.a?'r':'w'):''} ${v.ok&&i===s.a?'r':''}" data-a="pick" data-v="${i}">${esc(o)}</button>`).join('')+'</div>'+(v.p!=null?`<div class="fb ${v.p===s.a?'r':'w'}">${v.p===s.a?'<b>Giusto!</b> '+txt(s.why):'<b>Non proprio:</b> riprova con un’altra risposta.'}</div>`:'')+'</div>')},
+ num:s=>{const v=sv(),a=s.a();return master('<p>'+txt(s.q)+'</p>',`<div class="card"><div class="row"><input type="number" id="ans" inputmode="numeric" value="${v.g??''}" aria-label="Risposta"><button class="btn" data-a="check">Controlla</button></div>${v.g!=null?`<div class="fb ${v.ok?'r':'w'}">${v.ok?'<b>Giusto!</b> '+txt(s.why):'<b>Non è '+esc(v.g)+'.</b> Ricontrolla i numeri e riprova.'+(v.n>1?' Suggerimento: '+txt(s.why):'')}</div>`:''}</div>`)},
+ roll:s=>{const v=sv(),p=s.pool(),n=s.poolAdj?s.poolAdj():Math.max(0,sum(p)),need=s.need(),b=s.bonus?s.bonus():0;
+  let r='';
+  if(v.r){const x=v.r;
+   r=diceH(x.dice,{anim:v.fresh,opp:s.kind==='opp',auto:x.auto})+
+   (s.kind==='init'?`<div class="res">Hai tirato ${x.dice[0]}</div>`:s.kind==='opp'?`<div class="res ${x.hit?'r':'w'}">${x.hit?'Uscito un 6: effetto attivato!':'Nessun 6'}</div>`:s.kind==='dmg'?`<div class="res">${x.succ} successi</div>`:`<div class="res ${x.ok?'r':'w'}">${x.succ} successi su ${need} richiesti: ${x.ok?'riuscito':x.crit?'fallimento critico':'fallito'}</div>`)+
+   '<div class="fb">'+(s.after?s.after(x):'')+'</div>'}
+  const pvBox=s.pv&&!v.r?`<label class="row" style="margin:6px 0"><input type="checkbox" id="pvchk" ${v.pv?'checked':''} style="width:22px;height:22px"> Spendi 1 PV per Sfidare il destino (+1 successo automatico)</label>`:'';
+  return master(txt(s.x),`<div class="card">${s.kind==='dmg'||s.poolAdj?`<div class="pool">${p.map(x=>`<span class="chip">${esc(x[0])} ${x[1]>=0?x[1]:'−'+(-x[1])}</span>`).join('')}<span>=</span><span class="chip y">${n} ${n===1?"dado":"dadi"}</span></div>`:poolChips(p)}${b?`<div class="pool"><span class="chip r">+${b} successi bonus</span></div>`:''}${need!=null&&s.kind!=='dmg'?`<p style="margin:0 0 6px">Servono <b>${need}</b> ${need===1?'successo':'successi'}.</p>`:''}${pvBox}${v.r?'':`<button class="btn y" data-a="roll">${s.who==='m'?'Guarda il tiro del Master':'Tira '+n+(n===1?' dado':' dadi')}</button>`}${r}</div>`)},
+ trainer:()=>trainerStep(),
+ starter:()=>starterStep(),
+ types:()=>typesStep(),
+ react:()=>reactStep(),
+ train:()=>trainStep(),
+ arena:()=>arenaStep(),
+ contest:()=>contestStep(),
+ multi:()=>multiStep(),
+ nature:()=>natureStep(),
+ shop:()=>shopStep(),
+ held:()=>heldStep(),
+ attr:s=>attrStep(s)
+};
+
+/* ---------- builder Allenatore ---------- */
+function trainerStep(){
+ const v=sv();if(!v.t)v.t=S.tr&&!S.tr.sample?JSON.parse(JSON.stringify(S.tr)):{name:'',nat:'Audace',age:'Adolescente',a:{Forza:1,Destrezza:1,Vitalità:1,Percezione:1},so:{Grinta:1,Classe:1,Bellezza:1,Grazia:1,Acume:1},sk:{}};
+ const t=v.t,ua=TAT.reduce((s,k)=>s+t.a[k]-1,0),us=TSO.reduce((s,k)=>s+t.so[k]-1,0),uk=Object.values(t.sk).reduce((s,x)=>s+x,0);
+ const left=(u,m)=>`<span class="cnt ${u===m?'z':u>m?'o':''}">${m-u} da assegnare</span>`;
+ const line=(g,k,x,max,disUp)=>`<div class="stat"><span>${k}<br><span class="note">${g==='sk'?ABT[k][0]:HINT[k]}</span></span><span class="pm"><button data-a="tb" data-v="${g}|${k}|-1" ${x<=(g==='sk'?0:1)?'disabled':''} aria-label="Togli a ${k}">−</button>${pips(x,g==='sk'?2:5)}<button data-a="tb" data-v="${g}|${k}|1" ${x>=max||disUp?'disabled':''} aria-label="Aggiungi a ${k}">+</button></span></div>`;
+ const ok=t.name.trim()&&ua===4&&us===4&&uk===10;v.ok=!!(ok&&S.tr&&!S.tr.sample);
+ return master(`<p>Crea il tuo Allenatore: Adolescente di Rango Principiante. Dai un nome, scegli la Natura e distribuisci i punti. Io controllo i limiti.</p>`,`<div class="card"><div class="grid2"><label>Nome<br><input type="text" id="tname" value="${esc(t.name)}" placeholder="es. Rin"></label><label>Natura<br><select id="tnat">${NAT.map(n=>`<option ${n===t.nat?'selected':''}>${n}</option>`).join('')}</select></label></div>
+ <div class="grid2" style="margin-top:14px"><div><div class="row" style="justify-content:space-between"><h3>Attributi</h3>${left(ua,4)}</div>${TAT.map(k=>line('a',k,t.a[k],5,ua>=4)).join('')}</div>
+ <div><div class="row" style="justify-content:space-between"><h3>Sociali</h3>${left(us,4)}</div>${TSO.map(k=>line('so',k,t.so[k],5,us>=4)).join('')}</div></div>
+ <div class="row" style="justify-content:space-between;margin-top:14px"><h3>Abilità (massimo 2 l’una)</h3>${left(uk,10)}</div>
+ <div class="grid2">${Object.entries(TSK).map(([g,ks])=>`<div><b>${g}</b>${ks.map(k=>line('sk',k,t.sk[k]||0,2,uk>=10)).join('')}</div>`).join('')}</div>
+ <div class="row" style="margin-top:14px"><span class="chip">PS ${4+t.a['Vitalità']}</span><span class="chip">PV ${3+t.a.Percezione}</span><button class="btn" data-a="tsave" ${ok?'':'disabled'}>Salva l’Allenatore</button>${S.tr&&!S.tr.sample?'<span class="cnt z">Salvato</span>':''}</div>
+ ${ok?'':'<p class="note">Per salvare servono un nome e tutti i punti assegnati (4 + 4 + 10).</p>'}</div>`);
+}
+/* ---------- scelta Pokémon ---------- */
+function starterStep(){
+ const v=sv();v.ok=!!S.mon;
+ return master(`<p>Scegli il tuo compagno. Le statistiche sono <b>d’esempio</b>, costruite con le regole del Rango Principiante: per i valori ufficiali consulta il Pokédex del manuale.</p>`,`<div class="mons">${['sparky','brace','guscio'].map(k=>{const m=MON[k];return `<button class="mon ${S.mon===k?'on':''}" data-a="mon" data-v="${k}"><h3>${m.nick}</h3><div class="t">${m.types.map(ty).join('')}<span class="ty" style="background:#555">${m.sp}</span></div><p>${m.desc}</p><p>PS ${hpMax(m)} · Iniziativa ${m.a.Destrezza+val(m,'Allerta')} · Dif ${m.a['Vitalità']}</p><p>Mosse: ${m.moves.map(x=>MV[x].n).join(', ')}</p></button>`}).join('')}</div>`);
+}
+/* ---------- calcolatore tipi ---------- */
+function typesStep(){
+ const v=sv();v.at=v.at||'Acqua';v.d1=v.d1||'Roccia';v.d2=v.d2??'Terra';
+ const t=tmod(v.at,[v.d1].concat(v.d2&&v.d2!==v.d1?[v.d2]:[]));
+ const sel=(id,cur,none)=>`<select id="${id}">${none?`<option value="" ${!cur?'selected':''}>nessuno</option>`:''}${TYPES.map(x=>`<option ${x===cur?'selected':''}>${x}</option>`).join('')}</select>`;
+ const row=TYPES.map(x=>[x,tmod(x,[v.d1].concat(v.d2&&v.d2!==v.d1?[v.d2]:[]))]).filter(x=>x[1].im||x[1].m);
+ return master(`<p>Prova il calcolatore: scegli il Tipo della mossa e i Tipi del bersaglio.</p>`,`<div class="card"><div class="grid2"><label>Mossa di tipo<br>${sel('tat',v.at)}</label><label>Bersaglio: 1° tipo<br>${sel('td1',v.d1)}</label><label>2° tipo<br>${sel('td2',v.d2,1)}</label></div><div class="tip">${ty(v.at)} contro ${ty(v.d1)}${v.d2&&v.d2!==v.d1?ty(v.d2):''}: <b>${tmName(t)}</b></div><p style="margin:12px 0 4px"><b>Tutto ciò che conta contro questo bersaglio:</b></p><div class="row">${row.map(x=>`<span class="chip">${x[0]} ${x[1].im?'immune':x[1].m>0?'+'+x[1].m:x[1].m}</span>`).join('')||'<span class="note">nessun modificatore</span>'}</div></div>`);
+}
+/* ---------- reazione guidata ---------- */
+function reactStep(){
+ const v=sv(),m=MN(),mv=MV[m.main],at=MON.rattata;
+ const dodgeP=[['Destrezza',m.a.Destrezza],['Evasione',val(m,'Evasione')]];
+ const cat=mv.cat==='fis'?'Forza':'Speciale',clashP=[[cat,m.a[cat]],['Contrasto',val(m,'Contrasto')]];
+ const intro=`<div class="scene">Un Rattata selvatico salta fuori dall’erba alta e si lancia su ${m.nick} con <b>Azione</b>. Il Master tira la Precisione: <b>3 successi</b>.</div><p>Hai pochi istanti. Cosa ordini?</p>`;
+ if(!v.c)return master(intro,`<div class="card"><div class="aopt"><button class="btn" data-a="rc" data-v="d">Schiva!<small>${sum(dodgeP)} dadi · servono 3</small></button><button class="btn" data-a="rc" data-v="c">Contrasta con ${mv.n}<small>${sum(clashP)} dadi · servono 3</small></button><button class="btn g" data-a="rc" data-v="t">Incassa il colpo<small>risparmi l’azione</small></button></div></div>`);
+ const r=v.r;let out='';
+ const dmgIn=()=>{const d=dmgPool(at,m,MV.azione,3,1);return `Il Rattata tira ${d.pool} dadi di danno (${d.parts.map(p=>p[0]+' '+p[1]).join(', ')}): ${r.dd.join(', ')} → <b>${r.dmg} danni</b>.`};
+ if(v.c==='d')out=`<p>${poolChips(dodgeP)}</p>${diceH(r.dice,{anim:v.fresh})}<div class="res ${r.ok?'r':'w'}">${r.succ} successi contro 3</div><div class="fb">${r.ok?`${m.nick} balza via all’ultimo: nessun danno e nessun effetto. Hai speso 1 azione del round.`:`Troppo lento! ${dmgIn()} E l’azione per schivare è spesa comunque.`}</div>`;
+ if(v.c==='c'){const tm=tmod('Normale',m.types),tm2=tmod(mv.type,at.types);out=`<p>${poolChips(clashP)}</p>${diceH(r.dice,{anim:v.fresh})}<div class="res ${r.ok?'r':'w'}">${r.succ} successi contro 3</div><div class="fb">${r.ok?`Le energie si scontrano in una piccola esplosione! Ognuno subisce 1 danno modificato dai Tipi: ${m.nick} ne prende ${finalDmg(1,tm)}, il Rattata ${finalDmg(1,tm2)}. ${mv.n} conta come usata in questo round e i suoi effetti aggiuntivi non si attivano.`:`Il contrasto non basta: ${dmgIn()} E ${mv.n} risulta comunque usata per questo round.`}</div>`}
+ if(v.c==='t')out=`<div class="fb">${m.nick} stringe i denti. ${dmgIn()} Però conservi tutte le azioni per il tuo turno.</div>`;
+ return master(intro,`<div class="card">${out}<p class="note">Regola pratica: schiva se la tua riserva è grande rispetto ai successi del nemico, contrasta se hai un vantaggio di Tipo, incassa se il colpo è debole e ti servono le azioni.</p><button class="btn g" data-a="rc0">Prova un’altra scelta</button></div>`);
+}
+/* ---------- sessione di allenamento ---------- */
+const TASKS=[{n:'Corsa a ostacoli nel parco',a:'Destrezza',k:'Atletica',ta:'Grinta',tk:'Atletica'},{n:'Tiro al bersaglio con le mosse',a:'Destrezza',k:'Incanalare',ta:'Acume',tk:'Natura'},{n:'Spingere un masso',a:'Forza',k:'Atletica',ta:'Grinta',tk:'Intimidire'},{n:'Prove di esibizione',a:'Grazia',k:'Esibire',ta:'Classe',tk:'Esibire'}];
+function trainStep(){
+ const v=sv(),m=MN(),t=TR();v.i=v.i??0;v.d=v.d??2;const T=TASKS[v.i];
+ const mp=[[T.a,val(m,T.a)],[T.k,val(m,T.k)]],tp=[[T.ta,val(t,T.ta)],[T.tk,val(t,T.tk)]];
+ let body='';
+ if(!v.r1)body=`<div class="grid2"><label>Compito<br><select id="ttask">${TASKS.map((x,i)=>`<option value="${i}" ${i===v.i?'selected':''}>${x.n}</option>`).join('')}</select></label><label>Difficoltà scelta<br><select id="tdiff">${DIFF.map((d,i)=>`<option value="${i+1}" ${i+1===v.d?'selected':''}>${d[1]} · ${d[0]}</option>`).join('')}</select></label></div><p><b>Passo 1–2</b>: ${m.nick} tira ${poolChips(mp)} e deve fare ${v.d} successi. Se fallisce può riprovare una volta.</p><button class="btn y" data-a="tr1">Tira per ${m.nick}</button>`;
+ else{
+  body=`<p><b>${m.nick}</b> (${T.n}, difficoltà ${v.d}):</p>`+v.r1.map((x,i)=>`${diceH(x.d)}<div class="res ${x.s>=v.d?'r':'w'}">${i?'Secondo tentativo: ':''}${x.s} successi</div>`).join('');
+  const ok1=v.r1.some(x=>x.s>=v.d);
+  if(!ok1&&v.r1.length<2)body+=`<button class="btn y" data-a="tr1">Riprova (ultimo tentativo)</button>`;
+  else if(!ok1)body+=`<div class="fb w">Due fallimenti: la sessione finisce senza Punti Allenamento. Domani si riprova, magari con un compito più facile.</div>`;
+  else if(!v.r2)body+=`<p><b>Passo 3</b>: ora tocca a ${esc(t.name)}: ${poolChips(tp)} + <b>${v.d} successi bonus</b> (la difficoltà superata).</p><button class="btn y" data-a="tr2">Tira per l’Allenatore</button>`;
+  else body+=`${diceH(v.r2.d,{auto:v.d})}<div class="res r">${v.r2.s} + ${v.d} = ${v.r2.s+v.d} successi</div><div class="fb r"><b>Passo 4–5</b>: ${m.nick} guadagna <b>${v.r2.s+v.d} Punti Allenamento</b> e sia tu sia lui recuperate 2 PV. Una sessione dura circa 2 ore e se ne fa una al giorno di gioco.</div>`;
+  if(ok1||v.r1.length>=2)v.ok=true;
+ }
+ return master(`<p>Una <b>Sessione di Allenamento</b>: scegli un compito e la difficoltà (da 1 a 5). Più è alta, più PA rischi di guadagnare, ma più è facile fallire.</p>`,`<div class="card">${body}<p class="note">Punti Allenamento accumulati in questa scuola: <b>${S.tp}</b></p></div>`);
+}
+
+/* ---------- ARENA ---------- */
+const mk=(k,side)=>{const m=MON[k];return{k,side,name:side==='P'?m.nick:m.nick,hp:side==='P'?Math.max(1,monHp()):hpMax(m),max:hpMax(m),acts:0,used:[],deb:{},st:[],pen:0,pv:m.a.Percezione+3,ign:0,init:0}};
+const MO=c=>MON[c.k];
+const A=()=>S.ar;
+function cv(c,k){let x=val(MO(c),k);if(k==='Destrezza'&&c.st.includes('PAR'))x-=2;if(c.deb[k])x-=c.deb[k];return Math.max(k in(MO(c).a)?1:0,x)}
+function pain(c){if(c.hp<=0)return 0;const p=c.hp===1&&c.max>1?3:c.hp<=Math.floor(c.max/2)?1:0;return Math.max(0,p-c.ign)}
+function poolOf(c,attrs,skill){const a=attrs.reduce((b,k)=>cv(c,k)>cv(c,b)?k:b,attrs[0]);return[[a,cv(c,a)],[skill,val(MO(c),skill)]]}
+function lg(h,cls=''){A().log.push({h,cls})}
+function rollLog(who,what,parts,need,opts={}){
+ const n=Math.max(0,sum(parts)),d=R(n),raw=cnt(d),rem=opts.rem||0,auto=opts.auto||0,succ=Math.max(0,raw-rem)+auto;
+ lg(`<b>${esc(who)}</b> · ${what}: ${parts.map(p=>esc(p[0])+' '+p[1]).join(' + ')} = ${n} dadi${need!=null?`, servono ${need}`:''}${diceH(d,{auto})}→ <b>${succ} successi</b>${rem?` (−${rem} per ${opts.remWhy})`:''}${auto?' (+1 Sfidare il destino)':''}`);
+ return{d,succ,ok:need==null||succ>=need};
+}
+function useDefy(){const a=A();if(a.defy){a.defy=false;a.P.pv--;return 1}return 0}
+function arenaStart(k){
+ const P=mk(S.mon||'sparky','P'),E=mk(k,'E');
+ S.ar={w:k,P,E,T:{acts:0,balls:5,pots:3},round:1,cur:0,passed:{P:0,E:0},phase:'choose',pend:null,log:[],over:null,defy:false,healed:0,emax:1};
+ const a=A();
+ lg('Inizia la lotta: '+esc(P.name)+' contro '+esc(E.name)+'!','h');
+ const ip=R(1)[0],ie=R(1)[0];P.init=ip+cv(P,'Destrezza')+val(MO(P),'Allerta');E.init=ie+cv(E,'Destrezza')+val(MO(E),'Allerta');
+ lg(`Iniziativa: ${esc(P.name)} ${ip} + ${P.init-ip} = <b>${P.init}</b>; ${esc(E.name)} ${ie} + ${E.init-ie} = <b>${E.init}</b>.`);
+ const pFirst=P.init>E.init||(P.init===E.init&&P.init-ip>=E.init-ie);
+ a.order=pFirst?['P','E']:['E','P'];
+ lg(pFirst?'Agisci per primo.':esc(E.name)+' è più veloce e agisce per primo.','m');
+ newRound(true);
+}
+function newRound(first){
+ const a=A();if(!first){a.round++;}
+ [a.P,a.E].forEach(c=>{c.acts=0;c.used=[]});a.T.acts=0;a.passed={P:0,E:0};a.cur=0;a.healed=0;a.defy=false;a.defyUsed=false;
+ a.emax=1+(Math.random()<.55?1:0);
+ lg('Round '+a.round,'h');
+ flow();
+}
+function endRound(){
+ const a=A();
+ lg('Fine del round.','m');
+ [a.P,a.E].forEach(c=>{if(c.st.includes('BRU')&&c.hp>0){c.hp=Math.max(0,c.hp-1);lg(esc(c.name)+' soffre per la bruciatura: −1 PS.')}});
+ if(checkKO())return;
+ newRound(false);
+}
+function eCan(){const a=A(),E=a.E;return !a.passed.E&&E.acts<Math.min(5,a.emax)&&MO(E).moves.some(m=>!E.used.includes(m))}
+function pCan(){const a=A();return !a.passed.P&&a.P.acts<5}
+function flow(){
+ const a=A();
+ for(let g=0;g<30;g++){
+  if(a.over||a.phase==='react')return;
+  const cp=pCan(),ce=eCan();
+  if(!cp&&!ce){endRound();return}
+  let side=a.order[a.cur];
+  if(side==='P'&&!cp)side='E';else if(side==='E'&&!ce)side='P';
+  if(side==='P'){a.phase='choose';a.cur=a.order.indexOf('P');return}
+  aiAct();a.cur=a.order.indexOf('P');
+ }
+}
+function afterP(){const a=A();if(checkKO())return;a.cur=a.order.indexOf('E');a.phase='choose';flow()}
+function checkKO(){
+ const a=A();
+ if(a.E.hp<=0){a.over='win';finish();return true}
+ if(a.P.hp<=0){a.over='lose';finish();return true}
+ return false;
+}
+function finish(){
+ const a=A(),pr=2,er=MON[a.w].rank,diff=er-pr;
+ const rp=diff<0?0:diff===0?1:diff===1?2:3;
+ let parts=[['Rango del nemico '+(diff<0?'inferiore':diff===0?'uguale':'superiore'),rp]];
+ if(a.over==='win')parts.push(['Vittoria',2]);
+ if(a.over==='catch')parts.push(['Vittoria (cattura)',2]);
+ if(a.over==='lose')parts.push(['Sconfitta',1]);
+ if(a.over==='flee')parts=[['Fuga: nessuna vittoria',0]];
+ const tot=a.round>=1?sum(parts):0;a.tpg=parts;a.tpt=tot;S.tp+=tot;
+ S.hp=Math.max(0,a.P.hp);
+ const msg={win:esc(a.E.name)+' è svenuto. Hai vinto! (Ora non potresti più catturarlo con i bonus: la prossima volta prova a trattenerti.)',lose:esc(a.P.name)+' è svenuto. Hai perso: richiamalo e portalo al Centro Pokémon.',catch:'Cattura riuscita! Il nuovo compagno ha Felicità 2 e Lealtà 1.',flee:'Sei fuggito dalla lotta.'}[a.over];
+ lg(msg,'h');
+ lg('Punti Allenamento: '+parts.map(p=>p[0]+' '+p[1]).join(', ')+' = <b>'+tot+'</b>.');
+ sv().ok=true;
+}
+/* azione AI */
+function aiAct(){
+ const a=A(),E=a.E,P=a.P,mon=MO(E);
+ const avail=mon.moves.filter(m=>!E.used.includes(m));
+ let pick=avail.filter(m=>MV[m].cat!=='sup');
+ const sups=avail.filter(m=>{const mv=MV[m];return mv.cat==='sup'&&!(mv.deb&&P.deb[mv.deb[0]])&&!(mv.accpen&&P.pen)});
+ if(sups.length&&(Math.random()<.35||!pick.length))pick=sups;
+ if(!pick.length){a.passed.E=1;lg(esc(E.name)+' trattiene le azioni.','m');return}
+ const mk=pick[Math.floor(Math.random()*pick.length)],mv=MV[mk];
+ E.acts++;E.used.push(mk);
+ const need=E.acts+(mv.low||0),rem=pain(E)+(E.pen||0);
+ lg(`${esc(E.name)} usa <b>${mv.n}</b> (${E.acts}ª azione).`);
+ const r=rollLog(E.name,'Precisione',poolOf(E,mv.acc,mv.sk),need,{rem,remWhy:'dolore/penalità'});
+ if(!r.ok){lg('Mancato!','m');return}
+ const dodgeable=!mv.social;
+ if(dodgeable&&P.acts<5){a.phase='react';a.pend={mk,succ:r.succ,need};return}
+ if(!dodgeable)lg('Mossa con Attributo Sociale: non si può schivare né contrastare.','m');
+ resolveHit(E,P,mk,r.succ,need);
+}
+function resolveHit(att,def,mk,succ,need){
+ const a=A(),mv=MV[mk];
+ if(mv.cat==='sup'){
+  if(mv.deb){const [k,x]=mv.deb;if(def.deb[k]>=x)lg('Effetto già attivo: le riduzioni dalle mosse non si sommano.','m');else{def.deb[k]=x;lg(`${esc(def.name)}: ${k} −${x} per la scena.`)}}
+  if(mv.accpen){if(def.pen)lg('Effetto già attivo.','m');else{def.pen=1;lg(`${esc(def.name)} ha sabbia negli occhi: −1 successo a tutti i tiri di Precisione.`)}}
+  return;
+ }
+ const d=dmgPool(MO(att),MO(def),mv,succ,need,{deb:def.deb});
+ const k=best(MO(att),mv.dmg);d.parts[0][1]=cv(att,k);
+ const pool=Math.max(1,sum(d.parts)),rem=pain(att);
+ const parts=d.parts.map(p=>[p[0],p[1]]);
+ const dice=R(pool),raw=cnt(dice),s2=Math.max(0,raw-rem),t=tmod(mv.type,MO(def).types),dm=finalDmg(s2,t);
+ lg(`Danni: ${parts.map(p=>esc(p[0])+' '+p[1]).join(' + ')} = ${pool} dadi${diceH(dice)}→ ${s2} successi${rem?` (−${rem} dolore)`:''}${s2===0&&!t.im?' (minimo 1 danno)':''}${t.m||t.im?' · '+tmName(t):''}${succ>=need+3?' · <b>Brutto Colpo!</b>':''}`);
+ def.hp=Math.max(0,def.hp-dm);
+ lg(`${esc(def.name)} perde <b>${dm} PS</b> (${def.hp}/${def.max}).`+(def.hp>0&&pain(def)?' Penalità da Dolore: −'+pain(def)+'.':''));
+ if(mv.opp&&def.hp>0){const [n,st]=mv.opp,od=R(n),hit=od.includes(6);const immune=(st==='PAR'&&MO(def).types.includes('Elettro'))||(st==='BRU'&&MO(def).types.includes('Fuoco'));
+  lg(`Dado Opportunità per ${st==='PAR'?'Paralisi':'Bruciatura'}${diceH(od,{opp:1})}`+(hit?(immune?'Un 6, ma il bersaglio è immune.':def.st.includes(st)?'Già afflitto.':'Un 6: effetto attivato!'):'Nessun 6.'));
+  if(hit&&!immune&&!def.st.includes(st)){def.st.push(st);if(st==='BRU'){def.hp=Math.max(0,def.hp-1);lg(esc(def.name)+' è bruciato: −1 PS subito.')}else lg(esc(def.name)+' è paralizzato: −2 Destrezza.')}}
+ if(mv.melee&&MO(def).ab==='Statico'&&def.hp>=0&&!att.st.includes('PAR')&&!MO(att).types.includes('Elettro')){const od=R(3);lg(`Statico di ${esc(def.name)}: 3 Dadi Opportunità${diceH(od,{opp:1})}`+(od.includes(6)?'Un 6: '+esc(att.name)+' è paralizzato!':'Nessun 6.'));if(od.includes(6))att.st.push('PAR')}
+}
+/* azioni giocatore */
+function pMove(mk){
+ const a=A(),P=a.P,E=a.E,mv=MV[mk];
+ P.acts++;P.used.push(mk);
+ const need=P.acts+(mv.low||0),rem=pain(P)+(P.pen||0),auto=useDefy();
+ lg(`${esc(P.name)} usa <b>${mv.n}</b> (${P.acts}ª azione).`);
+ const r=rollLog(P.name,'Precisione',poolOf(P,mv.acc,mv.sk),need,{rem,remWhy:'dolore/penalità',auto});
+ if(!r.ok){lg(`Mancato: alla ${ord(P.acts)} azione servivano ${need} successi.`,'m');return afterP()}
+ if(!mv.social&&E.acts<5&&val(MO(E),'Evasione')>0&&Math.random()<.5){
+  E.acts++;const dp=poolOf(E,['Destrezza'],'Evasione'),dr=rollLog(E.name,'Schivata',dp,r.succ,{rem:pain(E),remWhy:'dolore'});
+  if(dr.succ>=r.succ){lg(esc(E.name)+' schiva! Nessun danno.','m');return afterP()}
+  lg('La schivata non basta.','m');
+ }
+ resolveHit(P,E,mk,r.succ,need);afterP();
+}
+function pReact(kind,mk){
+ const a=A(),P=a.P,E=a.E,pe=a.pend;a.pend=null;a.phase='choose';
+ if(kind==='d'){P.acts++;const auto=useDefy();const r=rollLog(P.name,'Schivata',poolOf(P,['Destrezza'],'Evasione'),pe.succ,{rem:pain(P),remWhy:'dolore',auto});
+  if(r.succ>=pe.succ){lg(esc(P.name)+' schiva! Nessun danno.','m')}else{lg('Non basta: il colpo arriva.','m');resolveHit(E,P,pe.mk,pe.succ,pe.need)}}
+ else if(kind==='c'){const mv=MV[mk];P.acts++;P.used.push(mk);const auto=useDefy();const at=mv.cat==='fis'?'Forza':'Speciale';
+  const r=rollLog(P.name,'Contrasto con '+mv.n,[[at,cv(P,at)],['Contrasto',val(MO(P),'Contrasto')]],pe.succ,{rem:pain(P),remWhy:'dolore',auto});
+  if(r.succ>=pe.succ){const dp=finalDmg(1,tmod(MV[pe.mk].type,MO(P).types)),de=finalDmg(1,tmod(mv.type,MO(E).types));P.hp=Math.max(0,P.hp-dp);E.hp=Math.max(0,E.hp-de);lg(`Scontro di energie! ${esc(P.name)} −${dp} PS, ${esc(E.name)} −${de} PS (Tipi applicati, nessun effetto aggiuntivo).`)}
+  else{lg('Il contrasto fallisce: colpo pieno.','m');resolveHit(E,P,pe.mk,pe.succ,pe.need)}}
+ else{lg(esc(P.name)+' incassa.','m');resolveHit(E,P,pe.mk,pe.succ,pe.need)}
+ if(checkKO())return;
+ a.cur=a.order.indexOf('P');flow();
+}
+function pBall(){
+ const a=A(),T=a.T,E=a.E,t=TR();if(T.acts>=5||T.balls<=0)return;
+ T.acts++;const need=T.acts;
+ const ap=best(t,['Destrezza','Forza']);
+ lg(`${esc(t.name)} lancia una Poké Ball (${T.acts}ª azione dell’Allenatore).`);
+ const r=rollLog(t.name,'Lancio',[[ap,val(t,ap)],['Lancio',val(t,'Lancio')]],need);
+ if(!r.ok){lg('La sfera manca il bersaglio. La recupererai a fine scena.','m');return render()}
+ if(E.acts<5&&val(MO(E),'Evasione')>0&&Math.random()<.4){E.acts++;const dr=rollLog(E.name,'Schivata',poolOf(E,['Destrezza'],'Evasione'),r.succ,{rem:pain(E),remWhy:'dolore'});if(dr.succ>=r.succ){lg(esc(E.name)+' evita la sfera!','m');return render()}}
+ const fainted=E.hp<=0,bonus=fainted?0:(E.hp===1?2:E.hp<=Math.floor(E.max/2)?1:0)+E.st.length,req=CATCH[MON[a.w].rank];
+ const d=R(4),s=cnt(d)+bonus;
+ lg(`Sigillo: 4 dadi${diceH(d)}${cnt(d)} + ${bonus} bonus (${E.hp<=Math.floor(E.max/2)?'PS bassi':''}${E.st.length?' stati: '+E.st.join(', '):''}) = <b>${s}</b> su ${req} richiesti.`);
+ if(s>=req){a.over='catch';finish()}
+ else if(s<=req-3){T.balls--;lg('Fallimento critico: la sfera si rompe!','m')}
+ else lg(esc(E.name)+' si libera!','m');
+ render();
+}
+function pPotion(){
+ const a=A(),P=a.P,T=a.T,t=TR();if(T.pots<=0||P.acts>=5||T.acts>=5)return;
+ P.acts++;T.acts++;
+ lg(`${esc(P.name)} si avvicina all’Area Allenatore (1 azione) e ${esc(t.name)} usa una Pozione da 2 dosi.`);
+ const r=rollLog(t.name,'Acume + Medicina',[['Acume',val(t,'Acume')],['Medicina',val(t,'Medicina')]],T.acts);
+ if(r.ok){T.pots--;const h=Math.min(2,3-a.healed,P.max-P.hp);a.healed+=Math.max(0,h);P.hp+=Math.max(0,h);lg(h>0?`+${h} PS (${P.hp}/${P.max}).`:'Nessun effetto: limite di 3 PS curati per round raggiunto o PS già pieni.','m')}
+ else lg('La Pozione non va a buon fine.','m');
+ afterP();
+}
+function pFlee(){
+ const a=A(),t=TR(),E=a.E;
+ lg(`${esc(t.name)} richiama ${esc(a.P.name)} e prova a scappare.`);
+ const r=rollLog(t.name,'Destrezza + Atletica',[['Destrezza',val(t,'Destrezza')],['Atletica',val(t,'Atletica')]],null);
+ const e=rollLog(E.name,'Destrezza + Atletica',[['Destrezza',cv(E,'Destrezza')],['Atletica',val(MO(E),'Atletica')]],null);
+ if(r.succ>e.succ){a.over='flee';finish()}else{lg('Non riesci a seminarlo! La lotta continua.','m');a.passed.P=1;flow()}
+ render();
+}
+function fcard(c,isP){
+ const m=MO(c),p=c.hp/c.max,cl=p>.5?'':p>.25?'m':'l';
+ return `<div class="fc"><h3>${esc(c.name)}</h3><div class="row" style="gap:4px;margin:4px 0">${m.types.map(ty).join('')} <span class="chip">${RANKS[m.rank]}</span>${c.st.map(s=>`<span class="st">${s==='PAR'?'Paralizzato':'Bruciato'}</span>`).join('')}${c.pen?'<span class="st">−1 precisione</span>':''}${Object.entries(c.deb).map(([k,x])=>`<span class="st">${k} −${x}</span>`).join('')}</div><div class="hp"><i class="${cl}" style="width:${p*100}%"></i></div><div class="kv"><b>PS</b><span>${c.hp}/${c.max}${pain(c)?' · dolore −'+pain(c):''}</span><b>Azioni</b><span class="acts">${Array.from({length:5},(_,i)=>`<i class="${i<c.acts?'u':''}"></i>`).join('')}</span><b>Iniziativa</b><span>${c.init}</span>${isP?`<b>PV</b><span>${c.pv}</span>`:''}</div></div>`;
+}
+function arenaStep(){
+ const a=A();
+ if(!a||a.done){
+  return master(`<p>Scegli l’avversario. Il tuo Pokémon è <b>${MN().nick}</b>${S.mon?'':' (non ne hai scelto uno nella lezione 3, quindi usiamo Sparky)'} con ${Math.max(1,monHp())}/${hpMax(MN())} PS. Il tuo Allenatore è <b>${esc(TR().name)}</b>${TR().sample?' (personaggio d’esempio)':''}.</p>`,`<div class="mons">${['pidgey','rattata','geodude'].map(k=>{const m=MON[k];return `<button class="mon" data-a="astart" data-v="${k}"><h3>${m.sp}</h3><div class="t">${m.types.map(ty).join('')}</div><p>${m.desc}</p><p>PS ${hpMax(m)} · cattura: ${CATCH[m.rank]} successi</p></button>`}).join('')}</div><div class="row" style="margin-top:10px"><button class="btn g" data-a="aheal">Porta ${MN().nick} al Centro Pokémon (PS pieni)</button></div>`);
+ }
+ const P=a.P,E=a.E,T=a.T;let opts='';
+ if(a.over){opts=`<div class="tip">${{win:'Vittoria!',lose:'Sconfitta.',catch:'Pokémon catturato!',flee:'Fuga riuscita.'}[a.over]} Hai guadagnato ${a.tpt} Punti Allenamento (totale ${S.tp}).</div><div class="row" style="margin-top:10px"><button class="btn" data-a="anew">Nuova lotta</button></div>`}
+ else if(a.phase==='react'){const pe=a.pend,mv=MV[pe.mk],own=MO(P);
+  opts=`<div class="tip">${esc(E.name)} ti colpisce con ${mv.n} (${catName[mv.cat]}, ${pe.succ} successi). Reagisci prima che vada a segno?</div><div class="aopt"><button class="btn" data-a="ar" data-v="d">Schiva<small>${sum(poolOf(P,['Destrezza'],'Evasione'))} dadi · servono ${pe.succ} · 1 azione</small></button>${mv.cat!=='sup'?own.moves.filter(m=>MV[m].cat!=='sup'&&!P.used.includes(m)).map(m=>{const at=MV[m].cat==='fis'?'Forza':'Speciale';return `<button class="btn" data-a="ar" data-v="c|${m}">Contrasta con ${MV[m].n}<small>${cv(P,at)+val(own,'Contrasto')} dadi · servono ${pe.succ}</small></button>`}).join(''):''}<button class="btn g" data-a="ar" data-v="t">Incassa<small>risparmi l’azione</small></button></div>`}
+ else{const own=MO(P),full=P.acts>=5;
+  opts=`<div class="tip">Round ${a.round} · tocca a te. ${P.acts<5?`La prossima mossa sarà la ${ord(P.acts+1)} azione: servono ${P.acts+1} successi.`:'Hai finito le azioni.'}${pain(P)?' Dolore: −'+pain(P)+' successi.':''}</div><div class="aopt">${own.moves.map(m=>{const mv=MV[m],pl=poolOf(P,mv.acc,mv.sk),u=P.used.includes(m);return `<button class="btn" data-a="am" data-v="${m}" ${u||full?'disabled':''}>${mv.n}<small>${mv.type} · ${catName[mv.cat]} · ${sum(pl)} dadi${mv.low?' · bassa precisione':''}${u?' · già usata':''}</small></button>`}).join('')}
+  <button class="btn y" data-a="aball" ${T.acts>=5||T.balls<=0?'disabled':''}>Lancia Poké Ball<small>Allenatore · ${T.balls} sfere · non consuma il turno</small></button>
+  <button class="btn y" data-a="apot" ${T.pots<=0||full||T.acts>=5||P.hp>=P.max?'disabled':''}>Pozione<small>${T.pots} rimaste · 1 azione a testa</small></button>
+  <button class="btn g" data-a="adefy" ${P.pv<=0||a.defy||a.defyUsed?'disabled':''}>${a.defy?'Destino pronto':'Sfida il destino'}<small>1 PV: +1 successo al prossimo tiro</small></button>
+  <button class="btn g" data-a="apain" ${P.pv<=0||!pain(P)?'disabled':''}>Resisti al dolore<small>1 PV: ignora 1 successo tolto</small></button>
+  <button class="btn g" data-a="apass">Trattieni le azioni<small>finisci per questo round</small></button>
+  <button class="btn g" data-a="aflee">Fuggi<small>Destrezza + Atletica contro il nemico</small></button></div>`}
+ return `<div class="arena"><div class="fs">${fcard(P,1)}${fcard(E)}</div>${opts}<div class="alog" id="alog">${a.log.map(e=>`<div class="le ${e.cls}">${e.h}</div>`).join('')}</div></div>`;
+}
+
+/* ---------- scheda laterale ---------- */
+function renderSheet(){
+ const t=TR(),m=MN(),hp=monHp(),mx=hpMax(m);
+ $('#sheet').innerHTML=`<h2>Schede</h2><div class="sec"><h3>${esc(t.name||'Senza nome')}</h3><p class="note" style="margin:0 0 6px">${t.sample?'Personaggio d’esempio: crea il tuo nella lezione 2.':'Adolescente · Principiante · '+esc(t.nat)}</p><div class="kv"><b>PS</b><span>${4+t.a['Vitalità']}</span><b>PV</b><span>${3+t.a.Percezione}</span>${TAT.map(k=>`<b>${k}</b><span>${t.a[k]}</span>`).join('')}<b>Sociali</b><span>${TSO.map(k=>k.slice(0,3)+' '+t.so[k]).join(' · ')}</span><b>Abilità</b><span>${Object.entries(t.sk).filter(x=>x[1]).map(x=>x[0]+' '+x[1]).join(', ')||'—'}</span></div></div>
+ <div class="sec"><h3>${m.nick} <span class="note">${m.sp}</span></h3><div class="row" style="gap:4px">${m.types.map(ty).join('')}</div><div class="hp"><i class="${hp/mx>.5?'':hp/mx>.25?'m':'l'}" style="width:${hp/mx*100}%"></i></div><div class="kv"><b>PS</b><span>${hp}/${mx}</span><b>PV</b><span>${m.a.Percezione+3}</span><b>Iniziativa</b><span>${m.a.Destrezza+val(m,'Allerta')}</span><b>Dif / Dif. Sp.</b><span>${m.a['Vitalità']} / ${m.a['Vitalità']}</span><b>Abilità innata</b><span>${m.ab}</span><b>Felicità / Lealtà</b><span>2 / 2</span>${Object.entries(m.a).map(([k,x])=>`<b>${k}</b><span>${x}</span>`).join('')}<b>Sociali</b><span>${TSO.map(k=>k+' '+m.so[k]).join(', ')}</span></div>${Object.entries(PSK).map(([g,ks])=>`<p style="margin:8px 0 2px"><b>Abilità: ${g}</b></p>${ks.map(k=>`<div class="stat"><span>${k}</span>${pips(val(m,k),2)}</div>`).join('')}`).join('')}<p style="margin:8px 0 4px"><b>Mosse</b></p>${m.moves.map(x=>{const mv=MV[x];return `<div class="stat"><span>${mv.n} ${ty(mv.type)}</span><span class="note" style="margin:0">${sum(accParts(m,mv))} dadi</span></div>`}).join('')}<p class="note">${S.mon?'':'Scegli il tuo Pokémon nella lezione 3. '}Punti Allenamento: <b>${S.tp}</b></p></div>
+ <div class="sec"><h3>Promemoria</h3><div class="kv"><b>Successo</b><span>4, 5 o 6</span><b>Azioni</b><span>1ª=1 successo … 5ª=5</span><b>Danni</b><span>Attributo + Potenza (+1 STAB) − Difesa</span><b>Brutto Colpo</b><span>+3 successi oltre il richiesto → +2 dadi</span><b>Critico</b><span>3 successi sotto il richiesto</span></div></div>`;
+}
+
+/* ---------- eventi ---------- */
+function goStep(d){
+ const l=L[S.L];let i=S.st+d;
+ while(i>=0&&i<l.steps.length&&!visible(i))i+=d;
+ if(i<0)return;
+ S.st=Math.min(i,l.steps.length);
+ if(S.st>=l.steps.length)S.done[l.id]=1;
+ render();window.scrollTo({top:$('main').offsetTop-10,behavior:'smooth'});
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-a]');if(!b||b.disabled)return;
+ const a=b.dataset.a,v=b.dataset.v,s=L[S.L].steps[S.st],x=s?sv():null;
+ if(a==='go'){S.L=+v;S.st=0;location.hash=L[S.L].id;render();return}
+ if(a==='next')return goStep(1);
+ if(a==='prev')return goStep(-1);
+ if(a==='restart'){Object.keys(S.v).filter(k=>k.startsWith(L[S.L].id+':')).forEach(k=>delete S.v[k]);S.st=0;return render()}
+ if(a==='pick'){x.p=+v;if(+v===s.a)x.ok=true;return render()}
+ if(a==='check'){const g=$('#ans').value.trim();if(g==='')return;x.g=g;x.n=(x.n||0)+1;x.ok=+g===s.a();return render()}
+ if(a==='roll'){const p=s.pool(),n=s.poolAdj?s.poolAdj():Math.max(0,sum(p)),need=s.need(),b0=s.bonus?s.bonus():0;
+  const pvOn=s.pv&&$('#pvchk')&&$('#pvchk').checked;const dice=R(n);let succ=cnt(dice)+b0+(pvOn?1:0);
+  const r={dice,succ,need,ok:need==null||succ>=need,crit:need!=null&&succ<=need-3,hit:dice.includes(6),auto:pvOn?1:0};
+  x.r=r;x.ok=true;x.fresh=true;if(s.set)s.set(r);render();x.fresh=false;save();return}
+ if(a==='tb'){const [g,k,d]=v.split('|');const t=x.t,o=t[g];o[k]=(o[k]||0)+(+d);return render()}
+ if(a==='tsave'){const t=x.t;t.name=t.name.trim();S.tr=JSON.parse(JSON.stringify(t));x.ok=true;return render()}
+ if(a==='mon'){S.mon=v;S.hp=null;S.ar=null;x.ok=true;return render()}
+ if(a==='rc'){const m=MN(),mv=MV[m.main],at=MON.rattata;x.c=v;x.fresh=true;
+  const pool=v==='d'?m.a.Destrezza+val(m,'Evasione'):m.a[mv.cat==='fis'?'Forza':'Speciale']+val(m,'Contrasto');
+  const dice=v==='t'?[]:R(pool),succ=cnt(dice);const ok=v!=='t'&&succ>=3;
+  const dp=dmgPool(at,m,MV.azione,3,1),dd=R(dp.pool),dmg=finalDmg(cnt(dd),tmod('Normale',m.types));
+  x.r={dice,succ,ok,dd,dmg};x.ok=true;render();x.fresh=false;return}
+ if(a==='rc0'){delete x.c;delete x.r;return render()}
+ if(a==='tr1'){const m=MN(),T=TASKS[x.i],d=R(val(m,T.a)+val(m,T.k));(x.r1=x.r1||[]).push({d,s:cnt(d)});return render()}
+ if(a==='tr2'){const t=TR(),T=TASKS[x.i],d=R(val(t,T.ta)+val(t,T.tk));x.r2={d,s:cnt(d)};S.tp+=x.r2.s+x.d;x.ok=true;return render()}
+ if(a==='astart'){arenaStart(v);return render()}
+ if(a==='aheal'){S.hp=null;return render()}
+ if(a==='anew'){S.hp=S.ar?Math.max(S.ar.P.hp,0):S.hp;S.ar=null;return render()}
+ if(a==='attr'){x.k=v;return render()}
+ if(a==='multi'){const d=x.d||(x.d=[]),i=d.length;if(i<3){d.push(R((MT_.base-MT_.t[i][1])-(i?MT_.base-MT_.t[i-1][1]:0)));if(d.length===3)x.ok=true}return render()}
+ if(a==='buy'){const [i,q]=v.split('|').map(Number),n=SHOP[i][0],b=x.b;const w=Math.max(0,(b[n]||0)+q);if(q<0||2000-spent(b)>=SHOP[i][1])b[n]=w;x.ok=false;return render()}
+ if(a==='pay'){x.ok=true;return render()}
+ if(a==='held'){x.h=v;x.ok=true;return render()}
+ if(a==='ccat'){x.c={cat:v,ph:0,tot:[0,0,0],used:[],log:[]};return render()}
+ if(a==='croll'){cRoll(v);return render()}
+ if(a==='cnew'){delete x.c;return render()}
+ const A0=S.ar;if(!A0||A0.over)return;
+ if(a==='am'){pMove(v);return render()}
+ if(a==='ar'){const [k,m]=v.split('|');pReact(k,m);return render()}
+ if(a==='aball')return pBall();
+ if(a==='apot'){pPotion();return render()}
+ if(a==='adefy'){A0.defy=true;A0.defyUsed=true;lg('Prepari Sfidare il destino: +1 successo al prossimo tiro.','m');return render()}
+ if(a==='apain'){A0.P.pv--;A0.P.ign++;lg('Resisti al dolore: ignori 1 successo di penalità per la scena.','m');return render()}
+ if(a==='apass'){A0.passed.P=1;lg(esc(A0.P.name)+' trattiene le azioni per questo round.','m');flow();return render()}
+ if(a==='aflee')return pFlee();
+});
+document.addEventListener('input',e=>{
+ const s=L[S.L].steps[S.st];if(!s)return;const x=sv();
+ if(e.target.id==='tname'){x.t.name=e.target.value;const b=$('[data-a=tsave]');const t=x.t;const ok=t.name.trim()&&TAT.reduce((q,k)=>q+t.a[k]-1,0)===4&&TSO.reduce((q,k)=>q+t.so[k]-1,0)===4&&Object.values(t.sk).reduce((q,y)=>q+y,0)===10;if(b)b.disabled=!ok;save()}
+});
+document.addEventListener('change',e=>{
+ const s=L[S.L].steps[S.st];if(!s)return;const x=sv(),id=e.target.id;
+ if(id==='natsel'){x.n=e.target.value;return render()}
+ if(id==='tnat'){x.t.nat=e.target.value;render()}
+ if(id==='tat'||id==='td1'||id==='td2'){x[{tat:'at',td1:'d1',td2:'d2'}[id]]=e.target.value;render()}
+ if(id==='ttask'){x.i=+e.target.value;render()}
+ if(id==='tdiff'){x.d=+e.target.value;render()}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='ans'){e.preventDefault();$('[data-a=check]').click()}});
+new MutationObserver(()=>{const lgEl=$('#alog');if(lgEl)lgEl.scrollTop=lgEl.scrollHeight}).observe($('#stage'),{childList:true});
+addEventListener('hashchange',()=>{const i=L.findIndex(l=>'#'+l.id===location.hash);if(i>=0&&i!==S.L){S.L=i;S.st=0;render()}});
+
+/* ---------- avvio ---------- */
+function start(data){
+ let d=data&&data.L!=null?data:null;
+ if(!d){try{d=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}}
+ if(d){
+  /* salvataggi vecchi: chiavi per numero di lezione, ora per id */
+  if(!d.id){const old=['dadi','allenatore','compagno','lotta','tipi','reazioni','dolore','stati','cattura','allenamento','icone','concorsi','arena'],nv={};
+   for(const k in d.v||{}){const m=/^L(\d+)s(\d+)$/.exec(k);if(m){if(old[m[1]])nv[old[m[1]]+':'+m[2]]=d.v[k]}else nv[k]=d.v[k]}
+   d.v=nv;d.id=old[d.L]}
+  /* le lezioni 2 e 3 hanno passi nuovi: si azzerano solo le loro risposte */
+  if(!d.rev){for(const k in d.v)if(/^(allenatore|compagno):/.test(k))delete d.v[k];if(d.id==='allenatore'||d.id==='compagno')d.st=0}
+  S=Object.assign(S,d);const j=L.findIndex(l=>l.id===d.id);if(j>=0)S.L=j}
+ const i=L.findIndex(l=>'#'+l.id===location.hash);if(i>=0&&i!==S.L){S.L=i;S.st=0}
+ if(S.L>=L.length)S.L=0;
+ render();
+}
+start();
+}
+</script>
+</body>
+</html>

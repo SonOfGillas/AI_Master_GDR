@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { api } from "../api.js";
-import { byGame, GAMES } from "../games.js";
+import { byGame, GAMES, TUTORIAL } from "../games.js";
 import { go } from "../router.js";
 import { DEFAULT_SETTINGS } from "./pokerole/settings.js";
 import SettingsFields from "./pokerole/SettingsFields.jsx";
@@ -45,6 +45,11 @@ export default function HomePage({ isAdmin, refresh, fail, campaigns }) {
           </p>
         </div>
       </div>
+
+      <a className="card card-btn tutorial-card" href={TUTORIAL}>
+        <div className="card-title"><strong>Impara a giocare a Pokérole</strong></div>
+        <div className="card-meta">15 lezioni con dadi, quiz e una lotta di prova. Per tutti, anche senza invito.</div>
+      </a>
 
       {isAdmin && (
         <form className="extension-form" onSubmit={create}>

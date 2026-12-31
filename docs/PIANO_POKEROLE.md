@@ -698,6 +698,13 @@ Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra,
 
 - **Mosse scudo.** Durano fino alla fine del round, contro ogni colpo. Il manuale non dice la durata in modo esplicito: è la lettura scelta da Riccardo il 30/12/2026 (a favore, Fintoattacco che ne toglie gli effetti «per il resto del Round»). La chat dice quanti danni toglie lo scudo e quanti ne ha fermati a ogni colpo.
 
+### Tutorial aperto a tutti
+
+- `apps/web/public/pokerole-tutorial.html`: la «Scuola del Master» fornita da Riccardo il 31/12/2026, 15 lezioni con dadi, quiz e una lotta di prova. Senza la lezione sulle icone delle mosse, tolta su sua richiesta.
+- Si apre senza invito dalla pagina iniziale e dalla barra laterale. È una pagina sola che non chiama nessun server (né la nostra API né il modello): la regola `Content-Security-Policy` lo vieta anche al browser. I progressi restano in `localStorage`.
+- Usa alcuni nomi veri di specie, mosse e strumenti come esempi: eccezione voluta alla regola dei nomi inventati, solo per questo file.
+- `apps/web/test/tutorial.test.mjs` disegna ogni passo di ogni lezione.
+
 ### Extra info: da dove vengono i dadi
 
 - Pulsante «Extra info» accanto a «Lotta animata», spento all'inizio, ricordato dal browser (`aimaster.pk_extra`). Il dettaglio sta nella chat e nel diario: acceso, la chat è più alta. Nella lotta animata sotto i Pokémon non compare: la chat si apre da sola, e ogni azione resta 3,5 secondi in più.
