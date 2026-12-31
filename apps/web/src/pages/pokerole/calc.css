@@ -21,6 +21,6 @@
 .pk-calc strong.ok { color: #8fe3ac; }
 .pk-calc strong.ko { color: #ffb3a3; }
 @media (prefers-reduced-motion: no-preference) {
-  .lively .pk-chat .new .pk-calc-units i, .watch > .pk-calc .pk-calc-units i { animation: pk-unit .25s ease-out var(--late) both; }
+  .lively .pk-chat .new .pk-calc-units i { animation: pk-unit .25s ease-out var(--late) both; }
 }
 @keyframes pk-unit { from { transform: scale(0); } }

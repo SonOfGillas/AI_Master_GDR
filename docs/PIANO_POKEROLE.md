@@ -700,7 +700,7 @@ Mostra il round in corso e quello prima. Parole in fumetti (le proprie a destra,
 
 ### Extra info: da dove vengono i dadi
 
-- Interruttore nella pagina della lotta («Extra info»), spento all'inizio, ricordato dal browser (`aimaster.pk_extra`). Vale per la chat, il diario e la lotta animata, che lascia 3,5 secondi in più per leggere.
+- Pulsante «Extra info» accanto a «Lotta animata», spento all'inizio, ricordato dal browser (`aimaster.pk_extra`). Il dettaglio sta nella chat e nel diario: acceso, la chat è più alta. Nella lotta animata sotto i Pokémon non compare: la chat si apre da sola, e ogni azione resta 3,5 secondi in più.
 - Per precisione, danno, schivata, contrasto e le prove di attributo e abilità mostra due righe: i dadi pezzo per pezzo (attributo, abilità, potenza, stesso tipo, aumenti, meteo, difesa del bersaglio…) e che cosa diventano i successi (dolore, efficacia, protezione…).
 - I pezzi nascono dentro il calcolo del motore (`Tally` in `battle.ts`): ognuno è la differenza dal valore precedente, quindi la somma è sempre il numero vero. Stanno in `Event.calc`.
 - Degli altri, avversari e compagni, i valori restano un pezzo solo (`piecesFor` in `arena.ts`): il server non manda alla pagina il dettaglio.

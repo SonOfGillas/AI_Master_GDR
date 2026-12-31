@@ -238,7 +238,7 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
   const send = (choice) => (line.trim() && b.talk?.lines ? say(() => table.arenaChoose(b.seq, choice, line.trim())) : act(() => table.arenaChoose(b.seq, choice)));
   return (
     <Extra.Provider value={extra}>
-    <div className={`pk-battle ${effects || watch ? "lively" : ""} ${watch ? "watch" : ""}`} aria-busy={busy}>
+    <div className={`pk-battle ${effects || watch ? "lively" : ""} ${watch ? "watch" : ""} ${extra ? "extra" : ""}`} aria-busy={busy}>
       <div className={`pk-stage pk-place ${placeClass(scene)}`} ref={top} tabIndex={-1} aria-label={`Round ${b.round}`}>
         {b.weather && <i className={`pk-weather ${battleWeather(b.weather)}`} aria-hidden="true" />}
         <div className="pk-battle-head">
@@ -267,15 +267,16 @@ export function Battle({ b, busy, act, table, campaignId, scene = null, story = 
         </div>}
       </div>
       {told && <Line x={told} left={play.queue.length} onNext={() => setPlay(next)} onSkip={() => setPlay(skip)} />}
-      {told && extra && <Calc x={told} />}
       {watch && !told && b.tells?.length > 0 && <Told text={b.tells.at(-1).text} />}
-      <label className="check pk-watch"><input type="checkbox" checked={watch} onChange={flipWatch} /> Lotta animata: guarda ogni azione, una alla volta</label>
-      <label className="check pk-watch"><input type="checkbox" checked={extra} onChange={flipExtra} /> Extra info: mostra come si calcolano i dadi di ogni tiro</label>
+      <div className="pk-switches">
+        <button type="button" aria-pressed={watch} title="Guarda ogni azione, una alla volta" onClick={flipWatch}>Lotta animata</button>
+        <button type="button" aria-pressed={extra} title="Mostra nella chat come si calcolano i dadi di ogni tiro" onClick={flipExtra}>Extra info</button>
+      </div>
       {b.official && !told && <Official fouls={b.fouls ?? []} />}
       {!told && <Roster b={b} />}
       {b.place?.map((p) => <p key={p.id} className="pk-note">{p.text}.</p>)}
       {watch
-        ? <details className="pk-log pk-folded"><summary>Chat della lotta</summary><Feed b={{ ...b, log: b.log.slice(0, b.log.length - play.queue.length) }} campaignId={campaignId} rival={rival} fresh={false} /></details>
+        ? <details className="pk-log pk-folded" open={extra}><summary>Chat della lotta</summary><Feed b={{ ...b, log: b.log.slice(0, b.log.length - play.queue.length) }} campaignId={campaignId} rival={rival} fresh={false} /></details>
         : <Feed b={b} campaignId={campaignId} rival={rival} fresh={effects} />}
       {!told && <>
       {!watching && !b.over && b.talk && <Talk t={b.talk} busy={busy} line={line} setLine={setLine} moving={b.ask?.kind === "act"} onLine={() => say(() => table.say(line.trim()))} propose={(text) => act(() => table.propose(text))} roll={() => act(table.tryIt)} forget={() => act(table.forgetTry)} answer={(yes) => act(() => table.answerOffer(yes))} giveUp={() => say(() => table.giveUp(line.trim()))} />}
@@ -326,10 +327,11 @@ function Feed({ b, campaignId, rival, fresh }) {
   const box = useRef(null);
   const rounds = chat(b);
   const size = b.log.length + (b.tells?.length ?? 0);
+  const extra = useContext(Extra);
   // Only the chat goes down to its last line: the page stays where it is.
   useEffect(() => {
     box.current?.scrollTo({ top: box.current.scrollHeight });
-  }, [size]);
+  }, [size, extra]);
   const first = b.log.findIndex((x) => x.step >= (b.since ?? b.seq));
   return (
     <section className="pk-chat" ref={box} tabIndex={0} aria-live="polite" aria-label="Cosa è successo">
