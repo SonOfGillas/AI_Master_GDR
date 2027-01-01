@@ -196,7 +196,8 @@ export function searchFacts(
   const party = new Set((opts.party ?? []).map(normName));
   const wanted = new Set(opts.entities.map(normName).filter((n) => !party.has(n)));
   const ids = [...fused.keys()];
-  const rows = sql.exec<FactRow>(`SELECT * FROM facts WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids).toArray();
+  // One list, not one variable each: they can be 120, and the database takes 100 (a long match could not go on).
+  const rows = sql.exec<FactRow>("SELECT * FROM facts WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(ids)).toArray();
   const turnOf = (r: FactRow) => r.turn_id ?? (r.source === "import" ? 0 : opts.currentTurn);
   return rows
     .map((r) => {
@@ -375,7 +376,7 @@ export function renderDirection(world: Record<string, unknown>): string {
 export const LONG_DIRECTION_PREFIX = "piano_admin.";
 
 /** The server's own notes: each call that needs them gets them in a block of its own. */
-export const SYSTEM_KEYS = ["scopi", "usciti_di_scena", "impegni", "attivita_in_sospeso", "agganci", "filo"];
+export const SYSTEM_KEYS = ["scopi", "usciti_di_scena", "impegni", "attivita_in_sospeso", "agganci", "filo", "appuntamenti"];
 
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));

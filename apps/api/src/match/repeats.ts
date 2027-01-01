@@ -136,14 +136,17 @@ const wordsAndStops = (m: string) => m.toLowerCase().match(/\p{L}[\p{L}'’]*|[^
  * running: 1/1/2027): a third time is too many. The longest of each, the latest first.
  */
 export function wornPhrases(lastMessages: string[], allowed: string, most = 10): string[] {
-  const free = stems(allowed), texts = lastMessages.filter((m) => !/^(Prima i dadi|Serv(e|ono) )/.test(m)).slice(-12).map(wordsAndStops);
+  const free = stems(allowed), texts = lastMessages.filter((m) => !/^(Prima i dadi|Serv(e|ono) )/.test(m)).slice(-30).map(wordsAndStops);
   const found: { at: number; text: string }[] = [];
   // At least two words that say something and are nobody's name.
   const own = (run: string[]) => run.filter((x) => x.length > 3 && ![...stems(x)].some((k) => free.has(k))).length;
-  for (let b = texts.length - 1; b > 0; b--) for (let a = b - 1; a >= 0; a--) {
-    const [x, y] = [texts[a]!, texts[b]!];
+  const heads = texts.map((x) => {
     const starts = new Map<string, number[]>();
     x.forEach((_, i) => { const k = x.slice(i, i + 4).join(" "); starts.set(k, [...(starts.get(k) ?? []), i]); });
+    return starts;
+  });
+  for (let b = texts.length - 1; b > 0; b--) for (let a = b - 1; a >= 0; a--) {
+    const [x, y, starts] = [texts[a]!, texts[b]!, heads[a]!];
     for (let j = 0; j + 4 <= y.length; j++) {
       let long = 0;
       for (const i of starts.get(y.slice(j, j + 4).join(" ")) ?? []) {
@@ -162,7 +165,20 @@ export function wornPhrases(lastMessages: string[], allowed: string, most = 10):
   }
   const out: string[] = [];
   for (const f of found.sort((p, q) => q.at - p.at || q.text.length - p.text.length)) if (!out.some((o) => o.includes(f.text) || f.text.includes(o))) out.push(f.text);
-  return out.slice(0, most);
+  return [...stillness(lastMessages.slice(-30)), ...out].slice(0, most);
+}
+/** "Non si sposta", "non si muove", "non si volta": what nobody does, told as a gesture. A few times it has weight. */
+function stillness(texts: string[]): string[] {
+  const all = texts.flatMap((t) => [...t.matchAll(/(?<!\p{L})non si (?:spost|scost|muov|volt|gir|ferm|alz|avvicin)\p{L}*/giu)].map((m) => m[0].toLowerCase()));
+  return all.length >= 4 ? [...new Set(all)].slice(0, 4) : [];
+}
+
+/** The invitation does not say again what has just been said above it ("Siediti, ti dico una cosa", twice in one answer). */
+export function noEcho(text: string): string {
+  const all = text.trimEnd().split(/\n{2,}/), last = all.pop();
+  if (!all.length || !last) return text;
+  const kept = cutRepeats(last, told(all)).text.trim();
+  return kept && (!last.trim().endsWith("?") || kept.endsWith("?")) ? [...all, kept].join("\n\n") : text;
 }
 
 /** As the planner and the teller read them: the words, and the phrases between quotes. */
@@ -184,6 +200,12 @@ export function dropRepeats(plan: TurnPlan, past: Told, worn: string[]): string[
   if (fresh.length) {
     for (const b of plan.battute) if (!fresh.includes(b)) held.push(`battuta: ${b.testo}`);
     plan.battute = fresh;
+  }
+  // A piece of news told once is known: who brings it again as new does something else, or nothing.
+  const told = plan.iniziative.filter((x) => !again(`${x.fa} ${x.cosa_cambia}`));
+  if (told.length || plan.battute.length) {
+    for (const x of plan.iniziative) if (!told.includes(x)) held.push(`iniziativa: ${x.chi}: ${x.fa}`);
+    plan.iniziative = told;
   }
   plan.azioni_png_party = plan.azioni_png_party.filter((a) => !again(a.cosa_fa) || (held.push(`PNG del party: ${a.cosa_fa}`), false));
   return held;

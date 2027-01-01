@@ -407,6 +407,7 @@ function Meeting({ out = [], e, scene, me, campaignId, busy, openDex, onFight })
       </div>
       <p>{e.forced ? (e.count > 1 && e.kind === "wild" ? "Non c'è modo di evitarli." : "Non c'è modo di evitarlo.") : e.kind === "wild" ? e.count > 1 ? "Potete lottare, per batterli o catturarli. Oppure scrivi che cosa fai: avvicinarti piano, offrire da mangiare, andartene." : "Puoi lottare, per batterlo o catturarlo. Oppure scrivi che cosa fai: avvicinarti piano, offrirgli da mangiare, andartene." : "Puoi accettare la sfida, oppure scrivere che cosa fai."}{e.kind === "trainer" ? ` Ha ${e.count} Pokémon.` : ""}</p>
       {e.intro && <blockquote className="pk-tell"><span>{e.intro}</span></blockquote>}
+      {e.rules && <p className="pk-note"><strong>Regole concordate:</strong> {e.rules}.</p>}
       {e.official && <p className="pk-note official"><strong>{e.official}.</strong>{e.double && " Si lotta in doppio: due Pokémon per parte."} Durante la lotta non si usano strumenti dalla borsa. Se perdi non paghi niente e puoi riprovare.</p>}
       {e.challenge && <p className="pk-note">{e.challenge}.</p>}
       {e.boss && <p className="pk-note"><strong>È un boss.</strong> Ha molti più PS e agisce più volte a round: vi serviranno tutti.</p>}

@@ -5,6 +5,18 @@
 
 import { ANYBODY, mainName, sameOne, tieOf, wordsOf, type Purpose, type Role } from "./stakes";
 
+const MEANWHILE = /^(?:intanto|nel frattempo|nello stesso momento|a quell['’]ora|altrove)\b[,\s]*(?:a|ad|al|allo|alla|alle|ai|in|nel|nella|nello|nell['’]|dentro|dall['’]altra parte)\s*([\p{L}][^,.;:]{2,60})/iu;
+const SENSED = /\b(ved\p{L}*|vist\p{L}*|sent\p{L}*|odono|ode|rumor\p{L}*|voc[ei]|radio|telefon\p{L}*|lettera|telegramma|giornal\p{L}*|notizia|arriva\p{L}*|corre|fumo|luc[ei]|da qui|da lontano|finestra|urlo|grido|suon\p{L}*)\b/iu;
+/** A scene told where no player is: nobody can have seen it (trial of 1/1/2027). null = none. */
+export function offStage(facts: string[], here: string): string | null {
+  const around = new Set(wordsOf(here));
+  for (const f of facts) for (const x of f.split(/(?<=[.!?])\s+/)) {
+    const m = MEANWHILE.exec(x.trim());
+    if (m && !SENSED.test(x) && !wordsOf(m[1]!).some((w) => around.has(w))) return `un fatto racconta una scena dove i giocatori non sono («${x.trim().slice(0, 90)}»): toglilo, o scrivi solo che cosa ne arriva fin qui (qualcuno lo dice, si sente, se ne trova la traccia)`;
+  }
+  return null;
+}
+
 export const KINDS = ["persona", "pokemon", "oggetto", "evento"] as const;
 export type Kind = (typeof KINDS)[number];
 /** As the model writes it: "Pokémon", "PNG", "personaggio"… */

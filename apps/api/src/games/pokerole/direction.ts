@@ -5,7 +5,9 @@ import { z } from "zod";
 import { block, render } from "../../context/budget";
 import { currentScene, prepMarkdown, PrepSchema, renderPrepForTurn, type Prep, type PrepRow, type PrepTrigger, type Scene } from "../../match/prep";
 import { extractJson, LlmError, repairTruncatedJson } from "../../llm/client";
-import { clockMost, clocksMoved, moversOf, paceForTelling, rewoven, spun, THREAD_TASK, threadsForPrep, threadsNow, tiedMovers, tiedRefs, woven, type Mover, type Step, type Thread, type Woven } from "../../match/threads";
+import { clockMost, clocksMoved, moversOf, paceForTelling, ending, rewoven, spun, THREAD_TASK, threadsForPrep, threadsNow, tiedMovers, tiedRefs, woven, type Mover, type Step, type Thread, type Woven } from "../../match/threads";
+import { chaptersOf, keptChapters, onSpine, spineText } from "../../match/spine";
+import type { DateSaid } from "../../match/dates";
 import { forTheLongTerm, threadOfText } from "../../match/links";
 import { adrift, hooksForPrep, hooksForTurn, rescued, RESCUE_GAP, RESCUE_TASK, type Drift } from "../../match/hooks";
 import { applyLocks, FRONT_PREFIX, frontsFromPlan, MasterPlanSchema, planMarkdown, renderFronts, renderLongTermForTurn, type Front, type LockedPlan, type PlanRow, type PlanTrigger } from "../../match/turn";
@@ -76,6 +78,8 @@ export interface Desk {
   drift(next?: Drift): Drift;
   /** What of the threads of the story has happened (match/threads.ts). */
   woven(): Woven;
+  /** What has been agreed for an hour (match/dates.ts): those the scenario sets come from the preparation. */
+  dates(said?: DateSaid[]): string[];
   /** The errands the players have taken or may be given, and the thread each serves (roads.ts). */
   errands(): string[];
   /** Who and what is on stage, and the thread each serves. */
@@ -143,6 +147,9 @@ export class Director {
   threads(): Thread[] {
     return threadsNow(this.prepNow()?.prep.filoni, this.d.woven());
   }
+  /** The chapters of the whole story: the plan's, or those of the scenario (match/spine.ts). */
+  private chapters = () => chaptersOf(this.plan(), this.scenario()?.capitoli ?? []);
+  private spine = () => spineText(this.chapters(), this.d.woven(), this.threads());
   pace = () => paceForTelling(this.threads(), this.d.woven());
   offPlan(): number {
     return this.d.where()?.off ?? 0;
@@ -283,6 +290,8 @@ export class Director {
       block("allenatori", firstLines(t.text.split("\n"), WIDE.trainers)),
       block("fronti", renderFronts(this.d.fronts())),
       block("agganci_persi", hooksForPrep(this.d.drift(), (x) => threadOfText(x, this.threads())).join("\n")),
+      block("capitoli", this.spine().join("\n")),
+      block("appuntamenti", this.d.dates().join("\n")),
       block("filoni", threadsForPrep(this.threads(), this.d.woven(), this.d.stage()).join("\n")),
       block("piani_png", firstLines(agendasText(this.d.agendas(), this.lastDone(), { weave: this.weave() }).split("\n"), MOVERS.previous)),
       block("missioni", this.d.errands().join("\n")),
@@ -320,7 +329,8 @@ export class Director {
       // The admin may have changed it while the model was writing.
       const cur = this.planRow();
       const keep = cur?.locked_json ? (JSON.parse(cur.locked_json) as LockedPlan) : locked;
-      const json = JSON.stringify(applyLocks(body, cur ? (JSON.parse(cur.plan_json) as Record<string, unknown>) : {}, keep));
+      const before = cur ? (JSON.parse(cur.plan_json) as Record<string, unknown>) : null;
+      const json = JSON.stringify(applyLocks(keptChapters(before, body, this.d.woven().chapters ?? []), before ?? {}, keep));
       this.sql.exec(
         "INSERT INTO master_plans (version, based_on_turn, trigger, plan_json, evaluation_json, tokens, locked_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (cur?.version ?? 0) + 1, basedOn, trigger, json, valutazione ? JSON.stringify(valutazione) : null, estimateTokens(json), cur?.locked_json ?? null, now(),
@@ -355,7 +365,8 @@ export class Director {
       if (!this.stillThere(basedOn, turnId)) return null;
       // What has happened stays; without new threads, those of before go on.
       const was = this.threads();
-      prep.filoni = prep.filoni.length ? rewoven(was, prep.filoni, this.d.woven()) : (prev?.prep.filoni ?? []);
+      prep.filoni = prep.filoni.length ? onSpine(rewoven(was, prep.filoni, this.d.woven()), this.chapters(), this.d.woven()) : (prev?.prep.filoni ?? []);
+      if (prep.appuntamenti.length) this.d.dates(prep.appuntamenti);
       tiedRefs(prep, prep.filoni);
       // Who moves for them, on the same beats: without new ones, those of before go on too.
       prep.agende = tiedMovers(prep.agende.length ? prep.agende : (prev?.prep.agende ?? []), prep.filoni);
@@ -485,7 +496,7 @@ export class Director {
     const outOfScenes = pn.prep.scene.at(-1)!.id === pn.scene.id || pn.scene.uscite.every((u) => u.verso === "capitolo_successivo" || u.verso === "fine");
     const w = this.d.woven();
     // The main thread has come to its end: the next one is born from it. None yet: an adventure of before.
-    const over = spun(this.threads(), w);
+    const over = spun(this.threads(), w) || ending(this.threads(), w);
     if (over || !this.threads().length) this.queuePrep("filone", over && (w.steps?.at(-1)?.turn ?? 0) > pn.row.based_on_turn);
     if (adrift(this.d.drift())) this.queuePrep("aggancio");
     else if (this.offPlan() >= 2) this.queuePrep("fuori_piano");

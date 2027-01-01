@@ -2824,3 +2824,83 @@ describe("the story kept by the id of each person (games/pokerole/ids.ts)", () =
     await inside(s.stub, ({ i, get }) => expect([get("memory").people, i.story.steadfast("Carla Conti"), i.story.steadfast("Elio Conti")]).toEqual([{ "Carla Conti": "fornaia" }, false, true]));
   });
 });
+
+describe("what two whole trial games went wrong on (1/1/2027)", () => {
+  const user = (s: { asked: Asked[] }, role: Role = "planner") => s.asked.filter((a) => a.role === role).at(-1)!.user;
+
+  it("an excellent roll gives what had been set aside for it, and nobody reads it before", async () => {
+    const roll = { chi: "Ada Ferri", attributo: "destrezza", abilita: "furtivita", difficolta: 1, per: "passare senza farsi sentire", perche: "La guardia è a un passo", se_riesce: "Ada arriva alle lampade rubate", se_benissimo: "trova anche il registro dei furti", se_fallisce: "La guardia chiude il cancello", ferita: 0 };
+    const s = await story({ planner: ({ user }) => (user.includes("Tiri fatti") ? plan({ esiti: [{ chi: "Ada Ferri", conseguenza: "Trova le lampade e il registro dei furti." }] }) : plan({ tiri: [roll], fatti: [] })) });
+    const v = await s.turn("Passo dietro la guardia.");
+    expect(JSON.stringify(v)).not.toContain("registro dei furti");
+    await s.act({ do: "roll", check: v.checks[0].id, will: false });
+    await s.drain();
+    expect(user(s)).toContain("succede adesso: Ada arriva alle lampade rubate. In più, perché è andata benissimo: trova anche il registro dei furti");
+  });
+
+  it("the rules two agree on are those of the battle: one each, and it stops where they said", async () => {
+    let n = 0;
+    const lotta = { chi: "Ada Ferri", avversario: "Bastiano, un pescatore", presentazione: "Un uomo dalle spalle larghe.", battuta: "Uno contro uno, e ci si ferma a due!", specie: ["Granchione", "Nebulone"], quanti: 2, livello: "facile", regole: { a_testa: 1, fino_a_ps: 2 } };
+    const s = await story({ planner: () => (++n === 2 ? plan({ lotta }) : plan()) });
+    expect((await s.turn("Accetto la sfida")).encounters[0].rules).toBe("un Pokémon a testa, ci si ferma quando uno dei due scende a 2 PS");
+    expect(user(s, "narrator")).toContain("Regole concordate, da dire: un Pokémon a testa, ci si ferma quando uno dei due scende a 2 PS");
+    await s.act({ do: "fight", team: [], reactions: "incassa" });
+    await runInDurableObject(s.stub, (_i: MatchDO, state) => {
+      const row = state.storage.sql.exec("SELECT battle_id, seq, state_json FROM pk_battle_steps ORDER BY seq DESC LIMIT 1").one() as any;
+      const st = JSON.parse(row.state_json);
+      expect([st.stop, st.teams.map((x: any) => x.members?.length ?? x.active.length)]).toEqual([2, [1, 1]]);
+      const foe = Object.values(st.mons ?? st.combatants).find((m: any) => m.side === 1) as any;
+      foe.hp = 2;
+      state.storage.sql.exec("UPDATE pk_battle_steps SET state_json = ? WHERE battle_id = ? AND seq = ?", JSON.stringify(st), row.battle_id, row.seq);
+    });
+    let b: any;
+    for (let i = 0; i < 12; i++) {
+      b = (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
+      if (b.over || !b.ask) break;
+      await call("POST", `${s.base}/story/battle`, { do: "choose", seq: b.seq, choice: { type: b.ask.options.some((o: any) => o.type === "finish") ? "finish" : "take" } }, s.a);
+    }
+    b = (await call("GET", `${s.base}/story/battle`, undefined, s.a)).data.battle;
+    expect(b.over).toMatchObject({ result: "won", why: expect.stringContaining("come d'accordo") });
+  });
+
+  it("a name they do not know gives way to what they call him, until he says it", async () => {
+    const people = [{ nome: "Bastiano Corvi", noto_come: "l'uomo col cappotto", vuole: "", reazioni: "" }];
+    let text = "Bastiano Corvi guarda il mare dal molo. Che cosa fai?";
+    const s = await story({ prep: () => ({ ...PREP, scene: [scene("s1", { png: people }), ...PREP.scene.slice(1)] }), planner: () => plan(), narrator: () => text });
+    expect(last(await s.view()).content).toContain("L'uomo col cappotto guarda il mare");
+    text = "Bastiano Corvi chiude l'ombrello. Che cosa fai?";
+    let v = await s.turn("Guardo chi c'è");
+    expect(last(v).content).toBe("L'uomo col cappotto chiude l'ombrello. Che cosa fai?");
+    expect(user(s)).toContain("Bastiano Corvi per loro è «l'uomo col cappotto»");
+    expect(JSON.stringify(v)).not.toContain("Corvi");
+    text = "«Mi chiamo Bastiano Corvi», dice. Che cosa fai?";
+    v = await s.turn("Gli chiedo chi è");
+    expect(last(v).content).toContain("Bastiano Corvi");
+    text = "Corvi si mette il cappello. Che cosa fai?";
+    v = await s.turn("Lo seguo");
+    expect(last(v).content).toContain("Corvi si mette il cappello");
+  });
+
+  it("an appointment is kept with its hour: a turn over it is asked again, and the planner knows when it is late", async () => {
+    let next: object = { minuti: 10 };
+    const s = await story({ planner: ({ user }) => plan(user.includes("<errore>") ? { minuti: 15 } : next) });
+    await s.turn("Arrivo al molo");
+    next = { minuti: 5, appuntamenti: [{ chi: "Mirta", cosa: "ritrovo alla barca", dove: "Il molo", quando: "Giorno 1, ore 23:00" }] };
+    await s.turn("Mi metto d'accordo con Mirta");
+    next = { fino_a: "08:00" };
+    await s.turn("Passeggio sul molo");
+    expect(user(s)).toContain("passa sopra un appuntamento");
+    expect(user(s)).toMatch(/<appuntamenti>[\s\S]*ritrovo alla barca, con Mirta/);
+  });
+
+  it("who finishes something long alone is where they went for it", async () => {
+    let next: object = { attivita_lunga: [{ chi: "Ada", cosa: "camminare fino a Borgo Alto", minuti: 180, dove: "Borgo Alto, la piazza" }] };
+    const s = await story({ planner: () => plan(next) });
+    await s.turn("Vado a piedi a Borgo Alto");
+    next = { minuti: 5, scena: { luogo: "Strada del bosco", ambiente: "foresta", presenti: [] } };
+    await s.act({ do: "long", yes: true });
+    await s.drain();
+    expect((await s.view()).scene.place).toBe("Borgo Alto, la piazza");
+    expect(user(s)).toContain("Racconta l'arrivo, non la strada che manca");
+  });
+});

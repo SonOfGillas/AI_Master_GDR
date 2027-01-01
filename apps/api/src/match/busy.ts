@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { wordsOf } from "./stakes";
 
 // What takes long (Riccardo, 29/12/2026: "quando un player chiede di fare una cosa molto lunga digli quanto tempo gli
 // richiederà, chiedigli se è sicuro e chiedi agli altri giocatori cosa vogliono fare nel frattempo"). In both games.
@@ -38,6 +39,23 @@ export function toAsk(plays: LongPlay[], who: { id: string; name: string }[], ow
   return table > 1 && out.length === table && new Set(out.map((x) => x.minutes)).size === 1 ? [] : out;
 }
 
+/** Something long that is over. */
+export interface Done { who: string; what: string; where: string; turn: number }
+const alike = (a: string, b: string) => { const [x, y] = [new Set(wordsOf(a)), new Set(wordsOf(b))]; const n = [...x].filter((w) => y.has(w)).length; return n > 0 && n >= Math.min(x.size, y.size) * 0.6; };
+/**
+ * The same long thing just done, asked about again: in a trial game eight hours of road were agreed to three times, and
+ * nobody ever got there. `ago`: turns since. null = it is another thing.
+ */
+export function redone(asks: Long[], done: Done[] = [], ago: (turn: number) => number): string | null {
+  const was = done.filter((d) => ago(d.turn) < 4 && asks.some((a) => a.name === d.who && (d.where && a.where ? alike(d.where, a.where) : alike(d.what, a.what)))).at(-1);
+  return was ? `${was.who} ha appena finito: ${was.what || "ciò che doveva fare"}${was.where ? `, e adesso è qui: ${was.where}` : ""}. Non richiederlo in "attivita_lunga": racconta dove si trova, che cosa ne è venuto e che cosa succede adesso` : null;
+}
+/** Those who have finished are where they went to do it. `place`: where the plan leaves them. null = fine. */
+export function astray(over: { name: string; what: string; where: string }[], place: string, same: (a: string, b: string) => boolean): string | null {
+  const c = over.find((x) => x.where && place && !same(x.where, place));
+  return c ? `${c.name} finisce in questo turno (${c.what}) e arriva: alla fine il luogo è «${c.where}», non «${place}». Racconta l'arrivo, non la strada che manca` : null;
+}
+
 /** "circa 2 ore", "circa 1 ora e 30 minuti", "circa 2 giorni". */
 export function sayLong(minutes: number): string {
   if (minutes >= 36 * 60) return `circa ${Math.round(minutes / 1_440)} giorni`;
@@ -47,9 +65,9 @@ export function sayLong(minutes: number): string {
 export const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} e ${xs.at(-1)}`);
 
 /** What the players read: how long, until when ("alle 12:20"), and whether they are sure. */
-export function askText(asks: Long[], others: string[], until: (minutes: number) => string): string {
+export function askText(asks: Long[], others: string[], until: (minutes: number) => string, lost: (minutes: number) => string[] = () => []): string {
   return [
-    ...asks.map((a) => `${a.name}${a.what ? `, ${a.what}` : ""}: ci vogliono ${sayLong(a.minutes)}, fino ${until(a.minutes)}. Vuoi farlo davvero?`),
+    ...asks.map((a) => `${a.name}${a.what ? `, ${a.what}` : ""}: ci vogliono ${sayLong(a.minutes)}, fino ${until(a.minutes)}.${((x) => (x.length ? ` Così salta: ${x.join("; ")}.` : ""))(lost(a.minutes))} Vuoi farlo davvero?`),
     others.length ? `${andList(others)}: che cosa ${others.length > 1 ? "fate" : "fai"} nel frattempo?` : "",
   ].filter(Boolean).join("\n\n");
 }

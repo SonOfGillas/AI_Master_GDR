@@ -7,6 +7,7 @@ import { KINDS, kindOf } from "./onstage";
 import { ROLES, roleOf } from "./stakes";
 import { likeness } from "./whereabouts";
 import { LongSchema } from "./busy";
+import { DatesSchema } from "./dates";
 import { PlotSchema } from "./hooks";
 import { GuideSchema, proposes, StepSchema, TIE } from "./threads";
 import { z } from "zod";
@@ -24,7 +25,7 @@ export const PLAN_MODES: PlanMode[] = ["always", "auto", "off"];
 
 /** 10.7 and 11.3: planner cold and structured, narrator warm (lowered if it plays the players' PCs). */
 // 2000 was reached on 23/12/2026 (the tail of the plan was lost), 2800 too in a trial with three companions acting.
-export const PLANNER = { temperature: 0.3, maxTokens: 3_800 } as const;
+export const PLANNER = { temperature: 0.3, maxTokens: 4_600 } as const;
 export const NARRATOR = { temperature: 0.9, maxTokens: 700 } as const;
 
 /** 10.2 point 6: words that make the auto mode plan. */
@@ -55,11 +56,13 @@ export const TurnPlanSchema = z.object({
   // "scoperta": what a success would find: never shown before the roll (spoilers.ts; Riccardo, 23/12/2026).
   richieste_tiro: List(z.object({ chi: S(40), prova: S(100), scopo: S(120).optional(), scoperta: S(300).optional(),
     /** Decided before the dice (stakes.ts; Riccardo, 28/12/2026). For the Master only: the player learns them from the result. */
-    perche: S(200).optional().catch(undefined), se_riesce: S(300).optional().catch(undefined), se_fallisce: S(300).optional().catch(undefined) }), 8),
+    perche: S(200).optional().catch(undefined), se_riesce: S(300).optional().catch(undefined), se_fallisce: S(300).optional().catch(undefined), /** What an excellent result adds. */ se_benissimo: S(300).optional().catch(undefined) }), 8),
   /** Why each secondary person or thing is in the scene, and what it leads to (stakes.ts). For the Master only. */
   scopi: Each(z.object({ nome: S(80).pipe(z.string().min(1)), tipo: z.preprocess(kindOf, z.enum(KINDS)), /** Of the story, or only background. */ ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).catch("").default(""), /** Why it is here and now (onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players, if they do. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto"), /** The thread and the beat it serves (threads.ts). */ ...TIE }), 8),
   /** What takes an hour or more is asked about before it is done (busy.ts). */
   attivita_lunga: LongSchema,
+  /** What is agreed for an hour, and what has become of it (dates.ts). */
+  appuntamenti: DatesSchema,
   /** Whether the story moves, and what the players have missed (hooks.ts). */
   trama: PlotSchema,
   /** The beat of the story that happens now (threads.ts). */

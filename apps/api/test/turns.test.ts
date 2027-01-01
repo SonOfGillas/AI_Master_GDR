@@ -789,11 +789,11 @@ describe("Plan → Narrate (Phase 5; Riccardo, 20/12/2026)", () => {
 
   it("makes a nearly impossible action an extreme roll", async () => {
     const { m, stub } = await setup("always");
-    mockLlm({ planner: { ...PLAN, valutazione: { esito: "difficile", motivo: "saltare dieci metri" }, richieste_tiro: [{ chi: "Ada", prova: "Jump difficile (base 20) contrapposta" }] } });
+    mockLlm({ planner: { ...PLAN, valutazione: { esito: "difficile", motivo: "saltare dieci metri" }, richieste_tiro: [{ chi: "Ada", prova: "Stealth difficile (base 20) contrapposta" }] } });
     await say(m, "Salto sul tetto del faro");
     await drainJobs(stub);
     const master = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").at(-1);
-    expect(master.meta.roll_requests[0].args).toBe("Jump estrema");
+    expect(master.meta.roll_requests[0].args).toBe("Stealth estrema");
     expect(master.meta.difficult).toBe("saltare dieci metri");
   });
 
@@ -3461,5 +3461,85 @@ describe("daily reminder (Riccardo, 23/12/2026)", () => {
     for (let d = 11; d < 22; d++) await fire(`2027-06-${d}T10:00:00Z`);
     expect(pushed).toHaveLength(7);
     expect(await at()).toBe(0);
+  });
+});
+
+describe("what two whole trial games went wrong on (1/1/2027)", () => {
+  it("a preparation whose thinking has run away is thought again with less, not written without", async () => {
+    const t = await setup("always");
+    await call("PUT", `/admin/matches/${t.m}/scenario`, { scenario_id: await uploadLighthouse(t.c) });
+    const calls = mockLlm({ master: "Il faro è buio. Cosa fate?", session_prep: (c: Call) => ((c.body as { reasoning_effort: string }).reasoning_effort === "max" ? "" : PREP) });
+    await call("POST", `/admin/matches/${t.m}/start`);
+    await drainJobs(t.stub);
+    expect(calls.filter((c) => c.role === "session_prep").map((c) => (c.body as { reasoning_effort: string }).reasoning_effort)).toEqual(["max", "high"]);
+  });
+
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  const masters = async (m: string) => (await log(m)).messages.filter((x: { role: string }) => x.role === "master");
+
+  it("a roll that is not on the sheet is asked again with what there is; still wrong, it is Luck", async () => {
+    const { m, stub } = await setup("always");
+    const asks = (prova: string) => ({ ...PLAN, richieste_tiro: [{ ...PLAN.richieste_tiro[0], prova }] });
+    let calls = mockLlm({ planner: (c: Call) => asks(c.user.includes("non può tirare") ? "Stealth" : "Ventriloquio"), archivist: quiet });
+    await say(m, "Imito la voce del guardiano");
+    await drainJobs(stub);
+    expect((await masters(m)).at(-1).meta.roll_requests[0].args).toBe("Stealth");
+    expect(calls.filter((c) => c.role === "planner").at(-1)!.user).toMatch(/Ada Ferri non può tirare «Ventriloquio»[\s\S]*Spot Hidden/);
+    vi.restoreAllMocks();
+    const other = await setup("always");
+    calls = mockLlm({ planner: asks("Ventriloquio"), archivist: quiet });
+    await say(other.m, "Imito la voce del guardiano");
+    await drainJobs(other.stub);
+    expect((await masters(other.m)).at(-1).meta.roll_requests[0].args).toMatch(/Luck|Fortuna/);
+  });
+
+  it("Luck makes it a success for the Master too, and a plan that tells it as a failure is sent back", async () => {
+    const { m, stub } = await setup("always");
+    let calls = mockLlm({ planner: PLAN, archivist: quiet });
+    await say(m, "Entro piano");
+    await drainJobs(stub);
+    await runInDurableObject(stub, async (i: MatchDO) => { i.rng = scriptedRng([5, 5]); }); // 44 or so, against 40
+    calls = mockLlm({
+      planner: (c: Call) => ({ ...PLAN, richieste_tiro: [], esiti_tiri: [{ chi: "Ada Ferri", prova: "Stealth", esito: c.user.includes("al contrario") ? "successo" : "fallimento", cosa_cambia: "Ada arriva alla scala senza essere sentita" }] }),
+      archivist: quiet, narrator: "Ada è alla scala. Che cosa fa?",
+    });
+    const r = (await say(m, "/roll Stealth")).data.messages[0].roll;
+    expect(r.status).toBe("pending");
+    expect((await call("POST", `/matches/${m}/rolls/${r.id}`, { choice: "luck", level: "regular" }, as(KEY_A))).status).toBeLessThan(300);
+    await drainJobs(stub);
+    const asked = calls.filter((c) => c.role === "planner").map((c) => c.user);
+    expect(asked[0]).toMatch(/Ada Ferri, Stealth[^:]*: riuscito\. DECISO PRIMA DEI DADI, succede adesso: Ada arriva alla scala senza essere sentita/);
+    expect(asked[0]).toContain("il risultato che vale è RIUSCITO");
+    expect(asked.at(-1)).toContain("il piano lo racconta al contrario");
+  });
+
+  it("a fight that was a beat closes it; a name not told yet stays hidden; the hour says the light", async () => {
+    const t = await setup("always");
+    const filoni = [{ id: "f1", ruolo: "principale", nome: "Il guardiano", domanda: "Chi è?", posta: "Le barche", orologio: "", tappe: [
+      { tipo: "aggancio", cosa: "Il guardiano sbarra la scala e cerca lo scontro", si_compie: "lotta: Il guardiano" }, { tipo: "climax", cosa: "La lanterna si riaccende da sola" },
+    ] }];
+    const prep = { ...PREP, filoni, scene: [{ ...PREP.scene[0], png: [{ nome: "Elio Conti", noto_come: "il vecchio", vuole: "", reazioni: "" }] }, ...PREP.scene.slice(1)] };
+    await call("PUT", `/admin/matches/${t.m}/scenario`, { scenario_id: await uploadLighthouse(t.c) });
+    mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet, session_prep: prep });
+    await call("POST", `/admin/matches/${t.m}/start`);
+    await drainJobs(t.stub);
+    let next: object = { nemici: [{ nome: "Il guardiano", pf_max: 12, des: 10 }], combattimento: { azione: "inizia", combattenti: [] }, tempo: { minuti: 5, adesso: "1927-05-03T23:10" } };
+    const calls = mockLlm({ archivist: quiet, session_prep: prep, narrator: "Elio Conti scende la scala. Che cosa fa Ada?", planner: () => ({ ...PLAN, richieste_tiro: [], ...next }) });
+    await say(t.m, "Lo affronto");
+    await call("POST", `/matches/${t.m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+    await drainJobs(t.stub);
+    next = { combattimento: { azione: "finisce", combattenti: [] } };
+    await say(t.m, "Abbasso il coltello");
+    await drainJobs(t.stub);
+    const world = (await call("GET", `/admin/matches/${t.m}/memory`)).data.world;
+    expect(JSON.stringify(world.filoni ?? world)).toMatch(/Scontro con Il guardiano/);
+    const all = (await masters(t.m)).map((x: { content: string }) => x.content).join("\n");
+    expect(all).toContain("Il vecchio scende la scala");
+    expect(all).not.toContain("Conti");
+    next = {};
+    await say(t.m, "Guardo il mare");
+    await call("POST", `/matches/${t.m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+    await drainJobs(t.stub);
+    expect(calls.filter((c) => c.role === "narrator").at(-1)!.user).toContain("è notte: buio, luci artificiali");
   });
 });

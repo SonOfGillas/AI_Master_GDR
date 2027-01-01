@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { afterTurn, hooksForPrep, hooksForTurn, NO_DRIFT, PlotSchema, rescued, RescueSchema } from "../src/match/hooks";
 import { beatsToFacts, forTheLongTerm, livedNow, livedText, threadOfText } from "../src/match/links";
-import { undoFacts, type FactRow } from "../src/match/memory";
+import { quantize } from "../src/retrieval/vectors";
+import { searchFacts, undoFacts, type FactRow } from "../src/match/memory";
 import { remember, turningPoints } from "../src/match/past";
 import { PrepSchema, renderPrepForTurn } from "../src/match/prep";
 import { MasterPlanSchema, renderLongTermForTurn } from "../src/match/turn";
@@ -21,6 +22,16 @@ const threads = ThreadsSchema.parse([{ id: "f1", ruolo: "principale", nome: "Il 
 ] }]);
 const step = (id: string, fatto: string, w: Woven, turn: number) => stepsIn(StepSchema.parse({ filone: "f1", id, fatto }), threads, w, fatto, turn);
 const all = (sql: SqlStorage) => sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id").toArray();
+
+describe("a long match", () => {
+  it("looks among more facts than the database takes variables", () => inside((sql) => {
+    for (let i = 0; i < 130; i++) remember(sql, { text: i < 50 ? `Ada conta le barche al molo numero ${i}x` : i < 100 ? `Bruno lucida la lanterna del faro numero ${i}x` : `Carla pesa il pane numero ${i}x`, weight: 2 }, i + 1);
+    const vec = [1, ...Array.from({ length: 7 }, () => 0)];
+    sql.exec("UPDATE facts SET emb = ?, emb_model = 'prova' WHERE id <= 50", new Int8Array(quantize(vec).q).buffer);
+    expect(all(sql)).toHaveLength(130);
+    expect(searchFacts(sql, { query: "lanterna faro", queryVec: vec, model: "prova", lang: "it", currentTurn: 131, entities: [], includeGm: true })).toHaveLength(30);
+  }));
+});
 
 describe("a beat that happens is known everywhere", () => {
   it("memory: it becomes a fact with its weight, and one already written only takes the weight", () => inside((sql) => {

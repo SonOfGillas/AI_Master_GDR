@@ -7,7 +7,7 @@ import { apart } from "./registry";
 // ---------- rolls ----------
 
 /** Written with the request, before the dice. The player reads none of it before the result (Riccardo, 29/12/2026); only a pushed roll announces its price. */
-export interface Stakes { why: string; win: string; lose: string; /** HP lost by who fails. */ hurt: number }
+export interface Stakes { why: string; win: string; lose: string; /** HP lost by who fails. */ hurt: number; /** What an excellent result adds to `win`. */ best?: string }
 
 /** A failure that costs nothing, or a success that gives nothing: then there was nothing to roll for. */
 const EMPTY = /\b(nessuna? conseguenz\p{L}*|nessun (?:danno|effetto|problema)|(?:non|niente) (?:succede|cambia|accade)(?: (?:nulla|niente|granché))?|senza conseguenze|tutto (?:resta|rimane) (?:com|ugual)\p{L}*|(?:può|potrà|deve) riprovare|semplicemente non (?:ci )?riesce)/iu;
@@ -24,6 +24,16 @@ export function idleRoll(tiri: { chi: string; se_riesce?: string; se_fallisce?: 
   return null;
 }
 
+/**
+ * A plan that tells a roll the other way round (trial of 1/1/2027: who had spent Luck to succeed read a failure, eight
+ * times out of nine). `said`: the outcome as the plan names it.
+ */
+export const otherWay = (said: string, ok: boolean): boolean => {
+  const bad = /\b(fall\p{L}*|insuccess\p{L}*|non (?:ci )?riesc\p{L}*|disastr\p{L}*)/iu.test(said);
+  const good = !bad && /\b(riusc\p{L}*|riesc\p{L}*|success\p{L}*)/iu.test(said);
+  return ok ? bad : good;
+};
+
 /** What a roll has come to: what the plan says of it, else what was decided before. */
 export const settled = (said: string, stakes: Stakes | undefined, ok: boolean): string => (said && !hollow(said) ? said : (ok ? stakes?.win : stakes?.lose) || said).trim()
   // "Riesce: ..." is already said by who shows it.
@@ -38,7 +48,9 @@ export interface Purpose { name: string; why: string; leads: string; since: numb
   /** "sfondo": only there for the mood, never at the centre (Riccardo, 29/12/2026). Not there = part of the story. */
   role?: Role;
   /** The thread of the story it serves, and the beat it leads to (threads.ts; 01/01/2027: "un unico strumento per la coerenza degli elementi in scena"). Never there for the background. */
-  thread?: string; beat?: string }
+  thread?: string; beat?: string;
+  /** Of a thing: who has it, or where it is (trial of 1/1/2027: the same paper in two pockets). */
+  at?: string }
 export const ROLES = ["trama", "sfondo"] as const;
 export type Role = (typeof ROLES)[number];
 /** As the model writes it; undefined = not said, so it stays as it was. */
@@ -72,14 +84,15 @@ export const tieOf = (said: { thread?: string; beat?: string }, was?: Purpose): 
   said.thread ? { thread: said.thread, ...(said.beat ? { beat: said.beat } : {}) } : was?.thread ? { thread: was.thread, ...(was.beat ? { beat: was.beat } : {}) } : {};
 
 /** Those of before, with what this plan says: new ones come in, those that have done their part or left go. */
-export function updatePurposes(old: Purpose[], plan: { scopi: { nome: string; perche: string; porta_a: string; stato: string; spunto?: string; tipo?: Purpose["kind"]; coerenza?: string; ruolo?: Role; thread?: string; beat?: string }[] }, turn: number, place = ""): Purpose[] {
+export function updatePurposes(old: Purpose[], plan: { scopi: { nome: string; perche: string; porta_a: string; stato: string; spunto?: string; tipo?: Purpose["kind"]; coerenza?: string; ruolo?: Role; dove?: string; thread?: string; beat?: string }[] }, turn: number, place = ""): Purpose[] {
   let list = [...old];
   for (const s of plan.scopi) {
     const was = list.find((p) => sameOne(p.name, s.nome));
     list = list.filter((p) => p !== was);
     if (s.stato !== "aperto") continue;
     const role = s.ruolo ?? was?.role;
-    const tie = role === "sfondo" ? {} : tieOf(s, was);
+    const at = s.dove || was?.at;
+    const tie = { ...(role === "sfondo" ? {} : tieOf(s, was)), ...(at ? { at } : {}) };
     // From the background into the story: it begins now, with the reasons it has now.
     if (was?.role === "sfondo" && role === "trama") {
       list.push({ name: s.nome, why: s.perche || was.why, leads: s.porta_a, since: turn, cue: s.spunto || was.cue || "", kind: was.kind ?? s.tipo ?? "persona", fits: s.coerenza || was.fits || "", place: was.place ?? place, ...tie });
@@ -101,10 +114,13 @@ export const aimless = (present: string[], list: { name: string }[]) => present.
  * Someone who starts talking to the players out of nowhere (Riccardo, 29/12/2026): in one of the `told` lines they
  * speak, and nowhere is written what has made them. null = nobody.
  */
-export function unprompted(all: { nome: string; stato: string; spunto?: string; ruolo?: Role }[], every: Purpose[], told: string[]): string | null {
+export function unprompted(all: { nome: string; stato: string; spunto?: string; ruolo?: Role; tipo?: Purpose["kind"] }[], every: Purpose[], told: string[]): string | null {
   // Who is in the background does not speak first at all: that is upstaged() in onstage.ts.
-  const scopi = all.filter((s) => (s.ruolo ?? every.find((p) => sameOne(p.name, s.nome))?.role) !== "sfondo");
-  const list = every.filter((p) => p.role !== "sfondo");
+  // A thing or an event does not speak: "the register" in a fact where somebody else talks was sent back, and every
+  // time the whole scenario was read again (trial of 1/1/2027: half of the second tries).
+  const mute = (k?: Purpose["kind"]) => k === "oggetto" || k === "evento";
+  const scopi = all.filter((s) => { const was = every.find((p) => sameOne(p.name, s.nome)); return (s.ruolo ?? was?.role) !== "sfondo" && !mute(was?.kind ?? s.tipo); });
+  const list = every.filter((p) => p.role !== "sfondo" && !mute(p.kind));
   const spoken = told.filter((t) => /[«"“]/.test(t)).map((t) => new Set(wordsOf(t.replace(/«[^»]*»|"[^"]*"|“[^”]*”/g, " "))));
   const silent = [
     ...scopi.filter((s) => !s.spunto && !list.some((p) => sameOne(p.name, s.nome) && p.cue !== "")).map((s) => s.nome),
@@ -133,7 +149,7 @@ export const saidText = (told: string[]): string[] => ((said) => (said.length ? 
 /** One who counts, as the planner reads it. `age`: turns gone by since. `beat`: the beat it leads to, if it is tied to one. */
 export function purposeLine(p: Purpose, age: (since: number) => number, beat = ""): string {
   const n = age(p.since);
-  return `- ${p.name}: è qui perché ${end(p.why)}. ${p.fits ? `Qui e adesso: ${end(p.fits)}. ` : p.fits === "" ? "SENZA COERENZA: scrivila in \"scopi\", o in questo turno esce di scena. " : ""}Porta a: ${end(p.leads)}${beat}.${n >= PATIENCE ? ` DA ${n} TURNI: in questo turno porta davvero a questo, o esce di scena.` : ""}`;
+  return `- ${p.name}${p.at ? ` (adesso: ${end(p.at)})` : ""}: è qui perché ${end(p.why)}. ${p.fits ? `Qui e adesso: ${end(p.fits)}. ` : p.fits === "" ? "SENZA COERENZA: scrivila in \"scopi\", o in questo turno esce di scena. " : ""}Porta a: ${end(p.leads)}${beat}.${n >= PATIENCE ? ` DA ${n} TURNI: in questo turno porta davvero a questo, o esce di scena.` : ""}`;
 }
 /** The background, and those present with nothing written. */
 export function restText(list: Purpose[], present: string[]): string[] {

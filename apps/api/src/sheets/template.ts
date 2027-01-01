@@ -482,7 +482,8 @@ const SKILL_SYNONYMS = [
   ["First Aid", "Pronto Soccorso"], ["Medicine", "Medicina"], ["Library Use", "Biblioteca", "Usare biblioteche"], ["Track", "Seguire tracce"],
   // Characteristics (chase test, 20/12/2026: «Costituzione» on a sheet that says CON).
   ["CON", "Costituzione", "Constitution", "COS"], ["STR", "Forza", "Strength", "FOR"], ["DEX", "Destrezza", "Dexterity", "DES"],
-  ["POW", "Potere", "Power", "POT"], ["SIZ", "Taglia", "Size", "TAG"], ["INT", "Intelligenza", "Intelligence"], ["EDU", "Istruzione", "Education", "IST"],
+  ["POW", "Potere", "Power", "POT"], ["SIZ", "Taglia", "Size", "TAG"], ["INT", "Intelligenza", "Intelligence", "Idea"], // The rulebook calls them by other names too (trial of 1/1/2027: a «Know» roll asked and that could not be made).
+  ["EDU", "Istruzione", "Education", "IST", "Know", "Conoscenza", "Conoscenze", "Sapere"],
   ["APP", "Aspetto", "Appearance"], ["Luck", "Fortuna"], ["Drive Auto", "Guidare", "Guidare auto", "Guida"], ["MOV", "Movimento", "Move"], ["SAN", "Sanità", "Sanita", "Sanity", "Sanità mentale"],
 ];
 

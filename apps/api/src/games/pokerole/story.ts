@@ -1,14 +1,18 @@
 import { newId } from "../../auth";
 import { block, render, type Block } from "../../context/budget";
-import { andList, askText, busyText, readAnswer, sayLong, stillBusyText, toAsk, type Busy, type Commitment, type LongAsk } from "../../match/busy";
+import { andList, askText, busyText, readAnswer, astray, redone, sayLong, stillBusyText, toAsk, type Busy, type Commitment, type LongAsk } from "../../match/busy";
 import { hooksForTurn, afterTurn, decide, NO_DRIFT, type Drift } from "../../match/hooks";
-import { unthreaded, beatMissing, decided, dutyOf, proposes, rolledAgain, scriptText, stepsIn, threadsNow, threadsView, tied, touchedIn, undecided, woven, type Woven } from "../../match/threads";
+import { afterDates, datesText, lostBy, overrun, unkept, type Appointment, type DateSaid } from "../../match/dates";
+import { lightAt, onlyWeather, wrongLight } from "../../match/light";
+import { sameSpot as sameArea, stepsByEvents } from "../../match/spine";
+import { unveil, veiled, veilText } from "../../match/veil";
+import { askedIn, badLead, undiced, unthreaded, beatMissing, decided, dutyOf, proposes, rolledAgain, scriptText, stepsIn, threadsNow, threadsView, tied, touchedIn, undecided, woven, type Woven } from "../../match/threads";
 import { beatsToFacts, livedNow, livedText } from "../../match/links";
 import { askedGroup, cutText, cutTo, handOver, leftAt, nextGroup, otherGroupsText, wordOf, type Apart } from "../../match/alternate";
 import { join, newScene, onePlace, sameSpot, type Scene, type Side, type Stage, type Word } from "./sides";
 import { startText, type Start } from "../../match/intro";
 import { agendasView, beatActed, leaks, plainInvite, renderCharacters, safeInvite, withInvite } from "../../match/npcs";
-import { actsOf, afterPlay, sayStamp, type Agendas } from "./agendas";
+import { actsOf, afterPlay, readDeadline, sayStamp, stamp, type Agendas } from "./agendas";
 import { THINK } from "../../llm/client";
 import { LENGTH_LIMIT } from "../../match/planner";
 import { undoTurnPeople } from "../../match/ids";
@@ -16,7 +20,7 @@ import { fitLines, undoFacts, undoSummaries, type FactRow } from "../../match/me
 import { addSummary, bringIn, chapters, conclude, recall, remember, synopsis, tidy, toTidy, withdraw } from "../../match/past";
 import { applyRelation, relationLine, relationsAmong, undoRelations } from "../../match/relations";
 import { apart } from "../../match/registry";
-import { cutRepeats, samePerson, told, wornPhrases, wornText, wornWords } from "../../match/repeats";
+import { cutRepeats, samePerson, told, wornPhrases, wornText, wornWords, noEcho } from "../../match/repeats";
 import { onlyTry, safePurpose } from "../../match/spoilers";
 import type { TurnInfo, TurnRow } from "../../match/turn";
 import { estimateTokens } from "../../text/normalize";
@@ -45,7 +49,7 @@ import { lastsText, movesNamed, outsideOf, shown, useText, type Use } from "./ou
 import { ASK_MS, ASKS_A_ROUND, EFFECT_HELP, EFFECTS, LINE_CHARS, LINES_A_ROUND, MomentSchema, noTalk, salient, TrySchema, VOICES_A_BATTLE, voicesOf, type Attempt, type Effect, type Talk } from "./banter";
 import { Scale, tooHard, tune, type Tuned } from "./balance";
 import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
-import { backgroundOf, documentOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../../match/onstage";
+import { backgroundOf, documentOf, groundless, offStage, outOfNowhere, updateStaged, upstaged, type Staged } from "../../match/onstage";
 import { aimless, idleRoll, mainName, sameOne, settled, unprompted, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
 import { keptStory, readStory, revealName, storyName, storyToIds, WHERE } from "./ids";
 import { called, company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
@@ -88,7 +92,7 @@ export const LIMITS = {
   /** The Pokémon of the others, with their moves. */
   others: 500,
   /** Why those in the scene are there. */
-  script: 2_200,
+  script: 2_600,
   /** The admin's corrections: teams in full, and the messages one can go back to. */
   godTeams: 4_500, godMessages: 5_000,
   /** What the admin has asked for at every turn. */
@@ -179,6 +183,8 @@ interface Encounter {
   /** An official challenge, and two at a time. */
   official?: Official;
   double?: boolean;
+  /** What the two have agreed on (plan.ts, `regole`). */
+  rules?: { each?: number; stop?: number };
   /** Too important to the story to give up. */
   steadfast?: boolean;
   /** Much fewer than three or more players: each will be worth several of theirs. */
@@ -187,6 +193,8 @@ interface Encounter {
   why?: string; tuned?: Tuned;
 }
 interface Going { team: string[]; reactions: Order; slots: number; inside: boolean; ambush?: boolean }
+/** What was agreed before the battle, in words. */
+const rulesText = (e: Encounter) => (e.rules?.each ? [e.rules.each === 1 ? "un Pokémon a testa" : `al massimo ${e.rules.each} Pokémon a testa`, e.rules.stop ? `ci si ferma quando uno dei due scende a ${e.rules.stop} PS` : ""].filter(Boolean).join(", ") : "");
 /** "Orsola, la guardiana": the name alone. */
 const turning = (f: FactRow) => f.importance === 5 && f.closed_turn === null;
 const shortName = (n: string) => n.split(/[,(]/)[0]!.trim();
@@ -202,7 +210,7 @@ interface Training {
   results: { id: string; name: string; label?: string; difficulty?: number; rolls: number[][]; ok: boolean; points: number }[];
 }
 interface Meta { scene_for?: string[]; next_for?: string[]; pass?: boolean; event?: string; asks?: unknown; check?: unknown; train?: Training; move?: Use }
-interface Fought { won?: boolean; trainer: string; text: string; trainers?: string[]; contest?: boolean }
+interface Fought { won?: boolean; /** Against whom, and the Pokémon they had. */ foe?: string; foes?: string[]; trainer: string; text: string; trainers?: string[]; contest?: boolean }
 interface State {
   notes: string; memory: Memory; fronts: Fronts; where: Where | null; scene: Scene; checks: CheckAsk[]; encounters: Encounter[]; fought: Fought[]; direction: string[];
   /** The plays waiting for their dice. */
@@ -250,6 +258,8 @@ interface State {
   drift: Drift;
   /** Which beats of the story have happened, and the small plots born in play (match/threads.ts). */
   woven: Woven;
+  /** What has been agreed for an hour (match/dates.ts); null: nothing yet, and the preparation's are still to be taken in. */
+  dates: Appointment[] | null;
   /** Who has a plan of their own, with its steps and hours (agendas.ts). */
   agendas: Agendas;
   /** Who walks outside the Ball, by trainer; one not here yet has the first of the team beside. */
@@ -265,7 +275,7 @@ interface State {
 const EMPTY: State = {
   notes: "", memory: { people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], staged: [], agendas: {}, long: null, busy: {}, apart: {}, sides: [], word: { last: 0, row: 0 }, drift: NO_DRIFT, woven: {}, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], staged: [], dates: null, agendas: {}, long: null, busy: {}, apart: {}, sides: [], word: { last: 0, row: 0 }, drift: NO_DRIFT, woven: {}, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
 };
 
 /** What a correction keeps with its turn: the admin's words, and the messages it took out of the chat. */
@@ -275,6 +285,7 @@ interface Party { id: string; key: string | null; trainer: Trainer; team: { id: 
 type Msg = { id: number; role: string; character_id: string | null; display_name: string | null; content: string; meta_json: string | null; turn_id: number | null };
 const metaOf = (m: { meta_json: string | null }) => JSON.parse(m.meta_json ?? "{}") as Meta;
 
+const datesWith = (old: Appointment[], said: DateSaid[], at: number, hidden = false) => afterDates(old, said, stamp(at), readDeadline, hidden);
 const now = () => new Date().toISOString();
 const bad = (text: string) => new Error(`bad_request: ${text}`);
 /** Dice a meal adds to the next task of a training session. */
@@ -308,6 +319,12 @@ export class PokeroleStory {
       fronts: (next) => (next && this.set("fronts", next), next ?? this.get("fronts")),
       drift: (next) => (next && this.set("drift", next), next ?? this.get("drift")),
       errands: () => errandsText(this.get("map")), woven: () => this.get("woven"), stage: () => this.get("purposes"),
+      dates: (said) => {
+        const at = this.reached();
+        if (at === null) return [];
+        if (said) this.set("dates", datesWith(this.dates(at), said, at, true));
+        return datesText(this.dates(at), stamp(at), sayStamp);
+      },
       agendas: (next) => (next && this.set("agendas", next), next ?? this.get("agendas")), clock: () => this.reached(), called: (said) => this.known(shortName(said)),
       where: (next) => (next !== undefined && this.set("where", next), next === undefined ? this.get("where") : next),
       embedder: h.embedder,
@@ -422,6 +439,15 @@ export class PokeroleStory {
   /** The hour of a trainer's group, and its scene. */
   /** The hour everybody has reached: with the party divided, that of the group furthest behind. */
   private reached = (): number | null => (this.get("clock") === null ? null : Math.min(this.clock(), ...this.get("sides").map((s) => s.clock)));
+  /** What has been agreed for an hour; what the scenario sets is there as soon as there is a clock. */
+  private dates = (at: number): Appointment[] => this.get("dates") ?? datesWith([], this.director.prepNow()?.prep.appuntamenti ?? [], at, true);
+  /** Those of the preparation whose name nobody has said yet where the players can read it. */
+  private veil() {
+    const people = (this.director.prepNow()?.prep.scene ?? []).flatMap((s) => s.png).filter((x) => x.noto_come);
+    return veiled(people, (word) => this.sql.exec<{ c: string }>("SELECT content AS c FROM messages WHERE hidden = 0 AND role IN ('master', 'player') AND content LIKE ? LIMIT 40", `%${word}%`).toArray().map((r) => r.c));
+  }
+  /** Turns since the last dice of the story, in a roll or in a battle. */
+  private dry = () => this.turnsSince(this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done' AND mode IN ('roll', 'battle')").one().n);
   private clockOf = (id: string | null) => this.sideOf(id)?.clock ?? this.clock();
   private sceneOf = (id: string | null) => this.sideOf(id)?.scene ?? this.get("scene");
   /** Those of the group whose scene is under way. */
@@ -2142,7 +2168,8 @@ export class PokeroleStory {
     const acting = [...new Set(plays.filter((m) => !metaOf(m).pass).map((m) => m.display_name ?? ""))].filter(Boolean);
     const uses = this.usesIn(plays, players, dex);
     const names = players.map((p) => p.trainer.name);
-    const scene = this.sceneText(players);
+    const down = players.flatMap((p) => { const out = p.team.filter((m) => m.pokemon.hp <= 0).map((m) => m.pokemon.nickname || dex.species[m.pokemon.species]?.full_name || m.pokemon.species); return out.length ? [`SENZA FORZE, di ${p.trainer.name}: ${out.join(", ")}. Finché non si cura non cammina, non gioca e non lotta: sta nella Ball, o lo si porta in braccio.`] : []; });
+    const scene = [this.sceneText(players), ...down].join("\n");
     const cards = players.map((p) => this.card(p, dex, settings, true)).join("\n\n");
     const telling = recent.filter((l) => l.startsWith("[Master]")).map((l) => l.slice(9));
     const worn = wornText(wornWords(telling.slice(-5), `${action} ${cards}`), wornPhrases(telling, `${names.join(" ")} ${players.flatMap((p) => p.team.map((m) => m.pokemon.nickname || dex.species[m.pokemon.species]?.full_name || "")).join(" ")}`));
@@ -2169,6 +2196,9 @@ export class PokeroleStory {
     const away = from === null ? { others: [], row: 1 } : this.otherGroups(from);
     const touched = turn.mode === "opening" ? [] : touchedIn(this.get("purposes"), plays.map((m) => m.content).join("\n"));
     const stepsOf = (p: Plan) => stepsIn(p.tappa.id ? p.tappa : (beatActed(actsOf(p.agende, [...present, ...(p.scena?.presenti ?? [])]), this.get("agendas"), { threads, w: this.get("woven") }, (n) => this.known(shortName(n))) ?? p.tappa), threads, this.get("woven"), [...p.fatti, ...p.esiti.map((e) => e.conseguenza), ...p.giocate.map((g) => g.cosa_cambia)].join("\n"), turn.id);
+    const begun = from === null ? "" : stamp(from);
+    const dates = from === null ? [] : this.dates(from);
+    const masks = this.veil();
     const blocks: Block[] = [
       ...this.director.forTurn([...this.get("scene").presenti, ...names], this.agendasNamed(`${action}\n${lastTold}`)),
       block("archivio", archive.text),
@@ -2194,7 +2224,9 @@ export class PokeroleStory {
       block("strade", firstLines(roadsText(this.get("map")), LIMITS.roads)),
       block("scena", scene),
       block("pokemon_degli_altri", firstLines(othersText(others.list, others.dex.moves), LIMITS.others)),
-      block("copione", firstLines(scriptText({ threads, w: this.get("woven"), list: this.get("purposes"), present, age: (since) => this.turnsSince(since), told: recent.filter((l) => l.startsWith("[Master]")).slice(-6), touched, here: luogo, movers: this.director.movers() }), LIMITS.script)),
+      block("copione", firstLines(scriptText({ threads, w: this.get("woven"), list: this.get("purposes"), present, age: (since) => this.turnsSince(since), told: recent.filter((l) => l.startsWith("[Master]")).slice(-6), touched, here: luogo, movers: this.director.movers(), names: names.filter((n) => !commits.some((c) => c.name === n)), dry: this.dry() }), LIMITS.script)),
+      block("appuntamenti", from === null ? "" : datesText(dates, begun, sayStamp).join("\n")),
+      block("nomi", veilText(masks).join("\n")),
       block("mosse_usate", firstLines(uses.map(({ use, sure }) => this.useLine(use, sure, players, dex, settings)), LIMITS.moves)),
       block("regia", [...firstLines(this.get("rules").map((r) => r.text), LIMITS.rules).split("\n").filter(Boolean), ...direction, ...(stage.length ? [`${stage.join(", ")}: vuole gareggiare. Se il concorso di bellezza è qui, si comincia adesso: compila "concorso" con chi partecipa.`] : [])].map((d) => `- ${d}`).join("\n")),
       block("altri_gruppi", otherGroupsText(away.others, away.row)),
@@ -2204,11 +2236,17 @@ export class PokeroleStory {
     const rolled = checks.length > 0;
     // Who has said something that may take long: not twice, nor while its dice are on the table.
     const able = rolled || resuming || turn.mode === "opening" ? [] : players.filter((p) => plays.some((m) => m.character_id === p.id && !metaOf(m).pass && !metaOf(m).train)).map((p) => ({ id: p.id, name: p.trainer.name }));
+    const ago = (t: number) => this.turnsSince(t);
     const longIn = (p: Plan) => toAsk(p.attivita_lunga, able, (n) => this.find(players, n)?.id, long, players.filter((x) => !this.taken(x.id)).length);
     /** Why the plan was asked for again: kept with the turn, for who looks into it. */
     const again: string[] = [];
     const plan = await askJson(this.h.llm, turn.id, "pk_planner", PLANNER, render(blocks), PlanSchema, { maxTokens: OUT.planner + Math.min(600, Math.max(0, acting.length - 2) * 200), temperature: 0.5 }, (p) => {
-      if (longIn(p).length) return null;
+      const wants = longIn(p);
+      if (wants.length) {
+        const twice = redone(wants, this.get("woven").done, ago);
+        if (twice) again.push(twice);
+        return twice;
+      }
       const leader = p.lotta?.gara === "palestra" ? p.lotta.avversario : "";
       const key = leader && gymKey(gyms.find((g) => g.capo && samePerson(g.capo, leader))?.capo);
       if (key && turn.mode !== "opening" && !passed(trials, key) && facedAs(this.get("faced"), this.known(shortName(leader))) === undefined) {
@@ -2231,14 +2269,24 @@ export class PokeroleStory {
         if (o && !others.dex.species[o.species]!.moves.some(([id]) => others.dex.moves[id]?.name.toLowerCase() === x.mossa.toLowerCase())) return `${o.who} non può conoscere ${x.mossa}: conosce ${o.moves.map((id) => others.dex.moves[id]!.name).join(", ")}. Cambia anche i fatti`;
       }
       const done = from === null ? [] : over(endOf(p)).map((c) => c.name);
-      const problem = wrong(p, [...new Set([...acting, ...done])], past, rolled) ?? this.badFront(p, players) ?? this.unsettled(p, checks, players, dex) ?? (turn.mode === "opening" ? null : unprompted(this.scopiOf(p), this.get("purposes"), p.fatti)) ?? groundless(this.scopiOf(p), this.get("purposes")) ?? unthreaded(this.scopiOf(p), threads, this.get("purposes"), this.director.movers())
-        ?? (turn.mode === "opening" ? null : upstaged(this.scopiOf(p), this.get("purposes"), p.fatti, p.invito, [action, ...p.giocate.flatMap((g) => [g.fa, g.cosa_cambia])].join("\n")))
-        ?? (turn.mode === "opening" ? null : outOfNowhere(p.fatti, p.scopi, this.get("purposes"), [action, ...recent.slice(-6), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti.map((e) => e.conseguenza), ...names, ...present, p.lotta?.avversario ?? "", ...hooksForTurn(this.get("drift")), ...threads.flatMap((t) => t.tappe.flatMap((b) => [b.cosa, b.come]))]))
-        ?? (resuming || turn.mode === "opening" ? null : undecided(touched, p.scopi) ?? beatMissing(duty, stepsOf(p), p.tappa, this.scopiOf(p), this.get("purposes")));
+      // Everything wrong is said at once: there is only one more try.
+      const scopi = this.scopiOf(p), open = turn.mode === "opening", place = p.scena?.luogo ?? "", ends = from === null ? null : endOf(p);
+      const found = [wrong(p, [...new Set([...acting, ...done])], past, rolled), this.badFront(p, players), this.unsettled(p, checks, players, dex), open ? null : unprompted(scopi, this.get("purposes"), p.fatti), groundless(scopi, this.get("purposes")), unthreaded(scopi, threads, this.get("purposes"), this.director.movers()),
+        open ? null : offStage(p.fatti, `${luogo} ${place}`),
+        ends === null || p.tiri.length ? null : wrongLight([...p.fatti, p.chiusura, p.invito], begun, stamp(ends)),
+        ends === null || resuming ? null : unkept(dates, begun, p.appuntamenti) ?? (alone ? null : overrun(dates, p.appuntamenti, begun, stamp(ends), sayStamp)),
+        ends === null || players.length > 1 ? null : astray(over(ends), place || luogo, sameArea),
+        open || resuming ? null : undiced(threads, stepsOf(p), rolled || fought.length > 0),
+        open || resuming || p.lotta || p.concorso ? null : badLead(this.get("woven"), { invito: p.invito, before: lastTold, names: players.filter((x) => !this.taken(x.id)).map((x) => x.trainer.name), here: luogo, moves: p.nuova_scena || (!!place && !sameArea(place, luogo)), guide: p.guida, duty, how: '"scena" ha il "luogo" nuovo e "nuova_scena" è true' }),
+        (open ? null : upstaged(scopi, this.get("purposes"), p.fatti, p.invito, [action, ...p.giocate.flatMap((g) => [g.fa, g.cosa_cambia])].join("\n"))),
+        (open ? null : outOfNowhere(p.fatti, p.scopi, this.get("purposes"), [action, ...recent.slice(-6), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti.map((e) => e.conseguenza), ...names, ...present, p.lotta?.avversario ?? "", ...hooksForTurn(this.get("drift")), ...threads.flatMap((t) => t.tappe.flatMap((b) => [b.cosa, b.come]))])),
+        (resuming || open ? null : undecided(touched, p.scopi) ?? beatMissing(duty, stepsOf(p), p.tappa, scopi, this.get("purposes")))].filter(Boolean);
+      const problem = found.join("; ") || null;
       if (problem) again.push(problem);
       if (problem || p.lotta || !/\b(accett\p{L}* la (sua )?sfida|pront[oaie] a(lla)? lott\p{L}*)/iu.test(p.invito) || this.get("encounters").some((e) => e.kind === "trainer")) return problem;
       return "qualcuno sfida un allenatore ma \"lotta\" è vuota: compilala, con \"presentazione\" e \"battuta\"";
     });
+    if (plan.scena && from !== null) plan.scena.meteo = onlyWeather(plan.scena.meteo);
     if (plan.scena) plan.scena.luogo = onePlace(plan.scena.luogo, plan.dove_sono.flatMap((d) => (d.luogo && this.find(players, d.chi) ? [d.luogo] : [])));
     this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })), archive: [...new Set(archive.cards.map((c) => c.path))], ...(again.length ? { retried: again } : {}) }), turn.id);
 
@@ -2249,7 +2297,7 @@ export class PokeroleStory {
       const others = players.filter((p) => !this.taken(p.id) && !real.has(p.id) && ![...known, ...slow].some((a) => a.id === p.id));
       const secrets = [...this.director.hidden(), ...roadSecrets(this.get("map"))];
       const asks = slow.map((a) => ({ ...a, what: leaks(`${a.what} ${a.where}`, secrets, `${recent.join("\n")}\n${action}`) ? "" : a.what }));
-      const text = askText(asks, others.map((p) => p.trainer.name), (n) => sayUntil(from!, from! + n));
+      const text = askText(asks, others.map((p) => p.trainer.name), (n) => sayUntil(from!, from! + n), (n) => lostBy(dates, begun, n).map((x) => unveil(x, masks)));
       this.h.tx(() => {
         this.stillOn(turn.id);
         this.set("long", { asks: [...known, ...asks], others: others.map((p) => p.id) });
@@ -2287,6 +2335,9 @@ export class PokeroleStory {
     const trained = finishedNow.flatMap((c) => (c.play && this.trainingIn(c.play)) || []);
     this.unreachable = new Set(going.map((c) => c.id));
     plan.ore = Math.floor((time.to - time.from) / 60);
+    // Alone at the table, who has finished is where they went to do it, whatever the plan says.
+    const gone = players.length === 1 ? finishedNow.find((c) => c.where)?.where : undefined;
+    if (gone && !sameArea(gone, plan.scena?.luogo || luogo)) plan.scena = { ...(plan.scena ?? { momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, area: "" }), luogo: gone };
     const cast = await this.casting(plan, players, dex, { ...asking, shown: [...world.here, ...world.near].map((p) => p.id) });
     const secrets = [...this.director.hidden(), ...this.director.hiddenIn(archive.cards), ...(plan.segreto_trovato ? [] : roadSecrets(this.get("map"))), ...[...world.here, ...cast.flatMap((c) => c.person ?? [])].flatMap((p) => p.secret ?? [])];
     // What a player wrote about the Balls holds, whatever the plan says.
@@ -2321,7 +2372,7 @@ export class PokeroleStory {
     const groups = this.apartAfter(plan, players, finishedNow, going, long);
     freshen(plan, past);
     const readable = [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n");
-    plan.invito = effects.rename(safeInvite(plan.invito, secrets, readable, names));
+    plan.invito = unveil(effects.rename(safeInvite(plan.invito, secrets, readable, names)), masks);
     // With the party divided, whose scene comes next: the message and the word go together (Riccardo, 01/01/2027).
     const here = plan.scena?.luogo || luogo;
     const off = resuming ? undefined : cutTo(plan.stacco, away.others.filter((o) => !sameSpot(o.place, here)), {
@@ -2347,8 +2398,8 @@ export class PokeroleStory {
     this.step(turn.id, "narrate");
     const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time, acting, busy: stillBusyText(going, (t) => sayUntil(time.to, t)), apart: players.flatMap((p) => (groups[p.id] && !going.some((c) => c.id === p.id) ? [`${p.trainer.name}: ${groups[p.id]}`] : [])), on: off ? [] : on?.names ?? [], off: off ? cutText(plan.stacco, off, names) : "", voices: cast.flatMap((c) => c.person ?? []).slice(0, 2) });
     // Not said again either: what the players wrote themselves. The last word goes back to them.
-    const clean = cutRepeats(withoutAnimals(text), [...past, ...told(plays.map((m) => m.content))], true).text;
-    const whole = addForgotten(clean, acting, this.answers(plan).map((g) => ({ ...g, cosa_cambia: effects.rename(g.cosa_cambia) })));
+    const clean = cutRepeats(withoutAnimals(noEcho(unveil(text, masks))), [...past, ...told(plays.map((m) => m.content))], true).text;
+    const whole = addForgotten(clean, acting, this.answers(plan).map((g) => ({ ...g, cosa_cambia: unveil(effects.rename(g.cosa_cambia), masks) })));
     const cut = on ? handOver(whole, on, off ? plan.stacco?.ripresa : plan.invito) : withInvite(whole, names, proposes(plan.guida) ? plan.invito : "");
     // Hours of silence before this turn: it is a new session.
     const lastAt = this.sql.exec<{ at: string | null }>("SELECT max(finished_at) AS at FROM turns WHERE status = 'done' AND id < ?", turn.id).one().at;
@@ -2366,7 +2417,10 @@ export class PokeroleStory {
         this.message("system", `${o.who}, tiro ${o.word}${text ? `: ${text}` : "."}${lost ? ` ${o.who} perde ${lost} PS.` : ""}`, { who: o.trainer, meta: { event: o.ok ? "outcome" : "outcome bad" }, turn: turn.id });
       }
       const spot = plan.scena?.luogo || luogo;
-      const steps = stepsOf(plan);
+      const told = stepsOf(plan), sofar = this.get("woven");
+      // A battle that was a beat, a place that was one: they have happened, whether or not the plan says so.
+      const steps = resuming && !plays.length ? told : [...told, ...stepsByEvents(threads, { ...sofar, steps: [...(sofar.steps ?? []), ...told] }, { fought: fought.flatMap((f) => [f.foe, ...(f.foes ?? [])].flatMap((who) => (who ? [{ who, text: f.text.split(/(?<=\.)\s/)[0]! }] : []))), ...(turn.mode !== "opening" && !sameArea(spot, luogo) ? { place: spot } : {}) }, turn.id)];
+      this.set("dates", datesWith(this.dates(time.from), plan.appuntamenti, time.from));
       // Who is on stage, each with the thread it serves.
       const bound = tied(plan.scopi, threads, this.get("woven"), this.get("purposes"), plays.map((m) => m.content).join("\n"), this.director.movers());
       this.set("staged", updateStaged(this.get("staged"), this.get("purposes"), bound, turn.id, spot));
@@ -2387,7 +2441,7 @@ export class PokeroleStory {
       this.regroup(groups, players, turn.id);
       const moved = this.director.apply(turn.mode === "opening" ? { ...plan, fronti: [] } : plan, turn.id, steps);
       // After the clocks, which look at the threads as they were.
-      if (!(resuming && !plays.length)) this.set("woven", decided(woven(this.get("woven"), threads, steps, { idle: (!acting.length && !rolled) || plan.trama.passo === "fermo", guide: plan.guida, place: spot, lost: checks.filter((c) => c.done && !won(c)).map((c) => ({ who: this.nameOf(players, c.trainer), aim: c.purpose, turn: turn.id })) }), bound, touched, turn.id));
+      if (!(resuming && !plays.length)) this.set("woven", decided(woven(this.get("woven"), threads, steps, { idle: (!acting.length && !rolled) || plan.trama.passo === "fermo", guide: plan.guida, place: spot, lost: checks.filter((c) => c.done && !won(c)).map((c) => ({ who: this.nameOf(players, c.trainer), aim: c.purpose, turn: turn.id })), asked: askedIn(cut, names), done: finishedNow.filter((c) => !c.play || !this.trainingIn(c.play)).map((c) => ({ who: c.name, what: c.what, where: c.where, turn: turn.id })) }), bound, touched, turn.id));
       if (beatsToFacts(this.past(), { threads, w: this.get("woven") }, turn.id, [...players.map((p) => p.trainer.name), ...Object.keys(this.get("memory").people).map(shortName)])) this.learnFacts();
       this.set("agendas", afterPlay(this.get("agendas"), plan.agende, turn.id, {
         now: Math.min(time.to, ...this.get("sides").map((s) => s.clock)), present: [...present, ...this.get("scene").presenti, ...this.get("sides").flatMap((s) => s.scene.presenti)], called: (n) => this.known(shortName(n)),
@@ -2597,7 +2651,7 @@ export class PokeroleStory {
       ...plan.pokemon.map((p) => `- ${p.nome}: ${p.gesto}`),
       ...fx.encounters.map((e) => (e.kind === "wild"
         ? `- INCONTRO: davanti a ${this.namesOf(c.players, e)} ${e.species.length > 1 ? `ci sono ${countNames(e.names)} selvatici` : `c'è un ${e.names[0]} selvatico`}${e.challenge ? `, in un posto difficile (${CHALLENGES[e.challenge].split(":")[0]!.toLowerCase()})` : ""}${fx.looks.get(e.id) ? ` (${fx.looks.get(e.id)})` : ""}. ${e.boss ? "È un esemplare eccezionale, grosso e temibile: si vede subito che ci vorranno tutti. " : ""}${e.forced ? "Attacca" : "Non è ancora una lotta"}: fermati quando sono di fronte.`
-        : `- SFIDA: ${e.opponent} sfida ${this.namesOf(c.players, e)}${e.challenge ? `, in un posto difficile (${CHALLENGES[e.challenge].split(":")[0]!.toLowerCase()})` : ""}${e.forced ? " e non lascia scelta" : ""}. ${e.intro ? `Presentalo così, senza ridire ciò che è già in <recenti>, e fagli dire la sua frase: ${e.intro} ` : ""}Accanto ha ${e.names[0]}. Non dire se ha altri Pokémon. Fermati prima che la lotta cominci.`)),
+        : `- SFIDA: ${e.opponent} sfida ${this.namesOf(c.players, e)}${e.challenge ? `, in un posto difficile (${CHALLENGES[e.challenge].split(":")[0]!.toLowerCase()})` : ""}${e.forced ? " e non lascia scelta" : ""}. ${e.intro ? `Presentalo così, senza ridire ciò che è già in <recenti>, e fagli dire la sua frase: ${e.intro} ` : ""}Accanto ha ${e.names[0]}. Non dire se ha altri Pokémon.${rulesText(e) ? ` Regole concordate, da dire: ${rulesText(e)}.` : ""} Fermati prima che la lotta cominci.`)),
       ...(fx.contest ? [`- CONCORSO: sta per cominciare «${fx.contest.name}», di ${label(fx.contest.category)}. In gara anche ${fx.contest.rivals.map((r) => `${r.name} con ${r.mon}`).join(", ")}. Fai vedere il palco e chi è in gara, e fermati prima della prima esibizione.`] : []),
       ...fx.joins.map((j) => `- ${j.species.full_name} sceglie di viaggiare con ${this.nameOf(c.players, j.trainer)}: da adesso è della squadra.`),
       ...fx.awards.map((a) => `- ${a.text}`),
@@ -2608,12 +2662,13 @@ export class PokeroleStory {
     const blocks = [
       block("squadre", c.players.map((p) => this.card(p, c.dex, c.settings, false, 0, this.outAfter(p, plan, c.players, c.dex))).join("\n")),
       block("scena", c.scene),
+      block("nomi", veilText(this.veil()).join("\n")),
       block("voci", [...c.voices.map(voiceOf), renderCharacters(this.get("agendas"), plan.scena?.presenti ?? this.get("scene").presenti)].filter(Boolean).join("\n")),
       block("recenti", lastLines(c.recent, LIMITS.recentNarrator)),
       block("gia_usati", c.worn),
       block("azione", c.action),
       block("piano", [
-        saySpan(c.time.from, c.time.to),
+        saySpan(c.time.from, c.time.to), `Alla fine ${lightAt(stamp(c.time.to))}.`,
         plan.scena?.luogo ? `Luogo: ${plan.scena.luogo}.${plan.scena.meteo ? ` ${plan.scena.meteo}` : ""}` : "",
         ...(ladder ? ["SCALETTA DELLE GIOCATE (succedono in quest'ordine: raccontale tutte, nominando chi le fa, ognuna con la reazione che ottiene):", ladder] : []),
         ...(c.apart.length ? [`GRUPPI SEPARATI alla fine del turno. Nel luogo della scena ci sono gli altri; altrove ${c.apart.join("; ")}. Racconta un gruppo alla volta, ognuno nel suo capoverso, che dice subito dove siamo: chi è in un posto non vede e non sente l'altro. Dai a tutti lo stesso spazio.${c.on.length ? ` Si continua con ${c.on.join(" e ")}: la loro parte viene per ultima e finisce con l'invito a loro. Quella degli altri si ferma su qualcosa in sospeso, senza domande.` : ""}`] : []),
@@ -2708,7 +2763,7 @@ export class PokeroleStory {
         ...(spent?.luck ? { luck: true } : {}), ...(eased ? { eased } : {}),
         id: newId(), trainer: p.id, who: by ? `${by.pokemon.nickname || sp!.full_name} (${p.trainer.name})` : p.trainer.name, pokemon: by?.id ?? null,
         label: c.label, dice: c.dice, minus: c.minus - eased, need: t.difficolta, purpose: known ? safePurpose(t.per, known).replace(/^(?!per )/i, "per ").replace(/^per $/, "") : t.per, done: null,
-        ...(t.se_riesce || t.se_fallisce ? { stakes: { why: t.perche, win: t.se_riesce, lose: t.se_fallisce, hurt: t.ferita } } : {}),
+        ...(t.se_riesce || t.se_fallisce ? { stakes: { why: t.perche, win: t.se_riesce, lose: t.se_fallisce, hurt: t.ferita, ...(t.se_benissimo ? { best: t.se_benissimo } : {}) } } : {}),
       });
     }
     return out;
@@ -2735,7 +2790,7 @@ export class PokeroleStory {
       return !!e;
     };
     const mentioned = (name: string) => new RegExp(`(?<![\\p{L}])${name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "iu").test(`${known}\n${script}`);
-    const add = async (o: { chi: string; specie: string[]; livello: Level; obbligata: boolean; mai_resa?: boolean; campo?: Challenge | null; presentazione?: string; battuta?: string; gara?: Cup | null; medaglia?: string; tipo?: string; doppia?: boolean; perche_livello?: string }, opponent: string | null, asked: number, not: string[] = []) => {
+    const add = async (o: { chi: string; specie: string[]; livello: Level; obbligata: boolean; mai_resa?: boolean; campo?: Challenge | null; presentazione?: string; battuta?: string; gara?: Cup | null; medaglia?: string; tipo?: string; doppia?: boolean; perche_livello?: string; regole?: { a_testa: number | null; fino_a_ps: number | null } | null }, opponent: string | null, asked: number, not: string[] = []) => {
       const fit = (p: Party) => p.team.filter((x) => x.pokemon.hp > 0).length;
       // Nobody can fight: no battle is thrown at them.
       const all = this.several(players, o.chi).filter((p) => !busy.has(p.id) && !not.includes(p.id) && fit(p));
@@ -2746,7 +2801,9 @@ export class PokeroleStory {
       const face = opponent ? cast.find((c) => c.name === opponent) : undefined;
       const mine = face?.person?.team.length ? (await this.h.data({ species: face.person.team })).species : {};
       const theirs = face?.person?.team.filter((id) => mine[id]) ?? [];
-      const n = crowd(all.length, opponent ? Math.max(asked, theirs.length || o.specie.length) : asked, o.livello, !!opponent) ?? (opponent ? Math.max(all.length, foeCount(able, theirs.length && asked < 2 ? theirs.length : asked, o.livello)) : hordeCount(all.length, able, asked, o.livello));
+      const many = crowd(all.length, opponent ? Math.max(asked, theirs.length || o.specie.length) : asked, o.livello, !!opponent) ?? (opponent ? Math.max(all.length, foeCount(able, theirs.length && asked < 2 ? theirs.length : asked, o.livello)) : hordeCount(all.length, able, asked, o.livello));
+      const each = opponent && !o.gara ? o.regole?.a_testa ?? null : null;
+      const n = each ? Math.min(many, each * all.length) : many;
       const rank = groupRank(all.map((x) => x.team.map((y) => y.pokemon)), o.livello, !opponent && n > all.length);
       const strong = o.livello === "difficile" || o.livello === "estremo";
       const official = opponent && o.gara ? this.official(o.gara, opponent, o.medaglia ?? "", o.tipo ?? "") : undefined;
@@ -2761,7 +2818,7 @@ export class PokeroleStory {
       for (let i = 0; ids.length < n && !opponent; i++) ids.push(ids[i]!);
       const { species } = await this.h.data({ species: ids });
       const names = ids.map((id) => species[id]?.full_name ?? id);
-      const e: Encounter = { id: newId(), trainer: p.id, kind: opponent ? "trainer" : "wild", species: ids, names, rank, level: o.livello, opponent, forced: o.obbligata, status: "aperto", age: 0, ...(opponent && o.mai_resa ? { steadfast: true } : {}), ...(all.length > 2 && n * 2 <= all.length ? { boss: true } : {}), ...(o.perche_livello ? { why: o.perche_livello } : {}), ...(all.length > 1 ? { party: all.slice(1).map((x) => x.id) } : {}), ...(o.campo ? { challenge: o.campo } : {}), ...(face?.face ? { face: face.face } : {}), ...(official ? { official } : {}), ...(opponent && o.doppia && n >= 2 * all.length ? { double: true } : {}) };
+      const e: Encounter = { id: newId(), trainer: p.id, kind: opponent ? "trainer" : "wild", species: ids, names, rank, level: o.livello, opponent, forced: o.obbligata, status: "aperto", age: 0, ...(opponent && o.mai_resa ? { steadfast: true } : {}), ...(all.length > 2 && n * 2 <= all.length ? { boss: true } : {}), ...(o.perche_livello ? { why: o.perche_livello } : {}), ...(each ? { rules: { each, ...(each === 1 && all.length === 1 && o.regole?.fino_a_ps ? { stop: o.regole.fino_a_ps } : {}) } } : {}), ...(all.length > 1 ? { party: all.slice(1).map((x) => x.id) } : {}), ...(o.campo ? { challenge: o.campo } : {}), ...(face?.face ? { face: face.face } : {}), ...(official ? { official } : {}), ...(opponent && o.doppia && n >= 2 * all.length ? { double: true } : {}) };
       encounters.push(e);
       for (const x of all) busy.add(x.id);
       const s = species[ids[0]!];
@@ -3033,8 +3090,8 @@ export class PokeroleStory {
   /** What had been decided for this result, before the dice. */
   private decided(c: CheckAsk): string {
     const ok = won(c);
-    const what = ok ? c.stakes?.win : c.stakes?.lose;
-    return what ? `. DECISO PRIMA DEI DADI, succede adesso: ${what.replace(/[.\s]+$/, "")}${!ok && c.stakes!.hurt ? ". Si fa male: la ferita la conta il server" : ""}` : "";
+    const what = ok ? c.stakes?.win : c.stakes?.lose, more = c.done?.outcome === "critico" ? c.stakes?.best : "";
+    return what ? `. DECISO PRIMA DEI DADI, succede adesso: ${what.replace(/[.\s]+$/, "")}${more ? `. In più, perché è andata benissimo: ${more.replace(/[.\s]+$/, "")}` : ""}${!ok && c.stakes!.hurt ? ". Si fa male: la ferita la conta il server" : ""}` : "";
   }
 
   /** How a training session went, in words: the points are the server's. */
@@ -3274,7 +3331,13 @@ export class PokeroleStory {
       return;
     }
     const ids = partyOf(e).filter((id) => going[id] && able(id));
-    const people = ids.map((id) => ({ id, ...this.h.table.fighters(id), going: going[id]! }));
+    const people = ids.map((id) => {
+      const x = { id, ...this.h.table.fighters(id), going: going[id]! };
+      if (!e.rules?.each) return x;
+      // As agreed: the first ones chosen, and nobody else.
+      const fit = [...new Set([...x.going.team, ...x.team.map((m) => m.id)])].flatMap((m) => x.team.find((y) => y.id === m && y.pokemon.hp > 0) ?? []);
+      return { ...x, team: fit.slice(0, e.rules.each) };
+    });
     let { tuned, foes: plainFoes } = await this.weigh(e, people, settings);
     // A pack that is too much for them even so: some keep away.
     const pack = e.species.length;
@@ -3311,6 +3374,8 @@ export class PokeroleStory {
       this.set("encounters", this.get("encounters").map((x) => (x.id === e.id ? { ...x, trainer: ids[0]!, party: ids.slice(1), going: undefined, species: e.species, names: e.names, rank: e.rank, tuned, status: "lotta" as const } : x)));
       if (away) this.note([away === 1 ? "Uno del branco si tiene lontano dalla lotta." : `${away} del branco si tengono lontani dalla lotta.`], null);
       this.toBattle(ids, e.opponent);
+      const limit = e.rules?.stop && people.every((p) => p.team.every((m) => m.pokemon.hp > e.rules!.stop!)) ? e.rules.stop : 0;
+      if (limit) this.h.fights.touch(trainerId, (x) => { x.b.stop = limit; });
       if (this.steadfast(e.opponent, e.steadfast)) this.h.fights.touch(trainerId, (x) => { x.b.steadfast = true; });
       const fight = this.h.fights.open(trainerId);
       // Before the first round: who is on the other side.
@@ -3831,10 +3896,10 @@ export class PokeroleStory {
         who: enc.trainer, meta: { event: "battle", battle: { opponent, result, rounds: b.round, tells, trained, money: prize, ...(many ? { trainers: seats.map((x) => b.teams[x.team]!.name) } : {}) } }, turn: this.lastTurn()?.id ?? null,
       });
       this.set("fought", [...this.get("fought"), {
-        ...(enc.kind === "trainer" ? { won } : {}), trainer: enc.trainer, trainers: seats.map((x) => x.id),
+        ...(enc.kind === "trainer" ? { won, foe: enc.opponent ?? "", foes: enc.names } : { foe: enc.names[0] ?? "" }), trainer: enc.trainer, trainers: seats.map((x) => x.id),
         text: [
           `${names} contro ${opponent}: ${won ? (many ? `hanno vinto ${names}` : `ha vinto ${names}`) : lost ? `${names} ${many ? "hanno" : "ha"} perso` : `nessun vincitore, ${b.over!.why}`}, dopo ${b.round} round.`,
-          ...told, ...this.saidIn(f.id), tells.length ? `Com'è finita: ${tells.at(-1)!.text}` : "",
+          enc.kind === "trainer" ? `I Pokémon di ${opponent} erano: ${enc.names.join(", ")}.` : "", ...told, ...this.saidIn(f.id), tells.length ? `Com'è finita: ${tells.at(-1)!.text}` : "",
         ].filter(Boolean).join(" "),
       }]);
       this.set("encounters", this.get("encounters").filter((x) => x.id !== enc.id));
@@ -3936,7 +4001,7 @@ export class PokeroleStory {
       stretch: r && stretch.n ? { since: sayTime(stretch.at), area: stretch.area } : null,
       active: r ? active.map((a) => ({ id: a.id, mine: a.trainer === trainerId, who: a.who, move: a.move, text: a.text, until: untilText(a, at), ball: !a.stays })) : [],
       contest: this.contestNow(trainerId, Object.fromEntries(names)),
-      encounters: this.get("encounters").map((e) => ({ id: e.id, mine: !!trainerId && partyOf(e).includes(trainerId), trainer_id: e.trainer, trainer: partyOf(e).map((id) => names.get(id) ?? "").filter(Boolean).join(" e "), party: partyOf(e).map((id) => ({ id, name: names.get(id) ?? "", ready: !!e.going?.[id], auto: e.status === "lotta" && !!this.h.fights.company(e.trainer).find((x) => x.id === id)?.auto })), can_join: !!trainerId && e.status === "aperto" && e.kind === "wild" && !fight && !partyOf(e).includes(trainerId), challenge: e.challenge ? CHALLENGES[e.challenge] : null, boss: !!e.boss, level: e.level, ...(admin && (e.why || e.tuned) ? { why: e.why ?? null, tuned: e.tuned ?? null } : {}), face: e.face ?? null, kind: e.kind, name: e.opponent ?? e.names[0]!, species: e.kind === "wild" ? e.species[0]! : null, look: e.look ?? null, official: e.official ? officialText(e.official) : null, double: !!e.double, intro: e.intro ?? null, count: e.species.length, forced: e.forced, fighting: e.status === "lotta" })),
+      encounters: this.get("encounters").map((e) => ({ id: e.id, ...(rulesText(e) ? { rules: rulesText(e) } : {}), mine: !!trainerId && partyOf(e).includes(trainerId), trainer_id: e.trainer, trainer: partyOf(e).map((id) => names.get(id) ?? "").filter(Boolean).join(" e "), party: partyOf(e).map((id) => ({ id, name: names.get(id) ?? "", ready: !!e.going?.[id], auto: e.status === "lotta" && !!this.h.fights.company(e.trainer).find((x) => x.id === id)?.auto })), can_join: !!trainerId && e.status === "aperto" && e.kind === "wild" && !fight && !partyOf(e).includes(trainerId), challenge: e.challenge ? CHALLENGES[e.challenge] : null, boss: !!e.boss, level: e.level, ...(admin && (e.why || e.tuned) ? { why: e.why ?? null, tuned: e.tuned ?? null } : {}), face: e.face ?? null, kind: e.kind, name: e.opponent ?? e.names[0]!, species: e.kind === "wild" ? e.species[0]! : null, look: e.look ?? null, official: e.official ? officialText(e.official) : null, double: !!e.double, intro: e.intro ?? null, count: e.species.length, forced: e.forced, fighting: e.status === "lotta" })),
       round: r && { phase: r.phase, waiting: r.waiting.map((id) => names.get(id) ?? ""), declared: r.declared.map((id) => names.get(id) ?? ""), me: !!trainerId && r.waiting.includes(trainerId), spoken: !!trainerId && r.declared.includes(trainerId) },
       groups: this.groups(trainerId, r?.waiting ?? []),
       long: r && this.get("long")?.asks.length ? { asks: this.get("long")!.asks.map((a) => ({ name: a.name, mine: a.id === trainerId, what: a.what, time: sayLong(a.minutes), until: sayUntil(this.clock(), this.clock() + a.minutes), yes: a.yes })) } : null,

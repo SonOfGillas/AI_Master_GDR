@@ -13,6 +13,7 @@ export type Agendas = Record<string, NpcPlan>;
 // The clock here counts minutes from the first midnight; the shared one compares dates. Day 1 is an invented one.
 const DAY_ONE = Date.UTC(2000, 0, 1);
 export const stamp = (minutes: number) => new Date(DAY_ONE + Math.round(minutes) * 60_000).toISOString().slice(0, 16);
+export const minutesOf = (time: string) => (Date.parse(`${time}:00Z`) - DAY_ONE) / 60_000;
 export const sayStamp = (time: string) => sayTime((Date.parse(`${time}:00Z`) - DAY_ONE) / 60_000);
 
 /** "Giorno 2, ore 14:00"; an hour alone is the next time it strikes. Unreadable: "". */

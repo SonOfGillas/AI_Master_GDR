@@ -1,6 +1,9 @@
 // Versioned prompt texts (plan 11). The Master system prompt contains nothing variable: it is the
 // stable head of the cache prefix. Any change to a text needs a new version constant.
 
+import { DATES_RULE, datesJson, PREP_DATES_RULE } from "../match/dates";
+import { CHAPTERS_JSON, chaptersRule } from "../match/spine";
+import { VEIL_JSON, veilRule } from "../match/veil";
 import { agendaJson, agendaThreadsRule, scriptRule, stageJson, THREAD_JSON, THREADS_JSON, PLAN_THREADS_RULE, THREADS_RULE } from "../match/threads";
 
 export interface Prompt {
@@ -281,9 +284,10 @@ const PT_SCHEMA = `{"valutazione": {"esito": "procedi|rifiuta|difficile", "motiv
  "intento_scena": "string",
  "continuita": ["string"],
  "regole": [{"tema": "string", "decisione": "string"}],
- "richieste_tiro": [{"chi": "nome del PG, oppure \"tutti\"", "prova": "Spot Hidden difficile", "scopo": "per osservare meglio l'infermiera", "scoperta": "ciò che si scopre solo se il tiro riesce", "perche": "che cosa c'è in ballo", "se_riesce": "che cosa ottiene di preciso", "se_fallisce": "che cosa perde o che cosa succede di male, di preciso"}],
+ "richieste_tiro": [{"chi": "nome del PG, oppure \"tutti\"", "prova": "Spot Hidden difficile", "scopo": "per osservare meglio l'infermiera", "scoperta": "ciò che si scopre solo se il tiro riesce", "perche": "che cosa c'è in ballo", "se_riesce": "che cosa ottiene di preciso", "se_benissimo": "che cosa si aggiunge se il successo è difficile o estremo", "se_fallisce": "che cosa perde o che cosa succede di male, di preciso"}],
  ${stageJson("persona|oggetto|evento", "ai PG")},
  "attivita_lunga": [{"chi": "nome del PG", "cosa": "all'infinito", "minuti": 120, "dove": "solo se cambia posto"}],
+ ${datesJson("AAAA-MM-GGTHH:MM")},
  "trama": {"passo": "avanti|fermo", "perso": "", "ripreso": ""},
 ${THREAD_JSON},
  "attendi_tiri": false,
@@ -331,7 +335,10 @@ const PT_R12 = `0. PRIMA DI TUTTO, "giocate": una voce per ogni PG che in <azion
 2. ESITI: un esito incerto che conta diventa una richiesta di tiro per il PG che agisce: il giocatore tirerà dopo la narrazione, che si ferma al momento decisivo. Al massimo 2. Se in <recenti> c'è il risultato di un tiro, decidi le conseguenze rispettandolo esattamente.
    - PERCHÉ TIRARE? Prima di chiedere un tiro rispondi a tre domande: perché tirare e non far succedere la cosa? Che cosa ottiene di preciso se riesce ("se_riesce")? Che cosa succede di male, di preciso, se fallisce ("se_fallisce")? Se una risposta manca, o se fallire vuol dire solo «non ci riesce», NIENTE TIRO: la giocata riesce e la racconti in "giocate" e nelle battute. Riescono da sole le cose facili o sicure, ciò che nessuno ostacola, il dialogo normale (a una domanda che chiunque potrebbe fare, come «di chi è quella barca?», si risponde: si tira solo per strappare ciò che l'altro ha un motivo per tacere), le buone idee, ciò che il giocatore racconta del suo personaggio (una tosse, un'emozione), ciò che il personaggio sa già per mestiere. Se il giocatore chiede lui di tirare, fallo tirare, con una posta vera. La Sanità fa eccezione: segue le sue regole e non ha bisogno di posta.
    - "se_fallisce" è un prezzo che pesa e resta: qualcuno se ne accorge e agisce contro di lui, un testimone si chiude o avverte chi non doveva, si perde l'occasione, il tempo o un oggetto, una prova si rovina, una minaccia si avvicina, un fronte avanza, ci si ferisce (il danno va in "effetti" dopo il tiro, con i dadi del manuale). Un'informazione sbagliata vale solo se avrà conseguenze. Mai «per un pelo», «può riprovare», «non succede niente». Un indizio necessario arriva lo stesso, ma a quel prezzo.
-   - "se_riesce" e "se_fallisce" sono segreti: i giocatori li scoprono solo dopo i dadi. Prima, niente di ciò che dicono, nemmeno come minaccia o avvertimento, va in "scopo", "battute", "dettagli", "continuita" o "invito".
+   - "se_benissimo": quando la prova può andare molto bene, che cosa si aggiunge a "se_riesce": un secondo fatto, un vantaggio che resta, qualcuno che si fida. Vuoto se non c'è.
+   - PROVE CHE ESISTONO: in "prova" solo caratteristiche e abilità della scheda o del manuale. Per sapere una cosa: EDU o l'abilità di quel sapere; per avere un'idea: INT; per il caso: Fortuna. Se in <copione> la prossima tappa ha una prova, è quella.
+   - L'ESITO DEI DADI È QUELLO IN <posta_dei_tiri>, anche se è cambiato dopo aver speso Fortuna: se dice riuscito, è riuscito.
+   - "se_riesce", "se_benissimo" e "se_fallisce" sono segreti: i giocatori li scoprono solo dopo i dadi. Prima, niente di ciò che dicono, nemmeno come minaccia o avvertimento, va in "scopo", "battute", "dettagli", "continuita" o "invito".
    - "prova" contiene solo il nome dell'abilità o della caratteristica come in <prove_possibili> o nella scheda, con «difficile» o «estrema», «bonus N» o «penalità N» se servono. Niente parentesi né spiegazioni: per una prova contrapposta chiedi l'abilità del PG e decidi tu il valore del PNG.
    - "scopo": in poche parole, a cosa serve il tiro, come lo leggerà il giocatore («per convincere l'infermiera a farvi passare»). Dice solo ciò che il PG vuole ottenere, con le parole del giocatore, MAI ciò che c'è da scoprire: giusto «per osservare meglio l'infermiera», «per capire se mente»; sbagliato «per notare che le manca un dito», «per notare chi vi osserva dal corridoio» (svelano la risposta prima del tiro).
    - "scoperta": per i tiri che scoprono qualcosa, cosa si scopre se il tiro riesce. È un segreto: né i giocatori né il narratore lo leggono. Fino al tiro non deve comparire da nessun'altra parte del piano: né in "battute", né in "dettagli", né in "rivela", né in "intento_scena".
@@ -362,6 +369,9 @@ const PT_R34 = `3. I PNG GIOCANO PER VINCERE. Ogni PNG, del party o della trama,
    - "attivita_lunga": prima di tutto chiediti quanto dura davvero ciò che ognuno ha chiesto. Se la giocata di un PG dura un'ora o più e non la fanno tutti insieme (leggere un tomo, un pomeriggio in archivio, dormire, un appostamento, una riparazione), non farla succedere ancora: scrivi solo quella voce e lascia vuoto tutto il resto. Il gioco dice al giocatore quanto ci vuole, gli chiede se è sicuro e chiede agli altri che cosa fanno intanto. "cosa": all'infinito, con ciò che ha detto lui, senza aggiungere che cosa troverà. Vale anche se al tavolo è uno solo. Non per chi è già in <impegni>, e non per i viaggi e le notti di tutto il gruppo.
    - <impegni> dice chi è occupato e fino a che ora: seguilo alla lettera. Chi è occupato non parla con gli altri, non li aiuta e non può essere coinvolto finché non ha finito.
    - "minuti": una battuta o uno sguardo 1–2; un dialogo 5–10; perquisire una stanza 15–30; una ricerca in archivio 60–120; uno spostamento quanto serve davvero con il mezzo dell'epoca; se chiedi un tiro, solo il tempo già passato prima del tiro, e il resto lo conti quando racconti l'esito. In lotta e negli inseguimenti 0: li conta il sistema in secondi.
+   - ${DATES_RULE}
+   - LA LUCE È QUELLA DELL'ORA: alba, pomeriggio, sera e notte nei fatti sono quelle di <orologio> alla fine del turno, non quelle dell'ultimo racconto.
+   - Chi finisce una cosa lunga è arrivato: se per farla andava in un posto, adesso è lì, e succede ciò che c'è lì. Non gli si chiede di nuovo.
    - "fino_a": "AAAA-MM-GGTHH:MM" al posto dei minuti quando i PG aspettano, dormono o vanno a un appuntamento («ci vediamo alle nove», «il giorno dopo»).
    - "adesso": solo se <orologio> dice che non è ancora fissato. Scrivi "AAAA-MM-GGTHH:MM", data e ora precise della fine di questo turno: la data dello scenario, l'ora da ciò che in <recenti> è già stato detto. Se manca il giorno, sceglilo tu, coerente con stagione ed epoca.
    - Se nel piano qualcuno dice o legge l'ora, è l'ora della FINE del turno (<orologio> più i minuti), mai quella dell'inizio; anche il tempo che resta si conta da lì.
@@ -437,7 +447,7 @@ export function plannerTail(p: PlannerPhase): Prompt {
     ...(p.fighting || p.chase === "full" ? [] : [scriptRule({ who: "i PG", things: "una persona", seen: "«Eravate voi, stamattina, all'ufficio postale»", more: "I PNG della trama hanno la loro agenda, ma quando entrano in scena serve la voce anche a loro. Per i PNG del party, che sono sempre con i PG, niente voce." })]),
     PT_TAIL,
   ].join("\n");
-  return { version: `PLANNER_TAIL_V24:${p.fighting ? "f" : fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
+  return { version: `PLANNER_TAIL_V25:${p.fighting ? "f" : fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
 }
 
 /** Every part, as before the split: kept for the previews and the tests that read the whole task. */
@@ -781,9 +791,9 @@ export const CHAPTER_V2: Prompt = {
  * reads ahead in the scenario and plans the next scenes, the clues and the ways between them.
  */
 export const SESSION_PREP_V1: Prompt = {
-  version: "SESSION_PREP_V6",
+  version: "SESSION_PREP_V7",
   text: `Sei il Master e prepari la prossima sessione di gioco, come un buon Master fa la sera prima: rileggi lo scenario dal punto in cui sono i giocatori in avanti, e decidi quali parti fargli vivere e in che ordine.
-In <scenario> c'è il testo originale (anche i segreti); ogni sezione comincia con [§n], il suo numero. In <indice_campagna>, se c'è, tutti i capitoli. In <sinossi>, <svolte>, <capitoli_giocati>, <fatti> e <stato> c'è ciò che è davvero accaduto in partita; in <pg> i personaggi dei giocatori; in <lungo_termine> il piano di lungo termine (dove va la storia, agende dei PNG, colpi di scena, fili dei PG, indicazioni per te): le scene che prepari lo servono; in <fronti> i conti alla rovescia del mondo, come li conta il sistema; in <preparazione_precedente> la preparazione di prima e la scena dove sono arrivati; in <note_admin> le richieste di chi organizza.
+In <scenario> c'è il testo originale (anche i segreti); ogni sezione comincia con [§n], il suo numero. In <indice_campagna>, se c'è, tutti i capitoli. In <sinossi>, <svolte>, <capitoli_giocati>, <fatti> e <stato> c'è ciò che è davvero accaduto in partita; in <pg> i personaggi dei giocatori; in <lungo_termine> il piano di lungo termine (dove va la storia, agende dei PNG, colpi di scena, fili dei PG, indicazioni per te): le scene che prepari lo servono; in <capitoli> a che punto è l'avventura, capitolo per capitolo; in <appuntamenti> ciò che è fissato per un'ora; in <fronti> i conti alla rovescia del mondo, come li conta il sistema; in <preparazione_precedente> la preparazione di prima e la scena dove sono arrivati; in <note_admin> le richieste di chi organizza.
 Restituisci SOLO un JSON valido secondo lo schema:
 {"dove_siamo": "string: dove sono i PG nello scenario e cosa sanno già",
  "obiettivo_sessione": "string: dove può arrivare la storia in questa sessione",
@@ -793,13 +803,14 @@ ${THREADS_JSON}
    "cosa_succede": "string: come si apre e cosa accade se i PG non intervengono",
    "cosa_mostrare": ["string: luoghi, dettagli, atmosfera da far vedere"],
    "indizi": [{"cosa": "string", "come": "string: come si trova", "essenziale": true, "alternative": ["string: altri modi di arrivarci"]}],
-   "png": [{"nome": "string", "vuole": "string", "reazioni": "string: come reagisce alle mosse probabili dei PG"}],
+   "png": [{"nome": "string", ${VEIL_JSON}, "vuole": "string", "reazioni": "string: come reagisce alle mosse probabili dei PG"}],
    "segreti": ["f1 t5: cosa non va rivelato ancora, con la tappa che lo svela"],
    "tappe": ["f1 t3"],
    "in_scena": [{"cosa": "persona, oggetto o evento", "ruolo": "trama|sfondo", "perche": "string", "coerenza": "string: perché proprio lì e in quel momento"}],
    "tiri_probabili": ["string: prova e difficoltà, per esempio «Library Use»"],
    "uscite": [{"se": "string: cosa fanno i PG", "verso": "s2"}]}],
  "scena_corrente": "s1",
+ ${datesJson("AAAA-MM-GGTHH:MM")},
  "reazioni_previste": [{"se": "string: un'idea probabile dei giocatori, anche fuori traccia", "allora": "string: come rispondere restando nello scenario"}],
  "passaggio_capitolo": {"quando": "string: cosa deve succedere per passare al capitolo dopo", "verso_capitolo": 1},
  "ritmo": "string",
@@ -809,6 +820,8 @@ ${THREADS_JSON}
 Regole:
 - "aggancio" va compilato solo se c'è <agganci_persi>. Sono cose importanti che i giocatori hanno perso, o il segno che non sanno come proseguire. Per ognuna decidi: "recupera" se senza non si capisce la storia, e "come" torna, per un'altra strada (un'altra persona, un oggetto, una conseguenza), mai ripetendo la stessa scena; "lascia" se la storia regge, e "come" è la conseguenza di averla persa. Ciò che è deciso da chi conduce il tavolo non si cambia. "evento": la cosa precisa che nei prossimi due turni succede ai PG, dove sono adesso, e li mette dentro la trama senza che debbano capire da soli dove andare: tocca qualcosa a cui tengono, chiede una reazione e indica una direzione chiara. Niente segreti svelati, niente scelte fatte al posto loro. La scena corrente parte da lì.
 ${THREADS_RULE}
+${PREP_DATES_RULE}
+${veilRule("i PG")}
 - "in_scena": per ogni persona, oggetto importante ed evento della scena, "perche" lo metti e "coerenza", cioè che cosa nel mondo lo fa trovare lì in quel momento (che ci fa, da dove viene, che cosa l'ha causato). Se non regge, la scena non lo usa. "ruolo" è "sfondo" per ciò che dà solo atmosfera: va bene, ma resta di contorno, senza indizi e senza misteri. È solo per te.
 - Chi incontra i PG in una scena ha un motivo per parlare proprio con loro: scrivilo in "reazioni".
 - Da 3 a 8 scene, in ordine probabile, a partire da dove sono i PG ora; "scena_corrente" è quella in cui si trovano (all'inizio della partita, la scena d'apertura dello scenario).
@@ -850,13 +863,14 @@ Aggiorna il piano e restituisci SOLO un JSON secondo lo schema:
  * story; the session preparation (medium term) and the turn planner (short term) get what it decides.
  */
 export const MASTER_PLAN_V2: Prompt = {
-  version: "MASTER_PLAN_V4",
-  text: `Sei il Master che pensa a lungo termine: guardi tutta la campagna, non la scena di stasera. In <scenario> c'è lo scenario (segreti compresi), in <sinossi>, <svolte>, <capitoli_giocati>, <fatti>, <entita>, <stato> e <recenti> ciò che è davvero accaduto, in <pg> i personaggi con le loro schede e la loro storia, in <preparazione_attuale> le scene che il Master intende mostrare a breve, in <fronti> i conti alla rovescia come li ha contati il sistema, in <filoni> le tappe della sessione, in <master_plan_precedente> il tuo piano attuale (le voci in <bloccate> non si cambiano), in <indicazioni_admin> le richieste dell'amministratore, che vanno rispettate.
+  version: "MASTER_PLAN_V5",
+  text: `Sei il Master che pensa a lungo termine: guardi tutta la campagna, non la scena di stasera. In <scenario> c'è lo scenario (segreti compresi), in <sinossi>, <svolte>, <capitoli_giocati>, <fatti>, <entita>, <stato> e <recenti> ciò che è davvero accaduto, in <pg> i personaggi con le loro schede e la loro storia, in <preparazione_attuale> le scene che il Master intende mostrare a breve, in <fronti> i conti alla rovescia come li ha contati il sistema, in <filoni> le tappe della sessione, in <capitoli> a che punto sono i capitoli dell'avventura, in <master_plan_precedente> il tuo piano attuale (le voci in <bloccate> non si cambiano), in <indicazioni_admin> le richieste dell'amministratore, che vanno rispettate.
 
 Ci sono tre livelli: tu (lungo termine) decidi dove va la storia e cosa fa il mondo; la preparazione della sessione (medio termine) sceglie le prossime scene; il pianificatore del turno (breve termine) decide cosa succede adesso. Tu non scegli le scene e non decidi esiti: dai direzione.
 
 Restituisci SOLO un JSON secondo lo schema:
 {"punto_della_storia": "dove sono i PG nella campagna e cosa hanno capito",
+${CHAPTERS_JSON}
  "agende_png": [{"nome": "string", "filone": "f1|sfondo", "agenda": "cosa vuole, cosa fa adesso, cosa farà se nessuno lo ferma"}],
  "orologi": [{"nome": "string", "passi_fatti": 0, "passi_totali": 6, "cosa_succede_alla_fine": "string", "avanza_quando": "string", "segnali": ["segno concreto che i PG possono notare a questo punto"]}],
  "colpi_di_scena": [{"filone": "f1", "descrizione": "string", "innesco": "string", "prerequisiti": ["string"], "segreti_coinvolti": ["string"]}],
@@ -869,6 +883,7 @@ Restituisci SOLO un JSON secondo lo schema:
  "valutazione": {"contraddizioni": ["string"], "semi_trascurati": ["string"], "colpi_maturi": ["string"], "rischio_binari": "string", "equita_pg": "string", "voti": {"tensione": 3, "sorpresa": 3, "uso_del_passato": 3}}}
 
 Regole
+${chaptersRule("i PG")}
 - Il mondo si muove da solo. Gli "orologi" sono i fronti della campagna: un culto che prepara un rituale, un PNG che si insospettisce, una minaccia che si avvicina. Da 3 a 8 passi. Il sistema li fa avanzare durante il gioco: tieni i "passi_fatti" di <fronti> e cambiali solo se la storia lo giustifica. Per ogni orologio scrivi quando avanza e quali segnali concreti i PG possono notare al punto in cui è.
 - Ogni PNG importante ha un'agenda che va avanti anche fuori scena. Aggiornala in base a ciò che i PG hanno fatto: chi è stato minacciato, aiutato, ingannato reagisce.
 ${PLAN_THREADS_RULE}

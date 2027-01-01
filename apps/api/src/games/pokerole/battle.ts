@@ -483,6 +483,8 @@ export interface Battle {
   /** The other side would stop here: who has already said yes. */
   /** Someone the story needs: they never give up. */
   steadfast?: boolean;
+  /** One against one, and as agreed it ends when one of the two is down to this many PS. */
+  stop?: number;
   offer?: { text: string; yes: number[] };
   /** How its trainer goes on, after what has happened. */
   mood?: "attacca" | "difende";
@@ -1632,6 +1634,10 @@ export class Engine {
       case "next": {
         const out = this.b.teams.findIndex((x) => !x.gone && (x.fouls?.length ?? 0) >= FOULS.length);
         if (out >= 0) this.depart(out, 1, `squalifica di ${this.b.teams[out]!.name}`);
+        if (!this.b.over && this.b.stop) {
+          const spent = this.b.teams.flatMap((x) => x.active.map((id) => this.mon(id))).filter((m) => !m.human && m.hp > 0 && m.hp <= this.b.stop!);
+          if (spent.length) this.finish(new Set(spent.map((m) => m.side)).size > 1 ? null : other(spent[0]!.side), `${and(spent.map((m) => this.who(m)))} ${spent.length > 1 ? "sono arrivati" : "è arrivato"} al limite stabilito: ci si ferma qui, come d'accordo`);
+        }
         return this.b.over ? undefined : this.nextTurn();
       }
       case "turn": return this.turn(this.mon(t.mon));

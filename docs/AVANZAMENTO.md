@@ -2194,3 +2194,43 @@ Partite simulate di 14–31 messaggi, con uno scenario inventato per gioco e due
 | Call of Cthulhu | scene vive, ma al mulino solo al 10° messaggio e nessuna svolta prima del 20° | al mulino al 9°; nella partita più lunga la svolta al 22° |
 
 Restano da migliorare: gli inviti a bivio («fai questo o quello?») sono ancora circa un terzo, qualche immagine torna, e il climax a volte prende un turno di troppo prima di scoppiare.
+
+## Le cause alla radice, dopo due partite intere (01/01/2027)
+
+Richiesta di Riccardo: giocare due avventure dall'inizio, poi «ragionare sui problemi alla radice, non di quei singoli scenari». Due partite di prova, una per gioco (142 e 76 turni), con giocatori guidati dal modello. Quasi tutti i difetti avevano la stessa origine: una cosa importante viveva solo come parole in un piano, e nessuno la teneva e la controllava. Ora la tiene il server. Vale nei due giochi.
+
+| Che cosa si vedeva | Causa | Che cosa c'è adesso |
+|---|---|---|
+| La stessa vicenda per 90 turni, e il capitolo che il giocatore aspettava sempre rimandato | I filoni nascevano uno dall'altro e nessuno sapeva quale capitolo veniva dopo | `match/spine.ts`: il piano lungo tiene i **capitoli** in ordine; il filone principale è sempre il capitolo in corso, con al massimo 7 tappe; quello dopo si prepara mentre l'altro finisce |
+| Una lotta già vinta veniva chiesta di nuovo | Una tappa si chiudeva solo se il piano la riconosceva | Una lotta, uno scontro o un arrivo chiudono da soli la loro tappa (`si_compie`) |
+| Appuntamenti saltati senza che nessuno se ne accorgesse | Erano solo frasi | `match/dates.ts`: registro con data e ora, confrontato con l'orologio. Un turno non ci passa sopra in silenzio, e prima di un'attività lunga il gioco dice che cosa si perde |
+| «Prima luce a est» alle undici di sera | Il cielo si copiava da un piano all'altro | `match/light.ts`: la luce la decide l'ora; un fatto che dice altro torna indietro |
+| Il nome di uno sconosciuto detto dal racconto | Il piano legge lo scenario, e lì c'è il nome vero | `match/veil.ts`: la preparazione scrive come lo chiamano i giocatori (`noto_come`); il nome passa solo quando qualcuno lo dice o si legge |
+| Fortuna spesa, e il tiro raccontato come fallito (8 volte su 9) | Il messaggio della Fortuna non arrivava al pianificatore | Arriva, e un piano che racconta il contrario dei dadi torna indietro |
+| Una prova che il giocatore non poteva tirare | Nessuno controllava che fosse sulla scheda | Il server la cerca sulla scheda e nel manuale; altrimenti la richiede, e alla fine usa la Fortuna |
+| Tre tiri di storia in 142 turni | I tiri dello scenario si perdevano | Una tappa può avere la sua **prova**, con i tre esiti (fallito, riuscito, benissimo): non succede senza dadi |
+| Premi dello scenario regalati | La condizione spariva | Una tappa ha il suo **guadagno**, con la condizione per meritarselo |
+| Otto ore di cammino confermate tre volte, e mai un arrivo | Il luogo della richiesta non era legato alla scena | Chi finisce una cosa lunga è arrivato lì; la stessa cosa non si richiede |
+| 14 turni davanti alla stessa porta | Cambiare scena era solo un consiglio | Dopo 5 turni la proposta di andare oltre è obbligatoria; dopo 9 senza una tappa la scena si sposta |
+| Domanda finale sempre allo stesso giocatore, e quasi sempre un bivio | Nessuno contava | Il server conta entrambe le cose e rimanda indietro l'invito |
+| «Uno contro uno, ci si ferma a 2 PS» non rispettato (Pokérole) | La lotta non aveva un campo per le regole concordate | `regole` nella sfida: quanti Pokémon a testa e a quanti PS ci si ferma; le applica il motore |
+| Pokémon esausti che giocano, cure e sfida nello stesso turno (Pokérole) | Il racconto non conosceva lo stato vero | La scena elenca chi è senza forze; cura e lotta insieme non si possono |
+| Scene lontane raccontate a chi non c'era | La tappa «succede da sola» anche altrove | Un fatto che nessuno può vedere torna indietro |
+| Lo stesso oggetto in due posti, la stessa notizia data quattro volte | Nessun registro | Ogni oggetto ha il suo `dove`; le iniziative già raccontate si tolgono dal piano |
+| Una partita lunga non andava più avanti («too many SQL variables») | La ricerca nella memoria chiedeva fino a 120 fatti insieme, e il database ne accetta 100 per richiesta | Una lista sola, senza limite. Il difetto c'era già anche in produzione |
+| Circa una preparazione e un piano lungo su tre scritti senza ragionamento (Call of Cthulhu) | Il ragionamento al massimo a volte consumava tutto lo spazio: risposta vuota, e si passava a nessun ragionamento | Prima si riprova con ragionamento alto, poi senza |
+
+Le verifiche si dicono tutte insieme in un solo nuovo tentativo: prima in Pokérole se ne diceva una per volta, e metà dei turni aveva due problemi.
+
+**Prova breve con il modello vero, dopo le correzioni** (5 turni di Call of Cthulhu, ripresi da una partita lunga, e 7 di Pokérole, da capo). Si sono viste funzionare: la partita lunga che riparte, i capitoli in ordine, il nome di uno sconosciuto mai detto, la sfida a un Pokémon a testa che si ferma a 2 PS, due tiri di storia in 7 turni. Altri difetti trovati e corretti subito dopo, coperti solo dai test:
+
+- un oggetto («il registro») veniva preso per qualcuno che parla senza motivo: in Call of Cthulhu c'entrava in 3 dei 4 secondi tentativi del pianificatore;
+- lo scopo generico di un tiro prendeva un nome qualsiasi dalla frase («per capire qualcosa di più su…»): ora resta generico;
+- l'invito finale ripeteva la frase detta poche righe sopra (`noEcho`);
+- il pianificatore di Call of Cthulhu toccava il tetto di 3.800 token e il piano usciva monco: ora 4.600;
+- un piano lungo tagliato a metà dal ragionamento al massimo si riprova con ragionamento alto;
+- i Pokémon usati in una lotta si controllano nel racconto, non solo il nome dell'allenatore.
+
+Non visto dal vivo: in Call of Cthulhu la preparazione con i campi nuovi (appuntamenti, prove e luoghi delle tappe), la Fortuna spesa, l'arrivo dopo un'attività lunga, il cambio di scena obbligato dopo 9 turni. In Pokérole il passaggio da un capitolo all'altro.
+
+Token medi per chiamata, entrata/uscita, a parità di turni (prima: turni 68–76 e 1–7 delle partite intere): pianificatore CoC 77.551/3.128 → 78.765/3.277; narratore CoC 23.735/3.036 → 22.914/3.984; pianificatore Pokérole 30.990/1.606 → 31.700/1.571; narratore Pokérole 5.251/863 → 4.605/1.886; preparazione Pokérole 19.147/40.919 → 20.279/44.186. Distribuzione approvata da Riccardo il 01/01/2027. Da pubblicare.

@@ -5,6 +5,7 @@ import { LongSchema } from "../../match/busy";
 import { PlotSchema } from "../../match/hooks";
 import { GuideSchema, StepSchema, TIE } from "../../match/threads";
 import { HowLong } from "../../match/planner";
+import { DatesSchema } from "../../match/dates";
 import { ownerOf } from "../../match/ladder";
 import { z } from "zod";
 
@@ -42,7 +43,7 @@ export const PlanSchema = z.object({
   giocate: List(z.object({ chi: Text(60), fa: S(160).catch("").default(""), cosa_cambia: S(400).default(""), quando: z.coerce.number().int().min(1).max(12).catch(1).default(1) }), 14),
   tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: S(30).default(""), abilita: S(30).default(""), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default(""),
     /** Decided before the dice (stakes.ts): why it is worth a roll, what comes of it both ways. For the Master only. */
-    perche: S(200).catch("").default(""), se_riesce: S(300).catch("").default(""), se_fallisce: S(300).catch("").default(""), ferita: z.coerce.number().int().catch(0).transform((n) => Math.min(2, Math.max(0, n))).default(0),
+    perche: S(200).catch("").default(""), se_riesce: S(300).catch("").default(""), se_fallisce: S(300).catch("").default(""), /** What a great success adds. */ se_benissimo: S(300).catch("").default(""), ferita: z.coerce.number().int().catch(0).transform((n) => Math.min(2, Math.max(0, n))).default(0),
     /** Rolled with a move: its own dice, and no attribute nor skill. */
     mossa: S(60).catch("").default("") }).refine((t) => !!t.mossa || !!t.attributo), 6),
   /** What each roll already made has come to. */
@@ -51,6 +52,8 @@ export const PlanSchema = z.object({
   scopi: List(z.object({ nome: Text(80), tipo: z.preprocess(kindOf, z.enum(KINDS)), /** Of the story, or only background. */ ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).catch("").default(""), /** Why it is here and now (match/onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players now. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto"), /** The thread and the beat it serves (threads.ts). */ ...TIE }), 8),
   /** What takes so long that the player is asked first (match/busy.ts). */
   attivita_lunga: LongSchema,
+  /** What is agreed for an hour, and what has become of it (match/dates.ts). */
+  appuntamenti: DatesSchema,
   /** Who at the end of the turn is somewhere else, and where; no place = back with the others. Only what changes. */
   dove_sono: List(z.object({ chi: Text(60), luogo: S(100).catch("").default("") }), 6),
   /** Whether the story moves, and what the players have missed (match/hooks.ts). */
@@ -87,7 +90,9 @@ export const PlanSchema = z.object({
   /** `presentazione` and `battuta`: who the challenger is and what they say, for the telling and for the page. */
   lotta: maybe(z.object({ chi: Text(160), avversario: Text(120), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, perche_livello: S(200).catch("").default(""), obbligata: Bool, mai_resa: Bool, campo: Challenge,
     /** An official challenge (league.ts). */
-    gara: z.enum(CUPS).nullable().catch(null).default(null), medaglia: S(80).catch("").default(""), tipo: S(40).catch("").default(""), doppia: Bool })),
+    gara: z.enum(CUPS).nullable().catch(null).default(null), medaglia: S(80).catch("").default(""), tipo: S(40).catch("").default(""), doppia: Bool,
+    /** What the two have agreed on: how many Pokémon each, and the PS at which they stop (only one against one). The battle holds to it. */
+    regole: maybe(z.object({ a_testa: z.coerce.number().int().min(1).max(6).nullable().catch(null).default(null), fino_a_ps: z.coerce.number().int().min(1).max(20).nullable().catch(null).default(null) })) })),
   /** With three trainers or more: another battle at the same time, for some of them. Without `avversario` they are wild ones. */
   secondo_fronte: maybe(z.object({ chi: Text(160), avversario: S(120).catch("").default(""), presentazione: S(300).catch("").default(""), battuta: S(200).catch("").default(""), specie: List(Text(60), 6), quanti: z.coerce.number().int().min(1).max(6).catch(1).default(1), livello: Level, perche_livello: S(200).catch("").default(""), obbligata: Bool, mai_resa: Bool, campo: Challenge })),
   /** A beauty contest (contest.ts) opens for these. */
@@ -182,6 +187,7 @@ export function wrong(plan: Plan, players: string[], past: Told, rolled: boolean
   if (plan.fatti.every((f) => repeatedIn(f, past).share >= 0.6)) return "tutti i fatti ripetono cose già dette in <recenti>: fai succedere qualcosa di nuovo";
   if (plan.lotta && !(plan.lotta.presentazione && plan.lotta.battuta)) return `in "lotta" mancano "presentazione" e "battuta": ${plan.lotta.avversario} va presentato, con una frase di sfida`;
   for (const [where, x] of [["incontro", plan.incontro], ["lotta", plan.lotta], ["secondo_fronte", plan.secondo_fronte]] as const) if (x && !x.perche_livello) return `in "${where}" manca "perche_livello": decidi quanto deve essere difficile questo scontro e scrivi il motivo`;
+  if (plan.cura.length && (plan.lotta || plan.incontro)) return "in \"cura\" i Pokémon sono alle cure: nello stesso turno non comincia una lotta. Prima le cure, e chi sfida aspetta";
   const animal = animalIn([...plan.fatti, ...plan.dettagli, ...plan.pokemon.map((p) => p.gesto), plan.chiusura, plan.invito].join("\n"));
   if (animal) return `c'è un animale comune («${animal}»): in questo mondo non esistono, al suo posto metti un Pokémon adatto, con il suo nome`;
   return null;

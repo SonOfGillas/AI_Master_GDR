@@ -3,6 +3,7 @@
 // current scene in full; the archivist says which prepared scene the party is in.
 
 import { z } from "zod";
+import { DatesSchema } from "./dates";
 import { RescueSchema } from "./hooks";
 import { ROLES, roleOf } from "./stakes";
 import { isLived, MoversSchema, ThreadsSchema, type Woven } from "./threads";
@@ -73,7 +74,7 @@ export const SceneSchema = z.object({
   cosa_succede: S(1200).default(""),
   cosa_mostrare: List(S(300), 8),
   indizi: List(z.object({ cosa: S(300), come: S(300).default(""), essenziale: z.boolean().default(false), alternative: List(S(200), 3) }).passthrough(), 8),
-  png: List(z.object({ nome: S(80), vuole: S(300).default(""), reazioni: S(400).default("") }).passthrough(), 6),
+  png: List(z.object({ nome: S(80), /** What the players call them until they know the name (veil.ts). */ noto_come: S(100).optional().catch(undefined), vuole: S(300).default(""), reazioni: S(400).default("") }).passthrough(), 6),
   segreti: List(S(300), 6),
   /** The beats of the threads that can happen here, «f1 t3». */
   tappe: List(S(20), 4).catch([]),
@@ -94,6 +95,8 @@ export const PrepSchema = z
     filoni: ThreadsSchema,
     /** Who moves for them, in the game whose people have no steps and hours of their own (npcs.ts). */
     agende: MoversSchema,
+    /** What the scenario has at an hour (dates.ts). */
+    appuntamenti: DatesSchema,
     scene: z.array(SceneSchema).min(2, "almeno 2 scene").max(8, "al massimo 8 scene"),
     scena_corrente: z.string().trim().max(20),
     reazioni_previste: List(z.object({ se: S(300), allora: S(500) }).passthrough(), 10),

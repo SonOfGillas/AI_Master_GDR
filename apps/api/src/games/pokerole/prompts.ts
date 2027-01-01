@@ -1,4 +1,7 @@
 import { OVER, WEIGHTS, type Prompt } from "../../prompts/index";
+import { DATES_RULE, datesJson, PREP_DATES_RULE } from "../../match/dates";
+import { CHAPTERS_JSON, chaptersRule } from "../../match/spine";
+import { VEIL_JSON, veilRule } from "../../match/veil";
 import { agendaJson, agendaThreadsRule, scriptRule, stageJson, THREAD_JSON, THREADS_JSON, PLAN_THREADS_RULE, THREADS_RULE } from "../../match/threads";
 
 // The Master of Pokérole (docs/PIANO_POKEROLE.md, chapter 7). Its own prompts: adventure and friendship, no
@@ -49,14 +52,15 @@ const LEVELS_OF_PLAN = `Ci sono tre livelli. Il master plan (lungo termine) deci
 
 /** Long term: over the whole scenario and all that was played. Cthulhu's MASTER_PLAN_V2, for this game. */
 export const MASTER_PLAN: Prompt = {
-  version: "PK_MASTER_PLAN_V5",
+  version: "PK_MASTER_PLAN_V6",
   text: `${TONE}
 
-COMPITO: scrivi il master plan. Guarda tutta l'avventura, non la scena di adesso. In <scenario> c'è lo scenario intero, segreti compresi, e in <testo_scenario>, se c'è, il testo da cui viene. In <svolte>, <episodi>, <riassunto>, <fatti>, <relazioni>, <persone> e <recenti> c'è ciò che è davvero accaduto; in <allenatori> i giocatori con le loro squadre; in <fronti> gli orologi come li ha contati il server; in <filoni> le tappe della sessione; in <preparazione_attuale> le prossime scene previste; in <master_plan_precedente> il piano di prima (le voci in <bloccate> non si cambiano); in <indicazioni> le richieste di chi conduce il tavolo, da rispettare.
+COMPITO: scrivi il master plan. Guarda tutta l'avventura, non la scena di adesso. In <scenario> c'è lo scenario intero, segreti compresi, e in <testo_scenario>, se c'è, il testo da cui viene. In <svolte>, <episodi>, <riassunto>, <fatti>, <relazioni>, <persone> e <recenti> c'è ciò che è davvero accaduto; in <allenatori> i giocatori con le loro squadre; in <fronti> gli orologi come li ha contati il server; in <filoni> le tappe della sessione; in <capitoli> a che punto sono i capitoli dell'avventura; in <preparazione_attuale> le prossime scene previste; in <master_plan_precedente> il piano di prima (le voci in <bloccate> non si cambiano); in <indicazioni> le richieste di chi conduce il tavolo, da rispettare.
 ${LEVELS_OF_PLAN} Tu sei il lungo termine: non scegli le scene e non decidi esiti, dai direzione.
 
 Rispondi SOLO con un oggetto JSON, in italiano:
 {"punto_della_storia":"dove sono gli allenatori nello scenario e che cosa hanno capito",
+${CHAPTERS_JSON}
  "agende_png":[{"nome":"","filone":"f1|sfondo","agenda":"che cosa vuole, che cosa fa adesso, che cosa farà se nessuno lo ferma"}],
  "orologi":[{"nome":"","passi_fatti":0,"passi_totali":6,"cosa_succede_alla_fine":"","avanza_quando":"","segnali":["un segno concreto che gli allenatori possono notare adesso"]}],
  "colpi_di_scena":[{"filone":"f1","descrizione":"","innesco":"","prerequisiti":[""],"segreti_coinvolti":[""]}],
@@ -68,6 +72,7 @@ Rispondi SOLO con un oggetto JSON, in italiano:
  "ritmo":"",
  "valutazione":{"contraddizioni":[""],"semi_trascurati":[""],"colpi_maturi":[""],"rischio_binari":"","equita_pg":"","voti":{"tensione":3,"sorpresa":3,"uso_del_passato":3}}}
 
+${chaptersRule("gli allenatori")}
 - Copri tutto lo scenario fino al finale: ogni capitolo ancora da giocare deve avere qualcosa che lo prepara.
 - Il mondo si muove da solo. Da 2 a 5 orologi: il piano di un gruppo, il viaggio di un rivale, un guaio che cresce. Da 3 a 8 passi. Sono cose del mondo, fuori dal controllo dei giocatori: mai un sentimento, un legame o una scelta loro. All'inizio dell'avventura "passi_fatti" è 0. Tieni i passi e i nomi di <fronti>; cambiali solo se la storia lo giustifica.
 - Il rivale e le persone importanti vanno avanti anche fuori scena, e reagiscono a ciò che i giocatori hanno fatto loro.
@@ -81,10 +86,10 @@ ${PLAN_THREADS_RULE}
 
 /** Medium term: the next scenes. Cthulhu's SESSION_PREP, for this game. */
 export const SESSION_PREP: Prompt = {
-  version: "PK_SESSION_PREP_V8",
+  version: "PK_SESSION_PREP_V9",
   text: `${TONE}
 
-COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; se il testo è troppo lungo, in <archivio> ci sono le sue sezioni scelte per questa preparazione, e in <indice_archivio> i titoli di tutte, con il loro numero; in <lungo_termine> il master plan, che le tue scene servono; in <svolte>, <episodi>, <riassunto>, <fatti>, <relazioni>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <piani_png>, se c'è, le agende di chi si muove per conto suo, con i passi già compiuti; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
+COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; se il testo è troppo lungo, in <archivio> ci sono le sue sezioni scelte per questa preparazione, e in <indice_archivio> i titoli di tutte, con il loro numero; in <lungo_termine> il master plan, che le tue scene servono; in <capitoli> a che punto è l'avventura, capitolo per capitolo; in <appuntamenti> ciò che è fissato per un'ora; in <svolte>, <episodi>, <riassunto>, <fatti>, <relazioni>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <piani_png>, se c'è, le agende di chi si muove per conto suo, con i passi già compiuti; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
 ${LEVELS_OF_PLAN} Tu sei il medio termine.
 
 Rispondi SOLO con un oggetto JSON, in italiano:
@@ -96,7 +101,7 @@ ${THREADS_JSON}
    "cosa_succede":"come si apre, e che cosa accade se nessuno interviene",
    "cosa_mostrare":["luoghi, Pokémon che fanno le loro cose, dettagli"],
    "indizi":[{"cosa":"","come":"come si trova","essenziale":true,"alternative":["un altro modo di arrivarci"]}],
-   "png":[{"nome":"","vuole":"","reazioni":"come reagisce alle mosse probabili dei giocatori"}],
+   "png":[{"nome":"",${VEIL_JSON},"vuole":"","reazioni":"come reagisce alle mosse probabili dei giocatori"}],
    "incontri":["Pokémon selvatico o sfidante: chi, perché è qui, che cosa fa, quanto è impegnativo"],
    "segreti":["f1 t5: che cosa non va ancora rivelato, con la tappa che lo svela"],
    "tappe":["f1 t3"],
@@ -104,6 +109,7 @@ ${THREADS_JSON}
    "tiri_probabili":["un attributo + un'abilità, per che cosa"],
    "uscite":[{"se":"che cosa fanno gli allenatori","verso":"s2"}]}],
  "scena_corrente":"s1",
+ ${datesJson("Giorno 2, ore 10:00")},
  "reazioni_previste":[{"se":"un'idea probabile dei giocatori, anche fuori traccia","allora":"come rispondere"}],
  "passaggio_capitolo":{"quando":"","verso_capitolo":2},
  "ritmo":"", "note_per_il_master":"",
@@ -112,6 +118,8 @@ ${THREADS_JSON}
 
 - "aggancio" va compilato solo se c'è <agganci_persi>. Sono cose importanti che i giocatori hanno perso, o il segno che non sanno come proseguire. Per ognuna decidi: "recupera" se senza non si capisce la storia, e "come" torna, per un'altra strada (un'altra persona, un oggetto, una conseguenza), mai ripetendo la stessa scena; "lascia" se la storia regge, e "come" è la conseguenza di averla persa. Ciò che è deciso da chi conduce il tavolo non si cambia. "evento": la cosa precisa che nei prossimi due turni succede a loro, dove sono adesso, e li mette dentro la trama senza che debbano capire da soli dove andare: tocca qualcosa a cui tengono (un loro Pokémon, il loro traguardo, qualcuno che hanno aiutato), chiede una reazione e indica una direzione chiara. Niente segreti svelati, niente scelte fatte al posto loro. La scena corrente parte da lì.
 ${THREADS_RULE}
+${PREP_DATES_RULE}
+${veilRule("gli allenatori")}
 - <piani_png>: le tappe e le scene ne tengono conto. Chi ha compiuto un passo non torna indietro, e chi ha un'ora la rispetta: se una scena si gioca dopo, trova le cose già fatte. Nessuno compare in una scena mentre la sua agenda lo mette altrove, senza un motivo. Le agende si riscrivono dopo questa preparazione, sulle tue tappe.
 - "in_scena": per ogni persona, Pokémon, oggetto importante ed evento della scena, "perche" lo metti e "coerenza", cioè che cosa nel mondo lo fa trovare lì in quel momento (che ci fa, da dove viene, che cosa l'ha causato). Se non regge, la scena non lo usa. "ruolo" è "sfondo" per ciò che dà solo atmosfera: va bene, ma resta di contorno, senza indizi e senza misteri. È solo per te.
 - Le persone che preparano un incontro con i giocatori hanno un motivo per parlare proprio con loro: scrivilo in "reazioni".
@@ -171,7 +179,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V24",
+  version: "PK_PLANNER_V25",
   text: `${TONE}
 
 ${TABLE}
@@ -223,7 +231,8 @@ I TIRI
 - Prima di chiedere un tiro rispondi a tre domande: perché tirare e non far succedere la cosa? Che cosa ottiene di preciso se riesce? Che cosa perde di preciso se fallisce? Se una risposta manca, o se fallire vuol dire solo «non ci riesce», NIENTE TIRO: la giocata riesce e la racconti nei fatti. Riescono da sole le cose facili, il dialogo normale, le buone idee, ciò che nessuno ostacola (una foto a chi è in posa, una strada tranquilla), ciò che il giocatore racconta del suo personaggio (una tosse, un'emozione), ciò che il personaggio saprebbe già. Se il giocatore chiede lui di tirare, fallo tirare, con una posta vera.
 - "perche": che cosa c'è in ballo. "se_riesce": il fatto preciso che ottiene, con il nome delle cose: se scopre qualcosa, scrivi che cosa. "se_fallisce": il guaio preciso che succede, e a chi. Scegli un prezzo che pesa: qualcuno se ne accorge e agisce contro di lui, si perde l'occasione o un oggetto, qualcuno smette di fidarsi, un nemico guadagna tempo, un Pokémon si spaventa, comincia un incontro o una lotta, un orologio di <fronti> avanza, ci si fa male. Mai «per un pelo», «può riprovare», «non succede niente».
 - "ferita": 1 o 2 PS persi se fallisce, solo se il pericolo è fisico (una caduta, uno scontro, il fuoco); altrimenti 0.
-- "se_riesce" e "se_fallisce" sono segreti: i giocatori li scoprono solo dopo i dadi. In "per" non deve esserci niente di ciò che dicono, nemmeno come avvertimento.
+- "se_benissimo": che cosa si aggiunge se i successi sono molti di più di quelli che servono: un secondo fatto, un vantaggio che resta, qualcuno che si fida. Vuoto se non c'è. Se in <copione> la prossima tappa ha una prova, è quella, con i suoi esiti.
+- "se_riesce", "se_benissimo" e "se_fallisce" sono segreti: i giocatori li scoprono solo dopo i dadi. In "per" non deve esserci niente di ciò che dicono, nemmeno come avvertimento.
 - Se una giocata chiede un tiro, metti SOLO i tiri (e lascia vuoti fatti e tutto il resto): tutto si racconta dopo, con i risultati.
 - Se <azione> contiene già dei tiri fatti, non chiederne altri. Ciò che era DECISO PRIMA DEI DADI succede adesso, per intero: mettilo nei fatti e in "esiti", una frase per tiro che il giocatore leggerà: che cosa ha ottenuto o scoperto, o che cosa ha perso. Riuscito alla grande: in più un vantaggio preciso. Disastro: in più un secondo guaio. Dopo un fallimento nessuno interviene a rimettere le cose a posto, la minaccia non se ne va da sola, e la situazione alla fine del turno è peggiore di prima.
 - "con" è "allenatore" oppure il nome del Pokémon che lo fa. Il giocatore ha detto chi usa: rispettalo. Se una giocata non dice come, scegli tu il modo più naturale.
@@ -245,6 +254,9 @@ LE MOSSE FUORI DALLA LOTTA
 IL TEMPO E CHI FA COSE DIVERSE
 - Prima di tutto chiediti quanto dura davvero ciò che ognuno ha chiesto: una battuta 1-2 minuti, una chiacchierata 10, frugare una stanza 15, un pasto 40, girare un quartiere a chiedere 90, battere un bosco 180, riparare o costruire qualcosa ore, dormire 480.
 - "attivita_lunga": se la giocata di qualcuno dura un'ora o più e non la fanno tutti insieme, non farla succedere ancora. Scrivi solo quella voce e lascia vuoto tutto il resto: il gioco dice al giocatore quanto ci vuole, gli chiede se è sicuro e chiede agli altri che cosa fanno intanto. "cosa": all'infinito, con ciò che ha detto lui, senza aggiungere che cosa troverà; "minuti": quanto dura; "dove": solo se per farlo va in un altro posto. Vale anche se al tavolo è uno solo. Non per chi è già in <impegni>, e non per i viaggi e le notti di tutto il gruppo.
+- Chi finisce una cosa lunga è arrivato: se per farla andava in un posto, adesso è lì ("scena" con quel "luogo"), e succede ciò che c'è lì. Non gli si chiede di nuovo.
+- ${DATES_RULE}
+- LA LUCE È QUELLA DELL'ORA: alba, pomeriggio, sera e notte nei fatti sono quelle dell'orologio alla fine del turno. In "meteo" solo il tempo che fa: pioggia, vento, caldo; mai l'ora o la luce.
 - <impegni> dice chi è occupato e fino a che ora: seguilo alla lettera. Chi è occupato non parla con gli altri, non li aiuta e non può essere coinvolto finché non ha finito.
 - "dove_sono", sempre quando gli allenatori sono due o più: una voce per ognuno, con il posto in cui si trova alla fine del turno. Finché possono vedersi o chiamarsi sono nello STESSO luogo, scritto allo stesso modo: chi sale la scala, sta sulla porta o è dall'altra parte del molo è ancora lì, e la storia resta una sola. Ha un luogo suo solo chi se n'è andato davvero, dove gli altri non lo vedono e non lo sentono. Uno di questi è "luogo" della scena. Chi in <scena> è ALTROVE non vede e non sente ciò che succede qui: la sua giocata si svolge là, nello stesso tempo. Se torna dagli altri, scrivi il loro luogo.
 - Nel turno in cui gli allenatori si dividono, ogni gruppo ha la sua parte, con lo stesso peso, una cosa nuova che gli succede e qualcosa in sospeso. Poi si continua con uno solo: "invito" è per lui, con il suo nome. Da lì in poi ogni gruppo ha turni suoi: in <altri_gruppi> c'è chi è altrove, dove, a che ora, e come si passa a loro con "stacco". Non raccontare che cosa fanno e non farli agire. Ciò che un gruppo ha scoperto l'altro non lo sa finché non si rivedono. Se chi agisce li raggiunge, "luogo" è il loro posto, scritto come in <altri_gruppi>.
@@ -267,6 +279,8 @@ GLI INCONTRI E LE LOTTE
 - "lotta": un'altra persona sfida uno o più allenatori. "specie": i Pokémon che ha davvero, con i nomi già visti nella storia; "quanti" sono. "presentazione": chi è, com'è fatto, come si muove e perché sfida, in 1-2 frasi. "battuta": la sua frase di sfida, con la sua voce; è l'unica cosa che dice, quindi nei "fatti" non farlo parlare. Nessuno sfida senza presentarsi. Chi sfida un allenatore va sempre messo qui, nel turno in cui lo sfida: senza, la lotta non può cominciare. "mai_resa": true solo se è un personaggio fondamentale della trama, che lotterebbe fino in fondo.
 - Se in <scena> c'è già una sfida aperta, lascia vuoti "incontro" e "lotta". Comincia quando il giocatore preme il pulsante: fino ad allora si raccontano parole e gesti di chi sta per lottare, mai il primo colpo. L'invito chiede se è pronto, mai quale mossa usare: le mosse si scelgono nel riquadro della lotta.
 - "chi": un nome, più nomi con la virgola, o "tutti". Se gli allenatori sono insieme, di solito lottano insieme: metti tutti quelli presenti. "doppia": true solo se si lotta a due Pokémon per parte. "gara", "medaglia", "tipo": solo per le sfide ufficiali, come dice <sfide>. "quanti" in "incontro": 1, o un branco se la storia lo vuole; il server lo adatta alla squadra.
+- "regole" in "lotta": solo se i due si accordano, a voce, su come si lotta. "a_testa": quanti Pokémon può usare ognuno («uno contro uno» è 1). "fino_a_ps": solo con uno a testa, quando ci si ferma prima che uno svenga («chi scende a 2 PS ha perso» è 2). La lotta le rispetta: ciò che dice la "battuta" e ciò che c'è qui sono la stessa cosa. 0 se non ci sono.
+- Chi è SENZA FORZE in <scena> non fa niente finché non viene curato: né gesti, né tiri, né lotte.
 - "quanti" in "lotta": quanti Pokémon ha davvero. Contro tre o più allenatori può averne anche uno o due: saranno molto forti. Un selvatico solo davanti a tre o più allenatori è un esemplare eccezionale.
 - "secondo_fronte": quasi sempre assente. Solo con tre o più allenatori, e solo se la scena chiede davvero di dividersi: un capo e i suoi aiutanti, due ingressi da tenere, qualcuno da proteggere più in là. La prima lotta sta in "lotta" o "incontro", l'altra qui, nello stesso momento e in un punto vicino. In "chi" i nomi di chi va da una parte e di chi va dall'altra, secondo ciò che hanno fatto; con quattro, due e due. "avversario" vuoto se sono selvatici.
 - "campo": di solito vuoto. Solo se il posto stesso è un pericolo che hai già raccontato: nebbia, fango, sottacqua, incendio, scariche, fiori (incantano), discarica, mine (trappole), piattaforme, sorgente (che cura), cimitero, irrigatori, distorto, prova (di sola forza).
@@ -307,9 +321,10 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 {"centro":"chi e che cosa conta in questo turno, in una riga",
  ${THREAD_JSON},
  "giocate":[{"chi":"","fa":"la giocata in poche parole, e a chi si rivolge","quando":1,"cosa_cambia":"che cosa è diverso adesso grazie a questa giocata: un fatto nuovo"}],
- "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","mossa":"","difficolta":2,"per":"","perche":"","se_riesce":"","se_fallisce":"","ferita":0}],
+ "tiri":[{"chi":"nome dell'allenatore che ha fatto la giocata","con":"allenatore, o il nome del suo Pokémon","attributo":"","abilita":"","mossa":"","difficolta":2,"per":"","perche":"","se_riesce":"","se_benissimo":"","se_fallisce":"","ferita":0}],
  "esiti":[{"chi":"","conseguenza":"solo se in <azione> ci sono tiri fatti"}],
  "attivita_lunga":[{"chi":"","cosa":"","minuti":120,"dove":""}],
+ ${datesJson("Giorno 2, ore 10:00")},
  ${stageJson("persona|pokemon|oggetto|evento", "ai giocatori")},
  "agende":[{"chi":"nome come in <piani_png>","fa":"","passo_compiuto":false,"bloccato":""}],
  "fatti":["che cosa succede, in ordine: 2-5 appunti asciutti, non prosa. Solo il centro e ciò che ottengono le giocate; solo ciò che è nuovo: niente atmosfera, niente paragoni, non ridire la giocata. Comprese le poche battute degli altri tra «», mai degli allenatori"],
@@ -323,7 +338,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "missioni":[{"titolo":"","stato":"presa|compiuta|fallita"}],
  "minuti":10, "fino_a":"",
  "incontro":{"chi":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"campo":""},
- "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"mai_resa":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false},
+ "lotta":{"chi":"","avversario":"nome, chi è","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"mai_resa":false,"campo":"","gara":"","medaglia":"","tipo":"","doppia":false,"regole":{"a_testa":0,"fino_a_ps":0}},
  "secondo_fronte":null, oppure {"chi":"","avversario":"","presentazione":"","battuta":"","specie":[""],"quanti":1,"livello":"normale","perche_livello":"","obbligata":false,"campo":""},
  "concorso":{"chi":"","nome":"","categoria":"","livello":"normale","rivali":[""]},
  "fuori":[{"chi":"","pokemon":[""]}],

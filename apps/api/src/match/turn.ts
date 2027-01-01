@@ -236,6 +236,8 @@ const Arr = <T extends z.ZodTypeAny>(t: T, max = 10) => z.array(t).max(max).defa
 
 export const MasterPlanSchema = z.object({
   punto_della_storia: S.default(""),
+  /** The chapters of the whole story, in order (spine.ts reads them, and forgives). */
+  capitoli: z.array(z.unknown()).max(24).catch([]).default([]),
   semi: Arr(z.object({ filone: S.default(""), fatto_id: z.coerce.number().int().nullable().optional(), cosa: S, ritorno_previsto: S, maturo_dopo_turno: z.coerce.number().int().nullable().optional() }).passthrough()),
   colpi_di_scena: Arr(z.object({ filone: S.default(""), descrizione: S, innesco: S, prerequisiti: Arr(S, 6), segreti_coinvolti: Arr(S, 6) }).passthrough()),
   agende_png: Arr(z.object({ nome: z.string().max(80), filone: S.default(""), agenda: S }).passthrough()),
@@ -364,6 +366,7 @@ export function planMarkdown(plan: Record<string, unknown>, evaluation: Record<s
     } else lines.push("```json", JSON.stringify(value, null, 2), "```", "");
   };
   section("Punto della storia", plan.punto_della_storia);
+  section("Capitoli", plan.capitoli);
   section("Semi", plan.semi);
   section("Colpi di scena", plan.colpi_di_scena);
   section("Agende dei PNG", plan.agende_png);

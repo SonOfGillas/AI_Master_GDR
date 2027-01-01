@@ -189,7 +189,9 @@ describe("the beats of a plan", () => {
     expect(clocksMoved(threads, [steps[0]!], fronts)).toEqual([]);
     const all = lived("t1", "t2", "t3", "t4", "t5", "t6");
     expect([spun(threads, lived("t1")), spun(threads, all), spun([], {})]).toEqual([false, true, false]);
-    expect(threadForTurn(threads, all, []).join("")).toContain("filone principale è finito");
+    // The other thread leads meanwhile; with none left, the next one is to be written.
+    expect(threadForTurn(threads, all, []).join("")).toContain("ADESSO CONDUCE IL FILONE");
+    expect(threadForTurn(threads, { steps: [...all.steps!, { thread: "f2", beat: "t1", turn: 9 }] }, []).join("")).toContain("filone principale è finito");
   });
 });
 

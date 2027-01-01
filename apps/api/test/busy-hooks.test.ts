@@ -71,6 +71,7 @@ describe("why somebody speaks", () => {
     const p = { nome: "Il vecchio pescatore", perche: "torna a casa", porta_a: "sa della grotta", spunto: "", stato: "aperto" as const };
     const said = ["Il vecchio pescatore si ferma: «Una volta qui c'era una banda»."];
     expect(unprompted([p], [], said)).toContain("spunto");
+    expect(unprompted([{ nome: "Il registro del pescatore", stato: "aperto", tipo: "oggetto" }], [], said)).toBeNull();
     expect(unprompted([{ ...p, spunto: "ha visto Ada al mercato" }], [], said)).toBeNull();
     expect(unprompted([p], [], ["Il vecchio pescatore guarda il muro e tira dritto."])).toBeNull();
   });
