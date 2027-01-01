@@ -2234,3 +2234,18 @@ Le verifiche si dicono tutte insieme in un solo nuovo tentativo: prima in Pokér
 Non visto dal vivo: in Call of Cthulhu la preparazione con i campi nuovi (appuntamenti, prove e luoghi delle tappe), la Fortuna spesa, l'arrivo dopo un'attività lunga, il cambio di scena obbligato dopo 9 turni. In Pokérole il passaggio da un capitolo all'altro.
 
 Token medi per chiamata, entrata/uscita, a parità di turni (prima: turni 68–76 e 1–7 delle partite intere): pianificatore CoC 77.551/3.128 → 78.765/3.277; narratore CoC 23.735/3.036 → 22.914/3.984; pianificatore Pokérole 30.990/1.606 → 31.700/1.571; narratore Pokérole 5.251/863 → 4.605/1.886; preparazione Pokérole 19.147/40.919 → 20.279/44.186. Distribuzione approvata da Riccardo il 01/01/2027. API pubblicata il 01/01/2027 (versione `4c2f01bb`).
+
+### Prova in quattro giocatori (01/01/2027)
+
+Un'avventura breve di Pokérole, 11 giri con quattro allenatori simulati. Difetti trovati e corretti:
+
+- **Grave, pubblicato per qualche ora:** il velo sui nomi trattava da nome ogni parola di una descrizione. Con «Il custode del faro» ogni «del» del racconto diventava «l'uomo in bicicletta». Ora conta solo ciò che è davvero un nome: con la maiuscola, e prima di «del», «di», «con». Le descrizioni non si velano. Nessuna partita vera ne è stata toccata.
+- Chi corre avanti da solo perdeva la sua lotta, giocata dagli altri: una tappa o una lotta che riguarda chi è altrove aspetta che la scena torni a lui.
+- Ball, medicine e soldi raccontati come consegnati e mai finiti nello zaino: ora servono le righe in «premi» (fino a 5 Ball, fino a 14 righe), e lo stesso dono non si dà due volte.
+- Tre Pokémon iniziali su quattro mai nominati: la scena elenca chi non si è ancora visto, e dopo qualche turno il piano deve farlo entrare.
+- «Tutti dicono di no»: un fatto non risponde al posto dei giocatori (nei due giochi).
+- Un tiro chiesto a chi stava facendo altro, e un ostacolo già affrontato che si ripresentava intatto (nei due giochi).
+
+Le regole nuove, passate sui 228 piani di tre partite di prova, scattano solo sui tre errori veri.
+
+Token approvati da Riccardo il 01/01/2027: nessuna chiamata nuova, circa 100–150 token in più in entrata al pianificatore di Pokérole (stima); in quattro giocatori la media è 41.037/2.020, il narratore 7.302/1.595.

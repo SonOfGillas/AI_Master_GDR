@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { askText, busyText, LongSchema, readAnswer, sayLong, toAsk } from "../src/match/busy";
 import { adrift, afterTurn, decide, hooksForPrep, hooksForTurn, NO_DRIFT, PlotSchema, rescued, RescueSchema, STILL_MOST } from "../src/match/hooks";
+import { spokenFor } from "../src/match/onstage";
 import { unprompted } from "../src/match/stakes";
 
 // Long activities, lost hooks and why somebody speaks (match/busy.ts, hooks.ts, stakes.ts). All invented.
@@ -74,5 +75,12 @@ describe("why somebody speaks", () => {
     expect(unprompted([{ nome: "Il registro del pescatore", stato: "aperto", tipo: "oggetto" }], [], said)).toBeNull();
     expect(unprompted([{ ...p, spunto: "ha visto Ada al mercato" }], [], said)).toBeNull();
     expect(unprompted([p], [], ["Il vecchio pescatore guarda il muro e tira dritto."])).toBeNull();
+  });
+});
+
+describe("the players answer for themselves", () => {
+  it("a fact does not say what they all reply", () => {
+    expect(spokenFor(["Elio chiede se ci sono mai stati, e quando tutti dicono di no tira un sospiro."])).toContain("al posto dei giocatori");
+    for (const fine of ["Al mercato tutti dicono che il faro è spento.", "Elio dice: «Tutti rispondono di no».", "Elio aspetta la risposta di tutti."]) expect(spokenFor([fine])).toBeNull();
   });
 });

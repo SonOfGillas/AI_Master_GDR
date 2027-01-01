@@ -105,7 +105,7 @@ export const PlanSchema = z.object({
   /** Medicines used in the telling, and a stop at the Center: the server does them for real. */
   usa: List(z.object({ chi: Text(60), strumento: Text(80), su: S(60).default("") }), 6),
   cura: List(Text(60), 6),
-  premi: List(z.object({ chi: Text(60), tipo: z.enum(["soldi", "strumento"]), cosa: S(80).default(""), quanti: z.coerce.number().int().min(1).max(5_000).catch(1).default(1) }), 4),
+  premi: List(z.object({ chi: Text(60), tipo: z.enum(["soldi", "strumento"]), cosa: S(80).default(""), quanti: z.coerce.number().int().min(1).max(5_000).catch(1).default(1) }), 14),
   /** Things of the story that change hands: not items of the rulebook. */
   oggetti: List(z.object({ chi: Text(60), fa: z.preprocess((v) => (/lasci|perd|ced|usa/i.test(String(v)) ? "lascia" : "prende"), z.enum(["prende", "lascia"])), cosa: Text(60), che_cos_e: S(200).catch("").default("") }), 6),
   traguardi: List(z.object({ chi: Text(60), numero: z.coerce.number().int().min(1).max(8) }), 3),
@@ -202,6 +202,25 @@ export function withoutAnimals(text: string): string {
   if (!animalIn(text)) return text;
   const kept = text.split(/\n{2,}/).map((p) => ((/[«»]/.test(p) ? p.match(/«[^»]*»|[^«]+/g)! : [p]).map((x) => (x.startsWith("«") ? x : (x.match(/[^.!?…\n]+(?:[.!?…]+|(?=\n)|$)\s*/g) ?? [x]).filter((s) => !animalIn(s) || !/[.!?…]\s*$/.test(s)).join(""))).join("").trim())).filter(Boolean).join("\n\n");
   return kept.length >= text.length * 0.6 ? kept : text;
+}
+
+const HANDS = /(?<!\p{L})(?:consegna|porge|regala|dà|mette in mano|passa(?:no)? di mano|distribuisce|ricev(?:e|ono))(?!\p{L})/iu;
+/**
+ * Balls, medicines and money told as given and written nowhere: the players read they have them, and their bag is empty
+ * (trial of 1/1/2027). `players`: who gives their own things away is not given anything.
+ */
+export function unhanded(plan: Plan, players: string[]): string | null {
+  if (plan.premi.length) return null;
+  const f = plan.fatti.map((x) => x.replace(/«[^»]*»/g, " ")).flatMap((x) => x.split(/(?<=[.!?;])\s+/)).find((x) => HANDS.test(x) && /(?<!\p{L})(?:\p{L}*\s?ball|(?:super)?pozion[ei]|antidot[oi]|revitalizzant[ei]|\d[\d.]*\s?(?:₽|monete|pokédollari))(?!\p{L})/iu.test(x)
+    && !players.some((n) => new RegExp(`^${n.split(/\s+/)[0]!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "iu").test(x.trim())));
+  return f ? `nei fatti qualcuno consegna qualcosa («${f.trim().slice(0, 90)}») ma "premi" è vuoto: scrivi una riga per ogni allenatore e per ogni cosa che riceve adesso, con "quanti"` : null;
+}
+/** What is fought or happens to somebody who is not in this scene: it is theirs to play. null = nothing. */
+export function notHere(plan: Plan, absent: string[]): string | null {
+  const foes = [plan.incontro, plan.lotta, plan.secondo_fronte].flatMap((x) => (x ? [...x.specie, ...("avversario" in x ? [String(x.avversario).split(/[,(]/)[0]!] : [])] : [])).map((x) => x.trim().toLowerCase()).filter((x) => x.length > 2);
+  const has = (t: string, n: string) => new RegExp(`(?<!\\p{L})${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "iu").test(t);
+  const who = absent.find((n) => has(plan.tappa.id ? plan.tappa.fatto : "", n) || plan.fatti.some((f) => has(f, n) && foes.some((x) => has(f, x))));
+  return who ? `${who} non è in questa scena: quello che gli capita, e la lotta che ne nasce, si gioca con ${who}. Togli da qui la lotta e la tappa, e chiudi passando la scena a ${who} con "stacco"` : null;
 }
 
 /** Details the players have already read are not worth telling again. */

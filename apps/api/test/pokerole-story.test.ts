@@ -10,7 +10,7 @@ import { Engine, makeBook, type Dice, type Option } from "../src/games/pokerole/
 import { seal, sealBonus, sealDice } from "../src/games/pokerole/capture";
 import type { ItemEntry, MoveEntry, SpeciesEntry } from "../src/games/pokerole/data";
 import { foeCount, foeRank, outcomeOf, trainerCheck, trainingPoints, typesOf } from "../src/games/pokerole/encounters";
-import { animalIn, calledBalls, wantsContest, withoutAnimals, inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong, ScenarioSchema } from "../src/games/pokerole/plan";
+import { notHere, animalIn, calledBalls, wantsContest, withoutAnimals, inWords, onlyFacts, parse, PlanSchema, staysDown, whole, wrong, ScenarioSchema } from "../src/games/pokerole/plan";
 import type { PokemonDraft, TrainerDraft } from "../src/games/pokerole/rules";
 import { PokeroleSettingsSchema } from "../src/games/pokerole/settings";
 import { told } from "../src/match/repeats";
@@ -974,6 +974,20 @@ describe("the story in a match", () => {
     const s = await story({ planner: () => (++step === 2 ? plan({ fatti: ["Un gabbiano ruba il pane di Orsola."] }) : plan()) });
     await s.turn("Mi siedo");
     expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("animale comune («gabbiano»)");
+  });
+
+  it("what is told as given is in the bag, once; a Pokémon nobody has seen comes on stage (trial of 1/1/2027)", async () => {
+    let step = 0;
+    const given = { fatti: ["Orsola consegna ad Ada 5 Poké Ball."] }, prize = { premi: [{ chi: "Ada", tipo: "strumento", cosa: "sfera", quanti: 5 }] };
+    const s = await story({ planner: () => { step++; return plan(step === 2 ? given : step === 3 || step === 4 ? { ...given, ...prize } : {}); } });
+    const balls = async () => (await s.table()).bag.find((i: any) => i.id === "sfera")?.qty ?? 0;
+    const had = await balls();
+    await s.turn("Prendo la cesta");
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("\"premi\" è vuoto");
+    expect(await balls()).toBe(had + 5);
+    await s.turn("Ringrazio Orsola");
+    expect(await balls()).toBe(had + 5);
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("MAI VISTI FINORA NEL RACCONTO");
   });
 
   it("prizes, goals and friends come through the server, within limits", async () => {
@@ -2902,5 +2916,14 @@ describe("what two whole trial games went wrong on (1/1/2027)", () => {
     await s.drain();
     expect((await s.view()).scene.place).toBe("Borgo Alto, la piazza");
     expect(user(s)).toContain("Racconta l'arrivo, non la strada che manca");
+  });
+});
+
+describe("who is elsewhere", () => {
+  it("their fight is theirs: it is not given to the others", () => {
+    const at = (x: object) => (parse(PlanSchema, { fatti: ["Tre Granchioni sbucano: uno addenta lo zaino di Bruno."], incontro: { chi: "Ada Ferri", specie: ["Granchioni"], livello: "facile", perche_livello: "deboli" }, ...x } as any) as any).value;
+    expect(notHere(at({}), ["Bruno"])).toContain("si gioca con Bruno");
+    expect(notHere(at({}), [])).toBeNull();
+    expect(notHere(at({ fatti: ["Ada chiama Bruno, lontano.", "Tre Granchioni sbucano davanti a lei."] }), ["Bruno"])).toBeNull();
   });
 });

@@ -7,7 +7,7 @@ import { offStage } from "../src/match/onstage";
 import { noEcho, wornPhrases } from "../src/match/repeats";
 import { chapterNow, chaptersOf, keptChapters, moments, onSpine, sameSpot, spineText, stayed, stepsByEvents, trimmed } from "../src/match/spine";
 import { updatePurposes } from "../src/match/stakes";
-import { askedIn, badLead, dutyOf, ending, leadText, rewoven, sideDuty, ThreadsSchema, undiced, woven, type Thread, type Woven } from "../src/match/threads";
+import { askedIn, badLead, dutyOf, ending, leadText, rewoven, sideDuty, stepsIn, ThreadsSchema, undiced, woven, type Thread, type Woven } from "../src/match/threads";
 import { unveil, veiled, veilText } from "../src/match/veil";
 
 // What two whole trial games went wrong on (1/1/2027), at its root. Every person, place and fact here is invented.
@@ -108,6 +108,13 @@ describe("dice where the story has them", () => {
     const step = [{ thread: "f1", beat: "t1", turn: 3 }];
     expect([undiced(t, step, true), undiced(t, [], false)]).toEqual([null, null]);
     expect(undiced(t, step, false)).toContain("Intuito, leggere tra le righe");
+    expect(undiced(t, step, false)).toContain("Se nessuno ci prova");
+  });
+  it("once its dice are thrown it has happened, even told in other words", () => {
+    const said = { filone: "f1", id: "t1", fatto: "Il custode la scopre e chiude a chiave lo studio", stimolo: "" }, seen = `${said.fatto}.`;
+    expect(stepsIn(said as any, t, {}, seen, 4)).toEqual([]);
+    expect(stepsIn(said as any, t, {}, seen, 4, true)).toMatchObject([{ beat: "t1", turn: 4 }]);
+    expect(stepsIn(said as any, t, {}, "Piove.", 4, true)).toEqual([]);
   });
 });
 
@@ -161,7 +168,18 @@ describe("a name they do not know yet", () => {
     expect(unveil("Sulla targhetta si legge Bruno Neri. Neri annuisce.", masks)).toBe("Sulla targhetta si legge Bruno Neri. Neri annuisce.");
     expect(veilText(masks).join()).toContain("«l'uomo col cesto»");
   });
-  it("once read, it is his", () => expect(veiled(people, (w) => (w === "neri" ? ["«Sono Neri», dice."] : []))).toEqual([]));
+  it("a description is not a name: its words stay words", () => {
+    const told = "Il gesto del custode, il muso del cane di pietra, la porta del faro al Mercato.";
+    const who = [{ nome: "Il custode del Faro", noto_come: "l'uomo in bicicletta" }, { nome: "Ada Ferri di Mercato", noto_come: "la donna col cesto" }, { nome: "Rosso", noto_come: "il ragazzo" }];
+    const list = veiled(who, () => []);
+    expect(list.map((x) => x.name)).toEqual(["Ada Ferri di Mercato", "Rosso"]);
+    expect(unveil(told, list)).toBe(told);
+    expect(unveil("Un filo rosso. Il cappello di Ferri cade, e Rosso ride.", list)).toBe("Un filo rosso. Il cappello della donna col cesto cade, e il ragazzo ride.");
+    // Even one written by hand, or by an older preparation.
+    expect(unveil(told, [{ name: "Il custode del Faro", as: "l'uomo in bicicletta" }])).toBe(told);
+  });
+  it("a name with an accent is known once read", () => expect(veiled([{ nome: "José Neri", noto_come: "l'uomo col cesto" }], (w) => (w === "Jos_" ? ["«Sono José», dice."] : []))).toEqual([]));
+  it("once read, it is his", () => expect(veiled(people, (w) => (w === "Neri" ? ["«Sono Neri», dice."] : []))).toEqual([]));
 });
 
 describe("things and words", () => {

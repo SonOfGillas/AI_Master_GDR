@@ -7,6 +7,11 @@ import { ANYBODY, mainName, sameOne, tieOf, wordsOf, type Purpose, type Role } f
 
 const MEANWHILE = /^(?:intanto|nel frattempo|nello stesso momento|a quell['’]ora|altrove)\b[,\s]*(?:a|ad|al|allo|alla|alle|ai|in|nel|nella|nello|nell['’]|dentro|dall['’]altra parte)\s*([\p{L}][^,.;:]{2,60})/iu;
 const SENSED = /\b(ved\p{L}*|vist\p{L}*|sent\p{L}*|odono|ode|rumor\p{L}*|voc[ei]|radio|telefon\p{L}*|lettera|telegramma|giornal\p{L}*|notizia|arriva\p{L}*|corre|fumo|luc[ei]|da qui|da lontano|finestra|urlo|grido|suon\p{L}*)\b/iu;
+/** What the players say is theirs: "tutti dicono di no" (trial of 1/1/2027). null = nobody speaks for them. */
+export function spokenFor(facts: string[]): string | null {
+  const x = facts.map((f) => f.replace(/«[^»]*»/g, " ")).find((f) => /(?<!\p{L})(?:tutt[ie](?: e (?:due|tre|quattro|cinque))?|i giocatori|il gruppo)\s+(?:(?:gli|le)\s+)?(?:dicono|dice|rispond(?:e|ono)|annui(?:sce|scono)|accett(?:a|ano)|neg(?:a|ano)|conferm(?:a|ano)|promett(?:e|ono))(?!\s+che\b)(?!\p{L})/iu.test(f));
+  return x ? `un fatto risponde al posto dei giocatori («${x.trim().slice(0, 90)}»): la domanda resta aperta, e la risposta la danno loro` : null;
+}
 /** A scene told where no player is: nobody can have seen it (trial of 1/1/2027). null = none. */
 export function offStage(facts: string[], here: string): string | null {
   const around = new Set(wordsOf(here));

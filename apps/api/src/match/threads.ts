@@ -198,7 +198,7 @@ const OPEN: Record<Push, string> = {
 const LATER = /\b(stanotte|nott[ei]|mezzanotte|alba|tramonto|domani|stasera|bassa marea|alta marea|luna)\b/i;
 /** What the scenario asks of a beat: dice, or something done to deserve what it gives. */
 const beatNeeds = (b: Beat): string[] => [
-  ...(b.prova ? [`QUESTA TAPPA SI GIOCA CON I DADI (${[b.prova.con, b.prova.per].filter(Boolean).map(end).join(", ")}): quando una giocata ci arriva, prima chiedi il tiro a chi la fa; senza tiro non succede.${b.prova.riesce ? ` Se riesce: ${end(b.prova.riesce)}.` : ""}${b.prova.benissimo ? ` Se va benissimo: ${end(b.prova.benissimo)}.` : ""}${b.prova.fallisce ? ` Se fallisce: ${end(b.prova.fallisce)}.` : ""}`] : []),
+  ...(b.prova ? [`QUESTA TAPPA SI GIOCA CON I DADI (${[b.prova.con, b.prova.per].filter(Boolean).map(end).join(", ")}): quando una giocata ci arriva, prima chiedi il tiro a chi la fa; senza tiro non succede. Chi sta facendo altro non tira: non decidere tu che ci prova.${b.prova.riesce ? ` Se riesce: ${end(b.prova.riesce)}.` : ""}${b.prova.benissimo ? ` Se va benissimo: ${end(b.prova.benissimo)}.` : ""}${b.prova.fallisce ? ` Se fallisce: ${end(b.prova.fallisce)}.` : ""}`] : []),
   ...(b.guadagno ? [`SI GUADAGNA, NON SI REGALA: ${end(b.guadagno.cosa)}, solo ${/^(se|quando|a chi)\b/i.test(b.guadagno.condizione) ? "" : "se "}${end(b.guadagno.condizione) || "se fanno qualcosa per averlo"}. Se non lo fanno la tappa succede lo stesso, ma senza: nessuno glielo offre, e non dire che l'hanno perso.`] : []),
 ];
 /** A beat to be played with the dice, told without them. `dice`: the plan asks for a roll, or answers one. */
@@ -206,7 +206,7 @@ export function undiced(threads: Thread[], steps: Step[], dice: boolean): string
   if (dice) return null;
   for (const s of steps) {
     const b = threads.find((t) => t.id === s.thread)?.tappe.find((x) => x.id === s.beat);
-    if (b?.prova) return `la tappa [${b.id}] si gioca con i dadi: in questo turno chiedi prima il tiro (${[b.prova.con, b.prova.per].filter(Boolean).map(end).join(", ")}) a chi la affronta, con ciò che succede se riesce e se fallisce, e lascia "tappa" vuota`;
+    if (b?.prova) return `la tappa [${b.id}] si gioca con i dadi: se una giocata di questo turno la affronta davvero, chiedi prima il tiro (${[b.prova.con, b.prova.per].filter(Boolean).map(end).join(", ")}) a chi l'ha fatta, con ciò che succede se riesce e se fallisce. Se nessuno ci prova, fai solo vedere che cosa hanno davanti, senza tiro. In tutti e due i casi lascia "tappa" vuota`;
   }
   return null;
 }
@@ -244,7 +244,7 @@ export function paceForTelling(threads: Thread[], w: Woven): string {
 }
 
 /** Which beats this plan makes happen. `seen`: what of the plan reaches the players. */
-export function stepsIn(said: StepSaid, threads: Thread[], w: Woven, seen: string, turn: number): Step[] {
+export function stepsIn(said: StepSaid, threads: Thread[], w: Woven, seen: string, turn: number, /** The dice are being answered. */ rolled = false): Step[] {
   const want = said.id.toLowerCase().replace(/[^a-z0-9]/g, "").match(/t\d+$/)?.[0];
   if (!want) return [];
   const duty = dutyOf(threads, w);
@@ -258,7 +258,10 @@ export function stepsIn(said: StepSaid, threads: Thread[], w: Woven, seen: strin
   // And the fact it names must be told: copied from the script and never shown, it would become a false memory (links.ts).
   const shown = told(seen.split(/\n+/));
   const real = coverage(said.fatto, shown) >= 0.3;
-  if (Math.max(real ? coverage(left[at]!.cosa, told([said.fatto])) : 0, coverage(left[at]!.cosa, shown)) < (late ? 0.2 : 0.35)) return [];
+  // Its dice have been thrown: passed or failed, it has happened, in words the script did not have (trial of 1/1/2027: a
+  // trap already met was there again, untouched, for who came after).
+  const played = rolled && real && !!left[at]!.prova;
+  if (!played && Math.max(real ? coverage(left[at]!.cosa, told([said.fatto])) : 0, coverage(left[at]!.cosa, shown)) < (late ? 0.2 : 0.35)) return [];
   // The players have jumped ahead: what was in between is behind them.
   return left.slice(0, at + 1).map((b, i) => ({ thread: t.id, beat: b.id, turn, ...(i === at && real && said.fatto.length >= 12 ? { fact: said.fatto } : {}) }));
 }

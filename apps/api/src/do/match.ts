@@ -61,7 +61,7 @@ import { Intro, startText, type IntroAct, type IntroHost, type Sources } from ".
 import { AGENDA, agendasView, agendaMovers, agendasDue, agendasToWorld, beatActed, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, leaks, type AgendaKind, type NpcPlan } from "../match/npcs";
 import { addForgotten, askAgain, inOrder, ownerOf, untold } from "../match/ladder";
 import { filePosition, positionIn, positionKey } from "../match/whereabouts";
-import { backgroundOf, groundless, offStage, outOfNowhere, updateStaged, upstaged, type Staged } from "../match/onstage";
+import { backgroundOf, groundless, offStage, outOfNowhere, spokenFor, updateStaged, upstaged, type Staged } from "../match/onstage";
 import { aimless, idleRoll, otherWay, settled, updatePurposes, type Purpose, type Stakes, unprompted } from "../match/stakes";
 import { addSummary, chapters, ChapterSchema, conclude, lastChapter, recall, remember, synopsis, tidy, toTidy, turningPoints, wholePast } from "../match/past";
 import { askJson } from "../games/pokerole/calls";
@@ -2650,7 +2650,7 @@ export class MatchDO extends DurableObject<Env> {
     const movers = calm ? agendaMovers(worldAtStart, weave) : [];
     const apart = calm && turn.mode !== "opening" ? this.otherGroups(group, worldAtStart) : { others: [], row: 1 };
     const touched = calm && turn.mode !== "opening" ? touchedIn(purposes, action) : [];
-    const stepsOf = (p: TurnPlan) => stepsIn(p.tappa.id ? p.tappa : (beatActed(p, worldAtStart, weave, calledNow(this.sql, turnId)) ?? p.tappa), threads, wove, [...p.battute.map((b) => b.testo), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti_tiri.map((e) => e.cosa_cambia), ...p.iniziative.map((i) => `${i.fa} ${i.cosa_cambia}`)].join("\n"), turnId);
+    const stepsOf = (p: TurnPlan) => stepsIn(p.tappa.id ? p.tappa : (beatActed(p, worldAtStart, weave, calledNow(this.sql, turnId)) ?? p.tappa), threads, wove, [...p.battute.map((b) => b.testo), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti_tiri.map((e) => e.cosa_cambia), ...p.iniziative.map((i) => `${i.fa} ${i.cosa_cambia}`)].join("\n"), turnId, turn.mode === "roll");
     // Who did or said something in this turn: for each of them the scene must change (repeats.ts).
     const players = turn.mode === "narrative" || turn.mode === "roll"
       ? [...new Set([...this.sql.exec<{ c: string; content: string }>("SELECT character_id AS c, content FROM messages WHERE turn_id = ? AND role = 'player' AND hidden = 0 AND character_id IS NOT NULL", turnId).toArray()
@@ -2732,7 +2732,7 @@ export class MatchDO extends DurableObject<Env> {
       const stale = plan && calm && attempt < 2 ? [
         stuck.length ? stuck.map((x) => `${x.roll.chi} non può tirare «${x.roll.prova}»: non c'è sulla sua scheda. Scegli tra: ${x.skills.join(", ")}`).join("; ") : null,
         ...(first ? [
-          offStage(factsOf(plan), `${herePlace ?? ""} ${action}`),
+          offStage(factsOf(plan), `${herePlace ?? ""} ${action}`), spokenFor(factsOf(plan)),
           until && !plan.richieste_tiro.length ? wrongLight([...factsOf(plan), plan.invito], begins, until) : null,
           until ? unkept(dates, begins, plan.appuntamenti) ?? (alone ? null : overrun(dates, plan.appuntamenti, begins, until, sayTime)) : null,
           undiced(threads, stepsOf(plan), turn.mode === "roll" || plan.richieste_tiro.length > 0),
