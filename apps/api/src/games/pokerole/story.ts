@@ -6,7 +6,11 @@ import { askedGroup, nextGroup, otherGroupsText } from "../../match/alternate";
 import { join, newScene, onePlace, sameSpot, type Scene, type Side, type Stage, type Word } from "./sides";
 import { startText, type Start } from "../../match/intro";
 import { leaks, safeInvite, withInvite } from "../../match/npcs";
+import { THINK } from "../../llm/client";
 import { undoTurnPeople } from "../../match/ids";
+import { fitLines, undoFacts, undoSummaries, type FactRow } from "../../match/memory";
+import { addSummary, bringIn, chapters, conclude, recall, remember, synopsis, tidy, toTidy, withdraw } from "../../match/past";
+import { applyRelation, relationLine, relationsAmong, undoRelations } from "../../match/relations";
 import { apart } from "../../match/registry";
 import { cutRepeats, samePerson, told, wornWords } from "../../match/repeats";
 import { onlyTry, safePurpose } from "../../match/spoilers";
@@ -57,7 +61,9 @@ import { advance, dayOf, eightsIn, hourOf, lightOf, momentOf, readHour, sayPasse
 
 /** Tokens of each part of a call (docs/PIANO_POKEROLE.md, 7: measured in phase 5). */
 export const LIMITS = {
-  summary: 1_100, facts: 1_400, people: 1_400, trainers: 3_000,
+  summary: 1_100, people: 1_400, trainers: 3_000,
+  /** What has happened (match/past.ts): the turning points still open, always; then what the scene calls back. */
+  turning: 800, facts: 1_400, episodes: 900, relations: 700,
   /** The well-known people of the setting: who is here, and a few who could turn up. */
   world: 900,
   /** The summary call: the teams, for the bonds. The goals call: who they are and what they have done. */
@@ -137,7 +143,8 @@ export interface Host {
 }
 
 
-interface Memory { summary: string; episodes: string[]; facts: string[]; people: Record<string, string> }
+/** Who the players have met. What has happened is in the tables both games share (match/past.ts); before 01/01/2027 it was here. */
+interface Memory { people: Record<string, string>; summary?: string; episodes?: string[]; facts?: string[] }
 interface CheckAsk {
   id: string; trainer: string; who: string; pokemon: string | null; label: string; dice: number; minus: number; need: number; purpose: string;
   done: { rolled: number[]; net: number; outcome: Outcome; will: boolean } | null;
@@ -177,6 +184,7 @@ interface Encounter {
 }
 interface Going { team: string[]; reactions: Order; slots: number; inside: boolean; ambush?: boolean }
 /** "Orsola, la guardiana": the name alone. */
+const turning = (f: FactRow) => f.importance === 5 && f.closed_turn === null;
 const shortName = (n: string) => n.split(/[,(]/)[0]!.trim();
 const partyOf = (e: Encounter) => [e.trainer, ...(e.party ?? [])];
 /** What there is to hide behind, in each kind of place. */
@@ -247,7 +255,7 @@ interface State {
   corrected: { instruction: string; done: string[]; rewound: boolean }[];
 }
 const EMPTY: State = {
-  notes: "", memory: { summary: "", episodes: [], facts: [], people: {} }, fronts: {}, where: null,
+  notes: "", memory: { people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
   clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], staged: [], long: null, busy: {}, apart: {}, sides: [], word: { last: 0, row: 0 }, drift: NO_DRIFT, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
 };
@@ -288,7 +296,7 @@ export class PokeroleStory {
           return `${this.card(p, dex, settings, true, 1_500)}${s ? `\n  Punto di partenza deciso con il giocatore, da rispettare: ${startText(s, true)}` : ""}`;
         }).join("\n\n") };
       },
-      memory: () => this.get("memory"), recent: () => this.recent(new Set()), place: () => this.sceneText(this.players()),
+      people: () => (this.past(), this.get("memory").people), recent: () => this.recent(new Set()), place: () => this.sceneText(this.players()),
       fronts: (next) => (next && this.set("fronts", next), next ?? this.get("fronts")),
       drift: (next) => (next && this.set("drift", next), next ?? this.get("drift")),
       where: (next) => (next !== undefined && this.set("where", next), next === undefined ? this.get("where") : next),
@@ -307,6 +315,52 @@ export class PokeroleStory {
   }
   private set<K extends keyof State>(key: K, value: State[K]) {
     this.sql.exec("INSERT INTO pk_story (key, value_json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json", key, JSON.stringify(keptStory(this.sql, key, value, this.lastTurn()?.id ?? null)));
+  }
+  /** Where what has happened is kept. A story of before it was shared, or gone back to a turn of then, brings in its own first. */
+  private past(): SqlStorage {
+    const r = this.sql.exec<{ value_json: string }>("SELECT value_json FROM pk_story WHERE key = 'memory' AND json_type(value_json, '$.facts') IS NOT NULL").toArray()[0];
+    if (r) {
+      const old = JSON.parse(r.value_json) as Memory;
+      this.h.tx(() => {
+        bringIn(this.sql, old);
+        this.sql.exec("UPDATE pk_story SET value_json = ? WHERE key = 'memory'", JSON.stringify({ people: old.people ?? {} }));
+      });
+      this.learnFacts();
+    }
+    return this.sql;
+  }
+  /** In the background, the meaning of the new ones as numbers; the words alone find them meanwhile. */
+  private learnFacts() {
+    if (this.h.embedder) this.h.enqueue("embed_facts", {});
+  }
+  /** What a turn recalls: for the scene under way, with who is there. */
+  private async recalled(players: Party[], action: string, turnId: number) {
+    const sql = this.past();
+    const { luogo, presenti } = this.get("scene");
+    // Who is here, and who the players speak of.
+    const spoken = Object.keys(this.get("memory").people).filter((n) => action.toLowerCase().includes(mainName(n).toLowerCase())).map(shortName);
+    const here = [...new Set([...presenti.filter((x) => !this.isPlayer(players, x)).map(shortName), ...spoken])];
+    const query = [action, luogo, ...here].filter(Boolean).join(" ").slice(0, 1_500);
+    let vec: number[] | null = null;
+    try {
+      vec = (await this.h.embedder?.embed([query]))?.[0] ?? null;
+    } catch {
+      // Words alone will do.
+    }
+    const party = players.map((p) => p.trainer.name);
+    const r = recall(sql, { query, vec, model: this.h.embedder?.model ?? null, turn: turnId, about: [...here, luogo.split(/[,(]/)[0]!.trim()].filter(Boolean), party, secrets: true }, { turning: LIMITS.turning, facts: LIMITS.facts, most: 40 }, { ids: true });
+    return {
+      ...r, episodes: chapters(sql, LIMITS.episodes, { query }),
+      relations: fitLines(relationsAmong(sql, [...here, ...party]).map((x) => relationLine(x, "full")), LIMITS.relations).text,
+    };
+  }
+  /** Who is here or spoken of, then the last met: the sheets have little room. */
+  private sheets(near: string): string {
+    const { presenti } = this.get("scene");
+    const all = Object.entries(this.get("memory").people).reverse();
+    const said = near.toLowerCase();
+    const close = ([n]: [string, string]) => presenti.some((x) => this.isSame(shortName(x), shortName(n))) || said.includes(mainName(n).toLowerCase());
+    return fitLines([...all.filter(close), ...all.filter((x) => !close(x))].map(([n, c]) => `- ${n}: ${c}`), LIMITS.people).text;
   }
   /** The name somebody goes by, whatever the plan calls them. */
   private known = (name: string) => storyName(this.sql, name);
@@ -565,7 +619,7 @@ export class PokeroleStory {
       scenario: [
         block("scenario", script ? firstLines(script.split("\n"), small ? INTRO_SMALL : WIDE.whole) : scenario ? JSON.stringify(scenario) : "Non c'è ancora: il Master lo scriverà quando si comincia."),
         block("indicazioni", own?.notes ?? (begun ? this.get("notes") : "")), block("regione", region),
-        block("storia_fin_qui", this.told() ? [this.get("memory").summary, `Adesso:\n${this.sceneText(players)}`, "Ultimi messaggi:", lastLines(this.recent(new Set()), 2_000)].filter(Boolean).join("\n") : ""),
+        block("storia_fin_qui", this.told() ? [synopsis(this.past()), `Adesso:\n${this.sceneText(players)}`, "Ultimi messaggi:", lastLines(this.recent(new Set()), 2_000)].filter(Boolean).join("\n") : ""),
       ],
       begun: this.told(), about: [block("personaggio", card)],
       others, known: `${card}\n${others.map((o) => o.text).join("\n")}\n${region}`,
@@ -1408,6 +1462,7 @@ export class PokeroleStory {
       for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
       this.h.table.restore(snap.data_json);
       if (snap.battles_json) this.h.fights.load(snap.battles_json);
+      undoRelations(this.sql, t.id);
       undoTurnPeople(this.sql, t.id);
       // The admin's word on who never gives up is not part of a turn, unless it was that very correction.
       if (t.mode !== "god") {
@@ -1426,6 +1481,8 @@ export class PokeroleStory {
     if (t.mode === "god") for (const id of (JSON.parse(t.constraints_json ?? "{}") as Partial<GodTurn>).hidden ?? []) this.sql.exec("UPDATE messages SET hidden = 0 WHERE id = ?", id);
     this.sql.exec("UPDATE turns SET status = 'undone', finished_at = coalesce(finished_at, ?) WHERE id = ?", now(), t.id);
     this.sql.exec("DELETE FROM pk_snapshots WHERE turn_id >= ?", t.id);
+    undoFacts(this.sql, t.id);
+    undoSummaries(this.sql, t.id);
     this.director.takenBack(t.id, t.mode === "opening");
     return { said, later };
   }
@@ -1573,7 +1630,10 @@ export class PokeroleStory {
     );
     for (const p of this.h.table.trainerIds()) this.h.fights.remove(p);
     this.h.table.restore(text);
-    for (const t of gone) undoTurnPeople(this.sql, t.id);
+    for (const t of gone) {
+      undoRelations(this.sql, t.id);
+      undoTurnPeople(this.sql, t.id);
+    }
     this.set("rules", rules);
     this.set("steadfast", steadfast);
     this.set("course", course);
@@ -1608,6 +1668,8 @@ export class PokeroleStory {
     };
     const did = (text: string, open = false) => ({ text: text.replace(/\.$/, ""), open });
     const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const past = this.past();
+    const turnId = this.lastTurn()?.id ?? 0;
     const memory = this.get("memory");
     const scene = this.get("scene");
     switch (op.tipo) {
@@ -1798,16 +1860,16 @@ export class PokeroleStory {
       }
       case "adesso": return did(`Succede adesso: ${op.testo}`);
       case "fatto":
-        this.set("memory", { ...memory, facts: [...memory.facts, op.testo] });
+        remember(past, { text: op.testo, weight: op.importanza, about: Object.keys(memory.people).map(shortName).filter((n) => op.testo.includes(n)) }, turnId, "admin");
+        this.learnFacts();
         return did(`Fatto nuovo: ${op.testo}`);
       case "togli_fatto": {
-        const text = this.numbered[op.numero - 1];
-        if (!text || !memory.facts.includes(text)) throw bad(`il fatto ${op.numero} non c'è`);
-        this.set("memory", { ...memory, facts: memory.facts.filter((f) => f !== text) });
-        return did(`Non è più un fatto: ${text}`);
+        const f = withdraw(past, op.numero, turnId);
+        if (!f) throw bad(`il fatto ${op.numero} non c'è`);
+        return did(`Non è più un fatto: ${f.text}`);
       }
       case "riassunto":
-        this.set("memory", { ...memory, summary: op.testo });
+        addSummary(past, "synopsis", op.testo, 1, turnId);
         return did("Riassunto riscritto");
       case "persona": {
         if (this.isPlayer(players, op.nome)) throw bad(`${op.nome} è di un giocatore: usa "allenatore"`);
@@ -1881,9 +1943,6 @@ export class PokeroleStory {
       }
     }
   }
-  /** The facts as the model has just read them, by number: taking one away must not move the others. */
-  private numbered: string[] = [];
-
   private async godContext(instruction: string, settings: PokeroleSettings): Promise<Block[]> {
     const players = this.players();
     const all = players.map((p) => ({ p, mons: this.h.table.all(p.id) }));
@@ -1892,10 +1951,11 @@ export class PokeroleStory {
     const { moves, items } = await this.h.data({ moves: [...new Set(mons.flatMap((m) => m.moves))], items: [...new Set([...mons.flatMap((m) => m.held ?? []), ...players.flatMap((p) => [...p.bag, ...p.big].map((i) => i.id))])] });
     const { abilities } = await this.h.data({ abilities: Object.values(species).flatMap((s) => s.abilities) });
     const list = (p: Record<string, number>) => Object.entries(p).filter(([, n]) => n > 0).map(([k, n]) => `${label(k)} ${n}`).join(", ");
+    const past = this.past();
+    const facts = past.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id").toArray();
     const memory = this.get("memory");
     const map = this.get("map");
     const encounters = this.get("encounters");
-    this.numbered = memory.facts;
     const messages = this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE hidden = 0 AND closed = 0 AND role IN ('player','master','system') ORDER BY id DESC LIMIT 120").toArray().reverse();
     return [
       block("allenatori", firstLines(all.flatMap(({ p, mons: his }) => {
@@ -1919,8 +1979,9 @@ export class PokeroleStory {
         return `Lotta di ${this.namesOf(players, e)} contro ${e.opponent ?? `${countNames(e.names)} selvatici`}${f ? `, round ${f.engine.b.round}: ${Object.values(f.engine.b.mons).filter((m) => !m.human).map((m) => `${m.name} (${m.side === 0 ? "dei giocatori" : "avversario"}) PS ${m.hp}/${m.max}, Volontà ${m.will}/${m.will_max}${Object.keys(m.status).length ? `, ${Object.keys(m.status).join(", ")}` : ""}`).join("; ")}` : ""}.`;
       }).join("\n")),
       block("tiri_attesi", this.get("checks").filter((c) => !c.done).map((c) => `- ${c.who}: ${c.label}${c.purpose ? `, ${c.purpose}` : ""}`).join("\n")),
-      block("riassunto", firstLines(memory.summary.split("\n"), LIMITS.summary)),
-      block("fatti", lastLines(memory.facts.map((f, i) => `${i + 1}. ${f}`), LIMITS.facts)),
+      block("riassunto", firstLines(synopsis(past).split("\n"), LIMITS.summary)),
+      block("svolte", firstLines(facts.filter(turning).map((f) => `${f.id}. ${f.text}`), LIMITS.turning)),
+      block("fatti", lastLines(facts.filter((f) => !turning(f)).map((f) => `${f.id}. ${f.text}`), LIMITS.facts)),
       block("persone", lastLines(Object.entries(memory.people).map(([n, c]) => `- ${n}: ${c}`), LIMITS.people)),
       block("mappa", firstLines([...mapText(map, []).filter((l) => l.startsWith("- ") || l.startsWith("Adesso")), ...map.areas.flatMap((a) => (a.road?.mission ? [`Missione «${a.road.mission.title}» (${a.name}): ${a.road.mission.state}`] : []))], 600)),
       block("palestre", (this.director.scenario()?.palestre ?? []).map((g) => `- ${g.capo || g.luogo}, ${g.luogo}: prova ${passed(this.get("trials"), gymKey(g.capo)) ? "superata" : "da fare"}`).join("\n")),
@@ -2042,7 +2103,7 @@ export class PokeroleStory {
     const scene = this.sceneText(players);
     const cards = players.map((p) => this.card(p, dex, settings, true)).join("\n\n");
     const worn = wornWords(recent.filter((l) => l.startsWith("[Master]")).slice(-5), `${action} ${cards}`).join(", ");
-    const memory = this.get("memory");
+    const memory = await this.recalled(players, plays.map((m) => m.content).join("\n") || action, turn.id);
     const direction = this.get("direction");
     this.step(turn.id, "plan");
     // The well-known people of this world: who is here or spoken of, and a few this place could bring.
@@ -2063,9 +2124,12 @@ export class PokeroleStory {
       ...this.director.forTurn([...this.get("scene").presenti, ...names]),
       block("archivio", archive.text),
       block("allenatori", firstLines(cards.split("\n"), LIMITS.trainers)),
-      block("riassunto", firstLines(memory.summary.split("\n"), LIMITS.summary)),
-      block("fatti", lastLines(memory.facts.map((f) => `- ${f}`), LIMITS.facts)),
-      block("persone", lastLines(Object.entries(memory.people).map(([n, c]) => `- ${n}: ${c}`), LIMITS.people)),
+      block("riassunto", firstLines(synopsis(this.sql).split("\n"), LIMITS.summary)),
+      block("svolte", memory.turning),
+      block("episodi", memory.episodes),
+      block("fatti", memory.facts),
+      block("persone", this.sheets(`${action}\n${lastTold}`)),
+      block("relazioni", memory.relations),
       block("personaggi_del_mondo", firstLines([
         ...(world.here.length ? ["Qui, o nominati:", ...world.here.map((p) => fullSheet(p, p.mons))] : []),
         ...(world.near.length ? ["Potrebbero passare di qui:", ...world.near.map(shortSheet)] : []),
@@ -2473,7 +2537,7 @@ export class PokeroleStory {
       // Last, so that it weighs more than what it changes.
       block("regia", firstLines(this.get("rules").filter((r) => r.voice).map((r) => `- ${r.text}`), LIMITS.rules)),
     ];
-    const tell = async (extra = "") => (await this.h.llm("pk_narrator", NARRATOR.version, NARRATOR.text, render(blocks) + extra, { maxTokens: OUT.narrator + Math.min(450, Math.max(0, c.acting.length - 2) * 150), temperature: 0.9, turnId })).trim();
+    const tell = async (extra = "") => (await this.h.llm("pk_narrator", NARRATOR.version, NARRATOR.text, render(blocks) + extra, { maxTokens: OUT.narrator + Math.min(450, Math.max(0, c.acting.length - 2) * 150) + THINK.room, temperature: 0.9, turnId, reasoning: THINK.telling })).trim();
     let text = await tell();
     // Nobody's play is forgotten.
     const forgotten = text ? untold(text, c.acting) : [];
@@ -2829,9 +2893,23 @@ export class PokeroleStory {
       this.h.table.regain(p.id, settings);
       event(`${p.trainer.name} raggiunge un traguardo: ${p.trainer.goals[g.numero - 1]}.`, p.id, "goal");
     }
+    const past = this.past();
     const m = this.get("memory");
-    for (const p of plan.persone) if (!this.isPlayer(players, p.nome)) m.people[p.nome] = p.scheda;
-    this.set("memory", { ...m, facts: [...m.facts, ...plan.ricorda.filter((r) => !m.facts.includes(r))].slice(-120) });
+    for (const p of plan.persone) {
+      if (this.isPlayer(players, p.nome)) continue;
+      // Last in the list: the newest known.
+      delete m.people[p.nome];
+      m.people[p.nome] = p.scheda;
+    }
+    this.set("memory", m);
+    for (const r of plan.ricorda) remember(past, { text: r.testo, about: r.chi, weight: r.importanza, secret: r.segreto }, turnId);
+    if (plan.ricorda.length) this.learnFacts();
+    conclude(past, plan.conclusi, turnId);
+    // How a player's character sees somebody is for the player to say.
+    for (const r of plan.relazioni) {
+      if (this.isPlayer(players, r.da)) continue;
+      applyRelation(past, { pensa: "", prova: "", ...r, da: this.known(r.da), verso: this.find(players, r.verso)?.trainer.name ?? this.known(r.verso) }, turnId, "archivist");
+    }
   }
 
   // ---------- what goes in the calls ----------
@@ -2959,21 +3037,23 @@ export class PokeroleStory {
   async summarize(): Promise<void> {
     const upTo = this.lastTurn();
     if (!upTo || upTo.status !== "done") return;
-    const m = this.get("memory");
+    const past = this.past();
+    const from = this.summarized() + 1;
+    const facts = toTidy(past, from, 4_000);
     const players = this.players();
     const dex = await this.dexOf(players);
     const v = await askJson(this.h.llm, null, "pk_summary", SUMMARY, render([
-      block("riassunto", m.summary),
-      block("fatti", m.facts.map((f) => `- ${f}`).join("\n")),
+      block("riassunto", synopsis(past)),
+      block("fatti", facts.text),
       block("squadre", this.bondsText(players, dex)),
       block("messaggi", lastLines(this.recent(new Set()), LIMITS.recentPlanner)),
     ]), SummarySchema, { maxTokens: OUT.summary, temperature: 0.4 });
     this.h.tx(() => {
       // A turn undone or played meanwhile: what it added stays, on top of the new memory.
       if (this.lastTurn()!.id < upTo.id) return;
-      const cur = this.get("memory");
-      const fresh = cur.facts.filter((f) => !m.facts.includes(f));
-      this.set("memory", { ...cur, summary: v.riassunto, episodes: [...cur.episodes, ...(v.episodio ? [v.episodio] : [])], facts: [...v.fatti, ...fresh] });
+      if (v.episodio) addSummary(past, "chapter", v.episodio, Math.min(from, upTo.id), upTo.id);
+      addSummary(past, "synopsis", v.riassunto, 1, upTo.id);
+      tidy(past, v.fatti, facts.ids, upTo.id);
       this.set("summarized", upTo.id);
       for (const b of v.legami) {
         const p = players.find((x) => x.team.some((y) => samePerson(y.pokemon.nickname || dex.species[y.pokemon.species]?.full_name || "", b.pokemon)));
@@ -3005,7 +3085,7 @@ export class PokeroleStory {
     let wrong: string[] = [];
     for (let i = 0; i < 2 && left.length; i++) {
       const v = await askJson(this.h.llm, null, "pk_goals", GOALS, render([
-        block("riassunto", firstLines(this.get("memory").summary.split("\n"), LIMITS.summary)),
+        block("riassunto", firstLines(synopsis(this.past()).split("\n"), LIMITS.summary)),
         block("recenti", lastLines(this.recent(new Set()), LIMITS.recentNarrator)),
         block("misura", measureText(left.map((x) => x.rank))),
         block("allenatori", firstLines(left.flatMap((x) => about(x).split("\n")), LIMITS.goalTeams)),
@@ -3624,8 +3704,7 @@ export class PokeroleStory {
           const price = `${FOULS[Math.min(fouls.length, FOULS.length) - 1]!.split(",")[0]!.replace(/ di \d+ ₽/, "")}${fine ? `${out ? " e multa" : ""} di ${fine} ₽` : ""}`;
           lines.push(`Irregolarità di ${team.name}: ${price}.`);
           told.push(`IRREGOLARITÀ, da raccontare per prima cosa come un fatto che succede davanti a tutti: ${fouls.join("; ")}. L'arbitro della Lega ferma ${team.name} e gli dice che cosa ha fatto: ${price}. Chi ha visto reagisce, a cominciare dall'avversario, e ne resta il segno.`);
-          const m = this.get("memory");
-          this.set("memory", { ...m, facts: [...m.facts, `${team.name} ha violato le regole della Lega contro ${opponent}: ${price}.`].slice(-120) });
+          remember(this.past(), { text: `${team.name} ha violato le regole della Lega contro ${opponent}: ${price}.`, about: [team.name, opponent], weight: 3 }, this.lastTurn()?.id ?? null);
         }
         if (money) lines.push(seats.length > 1 ? `${team.name} vince ${money} ₽.` : `Vince ${money} ₽.`);
         const caught = (b.caught ?? []).filter((c) => c.team === seat.team);
@@ -3803,9 +3882,14 @@ export class PokeroleStory {
     this.director.hookDecided();
   }
 
+  /** In a few lines; each fact, with its weight, is in the page both games share. */
+  private remembered() {
+    const facts = this.past().exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY importance DESC, id DESC LIMIT 40").toArray();
+    return { summary: synopsis(this.sql), facts: facts.map((f) => f.text) };
+  }
   /** For the admin: the secret scenario and the memory. */
   secrets() {
-    const { scenario, notes, memory, direction } = { scenario: this.director.scenario(), notes: this.get("notes"), memory: this.get("memory"), direction: this.get("direction") };
+    const { scenario, notes, memory, direction } = { scenario: this.director.scenario(), notes: this.get("notes"), memory: this.told() ? { ...this.remembered(), people: this.get("memory").people } : { summary: "", facts: [], people: {} }, direction: this.get("direction") };
     const usage = this.sql.exec("SELECT role, count(*) AS calls, sum(prompt_tokens) AS input, sum(completion_tokens) AS output, sum(cost_usd) AS cost FROM usage_log GROUP BY role ORDER BY role").toArray();
     const read = this.sql.exec<{ context_json: string | null }>("SELECT context_json FROM turns WHERE status = 'done' AND context_json IS NOT NULL ORDER BY id DESC LIMIT 1").toArray()[0]?.context_json;
     const archive = { ...this.director.archive.size(), read: read ? ((JSON.parse(read) as { archive?: string[] }).archive ?? []) : [] };

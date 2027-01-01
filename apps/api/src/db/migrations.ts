@@ -436,4 +436,12 @@ export const MATCH_MIGRATIONS: readonly Migration[] = [
   `
   CREATE TABLE before_ids (id INTEGER PRIMARY KEY, source TEXT NOT NULL, row_json TEXT NOT NULL);
   `,
+  // v20 — one memory of what has happened for both games (match/past.ts; Riccardo, 01/01/2027): a fact can be over, and what
+  // a turn concludes, withdraws or weighs again can be undone with it.
+  `
+  ALTER TABLE facts ADD COLUMN closed_turn INTEGER;
+  ALTER TABLE facts ADD COLUMN retracted_turn INTEGER;
+  ALTER TABLE facts ADD COLUMN old_importance INTEGER;
+  ALTER TABLE facts ADD COLUMN weighed_turn INTEGER;
+  `,
 ];

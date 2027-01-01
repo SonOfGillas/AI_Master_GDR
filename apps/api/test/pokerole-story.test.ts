@@ -981,6 +981,46 @@ describe("the story in a match", () => {
     expect(v.encounters).toEqual([]);
   });
 
+  it("keeps what happens like the other game: weighed, recalled, concluded, with who trusts whom; undone with its turn", async () => {
+    const now = (user: string, text: string) => user.slice(user.indexOf("<azione>")).includes(text);
+    const s = await story({
+      planner: ({ user }) => plan(now(user, "Aiuto Orsola")
+        ? { persone: [{ nome: "Orsola", scheda: "barcaiola" }], ricorda: [{ testo: "Orsola ha venduto la mappa ai corsari.", chi: ["Orsola"], importanza: 5 }, "Il molo chiude al tramonto."], relazioni: [
+          { da: "Orsola", verso: "Ada", livello: "legato", impressione: "La trova testarda, ma le deve un favore.", episodio: "Ada l'ha aiutata a fuggire." }, { da: "Ada Ferri", verso: "Orsola", livello: "ostile", impressione: "Non la sopporta proprio.", episodio: "Ha mentito." }] }
+        : now(user, "Riprendo la mappa") ? { conclusi: [1], scena: { luogo: "Molo di Punta Nera", ambiente: "acqua", presenti: ["Orsola"] } } : { scena: { luogo: "Molo di Punta Nera", ambiente: "acqua", presenti: ["Orsola"] } }),
+    });
+    const asked = () => s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    const memory = async () => (await call("GET", `/admin/matches/${s.m}/memory`)).data;
+    await s.turn("Aiuto Orsola");
+    expect((await memory()).facts.map((f: any) => [f.text, f.importance])).toEqual([["Il molo chiude al tramonto.", 3], ["Orsola ha venduto la mappa ai corsari.", 5]]);
+    await s.turn("Compro del pane per Orsola");
+    expect(asked()).toMatch(/<svolte>\n- #1 Orsola ha venduto la mappa ai corsari\.\n<\/svolte>/);
+    // A first impression is at most cordial, and what a player's character feels is the player's to say.
+    expect((await memory()).relations.map((r: any) => [r.from_name, r.to_name, r.livello])).toEqual([["Orsola", "Ada Ferri", "cordiale"]]);
+    expect(asked()).toContain("Orsola → Ada Ferri [cordiale]: La trova testarda");
+    await s.turn("Riprendo la mappa");
+    await s.turn("Saluto");
+    expect(asked()).not.toContain("<svolte>");
+    for (let i = 0; i < 4; i++) await s.admin({ do: "undo" });
+    const back = await memory();
+    expect([back.facts.every((f: any) => f.retracted), back.relations]).toEqual([true, []]);
+  });
+
+  it("a story of before brings in its own memory, also when one goes back to a turn of then", async () => {
+    const s = await story();
+    const old = JSON.stringify({ summary: "Ada cerca le lampade.", episodes: ["Ada ha visto il molo."], facts: ["Le lampade sono sparite"], people: {} });
+    await runInDurableObject(s.stub, (_i, st) => { st.storage.sql.exec("INSERT OR REPLACE INTO pk_story (key, value_json) VALUES ('memory', ?)", old); });
+    const facts = async () => (await call("GET", `/admin/matches/${s.m}/memory`)).data.facts.filter((f: any) => !f.retracted).map((f: any) => f.text);
+    await s.turn("Guardo");
+    expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("Le lampade sono sparite");
+    expect(await facts()).toEqual(["Le lampade sono sparite"]);
+    await s.admin({ do: "undo" });
+    await s.turn("Guardo meglio");
+    const user = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(user.split("Le lampade sono sparite")).toHaveLength(2);
+    expect([user.includes("Ada ha visto il molo."), await facts()]).toEqual([true, ["Le lampade sono sparite"]]);
+  });
+
   it("an answer that never comes can be tried again, without doing things twice", async () => {
     let broken = false;
     const s = await story({ planner: () => plan({ premi: [{ chi: "Ada", tipo: "soldi", quanti: 50 }] }), narrator: () => (broken ? new Response("{}", { status: 400 }) : `Sul molo ${fresh()}.`) });

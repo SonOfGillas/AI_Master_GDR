@@ -13,6 +13,8 @@ export const BUDGET_P4 = {
   state: 600,
   synopsis: 500,
   memory: 1200,
+  /** The turning points still open: always there, in a fight too (match/past.ts). */
+  turning: 350,
   recent: 2000,
   masterPlan: 700,
 } as const;
@@ -26,6 +28,7 @@ export const BUDGET_P4_WIDE = {
   state: 2500,
   synopsis: 2000,
   memory: 10_000,
+  turning: 2_000,
   facts: 220,
   recent: 9_000,
   /** The long-term plan's hints for now (renderLongTermForTurn). */
@@ -381,7 +384,7 @@ export function planMarkdown(plan: Record<string, unknown>, evaluation: Record<s
 
 export const MemoryEditSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("fact_add"), text: z.string().trim().min(3).max(400), entities: z.array(z.string().max(80)).max(8).optional(), importance: z.number().int().min(1).max(5).optional(), visibility: z.enum(["party", "gm"]).optional() }),
-  z.object({ kind: z.literal("fact_edit"), id: z.number().int(), text: z.string().trim().min(3).max(400).optional(), importance: z.number().int().min(1).max(5).optional(), visibility: z.enum(["party", "gm"]).optional(), retracted: z.boolean().optional() }),
+  z.object({ kind: z.literal("fact_edit"), id: z.number().int(), text: z.string().trim().min(3).max(400).optional(), importance: z.number().int().min(1).max(5).optional(), visibility: z.enum(["party", "gm"]).optional(), retracted: z.boolean().optional(), closed: z.boolean().optional() }),
   z.object({ kind: z.literal("entity"), id: z.string().max(60).optional(), tipo: z.enum(["npc", "place", "item", "faction", "other"]), nome: z.string().trim().min(1).max(80), alias: z.array(z.string().max(80)).max(6).optional(), scheda: z.string().trim().min(1).max(900), visibilita: z.enum(["party", "gm"]).optional() }),
   z.object({ kind: z.literal("entity_delete"), id: z.string().max(60) }),
   // Relations (Riccardo, 20/12/2026): the admin may set any level, the rules of slow change bind the archivist.

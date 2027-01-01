@@ -1,4 +1,4 @@
-import type { Prompt } from "../../prompts/index";
+import { OVER, WEIGHTS, type Prompt } from "../../prompts/index";
 
 // The Master of Pokérole (docs/PIANO_POKEROLE.md, chapter 7). Its own prompts: adventure and friendship, no
 // horror. The table rules are the ones Riccardo asked for, for every game: every play changes the scene, no
@@ -48,10 +48,10 @@ const LEVELS_OF_PLAN = `Ci sono tre livelli. Il master plan (lungo termine) deci
 
 /** Long term: over the whole scenario and all that was played. Cthulhu's MASTER_PLAN_V2, for this game. */
 export const MASTER_PLAN: Prompt = {
-  version: "PK_MASTER_PLAN_V2",
+  version: "PK_MASTER_PLAN_V3",
   text: `${TONE}
 
-COMPITO: scrivi il master plan. Guarda tutta l'avventura, non la scena di adesso. In <scenario> c'è lo scenario intero, segreti compresi, e in <testo_scenario>, se c'è, il testo da cui viene. In <episodi>, <riassunto>, <fatti>, <persone> e <recenti> c'è ciò che è davvero accaduto; in <allenatori> i giocatori con le loro squadre; in <fronti> gli orologi come li ha contati il server; in <preparazione_attuale> le prossime scene previste; in <master_plan_precedente> il piano di prima (le voci in <bloccate> non si cambiano); in <indicazioni> le richieste di chi conduce il tavolo, da rispettare.
+COMPITO: scrivi il master plan. Guarda tutta l'avventura, non la scena di adesso. In <scenario> c'è lo scenario intero, segreti compresi, e in <testo_scenario>, se c'è, il testo da cui viene. In <svolte>, <episodi>, <riassunto>, <fatti>, <relazioni>, <persone> e <recenti> c'è ciò che è davvero accaduto; in <allenatori> i giocatori con le loro squadre; in <fronti> gli orologi come li ha contati il server; in <preparazione_attuale> le prossime scene previste; in <master_plan_precedente> il piano di prima (le voci in <bloccate> non si cambiano); in <indicazioni> le richieste di chi conduce il tavolo, da rispettare.
 ${LEVELS_OF_PLAN} Tu sei il lungo termine: non scegli le scene e non decidi esiti, dai direzione.
 
 Rispondi SOLO con un oggetto JSON, in italiano:
@@ -79,10 +79,10 @@ Rispondi SOLO con un oggetto JSON, in italiano:
 
 /** Medium term: the next scenes. Cthulhu's SESSION_PREP, for this game. */
 export const SESSION_PREP: Prompt = {
-  version: "PK_SESSION_PREP_V4",
+  version: "PK_SESSION_PREP_V5",
   text: `${TONE}
 
-COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; se il testo è troppo lungo, in <archivio> ci sono le sue sezioni scelte per questa preparazione, e in <indice_archivio> i titoli di tutte, con il loro numero; in <lungo_termine> il master plan, che le tue scene servono; in <episodi>, <riassunto>, <fatti>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
+COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; se il testo è troppo lungo, in <archivio> ci sono le sue sezioni scelte per questa preparazione, e in <indice_archivio> i titoli di tutte, con il loro numero; in <lungo_termine> il master plan, che le tue scene servono; in <svolte>, <episodi>, <riassunto>, <fatti>, <relazioni>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
 ${LEVELS_OF_PLAN} Tu sei il medio termine.
 
 Rispondi SOLO con un oggetto JSON, in italiano:
@@ -142,7 +142,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V19",
+  version: "PK_PLANNER_V20",
   text: `${TONE}
 
 ${TABLE}
@@ -151,6 +151,7 @@ COMPITO: non narrare. Decidi che cosa succede adesso in risposta a <azione>, e s
 
 DOVE VA LA STORIA
 - <scenario> è il capitolo in corso, <lungo_termine> la direzione e che cosa vuole chi è presente, <preparazione> la scena in corso e quelle dopo. Sono tutti segreti tuoi.
+- <svolte> sono i fatti che hanno cambiato la storia e contano ancora: tienine conto a ogni turno, anche quando nessuno li nomina. <episodi> e <fatti> sono ciò che è già successo e riguarda adesso: le persone se lo ricordano e non si contraddice. <relazioni> dice come chi è presente vede gli altri: si comporta così.
 - Fai vivere la scena in corso: i suoi indizi, le sue persone, i suoi incontri, quando le giocate ci arrivano. Non recitarla in ordine.
 - La giocata viene prima del piano. Se un giocatore vuole andare in un posto, guardare una cosa o parlare con qualcuno, in questo turno ci va, la guarda, ci parla, anche se la preparazione prevedeva altro. Nessuno lo ferma, lo rimanda o gli dice che prima c'è qualcosa di più urgente. Se intanto succede altro, ha le sue conseguenze altrove, e lui sceglie. Esempio: "mi fai vedere la cantina?" significa che a fine turno è davanti alla cantina aperta e ne vede qualcosa, non che qualcuno risponde "dopo".
 - NESSUNA GIOCATA SI PERDE: rileggi <azione> riga per riga. Ogni giocatore che ha fatto o detto qualcosa ha la sua voce in "giocate"; se fa o chiede due cose, due voci. Ognuna ha la sua reazione nei fatti, non una risposta comune a tutti.
@@ -254,7 +255,9 @@ IL RESTO
 - "traguardi": il numero del traguardo di un allenatore, quando lo raggiunge davvero.
 - L'evoluzione, le mosse nuove e il rango li sceglie il giocatore dalla scheda: non farli succedere e non dire che stanno per succedere. "evoluzioni": solo per un Pokémon che in <allenatori> ha scritto «si evolve con…», quando quella cosa è appena successa nella storia. Uno scambio, una prova o un oggetto raro puoi farli incontrare, se la storia lo permette.
 - Un Pokémon che «ubbidisce poco» o «non ubbidisce» fa di testa sua anche fuori dalla lotta. Lo si conquista con pazienza, o diventando più bravi.
-- "ricorda": 0-3 fatti che serviranno più avanti (promesse, nomi, scoperte, debiti). Niente di ovvio.
+- "ricorda": 0-3 fatti che serviranno più avanti (promesse, nomi, scoperte, debiti), al passato, con i nomi propri. Niente di ovvio, niente che sia già in <svolte> o <fatti>. "chi": le persone e i luoghi di cui parla. "segreto": true se i giocatori non lo sanno. ${WEIGHTS}
+- "conclusi": i numeri (#) dei fatti di <svolte> e <fatti> che con questo turno si chiudono. ${OVER}
+- "relazioni": solo quando in questo turno succede qualcosa che cambia come una persona vede un allenatore o un'altra persona; "da" non è mai un allenatore. "impressione": 20-50 parole, riscritta partendo da quella in <relazioni>. "episodio": il fatto di questo turno che la cambia. La fiducia si guadagna lentamente, un tradimento pesa subito. Di solito la lista è vuota.
 - "persone": chi compare per la prima volta o cambia: chi è, com'è fatto, come parla, che cosa pensa degli allenatori. "era": solo se in questo turno i giocatori scoprono il nome di qualcuno che finora chiamavi in un altro modo: come lo chiamavi, uguale a <scena> o <persone>. "nome" è quello vero, e i fatti lo dicono.
 - Se una giocata non è possibile, mettila in "rifiuti" con un motivo gentile, e non farla accadere, né nei fatti né in "giocate". Gli allenatori sono persone comuni: non volano, non hanno poteri, non usano cose che non hanno. Per queste cose niente tiro: i dadi non rendono possibile ciò che non lo è. Le giocate degli altri, e il resto della sua, succedono lo stesso.
 - <regia> sono indicazioni di chi conduce il tavolo: seguile sempre, senza dirlo.
@@ -292,7 +295,9 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "scena_preparata":"s1",
  "trama":{"passo":"avanti|fermo","perso":"","ripreso":""},
  "fronti":[{"id":""}],
- "ricorda":[""],
+ "ricorda":[{"testo":"","chi":[""],"importanza":3,"segreto":false}],
+ "conclusi":[12],
+ "relazioni":[{"da":"","verso":"","livello":"ostile|diffidente|freddo|neutro|cordiale|fiducioso|legato","impressione":"","vuole":"","diffida":"","episodio":""}],
  "persone":[{"nome":"","scheda":"","era":""}],
  "rifiuti":[{"chi":"","motivo":""}],
  "chiusura":"la situazione aperta con cui lasci la parola ai giocatori",
@@ -413,13 +418,14 @@ Come si pensa un traguardo: la giocata mostra a che cosa tiene; il traguardo è 
 
 /** Every few turns: the old part of the story becomes a summary; what has just been played, an episode kept for the wide calls. */
 export const SUMMARY: Prompt = {
-  version: "PK_SUMMARY_V4",
+  version: "PK_SUMMARY_V5",
   text: `Tieni la memoria di una partita di ruolo nel mondo dei Pokémon. Ricevi il riassunto fin qui, i fatti, le squadre e gli ultimi messaggi.
 Rispondi SOLO con un oggetto JSON, in italiano:
 {"riassunto":"tutta la storia fin qui, al massimo 350 parole: che cosa è successo, a chi, che cosa resta aperto. Solo ciò che i giocatori sanno",
  "episodio":"solo gli ultimi messaggi, 100-200 parole: scelte dei giocatori, promesse, catture, lotte, come hanno trattato le persone. Serve a chi prepara il seguito",
- "fatti":["al massimo 40 fatti che servono ancora, uno per riga; unisci i doppioni, togli quelli superati"],
+ "fatti":[{"id":12,"importanza":4,"concluso":false,"doppione":false}],
  "legami":[{"pokemon":"nome","felicita":0,"lealta":0,"motivo":"che cosa è successo, in una frase breve"}]}
+- "fatti": solo quelli di <fatti> da cambiare, con il loro numero (#), adesso che sai com'è andata a finire. Gli altri restano come sono: non riscriverli. ${WEIGHTS} Le svolte ancora aperte sono al massimo una dozzina: se sono di più, abbassa a 4 quelle che pesano meno. "concluso": true quando un fatto si è chiuso. ${OVER} "doppione": true solo se un altro fatto dell'elenco dice già la stessa cosa.
 - "legami": solo per i Pokémon di <squadre> a cui negli ultimi messaggi è successo qualcosa che conta, con 1, 0 o -1. "felicita": è stato bene o male (cure, cibo, gioco, abbandono, paura). "lealta": il suo allenatore ha meritato o tradito la sua fiducia (lo protegge, mantiene una promessa, lo manda allo sbaraglio). Una lotta normale non basta. Di solito la lista è vuota o ha una voce.
 Non inventare niente.`,
 };
@@ -432,7 +438,7 @@ Come funziona: i tiri sono Attributo + Abilità, ogni dado da 4 in su è un succ
 
 /** God mode (Riccardo, 26/12/2026): the admin's words become checked operations on the whole match (god.ts). */
 export const GOD: Prompt = {
-  version: "PK_GOD_V3",
+  version: "PK_GOD_V4",
   text: `Sei lo strumento di correzione di una partita di ruolo nel mondo dei Pokémon, gestita da un Master LLM. L'amministratore ti scrive in <istruzione>, a parole sue, che cosa cambiare: di solito corregge un errore del Master. Puoi cambiare tutto. Non narrare e non far avanzare la storia.
 Rispondi SOLO con un oggetto JSON:
 {"risposta":"in italiano, breve: che cosa cambi, o che cosa non puoi fare e perché","operazioni":[ ... ]}
@@ -458,7 +464,7 @@ LOTTE, INCONTRI, TIRI
 LA SCENA E LA MEMORIA
 - {"tipo":"scena","luogo":"","meteo":"","presenti":["tutti, senza gli allenatori"],"ambiente":"citta|pianura|foresta|montagna|grotta|deserto|vulcano|acqua|ghiaccio","centro":true,"negozio":false}: "centro" = lì c'è un Centro Pokémon.
 - {"tipo":"ora","giorno":3,"ora":"07:30"}
-- {"tipo":"fatto","testo":""}: una cosa vera da ricordare; {"tipo":"togli_fatto","numero":4}: il numero è in <fatti>. {"tipo":"riassunto","testo":"tutto il riassunto, riscritto"}
+- {"tipo":"fatto","testo":"","importanza":4}: una cosa vera da ricordare, da 1 a 5 (5: una svolta, il Master l'avrà davanti a ogni turno); {"tipo":"togli_fatto","numero":4}: il numero è in <svolte> o <fatti>. {"tipo":"riassunto","testo":"tutto il riassunto, riscritto"}
 - {"tipo":"persona","nome":"","scheda":"chi è, com'è fatto, come parla, che cosa pensa degli allenatori"}; {"tipo":"togli_persona","nome":""}; {"tipo":"mai_resa","nome":"","attivo":true}: in lotta non si arrende mai (false: può farlo)
 - {"tipo":"area","nome":"in <mappa>","nuovo_nome":"","qui":true,"elimina":false}; {"tipo":"missione","titolo":"","stato":"nascosta|presa|compiuta|fallita"}
 

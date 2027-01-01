@@ -22,6 +22,13 @@ export interface ChatMessage {
   content: string;
 }
 
+export type Effort = "none" | "low" | "medium" | "high" | "max";
+/**
+ * How much the model thinks before it writes (Riccardo, 01/01/2027: "High per la narrazione e Max per sessione e Master plan").
+ * Not in a fight, whose calls stay small and quick. What it thinks counts in `max_tokens`: `room` is added to what the telling needs.
+ */
+export const THINK = { telling: "high", wide: "max", room: 6_000 } as const;
+
 export interface ChatRequest {
   role: string; // planner, narrator, archivist, oog, digest_map, canon, ...
   promptVersion: string;
@@ -30,7 +37,7 @@ export interface ChatRequest {
   temperature: number;
   topP?: number;
   /** Plan 11.3 + Phase 0 finding: DeepSeek V4.1 reasons by default and returns empty text. */
-  reasoningEffort?: "none" | "low" | "medium" | "high";
+  reasoningEffort?: Effort;
   json?: boolean;
   sessionId?: string;
 }

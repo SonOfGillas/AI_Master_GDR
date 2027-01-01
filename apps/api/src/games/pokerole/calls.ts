@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import { extractJson } from "../../llm/client";
+import { extractJson, type Effort } from "../../llm/client";
 import type { Prompt } from "../../prompts/index";
 import { estimateTokens } from "../../text/normalize";
 import { parse } from "./plan";
@@ -32,7 +32,7 @@ export function firstLines(lines: string[], budget: number): string {
   return out.join("\n");
 }
 
-export interface CallOptions { maxTokens: number; temperature: number; reasoning?: "low" | "medium" | "high" }
+export interface CallOptions { maxTokens: number; temperature: number; reasoning?: Effort }
 export type Llm = (role: string, version: string, system: string, user: string, o: CallOptions & { json?: boolean; turnId?: number | null }) => Promise<string>;
 
 /** A call that answers in JSON, asked again once with what was wrong. */

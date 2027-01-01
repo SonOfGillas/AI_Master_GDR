@@ -77,6 +77,8 @@ export const ArchiveSchema = z.object({
   morti: z.array(z.object({ chi: z.string().trim().min(1).max(80), causa: z.string().trim().min(3).max(200) })).max(4).default([]),
   // Relations between characters (Riccardo, 20/12/2026): each item is checked on its own (relations.ts).
   relazioni: z.array(z.unknown()).max(3).default([]),
+  // Facts of before that are over after this turn, by their number (past.ts).
+  conclusi: z.array(z.preprocess((v) => (typeof v === "string" ? v.replace(/^#/, "") : v), z.coerce.number().int())).max(6).default([]),
   // The prepared scene the party is in after this turn (session preparation), or "fuori".
   scena_preparata: z.string().trim().max(20).optional(),
   // The long-term plan's fronts moved on by this turn (Riccardo, 22/12/2026).
@@ -129,6 +131,8 @@ export type FactRow = {
   retracted: number;
   source: string;
   created_at: string;
+  /** Since 01/01/2027 (past.ts): the turn after which nothing more is expected of it. */
+  closed_turn: number | null;
 };
 
 export function insertFact(
@@ -163,7 +167,7 @@ export type ScoredFact = FactRow & { score: number };
  */
 export function searchFacts(
   sql: SqlStorage,
-  opts: { query: string; queryVec: number[] | null; model: string | null; lang: Lang; currentTurn: number; entities: string[]; includeGm: boolean; limit?: number },
+  opts: { query: string; queryVec: number[] | null; model: string | null; lang: Lang; currentTurn: number; entities: string[]; /** The players' own: they are in nearly every fact, so they say little of the scene. */ party?: string[]; includeGm: boolean; limit?: number },
 ): ScoredFact[] {
   const vis = opts.includeGm ? "" : "AND f.visibility = 'party'";
   const lexical: number[] = [];
@@ -189,18 +193,21 @@ export function searchFacts(
   }
   if (!fused.size) return [];
   const maxRrf = Math.max(...fused.values()) || 1;
-  const wanted = new Set(opts.entities.map(normName));
+  const party = new Set((opts.party ?? []).map(normName));
+  const wanted = new Set(opts.entities.map(normName).filter((n) => !party.has(n)));
   const ids = [...fused.keys()];
   const rows = sql.exec<FactRow>(`SELECT * FROM facts WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids).toArray();
-  const turnOf = (r: FactRow) => r.turn_id ?? opts.currentTurn;
+  const turnOf = (r: FactRow) => r.turn_id ?? (r.source === "import" ? 0 : opts.currentTurn);
   return rows
     .map((r) => {
       const ents = (JSON.parse(r.entities_json) as string[]).map(normName);
-      const overlap = wanted.size ? ents.filter((e) => wanted.has(e)).length / wanted.size : 0;
+      // Two of those in the scene are enough to make it about the scene, however many there are.
+      const overlap = (ents.filter((e) => wanted.has(e)).length + ents.filter((e) => party.has(e)).length / 4) / Math.min(2, Math.max(1, wanted.size));
+      const weight = r.closed_turn === null ? r.importance : Math.min(r.importance, 2);
       const score =
         FACT_WEIGHTS.rrf * ((fused.get(r.id) ?? 0) / maxRrf) +
         FACT_WEIGHTS.recency * Math.exp(-Math.max(0, opts.currentTurn - turnOf(r)) / FACT_WEIGHTS.recencyTurns) +
-        FACT_WEIGHTS.importance * ((r.importance - 1) / 4) +
+        FACT_WEIGHTS.importance * ((weight - 1) / 4) +
         FACT_WEIGHTS.entities * Math.min(1, overlap);
       return { ...r, score: Math.round(score * 1000) / 1000 };
     })
@@ -381,6 +388,18 @@ export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: 
 
 // ======================= undo (9.3) =======================
 
+/** Both games: what a turn added goes; what it concluded, withdrew or weighed again is as before. */
+export function undoFacts(sql: SqlStorage, turnId: number) {
+  sql.exec("UPDATE facts SET closed_turn = NULL WHERE closed_turn = ?", turnId);
+  sql.exec("UPDATE facts SET importance = coalesce(old_importance, importance), old_importance = NULL, weighed_turn = NULL WHERE weighed_turn = ?", turnId);
+  sql.exec("UPDATE facts SET retracted = 0, retracted_turn = NULL WHERE retracted_turn = ?", turnId);
+  sql.exec("UPDATE facts SET retracted = 1 WHERE turn_id = ?", turnId);
+}
+export function undoSummaries(sql: SqlStorage, turnId: number) {
+  for (const r of sql.exec<{ id: number }>("SELECT id FROM summaries WHERE to_turn >= ?", turnId).toArray()) sql.exec("DELETE FROM summaries_fts WHERE rowid = ?", r.id);
+  sql.exec("DELETE FROM summaries WHERE to_turn >= ?", turnId);
+}
+
 /**
  * Walks back everything a turn wrote, in reverse order: world state, entities, character state.
  * Facts are retracted, its messages hidden, pending sheet proposals rejected; summaries, style memory,
@@ -389,7 +408,7 @@ export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: 
 export function undoTurnRows(sql: SqlStorage, turnId: number) {
   sql.exec("UPDATE turns SET status = 'undone', finished_at = coalesce(finished_at, ?) WHERE id = ?", now(), turnId);
   sql.exec("UPDATE messages SET hidden = 1 WHERE turn_id = ?", turnId);
-  sql.exec("UPDATE facts SET retracted = 1 WHERE turn_id = ?", turnId);
+  undoFacts(sql, turnId);
   for (const h of sql.exec<{ key: string; old_json: string | null }>("SELECT key, old_json FROM world_state_history WHERE turn_id = ? ORDER BY id DESC", turnId).toArray()) {
     if (h.old_json === null) sql.exec("DELETE FROM world_state WHERE key = ?", h.key);
     else sql.exec("INSERT INTO world_state (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json", h.key, h.old_json);
@@ -411,8 +430,7 @@ export function undoTurnRows(sql: SqlStorage, turnId: number) {
     else sql.exec("UPDATE character_state SET value_json = ? WHERE character_id = ? AND key = ?", h.old_json, h.character_id, h.key);
   }
   sql.exec("UPDATE sheet_proposals SET status = 'rejected', decided_at = ? WHERE turn_id = ? AND status = 'pending'", now(), turnId);
-  for (const r of sql.exec<{ id: number }>("SELECT id FROM summaries WHERE to_turn >= ?", turnId).toArray()) sql.exec("DELETE FROM summaries_fts WHERE rowid = ?", r.id);
-  sql.exec("DELETE FROM summaries WHERE to_turn >= ?", turnId);
+  undoSummaries(sql, turnId);
   sql.exec("DELETE FROM style_memory WHERE turn_id >= ?", turnId);
   sql.exec("DELETE FROM character_profiles WHERE based_on_turn >= ? AND source = 'llm'", turnId);
   sql.exec("DELETE FROM master_plans WHERE based_on_turn >= ?", turnId);
@@ -420,7 +438,7 @@ export function undoTurnRows(sql: SqlStorage, turnId: number) {
 
 // ======================= prompt helpers =======================
 
-export const factLine = (f: FactRow) => `- ${f.text}${f.visibility === "gm" ? " [segreto del Master]" : ""}`;
+export const factLine = (f: FactRow, id = false) => `- ${id ? `#${f.id} ` : ""}${f.text}${f.visibility === "gm" ? " [segreto del Master]" : ""}${f.closed_turn ? " (concluso)" : ""}`;
 
 /** Fills up to `budget` tokens in the given order, never cutting a line. */
 export function fitLines(lines: string[], budget: number): { text: string; dropped: number } {

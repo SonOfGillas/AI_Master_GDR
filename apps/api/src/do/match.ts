@@ -6,7 +6,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { block, render, type Block } from "../context/budget";
 import { JobQueue, type Slice } from "../jobs/queue";
-import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord } from "../llm/client";
+import { chat, extractJson, LlmError, repairTruncatedJson, type UsageRecord, THINK, type Effort } from "../llm/client";
 import {
   DIRECTION_PREFIX, LONG_DIRECTION_PREFIX, entitiesFor, factLine, findEntity, renderDirection, fitLines, insertFact, loadWorld, normName, parseArchive, renderWorld, searchFacts,
   setFactEmbedding, putWorld, setWorld, applyItem, inventoryKey, renderInventory, type InventoryItem, undoTurnRows, upsertEntity, parseArchiveLenient, type Archive, type EntityRow, type FactRow,
@@ -16,7 +16,7 @@ import {
   type LockedPlan, type MasterPlan, type MemoryEdit, type PlanRow, type PlanTrigger, type ReactionRequest, type RollRequest, type TurnInfo, type TurnRow,
 } from "../match/turn";
 import {
-  GOD_V2, ARCHIVIST_V1, CHAPTER_SUMMARY_V1, MASTER_PLAN_V2, SESSION_PREP_V1, MASTER_V4, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1, NPC_PARTY_V1, NPC_PLOT_V1,
+  GOD_V2, ARCHIVIST_V2, CHAPTER_V2, MASTER_PLAN_V2, SESSION_PREP_V1, MASTER_V4, OOG_TAIL_V1, PROFILE_V1, PUSH_WARNING_V1, SINGLE_TAIL_V1, plannerTail, type PlannerPhase, NARRATOR_TAIL_V1, SCENE_CHANGE_V1, ENTRY_V1, SYNOPSIS_V1, NPC_PARTY_V1, NPC_PLOT_V1,
 } from "../prompts";
 import { estimateTokens, indexText } from "../text/normalize";
 import {
@@ -57,6 +57,8 @@ import { addForgotten, askAgain, inOrder, ownerOf, untold } from "../match/ladde
 import { filePosition, positionIn, positionKey } from "../match/whereabouts";
 import { backgroundOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../match/onstage";
 import { aimless, idleRoll, purposesText, settled, updatePurposes, type Purpose, unprompted } from "../match/stakes";
+import { addSummary, chapters, ChapterSchema, conclude, lastChapter, recall, remember, synopsis, tidy, toTidy, turningPoints, wholePast } from "../match/past";
+import { askJson } from "../games/pokerole/calls";
 import { applyRelation, deleteRelation, joinRelations, LEVELS, loadRelations, relationLine, relationsAmong, RelationOpSchema, undoRelations, type RelationRow } from "../match/relations";
 import { ammoKey, ammoText, defaultAmmo, reloadText, modesWithAmmo, reloaded, shotsFor, type Ammo } from "../match/ammo";
 import { applySpeed, CHASE_KEY, chaseOver, establish, moveParticipant, movementActions, renderChase, renderTrack, speedPending, startChase, type ChaseParticipant, type ChaseState } from "../match/chase";
@@ -130,7 +132,8 @@ const PLAN_EVERY_TURNS = 30;
 /** Pokérole: the jobs somebody at the table is waiting for. */
 const PK_LIVE = ["pk_turn", "pk_battle_tell", "pk_battle_try", "pk_battle_moment", "pk_evolution", "pk_oog", "intro"];
 /** The same in every game, while a player talks with the Master before playing. */
-const LIVE = ["run_turn", "archive_turn", "oog_answer", "character_entry", ...PK_LIVE];
+const TURNS_LIVE = ["run_turn", "archive_turn", "oog_answer"];
+const LIVE = [...TURNS_LIVE, "character_entry", ...PK_LIVE];
 
 /** A "Non faccio nulla" declaration (play by post, Riccardo 20/12/2026). */
 function isPass(metaJson: string | null): boolean {
@@ -1835,14 +1838,14 @@ export class MatchDO extends DurableObject<Env> {
         embed_facts: () => this.embedFacts(),
         summarize_chapter: () => this.summarizeChapter(),
         update_profiles: (p) => this.updateProfiles(p.character_ids as string[]),
-        update_master_plan: () => this.updateMasterPlan(),
-        // The turns go on meanwhile: nobody waits for the agendas.
-        npc_agendas: (_p, _job, slice) => this.jobs.alongside(this.updateAgendas(), ["run_turn", "archive_turn", "oog_answer"], slice),
+        // The turns go on meanwhile: nobody waits for the plan, the next scenes (minutes, since they are thought through) or the agendas.
+        update_master_plan: (_p, _job, slice) => this.jobs.alongside(this.updateMasterPlan(), TURNS_LIVE, slice),
+        npc_agendas: (_p, _job, slice) => this.jobs.alongside(this.updateAgendas(), TURNS_LIVE, slice),
         oog_answer: (p) => this.answerOog(Number(p.message_id)),
         god_turn: (p) => this.runGod(Number(p.turn_id)),
         god_undo: (p) => this.undoGodSheets(Number(p.turn_id)),
         rebuild_memory: (_p, _job, slice) => this.rebuildMemory(slice),
-        prepare_session: async (p) => void (await this.prepareSession(p.trigger as PrepTrigger, null)),
+        prepare_session: async (p, _job, slice) => void (await this.jobs.alongside(this.prepareSession(p.trigger as PrepTrigger, null), TURNS_LIVE, slice)),
         character_entry: (p) => this.runEntry(String(p.character_id)),
         intro: (p, _job, slice) => this.jobs.alongside(this.intro.run(String(p.who)), LIVE, slice),
         // Pokérole (games/pokerole/story.ts)
@@ -1886,7 +1889,7 @@ export class MatchDO extends DurableObject<Env> {
     version: string,
     system: string,
     user: string,
-    o: { maxTokens: number; temperature: number; topP?: number; json?: boolean; turnId?: number | null; reasoning?: "low" | "medium" | "high" },
+    o: { maxTokens: number; temperature: number; topP?: number; json?: boolean; turnId?: number | null; reasoning?: Effort },
   ): Promise<string> {
     // The last barrier (registry.ts): no id of a person reaches a model, in either game. One that does is a mistake to be found.
     const known = this.cast();
@@ -1897,16 +1900,23 @@ export class MatchDO extends DurableObject<Env> {
       setMeta(this.sql, "id_leaks", JSON.stringify([...(JSON.parse(getMeta(this.sql, "id_leaks") ?? "[]") as object[]), { role, version, count: leaked.length, at: now() }].slice(-20)));
       user = withoutIds(user, cast);
     }
-    const res = await chat(
+    const ask = (reasoning: Effort | undefined) => chat(
       llmConfig(this.env),
       {
-        role, promptVersion: version, maxTokens: o.maxTokens, temperature: o.temperature, topP: o.topP, json: o.json, reasoningEffort: o.reasoning,
+        role, promptVersion: version, maxTokens: o.maxTokens, temperature: o.temperature, topP: o.topP, json: o.json, reasoningEffort: reasoning,
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
         sessionId: getMeta(this.sql, "hf_session_id") ?? undefined,
       },
       (u) => this.logUsage(u, o.turnId ?? null),
     );
-    return res.text;
+    try {
+      const res = await ask(o.reasoning);
+      // Thinking has eaten the room of the telling: nobody reads half a story.
+      if (!o.reasoning || o.json || res.finishReason !== "length") return res.text;
+    } catch (err) {
+      if (!o.reasoning || !(err instanceof LlmError) || err.code !== "empty_output") throw err;
+    }
+    return (await ask(undefined)).text;
   }
 
   /** Every character this match has ever known by name, trainers included: for what goes to a model and comes back. */
@@ -2390,7 +2400,8 @@ export class MatchDO extends DurableObject<Env> {
       if (!out) {
         // 10.2.5, and the fallback of 10.6 when the planner fails twice.
         const raw = await this.llm("master", `${MASTER_V4.version}+${SINGLE_TAIL_V1.version}`, MASTER_V4.text, `${ctx.prompt}\n\n${SINGLE_TAIL_V1.text}${guard}`, {
-          maxTokens: 2600, /* a safety net, not a length (Riccardo, 22/12/2026: "non tagliare descrizioni") */ temperature: 0.95, topP: 0.95, turnId,
+          maxTokens: 2600 + THINK.room, /* a safety net, not a length (Riccardo, 22/12/2026: "non tagliare descrizioni") */ temperature: 0.95, topP: 0.95, turnId,
+          reasoning: loadWorld(this.sql)[COMBAT_KEY] ? undefined : THINK.telling,
         });
         if (!this.turnRow(turnId) || this.turnRow(turnId)!.status !== "running") return;
         const { text: told, time: said } = takeTimeLine(raw);
@@ -2891,7 +2902,8 @@ export class MatchDO extends DurableObject<Env> {
     const waitRolls = plan.attendi_tiri && pcRolls.length > 0 && !combat.text && !transition && !plan.mostra.length && !plan.azioni_png_party.length && !plan.iniziative.length && !plan.reazioni.length && !plan.giocate.length;
     const narrate = (extra: string) => this.llm("narrator", `${MASTER_V4.version}+${NARRATOR_TAIL_V1.version}`, MASTER_V4.text, `${narratorUser}\n\n${NARRATOR_TAIL_V1.text}${guard}${combat.text ? `\n\n⚔ Ricorda: combattimento, 1–2 righe per azione, di solito intorno alle 70 parole, niente dialoghi se non indispensabili, nessun esito degli attacchi che aspettano un tiro.` : ""}${extra}`, {
         // In a fight conciseness is asked in words, not cut by tokens (Riccardo, 22/12/2026: "non tagliare descrizioni").
-        maxTokens: combat.text ? Math.max(900, LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens) : LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
+        maxTokens: combat.text ? Math.max(900, LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens) : LENGTH_LIMIT[plan.stile.lunghezza]!.maxTokens + THINK.room, temperature: this.setting("narrator_temperature", NARRATOR.temperature), topP: 0.95, turnId,
+        reasoning: combat.text ? undefined : THINK.telling,
       });
     let raw = waitRolls ? waitingForRolls(pcRolls) : await narrate("");
     // Already read by the players: written again once when it is a good part of the text, then cut sentence by sentence.
@@ -4879,23 +4891,20 @@ export class MatchDO extends DurableObject<Env> {
     ];
     const relations = fitLines(relationsAmong(this.sql, presentNames).map((r) => relationLine(r, o.purpose === "master" ? "full" : "short")), P.relations);
     if (relations.dropped) truncated.push(`relazioni: ${relations.dropped} escluse`);
-    const facts = searchFacts(this.sql, {
-      query, queryVec, model: embedder?.model ?? null, lang: "it", currentTurn,
-      entities: [...ents.map((e) => e.name), ...seated.map((s) => s.name)], includeGm, limit: P.facts,
-    });
-    const memLines = [
+    // Who they are, then what has happened: the cards leave the facts some room, the turning points have their own.
+    const last = lastChapter(this.sql);
+    const room = P.memory - (last ? Math.min(400, estimateTokens(last)) : 0);
+    const memory = fitLines([
       ...ents.map((e) => `[${e.kind}] ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}: ${e.card}${e.visibility === "gm" ? " [segreto del Master]" : ""}`),
-      ...facts.map(factLine),
-    ];
-    const lastChapter = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text;
-    const memory = fitLines(memLines, P.memory - (lastChapter ? Math.min(400, estimateTokens(lastChapter)) : 0));
+    ], room * 0.6);
+    const past = recall(this.sql, {
+      query, vec: queryVec, model: embedder?.model ?? null, turn: currentTurn,
+      about: [...ents.map((e) => e.name), ...present, ...this.aroundNames(world), ...(typeof world["scena.luogo"] === "string" ? [world["scena.luogo"]] : [])], party: [...seated, ...npcs].map((x) => x.name), secrets: includeGm,
+    }, { turning: P.turning, facts: room - estimateTokens(memory.text), most: P.facts });
     // Narrative turns: the summaries of the chapters already played, the newest first while they fit.
-    const played = P.chapters
-      ? fitLines(this.sql.exec<{ text: string; from_turn: number; to_turn: number }>("SELECT text, from_turn, to_turn FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC LIMIT 40 OFFSET 1").toArray()
-        .map((c) => `Turni ${c.from_turn}–${c.to_turn}: ${c.text.replace(/\s*\n\s*/g, " ")}`), P.chapters).text.split("\n").reverse().join("\n")
-      : "";
-    if (memory.dropped) truncated.push(`memoria: ${memory.dropped} righe escluse`);
-    const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
+    const played = chapters(this.sql, P.chapters, { query, skipLast: true });
+    if (memory.dropped + past.dropped) truncated.push(`memoria: ${memory.dropped} schede e ${past.dropped} fatti esclusi`);
+    const story = synopsis(this.sql);
 
     // Long term → short term (Riccardo, 22/12/2026): its hints for now and the agendas of who is around, not the whole plan.
     const longPlan = o.purpose === "master" ? this.latestPlan() : undefined;
@@ -4922,10 +4931,11 @@ export class MatchDO extends DurableObject<Env> {
       block("piani_png", o.purpose === "master" ? fitLines(renderNpcPlans(world, npcs.map((x) => x.name), currentTurn, { short: combat || chase, present: [...present, ...this.aroundNames(world), ...((world[COMBAT_KEY] as CombatState | undefined)?.ordine ?? []).map((x) => x.nome)], named: presentNames }).split("\n"), combat || chase ? 1000 : 3500).text : ""),
       block("nemici", renderEnemies(world)),
       block("stato", fitLines(renderWorld(worldForModel(world, this.cast()), { skipPresence: true }).split("\n"), P.state).text),
-      block("sinossi", fitLines(synopsis.split("\n"), P.synopsis).text),
+      block("sinossi", fitLines(story.split("\n"), P.synopsis).text),
+      block("svolte", past.turning),
       block("capitoli_giocati", played),
       block("relazioni", o.purpose === "master" ? relations.text : ""),
-      block("memoria", [lastChapter ? `Ultimo capitolo: ${lastChapter}` : "", memory.text].filter(Boolean).join("\n")),
+      block("memoria", [last ? `Ultimo capitolo: ${last}` : "", memory.text, past.facts].filter(Boolean).join("\n")),
       // 16.8: handouts the players already have, with their text: answers about them must match.
       block("materiale_mostrato", this.shownLines()),
       ...game.variable,
@@ -4943,7 +4953,7 @@ export class MatchDO extends DurableObject<Env> {
         tokens: blocks.reduce((n, b) => n + (b.text.trim() ? b.tokens : 0), 0),
         warnings,
         truncated,
-        facts: facts.slice(0, 20).map((f) => ({ id: f.id, score: f.score })),
+        facts: past.used.slice(0, 40).map((f) => ({ id: f.id, score: f.score })),
         prompt,
       },
     };
@@ -5010,12 +5020,13 @@ export class MatchDO extends DurableObject<Env> {
     });
     const world = loadWorld(this.sql);
     const known = this.sql.exec<{ id: string; name: string; aliases_json: string }>("SELECT id, name, aliases_json FROM entities ORDER BY name").toArray();
-    const recentFacts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY id DESC LIMIT 15").toArray().reverse();
+    const recentFacts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 AND NOT (importance = 5 AND closed_turn IS NULL) ORDER BY id DESC LIMIT 15").toArray().reverse();
     const user = render([
       block("orologio", readClock(world) ? sayTime(timeOf(readClock(world)!, pcs.map((c) => c.name))) : ""),
       block("stato", renderWorld(worldForModel(world, this.cast()))),
       block("entita_note", known.map((e) => `${e.id}: ${e.name}${JSON.parse(e.aliases_json).length ? ` (${(JSON.parse(e.aliases_json) as string[]).join(", ")})` : ""}`).join("\n")),
-      block("memoria", recentFacts.map(factLine).join("\n")),
+      block("svolte", turningPoints(this.sql).map((f) => factLine(f, true)).join("\n")),
+      block("memoria", recentFacts.map((f) => factLine(f, true)).join("\n")),
       block("pg_coinvolti", pcLines.join("\n")),
       block("relazioni_note", relationsAmong(this.sql, [], { touching: [...pcs.map((c) => c.name), ...known.map((e) => e.name).filter((n) => `${master.content}\n${trigger?.content ?? ""}`.includes(n))] })
         .slice(0, 20).map((r) => relationLine(r, "full")).join("\n")),
@@ -5045,9 +5056,9 @@ export class MatchDO extends DurableObject<Env> {
     let lastRaw: unknown = null;
     let lenientNote = "";
     for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
-      const text = await this.llm("archivist", ARCHIVIST_V1.version, ARCHIVIST_V1.text, attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`, {
-        // 1200, not 500 (10.7): presences and an articulated relation (Riccardo, 20/12/2026) took 800 on the live test.
-        maxTokens: 1200, temperature: 0.2, json: true, turnId,
+      const text = await this.llm("archivist", ARCHIVIST_V2.version, ARCHIVIST_V2.text, attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Correggilo.\n</errore>`, {
+        // Not 500 (10.7): presences and an articulated relation (Riccardo, 20/12/2026) take 800-1000.
+        maxTokens: 1_600, temperature: 0.2, json: true, turnId,
       });
       let raw: unknown;
       try {
@@ -5099,8 +5110,9 @@ export class MatchDO extends DurableObject<Env> {
       .exec<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE turn_id = ? AND meta_json LIKE '%\"combat\"%'", turnId).one().n > 0;
     this.ctx.storage.transactionSync(() => {
       for (const f of a.fatti) {
-        insertFact(this.sql, { turn_id: turnId, text: f.testo, entities: f.entita, keywords: f.parole_chiave, importance: f.importanza, visibility: f.visibilita }, "it");
+        remember(this.sql, { text: f.testo, about: f.entita, keywords: f.parole_chiave, weight: f.importanza, secret: f.visibilita === "gm" }, turnId);
       }
+      conclude(this.sql, a.conclusi, turnId);
       // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
       for (const op of a.operazioni_stato) {
         if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|orologio|(scopi|usciti_di_scena|impegni|attivita_in_sospeso|agganci)$|piani_png\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
@@ -5353,7 +5365,7 @@ export class MatchDO extends DurableObject<Env> {
     }
     const world = loadWorld(this.sql);
     const pcs = this.pcIds().map((id) => this.characterName(id)).filter((n): n is string => !!n).join(", ");
-    const facts = (gm: boolean) => fitLines(this.sql.exec<FactRow>(`SELECT * FROM facts WHERE retracted = 0 ${gm ? "" : "AND visibility = 'party'"} ORDER BY importance DESC, id DESC LIMIT 80`).toArray().map(factLine), 4000).text;
+    const facts = (gm: boolean) => fitLines(this.sql.exec<FactRow>(`SELECT * FROM facts WHERE retracted = 0 ${gm ? "" : "AND visibility = 'party'"} ORDER BY importance DESC, id DESC LIMIT 80`).toArray().map((f) => factLine(f)), 4000).text;
     const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
     const known = (mine: boolean) => Object.fromEntries(Object.entries(world).filter(([k, v]) => k.startsWith(NPC_PLAN_PREFIX) && ((v as NpcPlan | null)?.tipo === "party" || party.includes((v as NpcPlan | null)?.nome ?? "")) === mine));
     const clock = readClock(world);
@@ -5409,25 +5421,17 @@ export class MatchDO extends DurableObject<Env> {
     const from = this.sql.exec<{ n: number }>("SELECT coalesce(max(to_turn), 0) AS n FROM summaries WHERE kind = 'chapter'").one().n + 1;
     const to = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
     if (to < from) return;
-    const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 AND turn_id BETWEEN ? AND ? ORDER BY id", from, to).toArray();
-    if (!facts.length) return;
-    const summary = (await this.llm("summary", CHAPTER_SUMMARY_V1.version, CHAPTER_SUMMARY_V1.text,
-      `<fatti turni="${from}-${to}">\n${facts.map(factLine).join("\n")}\n</fatti>`, { maxTokens: 600, temperature: 0.2 })).trim();
-    if (!summary) throw new Error("riassunto vuoto");
-    const prevSynopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
-    const synopsis = (await this.llm("synopsis", SYNOPSIS_V1.version, SYNOPSIS_V1.text,
-      `<sinossi_precedente>\n${prevSynopsis}\n</sinossi_precedente>\n\n<nuovo_riassunto>\n${summary}\n</nuovo_riassunto>`, { maxTokens: 600, temperature: 0.2 })).trim();
-    // The turns may have been undone while the calls ran.
-    if (this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n < to) return;
-    const ids: number[] = [];
+    if (!this.sql.exec("SELECT 1 FROM facts WHERE retracted = 0 AND turn_id BETWEEN ? AND ? LIMIT 1", from, to).toArray().length) return;
+    const facts = toTidy(this.sql, from, 6_000);
+    const v = await askJson((role, version, system, user, o) => this.llm(role, version, system, user, o), null, "summary", CHAPTER_V2, render([
+      block("turni", `${from}-${to}`), block("sinossi_precedente", synopsis(this.sql)), block("fatti", facts.text),
+    ]), ChapterSchema, { maxTokens: 1_800, temperature: 0.2 });
+    // The turns may have been undone while the call ran.
+    if (this.lastDoneTurn() < to) return;
     this.ctx.storage.transactionSync(() => {
-      for (const [kind, text, f] of [["chapter", summary, from], ["synopsis", synopsis || summary, 1]] as const) {
-        const id = this.sql
-          .exec<{ id: number }>("INSERT INTO summaries (kind, from_turn, to_turn, text, tokens, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id", kind, f, to, text, estimateTokens(text), now())
-          .one().id;
-        this.sql.exec("INSERT INTO summaries_fts (rowid, stems) VALUES (?, ?)", id, indexText(text, "it"));
-        ids.push(id);
-      }
+      addSummary(this.sql, "chapter", v.capitolo, from, to);
+      addSummary(this.sql, "synopsis", v.sinossi || v.capitolo, 1, to);
+      tidy(this.sql, v.fatti, facts.ids, to);
     });
     const pcs = this.sql.exec<{ character_id: string }>("SELECT DISTINCT actor_character_id AS character_id FROM turns WHERE status = 'done' AND id BETWEEN ? AND ?", from, to).toArray();
     if (pcs.length) await this.jobs.enqueue("update_profiles", { character_ids: pcs.map((p) => p.character_id) });
@@ -5464,7 +5468,7 @@ export class MatchDO extends DurableObject<Env> {
         .filter((f) => normName(`${f.text} ${f.entities_json}`).includes(first))
         .slice(-60);
       const text = (await this.llm("profile", PROFILE_V1.version, PROFILE_V1.text,
-        render([block("pg", c.name), block("background", background), block("fatti", facts.map(factLine).join("\n"))]), { maxTokens: 800, temperature: 0.2 })).trim();
+        render([block("pg", c.name), block("background", background), block("fatti", facts.map((f) => factLine(f)).join("\n"))]), { maxTokens: 800, temperature: 0.2 })).trim();
       if (!text) continue;
       this.sql.exec(
         "INSERT INTO character_profiles (character_id, based_on_turn, text, tokens, source, created_at) VALUES (?, ?, ?, ?, 'llm', ?)",
@@ -5551,7 +5555,7 @@ export class MatchDO extends DurableObject<Env> {
       let text: string;
       try {
         text = await this.llm("master_plan", MASTER_PLAN_V2.version, MASTER_PLAN_V2.text, attempt ? `${user}\n\n<errore>\n${error}\n</errore>` : user, {
-          maxTokens: 12_000, temperature: 0.5, json: true, reasoning: "medium",
+          maxTokens: 24_000, temperature: 0.5, json: true, reasoning: THINK.wide,
         });
       } catch (err) {
         // A provider of the router with a smaller window refuses the long prompt: once more, with less scenario.
@@ -5716,17 +5720,9 @@ export class MatchDO extends DurableObject<Env> {
    */
   private async storyBlocks(B: { memory: number; facts: number; chapters: number; relations: number; entities: number; recent: number }): Promise<Block[]> {
     const world = loadWorld(this.sql);
-    const synopsis = this.sql.exec<{ text: string }>("SELECT text FROM summaries WHERE kind = 'synopsis' ORDER BY to_turn DESC LIMIT 1").toArray()[0]?.text ?? "";
-    // The newest chapters first while they fit, shown in story order.
-    const chaptersPlayed = fitLines(
-      this.sql.exec<{ text: string; from_turn: number; to_turn: number }>("SELECT text, from_turn, to_turn FROM summaries WHERE kind = 'chapter' ORDER BY to_turn DESC").toArray()
-        .map((c) => `Turni ${c.from_turn}–${c.to_turn}: ${c.text.replace(/\s*\n\s*/g, " ")}`),
-      B.chapters,
-    ).text.split("\n").reverse().join("\n");
-    const facts = this.sql.exec<FactRow>("SELECT * FROM facts WHERE retracted = 0 ORDER BY importance DESC, id DESC LIMIT ?", B.facts).toArray();
+    const past = wholePast(this.sql, { turning: 4_000, facts: B.memory, most: B.facts, chapters: B.chapters, relations: B.relations });
     const ents = this.sql.exec<EntityRow>("SELECT * FROM entities ORDER BY updated_turn_id DESC, name").toArray()
       .map((e) => `[${e.kind}] ${e.name}: ${e.card}${e.visibility === "gm" ? " [segreto]" : ""}`);
-    const relations = loadRelations(this.sql, "recent").map((r) => relationLine(r, "full"));
     const pcs: string[] = [];
     for (const id of this.pcIds()) {
       try {
@@ -5739,15 +5735,16 @@ export class MatchDO extends DurableObject<Env> {
       }
     }
     return [
-      block("sinossi", synopsis),
-      block("capitoli_giocati", chaptersPlayed),
-      block("fatti", fitLines(facts.map(factLine), B.memory).text),
+      block("sinossi", past.synopsis),
+      block("svolte", past.turning),
+      block("capitoli_giocati", past.chapters),
+      block("fatti", past.facts),
       block("stato", renderWorld(worldForModel(world, this.cast()), { skipPresence: false }).split("\n").filter((l) => !l.startsWith(FRONT_PREFIX)).join("\n")),
       block("orologio", readClock(world) ? sayTime(readClock(world)!.ora) : ""),
       block("fronti", renderFronts(world)),
       block("piani_png", renderNpcPlans(world, this.partyNpcIds().map((id) => getMeta(this.sql, `name:${id}`)).filter((n): n is string => !!n), this.lastDoneTurn())),
       block("entita", fitLines(ents, B.entities).text),
-      block("relazioni", fitLines(relations, B.relations).text),
+      block("relazioni", past.relations),
       block("pg", pcs.join("\n\n")),
       block("recenti", this.recentLines(null, B.recent)),
     ];
@@ -5762,6 +5759,7 @@ export class MatchDO extends DurableObject<Env> {
     try {
       const scenarioId = getMeta(this.sql, "scenario_id");
       if (!scenarioId) return false;
+      const basedOn = this.lastDoneTurn();
       const prev = this.prepNow();
       const chapterOrd = this.currentChapterOrd(prev);
       const loadScenario = async (budget: number) => (await this.campaign().prepScenario(scenarioId, { chapterOrd, budget })) as unknown as {
@@ -5792,7 +5790,7 @@ export class MatchDO extends DurableObject<Env> {
         try {
           text = await this.llm("session_prep", SESSION_PREP_V1.version, SESSION_PREP_V1.text,
             attempt === 0 ? user : `${user}\n\n<errore>\nIl JSON precedente non era valido: ${error}. Restituiscilo corretto e completo.\n</errore>`,
-            { maxTokens: 24_000, temperature: 0.6, json: true, turnId, reasoning: "medium" });
+            { maxTokens: 64_000, temperature: 0.6, json: true, turnId, reasoning: THINK.wide });
         } catch (err) {
           // A provider of the router with a smaller window refuses the 500k prompt: once more, with less scenario.
           if (err instanceof LlmError && (err.code === "provider_error" || err.code === "network") && sc.tokens > PREP_BUDGET.fallbackScenario) {
@@ -5826,7 +5824,8 @@ export class MatchDO extends DurableObject<Env> {
         if (scene.capitolo !== null && !sc.chapters.some((c) => c.ord === scene.capitolo)) scene.capitolo = sc.chapters.length ? chapterOrd : null;
       }
       const json = JSON.stringify(parsed);
-      const basedOn = this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM turns WHERE status = 'done'").one().n;
+      // Undone meanwhile: scenes for what no longer happened.
+      if (this.lastDoneTurn() < basedOn) throw new Error("la storia è tornata indietro mentre preparavo: riprova");
       this.ctx.storage.transactionSync(() => {
         this.sql.exec(
           "INSERT INTO session_preps (version, based_on_turn, trigger, chapter_ord, prep_json, notes, tokens, context_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -6962,7 +6961,7 @@ export class MatchDO extends DurableObject<Env> {
 
   memoryView() {
     return {
-      facts: this.sql.exec("SELECT id, turn_id, text, entities_json, keywords, importance, visibility, retracted, source, created_at, emb IS NOT NULL AS embedded FROM facts ORDER BY id DESC LIMIT 300").toArray(),
+      facts: this.sql.exec("SELECT id, turn_id, text, entities_json, keywords, importance, visibility, retracted, closed_turn, source, created_at, emb IS NOT NULL AS embedded FROM facts ORDER BY id DESC LIMIT 300").toArray(),
       entities: this.sql.exec("SELECT * FROM entities ORDER BY kind, name").toArray(),
       world: loadWorld(this.sql),
       id_leaks: JSON.parse(getMeta(this.sql, "id_leaks") ?? "[]") as { role: string; version: string; count: number; at: string }[],
@@ -6985,8 +6984,8 @@ export class MatchDO extends DurableObject<Env> {
         const f = this.sql.exec<FactRow>("SELECT * FROM facts WHERE id = ?", op.id).toArray()[0];
         if (!f) throw new Error("not_found: fatto");
         this.sql.exec(
-          "UPDATE facts SET text = ?, importance = ?, visibility = ?, retracted = ?, emb = CASE WHEN text = ? THEN emb ELSE NULL END, source = 'admin' WHERE id = ?",
-          op.text ?? f.text, op.importance ?? f.importance, op.visibility ?? f.visibility, op.retracted === undefined ? f.retracted : op.retracted ? 1 : 0, op.text ?? f.text, op.id,
+          "UPDATE facts SET text = ?, importance = ?, visibility = ?, retracted = ?, closed_turn = ?, emb = CASE WHEN text = ? THEN emb ELSE NULL END, source = 'admin' WHERE id = ?",
+          op.text ?? f.text, op.importance ?? f.importance, op.visibility ?? f.visibility, op.retracted === undefined ? f.retracted : op.retracted ? 1 : 0, op.closed === undefined ? f.closed_turn : op.closed ? f.closed_turn ?? Math.max(1, this.lastDoneTurn()) : null, op.text ?? f.text, op.id,
         );
         this.sql.exec("UPDATE facts_fts SET stems = ? WHERE rowid = ?", indexText(`${op.text ?? f.text} ${(JSON.parse(f.entities_json) as string[]).join(" ")}`, "it"), op.id);
       } else if (op.kind === "relation") applyRelation(this.sql, { ...op, pensa: op.pensa ?? "", prova: op.prova ?? "", vuole: op.vuole ?? "", diffida: op.diffida ?? "" }, null, "admin");

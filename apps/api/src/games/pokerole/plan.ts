@@ -5,6 +5,9 @@ import { PlotSchema } from "../../match/hooks";
 import { ownerOf } from "../../match/ladder";
 import { z } from "zod";
 
+import { TidyOp } from "../../match/past";
+import { LEVELS as TRUST } from "../../match/relations";
+
 import { coverage, isRepeat, repeatedIn, samePerson, type Told } from "../../match/repeats";
 import { clip } from "../../match/prep";
 import { CHALLENGE_IDS } from "./battle";
@@ -93,7 +96,13 @@ export const PlanSchema = z.object({
   /** The prepared scene the party is in at the end of the turn, or "fuori"; the clocks that moved on (direction.ts). */
   scena_preparata: S(20).default(""),
   fronti: List(z.object({ id: Text(60) }), 3),
-  ricorda: List(Text(300), 3),
+  /** What has happened and will matter, with its weight (match/past.ts). A plan of before says only the words. */
+  ricorda: List(z.preprocess((v) => (typeof v === "string" ? { testo: v } : v), z.object({ testo: Text(300), chi: List(Text(60), 6), importanza: z.coerce.number().int().min(1).max(5).catch(3).default(3), segreto: Bool })), 3),
+  /** The facts of before that are over now, by number; how somebody now sees somebody else (match/relations.ts). */
+  conclusi: List(TidyOp.shape.id, 6),
+  relazioni: List(z.object({
+    da: Text(80), verso: Text(80), livello: z.enum(TRUST), impressione: S(500).pipe(z.string().min(10)), vuole: S(200).catch("").default(""), diffida: S(200).catch("").default(""), episodio: S(250).pipe(z.string().min(5)),
+  }), 2),
   /** `era`: what somebody was called until now, when the players learn their name. */
   persone: List(z.object({ nome: Text(60), scheda: Text(400), era: S(60).catch("").default("") }), 4),
   rifiuti: List(z.object({ chi: Text(60), motivo: Text(300) }), 4),
@@ -129,7 +138,7 @@ export type Scenario = z.infer<typeof ScenarioSchema>;
 export const SummarySchema = z.object({
   riassunto: S(3_500).pipe(z.string().min(20)),
   episodio: S(1_800).default(""),
-  fatti: List(Text(300), 40),
+  fatti: List(TidyOp, 80),
   /** How the bonds have moved, one step at most, each with its reason. */
   legami: List(z.object({ pokemon: Text(60), felicita: Bond, lealta: Bond, motivo: Text(160) }), 6),
 });

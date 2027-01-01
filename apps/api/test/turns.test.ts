@@ -115,7 +115,7 @@ function mockLlm(answers: Partial<Record<Role, unknown | ((c: Call) => unknown)>
         operazioni_personaggio: [{ chi: "Ada Ferri", campo: "derivati.hp", op: "delta", valore: -2, motivo: "scheggia della porta" }],
         proposte_scheda: [],
       },
-      summary: "Ada Ferri entrò nel faro di Punta Nera e ne esplorò il piano terra.",
+      summary: { capitolo: "Ada Ferri entrò nel faro di Punta Nera e ne esplorò il piano terra.", sinossi: "Ada Ferri indaga sul faro di Punta Nera.", fatti: [] },
       synopsis: "Ada Ferri indaga sul faro di Punta Nera.",
       profile: "Chi è: Ada Ferri, giornalista curiosa. Momenti chiave: è entrata nel faro.",
       master_plan: {
@@ -281,7 +281,7 @@ describe("single-call turn and live memory (plan 10.1, 10.2, 9.1)", () => {
     for (const c of calls) expect(c.system + c.user).not.toContain(ada);
     expect(prompt.trim().endsWith("Bruno Neri è il PG di un altro giocatore: non parla, non agisce e non decide in questo turno. Puoi solo dire dov'è e cosa si vede.")).toBe(true);
     // 9.1 point 6 said 500; Phase 5 raised it to 1200 for presences and relations (Riccardo, 20/12/2026).
-    expect(calls.find((x) => x.role === "archivist")!.body.max_tokens).toBe(1200);
+    expect(calls.find((x) => x.role === "archivist")!.body.max_tokens).toBe(1_600);
 
     const view = (await call("GET", `/matches/${m}/characters/${ada}`, undefined, as(KEY_A))).data;
     expect(view.state["derivati.hp"]).toBe(9);
@@ -625,7 +625,7 @@ describe("session preparation (Riccardo, 20/12/2026)", () => {
     expect(prep).toHaveLength(2);
     expect(prep[1]!.user).toContain("uscita verso «s9» che non esiste");
     expect(prep[0]!.user).toContain("[§2] The keeper, believed dead");
-    expect(prep[0]!.body.reasoning_effort).toBe("medium");
+    expect(prep[0]!.body.reasoning_effort).toBe("max");
     const view = (await call("GET", `/admin/matches/${m}/session-prep`)).data;
     expect(view.prep).toMatchObject({ version: 1, trigger: "inizio", current_scene: "s2" }); // moved by the opening's archivist
     expect(view.prep.plan.scene[0].sezioni).toEqual([0]); // §99 does not exist: dropped
@@ -656,6 +656,20 @@ describe("session preparation (Riccardo, 20/12/2026)", () => {
     const v2 = (await call("GET", `/admin/matches/${m}/session-prep`)).data;
     expect(v2.prep).toMatchObject({ version: 2, trigger: "admin", current_scene: "s1" });
     expect(v2.markdown).toContain("## s3. La lanterna");
+  });
+});
+
+describe("how much the model thinks (Riccardo, 01/01/2027)", () => {
+  it("the telling thinks, with room for it; if the thinking eats it all, it is asked again without", async () => {
+    const { m, stub } = await setup("always");
+    const calls = mockLlm({ narrator: (c: { body: { reasoning_effort: string } }) => (c.body.reasoning_effort === "none" ? "Ada spinge la porta ed entra nel buio." : "") });
+    await say(m, "Entro nel faro");
+    await drainJobs(stub);
+    const told = calls.filter((x) => x.role === "narrator").map((x) => [x.body.reasoning_effort, Number(x.body.max_tokens) > 6_000]);
+    expect(told.slice(0, 2)).toEqual([["high", true], ["none", true]]);
+    expect(calls.find((x) => x.role === "planner")!.body.reasoning_effort).toBe("none");
+    const v = (await call("GET", `/matches/${m}/messages`, undefined, as(KEY_A))).data;
+    expect(JSON.stringify(v)).toContain("Ada spinge la porta ed entra nel buio.");
   });
 });
 
@@ -3208,8 +3222,8 @@ describe("three planning levels: short, medium and long term (Riccardo, 22/12/20
     const long = calls.find((x) => x.role === "master_plan")!;
     expect(long.user).toContain("[§2] The keeper, believed dead");
     expect(long.user).toContain("<pg>");
-    expect(long.body.max_tokens).toBe(12_000);
-    expect(long.body.reasoning_effort).toBe("medium");
+    expect(long.body.max_tokens).toBe(24_000);
+    expect(long.body.reasoning_effort).toBe("max");
     let world = (await call("GET", `/admin/matches/${m}/memory`)).data.world;
     expect(world["fronte.il_guardiano_si_sveglia"]).toMatchObject({ passi_fatti: 0, passi_totali: 3, avanza_quando: "i PG fanno rumore" });
 

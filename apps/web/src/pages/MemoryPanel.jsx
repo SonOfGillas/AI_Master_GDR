@@ -77,7 +77,7 @@ const MEM_TABS = [
 ];
 const MEM_HINT = {
   session: "Le scene che il Master ha preparato per questa sessione e quella in cui si trova il gruppo.",
-  facts: "Ciò che è successo, un fatto per riga. I segreti li vede solo il Master.",
+  facts: "Ciò che è successo, un fatto per riga. Quelli di importanza 5 sono le svolte: il Master le ha davanti a ogni turno, finché non si concludono. Gli altri tornano quando c'entrano con la scena. I segreti li vede solo il Master.",
   entities: "Le schede di persone, luoghi, oggetti e fazioni che il Master tiene a mente.",
   world: "Dove si trova il gruppo, chi c'è intorno, i nemici e lo stato della scena.",
   relations: "Come ogni personaggio vede gli altri, una freccia per direzione.",
@@ -236,7 +236,7 @@ const LEVEL_COLOR = { ostile: "#ef4444", diffidente: "#f97316", freddo: "#94a3b8
  * Relations (Riccardo, 20/12/2026): who sees whom how. Directed edges with an articulated impression;
  * the archivist changes them slowly, the admin can set or remove any.
  */
-function Relations({ view, run, mem }) {
+export function Relations({ view, run, mem }) {
   const [edit, setEdit] = useState(null);
   const rels = view.relations;
   const people = [...new Set(rels.flatMap((r) => [r.from_name, r.to_name]))];
@@ -248,7 +248,7 @@ function Relations({ view, run, mem }) {
   const blank = { da: "", verso: "", livello: "neutro", impressione: "", pensa: "", prova: "", vuole: "", diffida: "", episodio: "" };
   return (
     <div className="relations">
-      <p className="muted">Come ogni personaggio vede gli altri: una freccia per direzione. L'archivista le cambia poco per volta e solo con un episodio; la fiducia sale di un gradino ogni {8} turni al massimo, un tradimento pesa subito.</p>
+      <p className="muted">Come ogni personaggio vede gli altri: una freccia per direzione. Il Master le cambia poco per volta e solo con un episodio; la fiducia sale di un gradino ogni {8} turni al massimo, un tradimento pesa subito.</p>
       {people.length > 1 && (
         <svg viewBox="0 0 320 300" className="rel-graph" role="img" aria-label="Grafo delle relazioni">
           <defs>
@@ -320,7 +320,7 @@ function Relations({ view, run, mem }) {
   );
 }
 
-function Facts({ view, run, mem }) {
+export function Facts({ view, run, mem }) {
   const [text, setText] = useState("");
   const [gm, setGm] = useState(false);
   return (
@@ -339,7 +339,11 @@ function Facts({ view, run, mem }) {
             <span>{f.text}</span>
             <span className="meta-pills">
               <span className="pill">turno {f.turn_id ?? "—"}</span>
-              <span className="pill" title={`importanza ${f.importance} su 5`}>{"●".repeat(f.importance)}{"○".repeat(5 - f.importance)}</span>
+              <select className="pill" aria-label={`Importanza di: ${f.text}`} title={`importanza ${f.importance} su 5`} value={f.importance}
+                onChange={(e) => run(() => mem.edit({ kind: "fact_edit", id: f.id, importance: Number(e.target.value) }))}>
+                {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{"●".repeat(n)}{"○".repeat(5 - n)}{n === 5 ? " svolta" : ""}</option>)}
+              </select>
+              {f.closed_turn != null && <span className="pill">concluso</span>}
               {f.visibility === "gm" && <span className="pill secret">segreto</span>}
               {f.source === "admin" && <span className="pill">admin</span>}
               {!f.embedded && <span className="pill">senza vettore</span>}
@@ -352,6 +356,7 @@ function Facts({ view, run, mem }) {
               <button className="link-btn" onClick={() => run(() => mem.edit({ kind: "fact_edit", id: f.id, visibility: f.visibility === "gm" ? "party" : "gm" }))}>
                 {f.visibility === "gm" ? "Rendi noto" : "Rendi segreto"}
               </button>
+              <button className="link-btn" onClick={() => run(() => mem.edit({ kind: "fact_edit", id: f.id, closed: f.closed_turn == null }))}>{f.closed_turn == null ? "Concludi" : "Riapri"}</button>
               <button className="link-btn danger-text" onClick={() => run(() => mem.edit({ kind: "fact_edit", id: f.id, retracted: !f.retracted }))}>
                 {f.retracted ? "Ripristina" : "Ritira"}
               </button>

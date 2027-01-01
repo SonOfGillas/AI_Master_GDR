@@ -59,7 +59,7 @@ const GodOpSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("ora"), giorno: z.coerce.number().int().min(1).max(999).optional(), ora: Words(10).optional() }),
   // Something that must happen now, once: the Master tells it when it goes on.
   z.object({ tipo: z.literal("adesso"), testo: Words(600).min(3) }),
-  z.object({ tipo: z.literal("fatto"), testo: Words(300).min(3) }),
+  z.object({ tipo: z.literal("fatto"), testo: Words(300).min(3), importanza: z.coerce.number().int().min(1).max(5).catch(4).default(4) }),
   z.object({ tipo: z.literal("togli_fatto"), numero: z.coerce.number().int().min(1) }),
   z.object({ tipo: z.literal("riassunto"), testo: Words(3_500).min(20) }),
   z.object({ tipo: z.literal("persona"), nome: Name.max(60), scheda: Words(400).min(3) }),

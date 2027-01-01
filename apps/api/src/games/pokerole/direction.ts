@@ -1,3 +1,5 @@
+import { THINK } from "../../llm/client";
+import { wholePast } from "../../match/past";
 import { z } from "zod";
 
 import { block, render } from "../../context/budget";
@@ -27,11 +29,11 @@ export const WIDE = {
    * and of a longer one it reads the sections it chooses from the index.
    */
   whole: 320_000, script: 60_000, chosen: 45_000, index: 12_000,
-  scenario: 13_000, episodes: 30_000, summary: 1_100, facts: 6_000, people: 5_000, trainers: 5_000, recent: 12_000, previousPlan: 6_000, longTerm: 6_000, prep: 5_000,
+  scenario: 13_000, episodes: 30_000, summary: 1_100, turning: 2_500, facts: 6_000, relations: 5_000, people: 5_000, trainers: 5_000, recent: 12_000, previousPlan: 6_000, longTerm: 6_000, prep: 5_000,
 } as const;
 /** What a turn gets of all this. */
 export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, hooks: 600, prep: 4_000, archive: 6_000 } as const;
-export const WIDE_OUT = { scenario: 20_000, plan: 12_000, prep: 16_000, research: 700 } as const;
+export const WIDE_OUT = { scenario: 20_000, plan: 24_000, prep: 64_000, research: 700 } as const;
 /** Characters of a scenario the admin brings along: all of it fits in `WIDE.whole`. */
 export const SCRIPT_MAX = 1_000_000;
 
@@ -57,7 +59,8 @@ export interface Desk {
   enqueue(kind: string, payload: Record<string, unknown>): void;
   notes(): string;
   trainers(): Promise<{ names: string[]; region: string; text: string }>;
-  memory(): { summary: string; episodes: string[]; facts: string[]; people: Record<string, string> };
+  /** Who has been met. What has happened is in `sql` (match/past.ts), brought in by this if it was not there yet. */
+  people(): Record<string, string>;
   recent(): string[];
   place(): string;
   fronts(next?: Fronts): Fronts;
@@ -241,16 +244,19 @@ export class Director {
 
   /** The whole adventure and all that was played: what both wide calls read. */
   private async story(text: Awaited<ReturnType<Director["text"]>>) {
-    const m = this.d.memory();
+    const people = this.d.people();
+    const m = wholePast(this.sql, { turning: WIDE.turning, facts: WIDE.facts, most: 400, chapters: WIDE.episodes, relations: WIDE.relations });
     const t = await this.d.trainers();
     return [
       block("scenario", firstLines(renderScenario(this.scenario()!), WIDE.scenario)),
       ...text,
       block("indicazioni", this.d.notes()),
-      block("episodi", lastLines(m.episodes.map((e, i) => `${i + 1}. ${e}`), WIDE.episodes)),
-      block("riassunto", firstLines(m.summary.split("\n"), WIDE.summary)),
-      block("fatti", lastLines(m.facts.map((f) => `- ${f}`), WIDE.facts)),
-      block("persone", lastLines(Object.entries(m.people).map(([n, c]) => `- ${n}: ${c}`), WIDE.people)),
+      block("episodi", m.chapters),
+      block("riassunto", firstLines(m.synopsis.split("\n"), WIDE.summary)),
+      block("svolte", m.turning),
+      block("fatti", m.facts),
+      block("persone", lastLines(Object.entries(people).map(([n, c]) => `- ${n}: ${c}`), WIDE.people)),
+      block("relazioni", m.relations),
       block("allenatori", firstLines(t.text.split("\n"), WIDE.trainers)),
       block("fronti", renderFronts(this.d.fronts())),
       block("agganci_persi", hooksForPrep(this.d.drift()).join("\n")),
@@ -277,7 +283,7 @@ export class Director {
       block("bloccate", locked.fields.length || locked.items.length ? JSON.stringify(locked) : ""),
       block("compito", why),
     ]);
-    const ask = async (budget: number) => askJson(this.d.llm, turnId, "pk_master_plan", MASTER_PLAN, await user(budget), MasterPlanSchema, { maxTokens: WIDE_OUT.plan, temperature: 0.5, reasoning: "medium" });
+    const ask = async (budget: number) => askJson(this.d.llm, turnId, "pk_master_plan", MASTER_PLAN, await user(budget), MasterPlanSchema, { maxTokens: WIDE_OUT.plan, temperature: 0.5, reasoning: THINK.wide });
     const { valutazione, ...body } = await ask(WIDE.whole).catch((err: unknown) => {
       // A provider with a smaller window refuses the long text: once more, with the chosen sections.
       if (err instanceof LlmError && (err.code === "provider_error" || err.code === "network") && estimateTokens(this.script()) > WIDE.script) return ask(WIDE.script);
@@ -311,7 +317,7 @@ export class Director {
       block("note_admin", notes ?? ""),
       block("compito", why),
     ]);
-    const prep = await askJson(this.d.llm, turnId, "pk_session_prep", SESSION_PREP, user, PkPrepSchema, { maxTokens: WIDE_OUT.prep, temperature: 0.6, reasoning: "medium" });
+    const prep = await askJson(this.d.llm, turnId, "pk_session_prep", SESSION_PREP, user, PkPrepSchema, { maxTokens: WIDE_OUT.prep, temperature: 0.6, reasoning: THINK.wide });
     // Chapters are counted from 1 in what the model reads and writes, from 0 in here, as in Cthulhu.
     const chapters = this.scenario()!.capitoli.length;
     for (const s of prep.scene) {

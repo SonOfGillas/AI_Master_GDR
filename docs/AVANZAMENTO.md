@@ -2033,3 +2033,25 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 **Verifiche:** 629 test dell'API e quelli della pagina superati. Otto lotte intere contro un server locale con dati inventati: 579 frasi riprodotte, PS sempre uguali a quelli del server, nessun errore nel disegno della pagina.
 
 **Non verificato:** l'aspetto delle animazioni in un browser vero (non era disponibile) e i nuovi campi con il modello vero.
+
+## Memoria degli eventi uguale nei due giochi, e più ragionamento (01/01/2027)
+
+**Stato:** fatto e provato con i test. Token approvati da Riccardo il 01/01/2027. Non ancora pubblicato.
+
+### Memoria
+
+- Un solo modulo per i due giochi, `src/match/past.ts`: stesse tabelle, stesso richiamo, stesso riordino, stesso annulla. Cambia solo chi scrive: in Call of Cthulhu l'archivista dopo il turno, in Pokérole il pianificatore dentro il turno, senza chiamate in più.
+- **Importanza da 1 a 5.** I fatti di importanza 5 sono le «svolte»: il Master le ha davanti a ogni turno, anche se non c'entrano con la scena, finché non si concludono. Se non ci stanno tutte, restano quelle più vicine alla scena.
+- **Gli altri fatti** tornano quando c'entrano con la scena: luogo, persone presenti o nominate, parole dell'azione.
+- **Fatti conclusi.** Una promessa mantenuta o un pericolo passato escono dalle svolte, ma si ritrovano se la scena li richiama.
+- **Riordino.** Alla chiusura di un capitolo (Call of Cthulhu) e a ogni riassunto (Pokérole) il modello rivede i pesi, chiude ciò che è finito e toglie i doppioni. Non tocca i fatti scritti dall'admin. Capitolo e sinossi ora sono una chiamata sola invece di due.
+- **Pokérole ha in più** segreti, relazioni tra le persone e ricerca per significato. Le partite già iniziate portano la loro memoria nelle tabelle nuove al primo turno, con importanza 3.
+- **Pagina dell'admin.** Fatti e relazioni sono la stessa pagina nei due giochi; l'importanza si cambia da lì, e un fatto si può concludere o riaprire.
+- Migrazione 20 del database delle partite.
+
+### Ragionamento (effort)
+
+- Narrazione `high` in entrambi i giochi; preparazione della sessione e master plan `max`. Nelle lotte la narrazione resta senza ragionamento, per tenere le chiamate piccole.
+- Il ragionamento conta nel limite dei token: narrazione +6.000, master plan 24.000, preparazione 64.000.
+- Se il ragionamento consuma tutto lo spazio della narrazione, la stessa richiesta riparte senza.
+- Durante master plan e preparazione i turni di Call of Cthulhu vanno avanti, come già in Pokérole.

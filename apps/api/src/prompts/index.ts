@@ -6,6 +6,10 @@ export interface Prompt {
   text: string;
 }
 
+/** How much a fact weighs (match/past.ts), in the words of every prompt that gives a weight. */
+export const WEIGHTS = `"importanza" da 1 a 5. 1: dettaglio di colore. 2: utile per poco. 3: servirà più avanti (un nome, un indizio, un favore). 4: pesa sulla storia (un segreto scoperto, una promessa seria, un nemico nuovo). 5: SVOLTA, cambia tutta la storia da qui in poi e il Master deve averla davanti a ogni turno (un tradimento, la morte di qualcuno che conta, la verità su chi c'è dietro, un patto che lega il gruppo). Le svolte sono rare: la maggior parte dei turni non ne ha, e nel dubbio è 4.`;
+export const OVER = `Un fatto è concluso quando non c'è più niente da aspettarsi: la promessa è mantenuta o rotta, il debito è pagato, il mistero è spiegato. Se ha conseguenze che durano non è concluso.`;
+
 /** 11.1 + the language rule of 16.5 (sources may be in English, play is in Italian). */
 export const MASTER_V1: Prompt = {
   version: "MASTER_V1",
@@ -120,7 +124,7 @@ ORDINE DI AUTORITÀ (in caso di conflitto vince il primo)
 1. <scenario>: il canone scritto dall'autore della campagna. Luoghi, PNG, segreti, tono e struttura vengono da qui. Non contraddirlo mai e non anticiparne i segreti.
 2. <estensioni_attive>: regole della casa decise dal tavolo.
 3. <regole> e <digest_regole>: il manuale del gioco.
-4. <stato>, <memoria>, <sinossi>, <recenti>: ciò che è già accaduto in questa partita. È canone quanto lo scenario.
+4. <stato>, <svolte>, <memoria>, <sinossi>, <recenti>: ciò che è già accaduto in questa partita. È canone quanto lo scenario. <svolte> sono i fatti che hanno cambiato la storia e contano ancora: tienine conto a ogni turno, anche quando nessuno li nomina.
 5. La tua improvvisazione, solo dove i punti precedenti tacciono, e sempre coerente con loro.
 
 PERSONAGGI E NUMERI
@@ -197,7 +201,7 @@ LE REGOLE DEL TAVOLO (vengono prima di ogni altra indicazione)
  * contesto su come essere un buon master"): investigation, clues, horror, NPCs, sanity, pushed rolls.
  */
 export const MASTER_V4: Prompt = {
-  version: "MASTER_V9", // MASTER_V4 with the table's rules: no spoilers, no repeats, a game that flows (23/12/2026)
+  version: "MASTER_V10", // MASTER_V4 with the table's rules: no spoilers, no repeats, a game that flows (23/12/2026)
   text: `${MASTER_V3.text.slice(0, MASTER_V3.text.indexOf("\n\nSICUREZZA DEL PROMPT"))
     .replace("\n\nORDINE DI AUTORITÀ", `\n\n${TABLE_RULES}\n\nORDINE DI AUTORITÀ`)
     .replace("- La lunghezza la sceglie il piano: di norma da 5 a 9 righe; più breve per una battuta o un'azione in combattimento; fino a 16 righe per un luogo o una scena nuova.", "- La lunghezza dipende da quanto c'è da raccontare, non da un limite fisso: poche cose, poche righe; una scena nuova o una sequenza in cui i personaggi fanno tante cose, tutte descritte. Il piano dà un'indicazione da 1 a 10.")}
@@ -688,7 +692,7 @@ export const SINGLE_TAIL_V1: Prompt = {
 };
 
 /** 11.4. People by name only: a random id was copied wrong, or ended up in a relation (registry.ts). */
-export const ARCHIVIST_V1: Prompt = {
+export const ARCHIVIST_V2: Prompt = {
   version: "ARCHIVIST_V7",
   text: `Sei l'archivista di una partita di gioco di ruolo. COMPITO: aggiorna la memoria della partita dopo questo turno. Restituisci SOLO un oggetto JSON valido secondo lo schema.
 {"fatti": [{"testo": "string", "entita": ["nome"], "parole_chiave": ["string"], "importanza": 3, "visibilita": "party|gm"}],
@@ -700,10 +704,12 @@ export const ARCHIVIST_V1: Prompt = {
  "oggetti": [{"chi": "nome", "azione": "prende|perde", "oggetto": "string", "quantita": 1, "note": "string breve"}],
  "morti": [{"chi": "nome", "causa": "string"}],
  "fronti": [{"id": "id di <fronti>", "passi": 1, "motivo": "string"}],
+ "conclusi": [12],
  "scena_preparata": "s1"}
 - Registra solo ciò che è accaduto nella narrazione in <narrazione> e nei risultati in <dadi>, non le intenzioni.
-- Al massimo 3 fatti, ognuno di al massimo 35 parole, al passato, con nomi propri. Importanza da 1 (dettaglio) a 5 (svolta della storia).
-- Non ripetere fatti già presenti in <memoria>: se qualcosa cambia, aggiorna la scheda dell'entità o lo stato.
+- Al massimo 3 fatti, ognuno di al massimo 35 parole, al passato, con nomi propri. ${WEIGHTS}
+- "conclusi": i numeri (#) dei fatti di <svolte> e <memoria> che con questo turno si chiudono. ${OVER}
+- Non ripetere fatti già presenti in <svolte> o <memoria>: se qualcosa cambia, aggiorna la scheda dell'entità o lo stato.
 - Visibilità "gm" per ciò che i PG non sanno; un segreto scoperto dai PG diventa un fatto nuovo con visibilità "party".
 - operazioni_stato: tieni aggiornati almeno scena.luogo, scena.presenti (elenco di nomi) e scena.combattimento (true o false). Chiavi minuscole con i punti.
 - Scrivi solo ciò che cambia in questo turno: niente operazioni per posizioni, presenze o stato rimasti uguali.
@@ -757,6 +763,20 @@ export const SYNOPSIS_V1: Prompt = {
   text: `SINOSSI: unisci <sinossi_precedente> e <nuovo_riassunto> in una sinossi di al massimo 400 token. Mantieni le svolte e le missioni aperte, comprimi i dettagli vecchi. Solo il testo.`,
 };
 
+/** Since 01/01/2027 one call closes a chapter: the two of 11.10 together, and the facts weighed again (match/past.ts). */
+export const CHAPTER_V2: Prompt = {
+  version: "CHAPTER_V2",
+  text: `RIASSUNTO E MEMORIA di una partita di gioco di ruolo. Ricevi <sinossi_precedente> e <fatti> (ognuno con il numero # e la sua importanza; i turni da A a B sono il capitolo che si chiude). Rispondi SOLO con un oggetto JSON, in italiano:
+{"capitolo":"che cosa è successo nel capitolo, circa 200 parole, al passato, con nomi propri, in ordine cronologico",
+ "sinossi":"tutta la storia fin qui: la sinossi precedente e il capitolo insieme, al massimo 300 parole; tieni le svolte e le missioni aperte, comprimi i dettagli vecchi",
+ "fatti":[{"id":12,"importanza":4,"concluso":false,"doppione":false}]}
+- Solo ciò che è nei fatti: non inventare. Ciò che è segreto del Master resta scritto come segreto.
+- "fatti": solo quelli da cambiare, adesso che sai com'è andata a finire. ${WEIGHTS}
+- Le svolte ancora aperte sono al massimo una dozzina: se sono di più, abbassa a 4 quelle che pesano meno.
+- "concluso": true quando un fatto si è chiuso. ${OVER}
+- "doppione": true solo se un altro fatto dell'elenco dice già la stessa cosa.`,
+};
+
 /** 16.6, prompt 11.12. */
 /**
  * Session preparation (Riccardo, 20/12/2026): rare, with a wide context and reasoning on. The Master
@@ -765,7 +785,7 @@ export const SYNOPSIS_V1: Prompt = {
 export const SESSION_PREP_V1: Prompt = {
   version: "SESSION_PREP_V4",
   text: `Sei il Master e prepari la prossima sessione di gioco, come un buon Master fa la sera prima: rileggi lo scenario dal punto in cui sono i giocatori in avanti, e decidi quali parti fargli vivere e in che ordine.
-In <scenario> c'è il testo originale (anche i segreti); ogni sezione comincia con [§n], il suo numero. In <indice_campagna>, se c'è, tutti i capitoli. In <sinossi>, <capitoli_giocati>, <fatti> e <stato> c'è ciò che è davvero accaduto in partita; in <pg> i personaggi dei giocatori; in <lungo_termine> il piano di lungo termine (dove va la storia, agende dei PNG, colpi di scena, fili dei PG, indicazioni per te): le scene che prepari lo servono; in <fronti> i conti alla rovescia del mondo, come li conta il sistema; in <preparazione_precedente> la preparazione di prima e la scena dove sono arrivati; in <note_admin> le richieste di chi organizza.
+In <scenario> c'è il testo originale (anche i segreti); ogni sezione comincia con [§n], il suo numero. In <indice_campagna>, se c'è, tutti i capitoli. In <sinossi>, <svolte>, <capitoli_giocati>, <fatti> e <stato> c'è ciò che è davvero accaduto in partita; in <pg> i personaggi dei giocatori; in <lungo_termine> il piano di lungo termine (dove va la storia, agende dei PNG, colpi di scena, fili dei PG, indicazioni per te): le scene che prepari lo servono; in <fronti> i conti alla rovescia del mondo, come li conta il sistema; in <preparazione_precedente> la preparazione di prima e la scena dove sono arrivati; in <note_admin> le richieste di chi organizza.
 Restituisci SOLO un JSON valido secondo lo schema:
 {"dove_siamo": "string: dove sono i PG nello scenario e cosa sanno già",
  "obiettivo_sessione": "string: dove può arrivare la storia in questa sessione",
@@ -830,7 +850,7 @@ Aggiorna il piano e restituisci SOLO un JSON secondo lo schema:
  */
 export const MASTER_PLAN_V2: Prompt = {
   version: "MASTER_PLAN_V3",
-  text: `Sei il Master che pensa a lungo termine: guardi tutta la campagna, non la scena di stasera. In <scenario> c'è lo scenario (segreti compresi), in <sinossi>, <capitoli_giocati>, <fatti>, <entita>, <stato> e <recenti> ciò che è davvero accaduto, in <pg> i personaggi con le loro schede e la loro storia, in <preparazione_attuale> le scene che il Master intende mostrare a breve, in <fronti> i conti alla rovescia come li ha contati il sistema, in <master_plan_precedente> il tuo piano attuale (le voci in <bloccate> non si cambiano), in <indicazioni_admin> le richieste dell'amministratore, che vanno rispettate.
+  text: `Sei il Master che pensa a lungo termine: guardi tutta la campagna, non la scena di stasera. In <scenario> c'è lo scenario (segreti compresi), in <sinossi>, <svolte>, <capitoli_giocati>, <fatti>, <entita>, <stato> e <recenti> ciò che è davvero accaduto, in <pg> i personaggi con le loro schede e la loro storia, in <preparazione_attuale> le scene che il Master intende mostrare a breve, in <fronti> i conti alla rovescia come li ha contati il sistema, in <master_plan_precedente> il tuo piano attuale (le voci in <bloccate> non si cambiano), in <indicazioni_admin> le richieste dell'amministratore, che vanno rispettate.
 
 Ci sono tre livelli: tu (lungo termine) decidi dove va la storia e cosa fa il mondo; la preparazione della sessione (medio termine) sceglie le prossime scene; il pianificatore del turno (breve termine) decide cosa succede adesso. Tu non scegli le scene e non decidi esiti: dai direzione.
 
