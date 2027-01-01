@@ -2,7 +2,7 @@ import { SceneDocument } from "../SceneDocument.jsx";
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api.js";
-import { Facts, Hooks, Plan, Relations, SessionPrep, Threads } from "../MemoryPanel.jsx";
+import { Agendas, Facts, Hooks, Plan, Relations, SessionPrep, Threads } from "../MemoryPanel.jsx";
 
 const VIEWS = [["sessione", "Sessione"], ["piano", "Master plan"], ["scenario", "Scenario"], ["memoria", "Memoria"]];
 const HINT = {
@@ -32,6 +32,7 @@ export default function Direction({ matchId, table, fail }) {
       <p className="muted">{HINT[view]}</p>
       {view === "piano" && secrets.plan_error && <p className="danger-text">Ultimo aggiornamento non riuscito: {secrets.plan_error}</p>}
       {view === "sessione" && <Threads threads={secrets.threads} />}
+      {view === "sessione" && <Agendas agendas={secrets.agendas} threads={secrets.threads} error={secrets.agendas_error} />}
       {view === "sessione" && <Hooks drift={secrets.drift} onDecide={(id, decision, how) => table.storyAdmin({ do: "hook", id, decision, how }).then(load, fail)} />}
       {view === "sessione" && <SessionPrep mem={mem} fail={fail} />}
       {view === "piano" && <Plan mem={mem} fail={fail} />}

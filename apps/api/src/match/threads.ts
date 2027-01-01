@@ -524,5 +524,14 @@ export const scriptRule = (o: { who: "i giocatori" | "i PG"; things: string; see
   Le ultime due sono proposte: succedono nel prossimo turno, e solo se dicono di sì. Nomina solo luoghi, persone e ore che conoscono già: mai che cosa troveranno.
 - RITMO: segui quello scritto in <copione>. La tensione sale tappa dopo tappa, con un respiro dopo i momenti forti.`;
 };
+/** What an agenda is made of, in both games. `when`: how a date is written. */
+export const agendaJson = (when: string, plot = true) => `{"agende": [{"nome": "string", ${plot ? '"filone": "f1|sfondo", ' : ""}"carattere": "string", "obiettivo": "string", "crede": "string", "dove": "string",
+ "piano": [{"passo": "string", "come": "string", "entro": "${when}", "traccia": "string", "fatto": false${plot ? ', "tappa": ""' : ""}}],
+ "se_va_male": "string", "contrasto": "string", "limite": "string"}]${plot ? ',\n "secondari": [{"nome": "string", "carattere": "string", "vuole": "string", "reazione": "string"}]' : ""}}`;
+/** Agendas and threads are one story. `to`: "ai PG", "agli allenatori". */
+export const agendaThreadsRule = (to: string, such: string) => `- AGENDE E FILONI SONO UNA STORIA SOLA. In <filoni> ci sono le tappe della sessione: FATTA è già successa, "da fare" arriverà davanti ${to}. Ogni agenda serve un filone: in "filone" il suo id. Il personaggio è la causa di una tappa, il suo ostacolo, o chi ne subisce le conseguenze. Chi vive la sua vita e non tocca la trama ha «sfondo», e al massimo è uno.
+  - I suoi passi preparano la prossima tappa, la complicano o ne lasciano un segno prima. Se un passo È una tappa da fare (${such}), scrivi il suo id in "tappa": il sistema lo ferma finché la storia non ci arriva, e succede davanti ${to}. In tutti gli altri passi "tappa" resta vuota.
+  - Nessun passo fuori scena fa da solo ciò che è di una tappa, la rende impossibile o la svela prima. Nessun passo ripete o smentisce una tappa FATTA: chi c'era se ne ricorda, e il suo piano parte da lì.
+  - Due personaggi possono volere cose opposte sulla stessa tappa: è il conflitto. Non possono avere due piani che rendono vere due storie diverse.`;
 /** For the long term plan of both games. */
 export const PLAN_THREADS_RULE = `- In <filoni>, se c'è, ci sono le tappe della sessione: FATTA è successa davvero, "da fare" arriverà. Il tuo piano racconta la stessa storia. Ogni voce di "agende_png" ha in "filone" l'id di quello per cui quel personaggio si muove, o «sfondo» se vive la sua vita e non tocca la trama; ciò che fa adesso non anticipa e non consuma una tappa da fare. Anche "colpi_di_scena", "semi" e "fili_pg" hanno "filone": quale filone nutrono, o da quale ne può nascere uno nuovo; vuoto solo se riguardano un capitolo lontano. Un "orologio" legato a un filone ha lo stesso nome che ha in <filoni>. "colpi_di_scena" e "indicazioni_turno" non svelano prima una svolta di <filoni> e non la contraddicono.`;

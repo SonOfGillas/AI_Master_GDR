@@ -1,5 +1,5 @@
 import { OVER, WEIGHTS, type Prompt } from "../../prompts/index";
-import { scriptRule, stageJson, THREAD_JSON, THREADS_JSON, PLAN_THREADS_RULE, THREADS_RULE } from "../../match/threads";
+import { agendaJson, agendaThreadsRule, scriptRule, stageJson, THREAD_JSON, THREADS_JSON, PLAN_THREADS_RULE, THREADS_RULE } from "../../match/threads";
 
 // The Master of Pokérole (docs/PIANO_POKEROLE.md, chapter 7). Its own prompts: adventure and friendship, no
 // horror. The table rules are the ones Riccardo asked for, for every game: every play changes the scene, no
@@ -81,17 +81,16 @@ ${PLAN_THREADS_RULE}
 
 /** Medium term: the next scenes. Cthulhu's SESSION_PREP, for this game. */
 export const SESSION_PREP: Prompt = {
-  version: "PK_SESSION_PREP_V7",
+  version: "PK_SESSION_PREP_V8",
   text: `${TONE}
 
-COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; se il testo è troppo lungo, in <archivio> ci sono le sue sezioni scelte per questa preparazione, e in <indice_archivio> i titoli di tutte, con il loro numero; in <lungo_termine> il master plan, che le tue scene servono; in <svolte>, <episodi>, <riassunto>, <fatti>, <relazioni>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
+COMPITO: prepara la prossima sessione, come fa un buon Master la sera prima: rileggi lo scenario da dove sono i giocatori in avanti e prepara le scene da fargli vivere. In <scenario> e <testo_scenario> c'è tutta l'avventura; se il testo è troppo lungo, in <archivio> ci sono le sue sezioni scelte per questa preparazione, e in <indice_archivio> i titoli di tutte, con il loro numero; in <lungo_termine> il master plan, che le tue scene servono; in <svolte>, <episodi>, <riassunto>, <fatti>, <relazioni>, <persone> e <recenti> ciò che è davvero accaduto; in <fronti> gli orologi del mondo; in <piani_png>, se c'è, le agende di chi si muove per conto suo, con i passi già compiuti; in <preparazione_precedente> le scene di prima e dove si è arrivati; in <note_admin> le richieste di chi conduce il tavolo.
 ${LEVELS_OF_PLAN} Tu sei il medio termine.
 
 Rispondi SOLO con un oggetto JSON, in italiano:
 {"dove_siamo":"dove sono gli allenatori e che cosa sanno già",
  "obiettivo_sessione":"dove può arrivare la storia in questa sessione",
 ${THREADS_JSON}
- "agende":[{"nome":"","filone":"f1|sfondo","tappa":"t3","vuole":"","adesso":"","poi":""}],
  "scene":[{"id":"s1","titolo":"","capitolo":1,"sezioni":[12,48],
    "scopo":"a che cosa serve la scena",
    "cosa_succede":"come si apre, e che cosa accade se nessuno interviene",
@@ -113,7 +112,7 @@ ${THREADS_JSON}
 
 - "aggancio" va compilato solo se c'è <agganci_persi>. Sono cose importanti che i giocatori hanno perso, o il segno che non sanno come proseguire. Per ognuna decidi: "recupera" se senza non si capisce la storia, e "come" torna, per un'altra strada (un'altra persona, un oggetto, una conseguenza), mai ripetendo la stessa scena; "lascia" se la storia regge, e "come" è la conseguenza di averla persa. Ciò che è deciso da chi conduce il tavolo non si cambia. "evento": la cosa precisa che nei prossimi due turni succede a loro, dove sono adesso, e li mette dentro la trama senza che debbano capire da soli dove andare: tocca qualcosa a cui tengono (un loro Pokémon, il loro traguardo, qualcuno che hanno aiutato), chiede una reazione e indica una direzione chiara. Niente segreti svelati, niente scelte fatte al posto loro. La scena corrente parte da lì.
 ${THREADS_RULE}
-- "agende": da 2 a 6 persone, gruppi o creature che vogliono qualcosa e si muovono anche quando i giocatori non li vedono. "filone": quello per cui si muovono; «sfondo» se vivono la loro vita e non toccano la trama. "tappa": quella che stanno per causare, complicare o subire. "vuole": concreto, e spiega perché quella tappa succede. "adesso": che cosa fa, dove, e che segno ne resta. "poi": che cosa farà se nessuno lo ferma, senza fare da solo ciò che è di una tappa. Riprendono "agende_png" di <lungo_termine>, adattate alle tappe di adesso.
+- <piani_png>: le tappe e le scene ne tengono conto. Chi ha compiuto un passo non torna indietro, e chi ha un'ora la rispetta: se una scena si gioca dopo, trova le cose già fatte. Nessuno compare in una scena mentre la sua agenda lo mette altrove, senza un motivo. Le agende si riscrivono dopo questa preparazione, sulle tue tappe.
 - "in_scena": per ogni persona, Pokémon, oggetto importante ed evento della scena, "perche" lo metti e "coerenza", cioè che cosa nel mondo lo fa trovare lì in quel momento (che ci fa, da dove viene, che cosa l'ha causato). Se non regge, la scena non lo usa. "ruolo" è "sfondo" per ciò che dà solo atmosfera: va bene, ma resta di contorno, senza indizi e senza misteri. È solo per te.
 - Le persone che preparano un incontro con i giocatori hanno un motivo per parlare proprio con loro: scrivilo in "reazioni".
 - Da 3 a 7 scene, in ordine probabile, da dove sono gli allenatori adesso; "scena_corrente" è quella in cui si trovano. All'inizio è l'inizio dello scenario.
@@ -129,6 +128,29 @@ ${THREADS_RULE}
 - Mai esiti decisi: possibilità e inneschi. Niente numeri di gioco.
 - "rifare_lungo_termine.serve" è true solo se la storia ha preso una strada che il master plan non regge più.
 - Frasi brevi: tutto il JSON sta sotto i 5500 token.`,
+};
+
+/** Who moves on their own, with steps and hours (agendas.ts). Cthulhu's NPC_PLOT, for this game. */
+export const AGENDAS: Prompt = {
+  version: "PK_AGENDAS_V1",
+  text: `${TONE}
+
+COMPITO: controlli le persone che contano nella storia. In <scenario> e <testo_scenario> c'è l'avventura con i segreti, nel resto ciò che è successo davvero in gioco. Ognuna è un rivale, un alleato o un testimone che gioca per riuscire in ciò che vuole: non aspetta gli allenatori, agisce adesso.
+Scrivi l'agenda di chi conta in questo momento e restituisci SOLO un oggetto JSON, in italiano:
+${agendaJson("Giorno 1, ore 21:30")}
+- Da 3 a 6 persone dello scenario o nate in gioco che adesso hanno qualcosa da fare: prima chi muove il guaio, poi chi è vicino agli allenatori, poi chi è nei pasticci o cerca qualcosa. Vanno bene anche un gruppo, o un Pokémon che ha uno scopo suo. Mai gli allenatori né i loro Pokémon.
+- "nome": come in <scenario>, <persone> o <recenti>, sempre uguale da una volta all'altra.
+${agendaThreadsRule("agli allenatori", "la confessione, il cucciolo che scappa, la porta che si apre")}
+- "obiettivo": che cosa vuole ottenere, concreto, con un motivo umano: affetto, orgoglio, paura, un debito, un sogno. "crede": che cosa sa e che cosa pensa degli allenatori, anche sbagliando; nessuno sa ciò che non può sapere.
+- "dove": dove si trova adesso, coerente con <recenti>.
+- "piano": da 3 a 5 passi, in ordine, dal momento attuale della storia. Sono azioni vere che cambiano la situazione anche se gli allenatori non fanno niente: spostare qualcosa, andare da qualcuno, preparare una gara o una trappola, liberare un Pokémon, chiedere aiuto, cambiare alleato. I suoi Pokémon lo aiutano con ciò che sanno fare. "entro": il giorno e l'ora in cui il passo sarà compiuto, scritti come in <orologio>, dopo l'ora attuale e in ordine; il primo di solito entro un'ora o due: abbastanza vicino da mettere fretta, abbastanza lontano da lasciare agli allenatori il tempo di intervenire. Di notte la gente dorme, se non ha un motivo per non farlo. Rispetta appuntamenti e scadenze già detti in gioco. "traccia": che cosa ne vedranno o sentiranno gli allenatori, senza spiegare il segreto; mai vuota. Niente animali comuni: in questo mondo ci sono solo i Pokémon.
+- I piani rispondono a ciò che gli allenatori hanno fatto: chi li ha conosciuti li cerca, li evita, li aiuta, li sfida o li ferma.
+- Nessun passo decide l'esito di una lotta o di una cattura, e nessuno toglie agli allenatori l'ultimo indizio necessario: se una pista si chiude, la traccia ne apre un'altra.
+- "se_va_male": che cosa fa se gli allenatori lo intralciano. "contrasto": che cosa vuole da loro, e che cosa farebbe contro di loro o per loro. "limite": che cosa non farebbe mai.
+- "carattere": voce e modi, senza segreti: lo legge anche chi racconta.
+- I passi in <agende_precedenti> già fatti sono successi: riparti da lì. Chi è uscito dalla storia non c'è più.
+- "secondari": da 3 a 6 persone minori, non già in "agende", che gli allenatori hanno incontrato o possono incontrare presto (negozianti, bambini, pescatori, guardie, altri allenatori). Solo una mini agenda: "vuole" è un interesse suo, piccolo e concreto, che non svela la trama; "carattere" in poche parole; "reazione" dice che cosa fa di sua iniziativa se lo aiutano, e che cosa se lo pressano, lo ingannano o lo ignorano. Al massimo 25 parole per campo.
+- Frasi brevi: al massimo 30 parole per campo.`,
 };
 
 /** Which sections of a long script the preparation will read (direction.ts, `chosen`). */
@@ -149,7 +171,7 @@ Rispondi SOLO con un oggetto JSON: {"sezioni":[da 10 a 30 numeri, i più importa
 
 /** What the plan may ask for, in the words of the server. The lists are checked again when it arrives. */
 export const PLANNER: Prompt = {
-  version: "PK_PLANNER_V23",
+  version: "PK_PLANNER_V24",
   text: `${TONE}
 
 ${TABLE}
@@ -179,6 +201,12 @@ DOVE VA LA STORIA
 - <agganci>, se c'è, viene prima del resto della preparazione: i giocatori stanno perdendo il filo. Ciò che dice di far succedere succede davvero e li tocca di persona, dove sono e mentre fanno quello che fanno: qualcuno li cerca, un fatto accade davanti a loro, una conseguenza li raggiunge. Restano liberi di decidere come reagire.
 - "trama", sempre. "passo": "avanti" se in questo turno i giocatori hanno scoperto, deciso o vissuto qualcosa che li avvicina alla storia di <scenario>; "fermo" se girano a vuoto, sbagliano strada senza saperlo, non capiscono che cosa fare o fanno solo altro. "perso": se con questo turno hanno perso qualcosa di importante per la storia (una persona essenziale che se ne va senza aver parlato, un indizio essenziale che non si può più trovare, un invito ignorato), che cosa era e com'è andato perso; vuoto se era una cosa secondaria. "ripreso": l'id di <agganci> che in questo turno i giocatori hanno finalmente colto.
 - "fronti": gli id degli orologi di <fronti> che in questo turno avanzano di un passo, solo se è appena successo ciò che li fa avanzare, o se passano ore. Un turno di pochi minuti non ne fa avanzare nessuno. Chi avanza lascia un segno che si può notare. Quello legato al filone lo muove già il server con le tappe. Quasi sempre la lista è vuota.
+
+CHI HA UN SUO PIANO
+- <piani_png> sono le agende delle persone che contano: che cosa vogliono, che cosa credono, il passo ADESSO con la sua ora, quelli dopo. Prima di decidere che cosa succede chiediti per ognuna: dov'è, che cosa sta facendo in questo momento, e come cambia il suo piano dopo questa giocata? Giocano per riuscirci, non per aspettare i giocatori; e non sanno ciò che non possono sapere.
+- "agende": una voce per chi fa qualcosa del suo piano in questo turno, qui o altrove. "fa": che cosa, di preciso, diverso dall'ultima volta. "passo_compiuto": true quando il passo ADESSO è riuscito. "bloccato": perché non può più riuscirci, se i giocatori o i fatti glielo impediscono. Chi è qui lo fa nei "fatti", davanti a loro, che possono sempre rispondere. Chi è altrove resta segreto: i giocatori ne vedono solo la "traccia", quando possono vederla o sentirla, senza sapere chi e perché. Lascia sempre una pista per raggiungerlo.
+- Quando arriva l'ora di un passo, il server lo dà per compiuto: è successo davvero, e chi arriva tardi trova le cose già fatte. Un passo segnato come TAPPA invece aspetta <copione>: fuori scena chi lo ha si prepara, e basta.
+- Chi ha solo "Con gli allenatori" è una persona minore: quando i giocatori hanno a che fare con lei reagisce così, e chiede, si offende, si offre o se ne va di testa sua.
 
 IL COPIONE
 - <archivio>, se c'è, sono pagine del testo dell'avventura pescate per questo momento: persone, luoghi, fatti, Pokémon. Quando parlano di chi è presente, del posto o di ciò che i giocatori toccano, vengono prima della tua fantasia: usa i loro nomi, il modo di parlare, gli indizi, le scelte e le conseguenze scritte. Ignora le pagine che non c'entrano con adesso.
@@ -283,6 +311,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
  "esiti":[{"chi":"","conseguenza":"solo se in <azione> ci sono tiri fatti"}],
  "attivita_lunga":[{"chi":"","cosa":"","minuti":120,"dove":""}],
  ${stageJson("persona|pokemon|oggetto|evento", "ai giocatori")},
+ "agende":[{"chi":"nome come in <piani_png>","fa":"","passo_compiuto":false,"bloccato":""}],
  "fatti":["che cosa succede, in ordine: 2-5 appunti asciutti, non prosa. Solo il centro e ciò che ottengono le giocate; solo ciò che è nuovo: niente atmosfera, niente paragoni, non ridire la giocata. Comprese le poche battute degli altri tra «», mai degli allenatori"],
  "pokemon":[{"nome":"","gesto":"che cosa fa uno dei Pokémon della squadra, che farebbe solo lui e che cambia qualcosa: di solito uno solo, o nessuno"}],
  "mosse":[{"chi":"allenatore, o altra persona","pokemon":"","mossa":"","su":"","esito":"riesce|fallisce|finisce","effetto":"","resta":false}],
@@ -324,7 +353,7 @@ Rispondi SOLO con un oggetto JSON (i campi vuoti si possono omettere):
 
 /** Sees only what may be told: never the scenario, the plan or the prepared scenes. */
 export const NARRATOR: Prompt = {
-  version: "PK_NARRATOR_V11",
+  version: "PK_NARRATOR_V12",
   text: `${TONE}
 
 ${TABLE}
@@ -346,7 +375,7 @@ COME
 - Apri su ciò che è appena cambiato: una voce, un gesto, un rumore. Non sul tempo che fa e non su ciò che ha fatto il giocatore.
 - "Il centro" del piano è dove guarda chi ascolta: dagli lo spazio e sbriga il resto in poche parole. Un momento tenero si prende il suo silenzio, uno buffo ha i tempi giusti, uno teso ha frasi corte.
 - I Pokémon si riconoscono: da come si muovono, dal verso, da che cosa fanno del loro corpo (la fiamma che si abbassa, le foglie che si chiudono). Quello che provano si capisce dal gesto, non lo spieghi tu.
-- Chi parla ha la sua voce: parole, ritmo, fissazioni. Chi rivolge la parola ai giocatori ha un motivo, scritto nel piano, che si capisce dalla sua prima frase. Ogni battuta tra «» dice chiaramente di chi è. <voci> dice com'è e come parla chi è famoso in questo mondo.
+- Chi parla ha la sua voce: parole, ritmo, fissazioni. Chi rivolge la parola ai giocatori ha un motivo, scritto nel piano, che si capisce dalla sua prima frase. Ogni battuta tra «» dice chiaramente di chi è. <voci> dice com'è e come parla chi conta nella storia o è famoso in questo mondo; il motivo nascosto di ciò che fa non lo spieghi.
 - Al massimo un paragone in tutto il racconto. Niente frasi pronte: «come se niente fosse», «per un istante», «senza dire niente», mascelle strette, occhi stretti, sguardi che si posano, silenzi che cadono.
 - Niente titoli, niente nome del luogo in testa ai paragrafi, niente ora esatta: la mostra il gioco.
 - L'ULTIMO CAPOVERSO È L'INVITO A GIOCARE del piano, con parole tue: una o due frasi, la cosa che aspetta una risposta e la domanda. La domanda la fai tu ai giocatori, chiamando i loro personaggi per nome, non la fa un personaggio. Non è un riassunto di chi c'è e che cosa vuole. Dopo non c'è altro. Mai elenchi di possibilità, mai segreti o consigli.

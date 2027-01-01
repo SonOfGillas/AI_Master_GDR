@@ -20,6 +20,9 @@ import { addMinutes, parseTime, sameAge, sayTime } from "./clock";
 import { coverage, told, type Told } from "./repeats";
 import { agendaThread, beatOf, type Mover, type Weave } from "./threads";
 
+/** What of a turn's plan the agendas look at. */
+export type Acts = Pick<TurnPlan, "iniziative" | "fuori_scena" | "png">;
+
 export const NPC_PLAN_PREFIX = "piani_png.";
 
 const T = (max: number) => z.preprocess((v) => (v === null || v === undefined ? "" : typeof v === "string" ? v.trim() : JSON.stringify(v)), z.string().transform((x) => (x.length > max ? `${x.slice(0, max - 1).trimEnd()}…` : x)));
@@ -85,6 +88,15 @@ export const isIdle = (what: string) => {
   return !w || (IDLE.test(w) && !DOES.test(w));
 };
 
+/** "Offrire da bere ai pescatori" and "offre un bicchiere a un pescatore": the words by how they begin. `least`: how many of the step's. */
+const sameDeed = (step: string, deed: string, least: number) => {
+  const begin = (s: string) => new Set((plain(s).match(/[a-z]{4,}/g) ?? []).filter((w) => !COMMON.has(w)).map((w) => w.slice(0, 4)));
+  const [want, has] = [begin(step), begin(deed)];
+  const hit = [...want].filter((w) => has.has(w)).length;
+  return hit >= 2 && hit / want.size >= least;
+};
+const COMMON = new Set(["della", "dello", "delle", "degli", "dalla", "dallo", "dalle", "alla", "allo", "alle", "agli", "nella", "nello", "nelle", "sulla", "sullo", "sulle", "prima", "dopo", "verso", "senza", "come", "dove", "quando", "anche", "ancora", "tutti", "tutto", "loro", "sono", "questo", "quello", "altro", "altri"]);
+
 const plansOf = (world: Record<string, unknown>) => Object.entries(world).filter(([k, v]) => k.startsWith(NPC_PLAN_PREFIX) && v && typeof v === "object") as [string, NpcPlan][];
 const stepNow = (p: NpcPlan) => p.agenda?.piano.find((x) => !x.fatto);
 /** The beat the step under way would bring about, still to come: it happens when the story calls it, never off stage. */
@@ -101,7 +113,7 @@ export const agendaMovers = (world: Record<string, unknown>, weave: Weave): Move
     return [{ name: p.nome, thread: p.agenda.filone ?? "", ...(ties[0] ? { beat: ties[0].beat.id } : {}) }];
   });
 /** A character has just finished, before the players' eyes, the step that is a beat: the beat has happened too. */
-export function beatActed(plan: TurnPlan, world: Record<string, unknown>, weave: Weave, called: (said: string) => string = (said) => said): { id: string; filone: string; fatto: string; stimolo: string } | null {
+export function beatActed(plan: Pick<Acts, "iniziative">, world: Record<string, unknown>, weave: Weave, called: (said: string) => string = (said) => said): { id: string; filone: string; fatto: string; stimolo: string } | null {
   for (const i of plan.iniziative) {
     const p = i.passo_compiuto ? agendaOf(plansOf(world), called(i.chi))?.[1] : undefined;
     const b = p && p.tipo === "trama" ? beatNow(p, weave) : null;
@@ -115,7 +127,8 @@ export function beatActed(plan: TurnPlan, world: Record<string, unknown>, weave:
  * then the plot's characters, on stage or not. `short`: fights and chases, only who may matter there. Who has no
  * agenda of steps is read only when on stage (`present`) or talked about (`named`), not at every turn.
  */
-export function renderNpcPlans(world: Record<string, unknown>, party: string[], turn: number, o: { short?: boolean; present?: string[]; named?: string[]; weave?: Weave } = {}): string {
+export function renderNpcPlans(world: Record<string, unknown>, party: string[], turn: number, o: { short?: boolean; present?: string[]; named?: string[]; weave?: Weave; /** How an hour is written in this world. */ say?: (time: string) => string } = {}): string {
+  const say = o.say ?? sayTime;
   const plans = plansOf(world).map(([, v]) => v);
   const line = (p: NpcPlan, mine: boolean) => {
     const a = p.agenda;
@@ -129,8 +142,8 @@ export function renderNpcPlans(world: Record<string, unknown>, party: string[], 
       a?.carattere && !o.short ? ` Carattere: ${a.carattere}` : "",
       a?.crede && !o.short ? ` Crede: ${a.crede}` : "",
       a?.dove && !mine ? ` Dov'è: ${a.dove.replace(/[.\s]+$/, "")}.` : "",
-      step ? ` ADESSO: ${step.passo}${step.come ? ` (${step.come})` : ""}${mine ? "" : `${step.entro ? `, finisce ${sayTime(step.entro)}` : ""}${step.traccia ? `; traccia che lascia: ${step.traccia}` : ""}`}.${beat ? ` È LA TAPPA [${beat.id}]: succede davanti ai PG quando la chiama <copione>, non prima e non fuori scena.` : ""}` : p.prossimo ? ` Prossimo passo: ${p.prossimo}.` : "",
-      later.length && !o.short ? ` Poi: ${later.map((x) => `${x.passo}${!mine && x.entro ? ` (entro ${sayTime(x.entro)})` : ""}`).join(" → ")}.` : "",
+      step ? ` ADESSO: ${step.passo}${step.come ? ` (${step.come})` : ""}${mine ? "" : `${step.entro ? `, finisce ${say(step.entro)}` : ""}${step.traccia ? `; traccia che lascia: ${step.traccia}` : ""}`}.${beat ? ` È LA TAPPA [${beat.id}]: succede davanti ai PG quando la chiama <copione>, non prima e non fuori scena.` : ""}` : p.prossimo ? ` Prossimo passo: ${p.prossimo}.` : "",
+      later.length && !o.short ? ` Poi: ${later.map((x) => `${x.passo}${!mine && x.entro ? ` (entro ${say(x.entro)})` : ""}`).join(" → ")}.` : "",
       a?.se_va_male ? ` Se va male: ${a.se_va_male}` : "",
       a?.contrasto ? ` ${mine ? "Contro i PG" : "Verso i PG"}: ${a.contrasto}` : "",
       p.mini?.carattere && !o.short ? ` Carattere: ${p.mini.carattere}` : "",
@@ -159,22 +172,35 @@ export const renderCharacters = (world: Record<string, unknown>, names: string[]
  * The world keys to write after a turn: null = forgotten. `now`: the time of the story after the turn; a plot
  * character out of the scene (`present`) has ended by then the steps whose time is over, planner or not.
  */
-export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, outcomes: CheckOutcomes, party: string[], turn: number, o: { now?: string; present?: string[]; called?: (said: string) => string; weave?: Weave; stage?: { nome: string; thread?: string }[] } = {}): Record<string, NpcPlan | null> {
+export function nextNpcPlans(world: Record<string, unknown>, plan: Acts, outcomes: CheckOutcomes, party: string[], turn: number, o: { now?: string; present?: string[]; called?: (said: string) => string; weave?: Weave; stage?: { nome: string; thread?: string }[] } = {}): Record<string, NpcPlan | null> {
   // Whoever is meant, by the name their agenda is under.
   const called = o.called ?? ((said: string) => said);
   const out: Record<string, NpcPlan | null> = {};
   const known = plansOf(world);
+  /** Of the steps ahead, the one this deed is, when it is not the one under way: those before it are behind. Never past a beat. */
+  const jumpTo = (p: NpcPlan, fa: string) => {
+    if (p.tipo !== "trama" || !p.agenda) return 0;
+    const left = p.agenda.piano.filter((x) => !x.fatto);
+    for (let i = 0; i < left.length; i++) {
+      if (sameDeed(left[i]!.passo, fa, i ? 0.6 : 0.3)) return i;
+      const b = o.weave ? beatOf(left[i]!, p.agenda.filone, o.weave) : null;
+      if (b && !b.done) return 0;
+    }
+    return 0;
+  };
   const done = (p: NpcPlan): NpcPlan => {
     const i = p.agenda?.piano.findIndex((x) => !x.fatto) ?? -1;
     return i < 0 ? p : { ...p, agenda: { ...p.agenda!, piano: p.agenda!.piano.map((x, k) => (k === i ? { ...x, fatto: true } : x)) } };
   };
   /**
    * A plot character's step is over when what it does is that step, not because the plan says so (1/1/2027: four steps of
-   * a brigadier "done" in four turns in which he went on writing the same telegram). Off stage, never a beat.
+   * a brigadier "done" in four turns in which he went on writing the same telegram). Off stage, never a beat. Once its
+   * hour has come the plan's word is enough, unless it is a beat: the same thing may be said in other words.
    */
   const finished = (p: NpcPlan, fa: string, away: boolean) => {
     const step = stepNow(p);
-    return p.tipo !== "trama" || !step || (coverage(step.passo, told([fa])) >= 0.3 && !(away && beatNow(p, o.weave)));
+    const due = !!step?.entro && !!o.now && step.entro <= o.now;
+    return p.tipo !== "trama" || !step || (due && !beatNow(p, o.weave)) || ((coverage(step.passo, told([fa])) >= 0.3 || sameDeed(step.passo, fa, 0.3)) && !(away && beatNow(p, o.weave)));
   };
   const act = (chi: string, x: { vuole?: string; fa: string; prossimo?: string; compiuto: boolean; blocco?: string; failed?: boolean; away?: boolean }) => {
     const name = party.find((n) => n === chi) ?? party.find((n) => samePerson(n, chi)) ?? chi;
@@ -186,7 +212,12 @@ export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, out
       fatto: x.fa && coverage(x.fa, told(old?.fatto.slice(-1) ?? [])) < 0.85 ? [...(old?.fatto ?? []), `${x.fa}${x.failed ? " (non riuscito)" : ""}`].slice(-3) : old?.fatto ?? [], turno: turn,
       ...(x.blocco ? { blocco: x.blocco } : {}),
     };
-    out[key] = x.compiuto && !x.failed && !x.blocco && finished(next, x.fa, !!x.away) ? done(next) : next;
+    let at = next;
+    if (x.compiuto && !x.failed && !x.blocco) {
+      for (let n = jumpTo(next, x.fa); n > 0; n--) at = done(at);
+      if (finished(at, x.fa, !!x.away)) at = done(at);
+    }
+    out[key] = at;
   };
   for (const i of plan.iniziative) act(called(i.chi), { vuole: i.vuole, fa: i.fa, prossimo: i.prossimo_passo, compiuto: i.passo_compiuto, failed: !!i.prova && outcomes[i.prova] === false });
   for (const f of plan.fuori_scena) if (!party.some((n) => samePerson(n, f.chi))) act(called(f.chi), { fa: f.fa, compiuto: f.passo_compiuto, blocco: f.bloccato, away: true });
@@ -220,6 +251,13 @@ export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, out
   }
   return out;
 }
+
+/** The agendas as the admin's pages show them. */
+export const agendasView = (world: Record<string, unknown>, say: (time: string) => string = sayTime) =>
+  plansOf(world).flatMap(([, p]) => (p.agenda ? [{
+    name: p.nome, party: p.tipo === "party", thread: p.agenda.filone, wants: p.agenda.obiettivo, believes: p.agenda.crede, where: p.agenda.dove, limit: p.agenda.limite, blocked: p.blocco ?? "", did: p.fatto,
+    steps: p.agenda.piano.map((x) => ({ what: x.passo, by: x.entro ? say(x.entro) : "", trace: x.traccia, beat: x.tappa, done: x.fatto })),
+  }] : []));
 
 // ======================= the agendas =======================
 

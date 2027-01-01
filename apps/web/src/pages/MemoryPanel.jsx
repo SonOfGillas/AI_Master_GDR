@@ -158,6 +158,43 @@ export function Threads({ threads }) {
   );
 }
 
+/** Who has a plan of their own: the steps done, the one under way, and the hour of each. The same in both games. */
+export function Agendas({ agendas, threads, error }) {
+  if (!agendas?.length && !error) return null;
+  const serves = (id) => threads?.list.find((t) => t.id === id)?.name;
+  return (
+    <section className="hooks" aria-label="Le agende dei personaggi">
+      <h4>Le agende dei personaggi</h4>
+      <p className="muted">Fuori scena un passo si compie da solo quando arriva la sua ora. Quelli che sono una tappa della storia aspettano i giocatori.</p>
+      {error && <p className="danger-text">Ultimo aggiornamento non riuscito: {error}</p>}
+      {(agendas ?? []).map((a) => {
+        const now = a.steps.findIndex((x) => !x.done);
+        return (
+          <details key={a.name} className="pk-log">
+            <summary>{a.name}{a.party ? " (del party)" : ""}: {a.wants}</summary>
+            <p className="muted">
+              {serves(a.thread) ? `Si muove per «${serves(a.thread)}». ` : a.party ? "" : "Vive la sua vita, fuori dai filoni. "}
+              {a.where && `Si trova: ${a.where}. `}{a.believes && `Crede: ${a.believes}`}
+            </p>
+            {a.blocked && <p className="danger-text">Bloccato: {a.blocked}</p>}
+            <ol>
+              {a.steps.map((x, i) => (
+                <li key={i}>
+                  <p>
+                    {x.what}{x.by && `, entro ${x.by}`}{" "}
+                    {(x.done || i === now || x.beat) && <span className={`tag ${x.done ? "ok" : i === now ? "warn" : ""}`}>{[x.done ? "fatto" : i === now ? "adesso" : "", x.beat && "tappa della storia"].filter(Boolean).join(", ")}</span>}
+                  </p>
+                  {x.trace && <p className="muted">Traccia: {x.trace}</p>}
+                </li>
+              ))}
+            </ol>
+          </details>
+        );
+      })}
+    </section>
+  );
+}
+
 /**
  * Session preparation (Riccardo, 20/12/2026): the scenes the Master planned before the session, the one
  * the party is in, and "Prepara la sessione" with notes. Rare and wide: it reads the scenario ahead.
@@ -194,6 +231,7 @@ export function SessionPrep({ mem, fail, refreshKey }) {
       {v.pending && <p className="prep-pending"><span className="dots"><i /><i /><i /></span> Il Master sta preparando la sessione ({TRIGGER_IT[v.pending] ?? v.pending})…</p>}
       {/* In Pokérole the page has its own lists, from the story. */}
       <Threads threads={v.threads} />
+      <Agendas agendas={v.agendas} threads={v.threads} />
       <Hooks drift={v.drift} onDecide={(id, decision, how) => mem.decideHook(id, decision, how).then(setV, fail)} />
       {v.error && !v.pending && <p className="danger-text">Ultima preparazione non riuscita: {v.error}</p>}
       {p ? (

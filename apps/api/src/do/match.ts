@@ -54,7 +54,7 @@ import { adrift, afterTurn, decide, hooksForPrep, hooksForTurn, NO_DRIFT, rescue
 import { askText, busyText, readAnswer, sayLong, stillBusyText, toAsk, type Busy, type Commitment, type LongAsk } from "../match/busy";
 import { addMinutes, advance, CLOCK_KEY, minutesBetween, readClock, renderClock, renderSpan, sayPassed, sayTime, takeTimeLine, timeOf } from "../match/clock";
 import { Intro, startText, type IntroAct, type IntroHost, type Sources } from "../match/intro";
-import { AGENDA, agendaMovers, agendasDue, agendasToWorld, beatActed, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, leaks, type AgendaKind, type NpcPlan } from "../match/npcs";
+import { AGENDA, agendasView, agendaMovers, agendasDue, agendasToWorld, beatActed, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, leaks, type AgendaKind, type NpcPlan } from "../match/npcs";
 import { addForgotten, askAgain, inOrder, ownerOf, untold } from "../match/ladder";
 import { filePosition, positionIn, positionKey } from "../match/whereabouts";
 import { backgroundOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../match/onstage";
@@ -1869,6 +1869,7 @@ export class MatchDO extends DurableObject<Env> {
         // Nobody at the table waits for these: the turns go on meanwhile.
         pk_plan: (_p, _job, slice) => this.jobs.alongside(this.story.director.runPlan(), PK_LIVE, slice),
         pk_prep: (p, _job, slice) => this.jobs.alongside(this.story.director.runPrep(p.trigger as PrepTrigger), PK_LIVE, slice),
+        pk_agendas: (_p, _job, slice) => this.jobs.alongside(this.story.director.runAgendas(), PK_LIVE, slice),
         pk_summary: (_p, _job, slice) => this.jobs.alongside(this.story.summarize(), PK_LIVE, slice),
         pk_embed: (_p, _job, slice) => this.jobs.alongside(this.story.director.embed(), PK_LIVE, slice),
         pk_goals: (_p, _job, slice) => this.jobs.alongside(this.story.proposeGoals(), PK_LIVE, slice),
@@ -5994,6 +5995,7 @@ export class MatchDO extends DurableObject<Env> {
       error: getMeta(this.sql, "prep_error"),
       drift: this.game() === "pokerole3" ? null : ((d) => (d ? { hooks: d.hooks, still: d.still, push: d.push?.what ?? null } : null))(loadWorld(this.sql)[DRIFT_KEY] as Drift | undefined),
       threads: this.threadsInfo(),
+      agendas: this.game() === "pokerole3" ? null : agendasView(loadWorld(this.sql)),
       off_plan: this.game() === "pokerole3" ? this.story.director.offPlan() : Number(loadWorld(this.sql)["scena.fuori_piano"] ?? 0),
       markdown: pn ? prepMarkdown(pn.prep, pn.row) : "",
     };

@@ -59,6 +59,8 @@ export const PlanSchema = z.object({
   tappa: StepSchema,
   /** How the answer gives the word back. */
   guida: GuideSchema,
+  /** What those with an agenda do in this turn, before the trainers or away (agendas.ts). */
+  agende: List(z.object({ chi: Text(60), fa: Text(250), passo_compiuto: Bool, bloccato: S(200).catch("").default("") }), 6),
   fatti: List(Text(500), 8),
   pokemon: List(z.object({ nome: Text(60), gesto: Text(240) }), 2),
   dettagli: List(Text(240), 5),

@@ -4,17 +4,19 @@ import { z } from "zod";
 
 import { block, render } from "../../context/budget";
 import { currentScene, prepMarkdown, PrepSchema, renderPrepForTurn, type Prep, type PrepRow, type PrepTrigger, type Scene } from "../../match/prep";
-import { LlmError } from "../../llm/client";
+import { extractJson, LlmError, repairTruncatedJson } from "../../llm/client";
 import { clockMost, clocksMoved, moversOf, paceForTelling, rewoven, spun, THREAD_TASK, threadsForPrep, threadsNow, tiedMovers, tiedRefs, woven, type Mover, type Step, type Thread, type Woven } from "../../match/threads";
 import { forTheLongTerm, threadOfText } from "../../match/links";
 import { adrift, hooksForPrep, hooksForTurn, rescued, RESCUE_GAP, RESCUE_TASK, type Drift } from "../../match/hooks";
 import { applyLocks, FRONT_PREFIX, frontsFromPlan, MasterPlanSchema, planMarkdown, renderFronts, renderLongTermForTurn, type Front, type LockedPlan, type PlanRow, type PlanTrigger } from "../../match/turn";
 import type { Purpose } from "../../match/stakes";
 import { estimateTokens } from "../../text/normalize";
+import { AGENDA, agendaMovers, agendasDue, agendasToWorld } from "../../match/npcs";
+import { agendasText, changed, sayStamp, stamp, withDeadlines, type Agendas } from "./agendas";
 import { Archive, secretsIn, type Card, type Embed, type Wanted } from "./archive";
 import { askJson, firstLines, lastLines, type Llm } from "./calls";
 import { ResearchSchema, ScenarioSchema, type Plan, type Scenario } from "./plan";
-import { MASTER_PLAN, RESEARCH, SCENARIO, SESSION_PREP } from "./prompts";
+import { AGENDAS, MASTER_PLAN, RESEARCH, SCENARIO, SESSION_PREP } from "./prompts";
 
 // Where the story goes (Riccardo, 23/12/2026: "chiamate strutturate come per Call of Cthulhu, con la preparazione
 // della sessione e il master_plan su tutto lo scenario"). Three levels above the single turn:
@@ -35,8 +37,10 @@ export const WIDE = {
   scenario: 13_000, episodes: 30_000, summary: 1_100, turning: 2_500, facts: 6_000, relations: 5_000, people: 5_000, trainers: 5_000, recent: 12_000, previousPlan: 6_000, longTerm: 6_000, prep: 5_000,
 } as const;
 /** What a turn gets of all this. */
-export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, hooks: 600, prep: 4_000, archive: 6_000 } as const;
+export const TURN = { scenario: 1_800, longTerm: 1_200, fronts: 900, hooks: 600, prep: 4_000, archive: 6_000, agendas: 2_600 } as const;
 export const WIDE_OUT = { scenario: 20_000, plan: 24_000, prep: 64_000, research: 700 } as const;
+/** What who writes the agendas reads (agendas.ts): less than the wide calls, and more often. */
+const MOVERS = { scenario: 9_000, pages: 16_000, turning: 1_500, facts: 3_500, chapters: 2_500, relations: 1_500, people: 2_000, longTerm: 2_500, recent: 5_000, previous: 3_500 } as const;
 /** Characters of a scenario the admin brings along: all of it fits in `WIDE.whole`. */
 export const SCRIPT_MAX = 1_000_000;
 
@@ -76,6 +80,11 @@ export interface Desk {
   errands(): string[];
   /** Who and what is on stage, and the thread each serves. */
   stage(): Purpose[];
+  /** Who has a plan of their own (agendas.ts), and the hour everybody has reached; null: the story has not begun. */
+  agendas(next?: Agendas): Agendas;
+  clock(): number | null;
+  /** The name somebody goes by. */
+  called(said: string): string;
   /** To search the script by meaning too; null: by words alone. */
   embedder: Embed | null;
 }
@@ -149,7 +158,7 @@ export class Director {
 
   /** A new story: whatever was planned for another one goes. */
   begin(script: string) {
-    for (const k of ["pk_scenario", "plan_trigger", "plan_deviation", "prep_pending", "prep_error", "prep_notes", "prep_off_plan_runs", "plan_error"]) this.setMeta(k, null);
+    for (const k of ["pk_scenario", "plan_trigger", "plan_deviation", "prep_pending", "prep_error", "prep_notes", "prep_off_plan_runs", "plan_error", "agendas_tried", "agendas_beats", "agendas_error"]) this.setMeta(k, null);
     this.setMeta("pk_script", script || null);
     this.archive.forget();
     this.filed();
@@ -275,6 +284,7 @@ export class Director {
       block("fronti", renderFronts(this.d.fronts())),
       block("agganci_persi", hooksForPrep(this.d.drift(), (x) => threadOfText(x, this.threads())).join("\n")),
       block("filoni", threadsForPrep(this.threads(), this.d.woven(), this.d.stage()).join("\n")),
+      block("piani_png", firstLines(agendasText(this.d.agendas(), this.lastDone(), { weave: this.weave() }).split("\n"), MOVERS.previous)),
       block("missioni", this.d.errands().join("\n")),
       block("dove_sono", this.d.place()),
       block("recenti", lastLines(this.d.recent(), WIDE.recent)),
@@ -416,6 +426,8 @@ export class Director {
     } finally {
       this.setMeta("prep_pending", null);
     }
+    // On the beats just written.
+    this.queueAgendas();
     // Off the prepared scenes twice in a row, or told so: the long term thinks again. Never after its own preparation.
     const runs = trigger === "fuori_piano" ? Number(this.meta("prep_off_plan_runs") ?? 0) + 1 : 0;
     this.setMeta("prep_off_plan_runs", String(runs));
@@ -458,6 +470,10 @@ export class Director {
   upkeep(moved: ReturnType<Director["apply"]>, silence: number) {
     const plan = this.planRow();
     if (!plan) return;
+    this.queue(moved, silence, plan);
+    this.queueAgendas();
+  }
+  private queue(moved: ReturnType<Director["apply"]>, silence: number, plan: PlanRow) {
     if (moved.completed) this.queuePlan("front");
     else if (moved.chapter) this.queuePlan("chapter");
     else if (moved.turned === "climax" || (moved.turned && this.turnsSince(plan.based_on_turn) >= PREP_MIN)) this.queuePlan("twist");
@@ -479,14 +495,92 @@ export class Director {
     else if (this.turnsSince(pn.row.based_on_turn) >= PREP_EVERY) this.queuePrep("periodico");
   }
 
-  /** Who has an agenda, and the thread each serves. */
+  /** Who has an agenda, and the thread each serves. A story of before: the few words its preparation had for them. */
   movers(): Mover[] {
-    return moversOf(this.prepNow()?.prep.agende);
+    const now = agendaMovers(this.d.agendas(), this.weave());
+    return now.length ? now : moversOf(this.prepNow()?.prep.agende);
+  }
+
+  // ---------- the agendas (agendas.ts) ----------
+
+  weave = () => ({ threads: this.threads(), w: this.d.woven() });
+  private beats = () => (this.prepNow()?.prep.filoni ?? []).flatMap((t) => t.tappe.map((b) => `${t.id}${b.id} ${b.cosa.slice(0, 50)}`));
+  /** They serve the threads: without, or while new ones are being written, they wait. */
+  private agendasDue(): boolean {
+    const beats = this.beats();
+    if (!beats.length || this.d.clock() === null) return false;
+    // New threads are on their way: but at a fast table there is always something on its way.
+    const written = Math.max(0, ...Object.values(this.d.agendas()).map((p) => p.agenda?.turno ?? 0));
+    if ((this.meta("prep_pending") || this.meta("plan_trigger")) && this.lastDone() - written < AGENDA.every + AGENDA.retry) return false;
+    const seen = new Set(JSON.parse(this.meta("agendas_beats") ?? "[]") as string[]);
+    const tried = this.meta("agendas_tried");
+    return agendasDue(this.d.agendas(), [], this.lastDone(), true, tried === null ? {} : { trama: Number(tried) }, beats.some((b) => !seen.has(b))).length > 0;
+  }
+  queueAgendas() {
+    if (this.agendasDue()) this.d.enqueue("pk_agendas", {});
+  }
+  /** In the background. When it fails the agendas of before stay, and some turns later it is tried again. */
+  async runAgendas(): Promise<void> {
+    if (!this.agendasDue()) return;
+    const turn = this.lastDone();
+    this.setMeta("agendas_tried", String(turn));
+    try {
+      const beats = this.beats();
+      const text = await this.d.llm("pk_agendas", AGENDAS.version, AGENDAS.text, await this.agendaContext(turn), { maxTokens: AGENDA.maxTokens, temperature: AGENDA.temperature, json: true, turnId: null });
+      let raw: unknown;
+      try {
+        raw = extractJson(text);
+      } catch {
+        raw = repairTruncatedJson(text);
+      }
+      this.d.tx(() => {
+        // Undone in the meantime, or told again: they know what has not happened.
+        if (!this.stillThere(turn, null)) return;
+        const at = stamp(this.d.clock() ?? 0), all = this.d.agendas();
+        const next = agendasToWorld(withDeadlines(raw, at), "trama", all, [], turn, at, this.d.called, this.weave());
+        if (!Object.values(next).some((p) => p?.agenda)) throw new Error("nessuna agenda leggibile");
+        this.d.agendas(changed(all, next));
+        this.setMeta("agendas_beats", JSON.stringify(beats));
+        this.setMeta("agendas_error", null);
+      });
+    } catch (err) {
+      this.setMeta("agendas_error", String(err instanceof Error ? err.message : err).slice(0, 400));
+    }
+  }
+  private async agendaContext(turn: number): Promise<string> {
+    const plan = this.planRow();
+    const m = wholePast(this.sql, { turning: MOVERS.turning, facts: MOVERS.facts, most: 80, chapters: MOVERS.chapters, relations: MOVERS.relations });
+    const script = this.filed() ? this.script() : "";
+    const whole = !!script && estimateTokens(script) + script.split("\n").length <= AGENDA.scenario;
+    // Of a longer one, the pages about who may move.
+    const who = [...(this.prepNow()?.scene.png.map((p) => p.nome) ?? []), ...this.movers().map((x) => x.name), ...(this.scenario()?.persone.map((p) => p.nome) ?? [])];
+    return render([
+      block("scenario", firstLines(renderScenario(this.scenario()!), MOVERS.scenario)),
+      block("testo_scenario", whole ? script : ""),
+      block("archivio", script && !whole ? await this.archive.read([...new Set(who.slice(0, 12).flatMap((n) => this.archive.titled(n, 2)))], [], MOVERS.pages) : ""),
+      block("indicazioni", this.d.notes()),
+      block("allenatori", (await this.d.trainers()).names.join(", ")),
+      block("riassunto", firstLines(m.synopsis.split("\n"), WIDE.summary)),
+      block("episodi", m.chapters),
+      block("svolte", m.turning),
+      block("fatti", m.facts),
+      block("persone", lastLines(Object.entries(this.d.people()).map(([n, c]) => `- ${n}: ${c}`), MOVERS.people)),
+      block("relazioni", m.relations),
+      block("fronti", renderFronts(this.d.fronts())),
+      block("lungo_termine", plan ? firstLines(planMarkdown(JSON.parse(plan.plan_json) as Record<string, unknown>, null, plan).split("\n"), MOVERS.longTerm) : ""),
+      block("filoni", threadsForPrep(this.threads(), this.d.woven(), this.d.stage()).join("\n")),
+      block("missioni", this.d.errands().join("\n")),
+      block("agende_precedenti", firstLines(agendasText(this.d.agendas(), turn, { weave: this.weave() }).split("\n"), MOVERS.previous)),
+      block("dove_sono", this.d.place()),
+      block("recenti", lastLines(this.d.recent(), MOVERS.recent)),
+      block("orologio", `Adesso: ${sayStamp(stamp(this.d.clock() ?? 0))}.`),
+    ]);
   }
 
   // ---------- what a turn gets ----------
 
-  forTurn(names: string[]) {
+  /** `named`: what is being said and done now, for who is only talked about. */
+  forTurn(names: string[], named: string[] = []) {
     const s = this.scenario();
     const plan = this.plan();
     const pn = this.prepNow();
@@ -495,6 +589,7 @@ export class Director {
       block("lungo_termine", plan ? firstLines(renderLongTermForTurn(plan, names, this.movers().map((m) => m.name)).split("\n"), TURN.longTerm) : ""),
       block("fronti", firstLines(renderFronts(this.d.fronts()).split("\n"), TURN.fronts)),
       block("preparazione", pn ? firstLines(renderPrepForTurn(pn.prep, pn.scene, { wide: true, woven: this.d.woven() }).split("\n"), TURN.prep) : ""),
+      block("piani_png", firstLines(agendasText(this.d.agendas(), this.lastDone(), { present: names, named, weave: this.weave() }).split("\n"), TURN.agendas)),
       block("agganci", firstLines(hooksForTurn(this.d.drift(), (x) => threadOfText(x, this.threads())), TURN.hooks)),
     ];
   }
@@ -541,6 +636,7 @@ export class Director {
     this.syncFronts();
   }
   planError = () => this.meta("plan_error");
+  agendasError = () => this.meta("agendas_error");
 }
 
 /** An answer cut short by its limit is repaired as JSON, and would leave the adventure without its end. */

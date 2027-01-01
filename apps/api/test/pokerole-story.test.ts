@@ -79,7 +79,7 @@ async function game(more: Record<string, { id: string }[]> = {}) {
 }
 const body = (over = {}) => ({ trainer: ada(), pokemon: brumotto(), purchases: [{ item: "spruzzo", qty: 2 }, { item: "sfera", qty: 2 }, { item: "corda", qty: 1 }], ...over });
 
-type Role = "try" | "moment" | "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals" | "research" | "intro" | "intro_sheet" | "intro_read" | "intro_check";
+type Role = "agendas" | "try" | "moment" | "scenario" | "plan" | "prep" | "planner" | "narrator" | "battle" | "evolution" | "summary" | "oog" | "road" | "god" | "goals" | "research" | "intro" | "intro_sheet" | "intro_read" | "intro_check";
 interface Asked { role: Role; system: string; user: string }
 const SCENARIO = {
   titolo: "La nebbia di Punta Nera", premessa: "Qualcuno spegne i fari.", verita: "SEGRETO-VERITA", inizio: { luogo: "Molo di Punta Nera", momento: "mattina", situazione: "Il faro è spento.", gancio: "Ada ne è la guardiana." },
@@ -121,10 +121,11 @@ function model(answers: Partial<Record<Role, (a: Asked) => unknown>> = {}) {
   const asked: Asked[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const [system, user] = (JSON.parse(String(init?.body)).messages as { content: string }[]).map((m) => m.content) as [string, string];
-    const role: Role = system.includes("tenta qualcosa che non è una mossa") ? "try" : system.includes("Dai voce a chi lotta contro") ? "moment" : system.includes("a tu per tu con un giocatore") ? "intro" : system.includes("dietro le quinte") ? (user.includes("SCRIVI LA SCHEDA") ? "intro_sheet" : user.includes("CONTROLLA LA SCHEDA") ? "intro_read" : "intro_check") : system.includes("strumento di correzione") ? "god" : system.includes("Sei l'archivista del Master") ? "research" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
+    const role: Role = system.includes("controlli le persone che contano nella storia") ? "agendas" : system.includes("tenta qualcosa che non è una mossa") ? "try" : system.includes("Dai voce a chi lotta contro") ? "moment" : system.includes("a tu per tu con un giocatore") ? "intro" : system.includes("dietro le quinte") ? (user.includes("SCRIVI LA SCHEDA") ? "intro_sheet" : user.includes("CONTROLLA LA SCHEDA") ? "intro_read" : "intro_check") : system.includes("strumento di correzione") ? "god" : system.includes("Sei l'archivista del Master") ? "research" : system.includes("Proponi traguardi") ? "goals" : system.includes("rende unica una strada") ? "road" : system.includes("lo scenario segreto di tutta") ? "scenario" : system.includes("COMPITO: scrivi il master plan") ? "plan" : system.includes("COMPITO: prepara la prossima sessione") ? "prep" : system.includes("COMPITO: non narrare") ? "planner" : system.includes("racconta questo turno") ? "narrator" : system.includes("Racconti un round") ? "battle" : system.includes("racconta un'evoluzione") ? "evolution" : system.includes("Tieni la memoria") ? "summary" : "oog";
     const a = { role, system, user };
     asked.push(a);
     const def: Record<Role, () => unknown> = {
+      agendas: () => ({ agende: [] }),
       try: () => ({ possibile: true, attributo: "Grinta", abilita: "Intimidire", difficolta: 1, scopo: "per farla arrabbiare", effetto: "disturbo", contro: "Granchione", rischio: "scoperto", se_riesce: "Mirta stringe i pugni e perde il filo.", se_fallisce: "Mirta ride." }), moment: () => ({ voci: [{ chi: "Mirta", battuta: "Ancora in piedi? Bene.", gesto: "si rimbocca le maniche" }], scelta: "attacca" }),
       scenario: () => SCENARIO, plan: () => LONG, prep: () => PREP, planner: () => plan(), narrator: () => `Sul molo ${fresh()}.`, battle: () => "Le due creature si studiano.", evolution: () => "Una luce avvolge Fumo.",
       summary: () => ({ riassunto: "Ada cerca le lampade rubate dal faro di Punta Nera.", episodio: "Ada ha perlustrato il molo.", fatti: ["Le lampade sono sparite"] }), oog: () => "Tira e scopri.", god: () => ({ risposta: "Non cambio niente.", operazioni: [] }), road: () => ROAD, goals: () => ({ proposte: [] }), research: () => ({ sezioni: [], cerca: [] }), intro: () => talk(), intro_sheet: () => SHEET, intro_read: () => ({ righe: verdicts(user) }), intro_check: () => ({ righe: verdicts(user), trama: user.split("<da_controllare>").at(-1)!.includes("[inizio]") ? "SEGRETO-TRAMA" : "" }),
@@ -1713,6 +1714,48 @@ describe("growing in a match", () => {
     await s.admin({ do: "undo" });
     await s.turn("Torno al molo");
     expect(planner()).toContain("PROSSIMA TAPPA [t1]");
+  });
+
+  it("people have a plan with hours: off stage it goes on by itself, a beat waits, nobody reads it, and it is undone", async () => {
+    const filoni = [{ id: "f1", ruolo: "principale", nome: "Chi spegne i fari", domanda: "Dove sono le lampade?", posta: "Le barche si perdono", tappe: [
+      { tipo: "aggancio", cosa: "Mirta confessa davanti a tutti di avere venduto la chiave" }, { tipo: "climax", cosa: "SEGRETO-CLIMAX: la grotta si allaga" },
+    ] }];
+    const agende = [
+      { nome: "Orsola", filone: "f1", carattere: "Parla a scatti", obiettivo: "SEGRETO-VOGLIA", dove: "alla grotta", piano: [
+        { passo: "Carica le lampade sulla barca", entro: "Giorno 1, ore 10:30", traccia: "casse in meno" }, { passo: "Prende il largo", entro: "Giorno 1, ore 23:00", traccia: "una vela" }] },
+      { nome: "Mirta", filone: "f1", obiettivo: "Togliersi un peso", piano: [{ passo: "Confessa di avere venduto la chiave", tappa: "t1", entro: "Giorno 1, ore 10:20", traccia: "piange" }, { passo: "Torna a casa dalla sorella", entro: "Giorno 1, ore 23:30", traccia: "una luce accesa" }] },
+    ];
+    let next: object = {};
+    const s = await story({ planner: () => plan(next), prep: () => ({ ...PREP, filoni }), agendas: () => ({ agende, secondari: [{ nome: "Elio", carattere: "Chiacchierone", vuole: "vendere le reti", reazione: "chiude il banco" }] }) });
+    const secrets = async () => (await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data;
+    const planner = () => s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    // Written after the opening, from the threads and the hour of the story.
+    const asked = s.asked.filter((a) => a.role === "agendas");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.user).toMatch(/<filoni>[\s\S]*Chi spegne i fari[\s\S]*<orologio>\s*Adesso: Giorno 1, ore \d\d:\d\d\./);
+    expect((await secrets()).agendas.map((a: any) => [a.name, a.thread, a.steps[0].by])).toEqual([["Orsola", "f1", "Giorno 1, ore 10:30"], ["Mirta", "f1", "Giorno 1, ore 10:20"]]);
+    await s.turn("Guardo le barche");
+    expect(planner()).toMatch(/<piani_png>[\s\S]*Orsola[\s\S]*ADESSO: Carica le lampade sulla barca, finisce Giorno 1, ore 10:30/);
+    expect(planner()).not.toMatch(/2000-01|\bi PG\b/);
+    expect((await secrets()).agendas[0].steps.map((x: any) => x.done)).toEqual([false, false]);
+    // Three hours go by: what was off stage has happened, the beat of the story has not.
+    next = { minuti: 180 };
+    const v = await s.turn("Dormo fino al pomeriggio");
+    let all = (await secrets()).agendas;
+    expect(all[0].steps.map((x: any) => x.done)).toEqual([true, false]);
+    expect(all[0].did.join()).toContain("traccia: casse in meno");
+    expect(all[1].steps[0].done).toBe(false);
+    expect(JSON.stringify(v)).not.toMatch(/SEGRETO-VOGLIA|casse in meno/);
+    for (const a of s.asked.filter((x) => x.role === "narrator")) expect(a.user).not.toMatch(/SEGRETO-VOGLIA|casse in meno/);
+    // Taken back with the turn.
+    await s.admin({ do: "undo" });
+    expect((await secrets()).agendas[0].steps.map((x: any) => x.done)).toEqual([false, false]);
+    // Done before the players: the step, and the beat it was.
+    next = { scena: { luogo: "Molo di Punta Nera", presenti: ["Mirta"], ambiente: "acqua" }, fatti: ["Mirta confessa davanti a tutti: la chiave l'ha venduta lei."], agende: [{ chi: "Mirta", fa: "Confessa davanti a tutti di avere venduto la chiave", passo_compiuto: true }] };
+    await s.turn("Chiedo a Mirta della chiave");
+    const after = await secrets();
+    expect(after.agendas.find((a: any) => a.name === "Mirta").steps[0].done).toBe(true);
+    expect(after.threads.list[0].beats[0].done).toBe(true);
   });
 
   it("what the players miss is flagged, thought again, and decided by hand if the admin wants", async () => {

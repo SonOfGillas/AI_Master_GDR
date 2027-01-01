@@ -24,7 +24,7 @@ export function onePerson(said: string): string | undefined {
 
 /** Kept by the name of whoever it is. */
 const BY_NAME = ["faces", "faced", "steadfast"];
-const WHO = [...BY_NAME, "memory", "shown", "scene", "purposes", "active", "staged", "sides", "encounters", "map"];
+const WHO = [...BY_NAME, "memory", "shown", "scene", "purposes", "active", "staged", "sides", "encounters", "map", "agendas"];
 
 /** `create`: somebody not known yet is a new person. `owner`: whose Pokémon an "altri:" is, by the slug in it. */
 export interface StoryFinder { name: (said: string, create: boolean) => string | undefined; owner: (slug: string) => string | undefined }
@@ -45,6 +45,9 @@ function together(key: string, a: unknown, b: unknown, join: boolean): unknown {
   if (!join) return b;
   return key === "memory" && typeof a === "string" && typeof b === "string" && !a.includes(b) ? `${a} ${b}` : a;
 }
+
+/** The name inside each agenda; its key stays. */
+const eachName = (v: Obj, name: (said: string) => string): Obj => Object.fromEntries(Object.entries(v).map(([k, p]) => [k, isObject(p) && typeof p.nome === "string" ? { ...p, nome: name(p.nome) } : p]));
 
 const REF = /^npc_\d+(?![A-Za-z0-9_])/;
 
@@ -84,6 +87,8 @@ export function storyToIds(key: string, value: unknown, f: StoryFinder): unknown
   if (key === "sides") return list(value).map((s) => (isObject(s) ? { ...s, scene: scene(s.scene), purposes: stage(s.purposes), active: active(s.active) } : s));
   if (key === "encounters") return list(value).map((e) => (isObject(e) && typeof e.opponent === "string" ? { ...e, opponent: to(e.opponent, true) } : e));
   if (key === "map" && isObject(value)) return { ...value, areas: list(value.areas).map((a) => (isObject(a) && Array.isArray(a.people) ? { ...a, people: [...new Set(a.people.map((x: unknown) => (typeof x === "string" ? to(x, false) : x)))] } : a)) };
+  // A group or a creature may have a plan too: only who is somebody already.
+  if (key === "agendas" && isObject(value)) return eachName(value, (n) => to(n, false));
   return value;
 }
 
@@ -134,6 +139,7 @@ function storyToNames(key: string, value: unknown, names: Names): unknown {
   if (key === "sides") return list(value).map((s) => (isObject(s) ? { ...s, scene: scene(s.scene), purposes: stage(s.purposes), active: active(s.active) } : s));
   if (key === "encounters") return list(value).map((e) => (isObject(e) && typeof e.opponent === "string" ? { ...e, opponent: back(e.opponent) } : e));
   if (key === "map" && isObject(value)) return { ...value, areas: list(value.areas).map((a) => (isObject(a) && Array.isArray(a.people) ? { ...a, people: all(a.people) } : a)) };
+  if (key === "agendas" && isObject(value)) return eachName(value, back);
   return value;
 }
 

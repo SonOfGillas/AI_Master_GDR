@@ -1,7 +1,7 @@
 // Versioned prompt texts (plan 11). The Master system prompt contains nothing variable: it is the
 // stable head of the cache prefix. Any change to a text needs a new version constant.
 
-import { scriptRule, stageJson, THREAD_JSON, THREADS_JSON, PLAN_THREADS_RULE, THREADS_RULE } from "../match/threads";
+import { agendaJson, agendaThreadsRule, scriptRule, stageJson, THREAD_JSON, THREADS_JSON, PLAN_THREADS_RULE, THREADS_RULE } from "../match/threads";
 
 export interface Prompt {
   version: string;
@@ -950,10 +950,6 @@ Regole:
 - Se l'istruzione chiede qualcosa che queste operazioni non possono fare, dillo nella risposta.`,
 };
 
-const AGENDA_SCHEMA = `{"agende": [{"nome": "string", "carattere": "string", "obiettivo": "string", "crede": "string", "dove": "string",
- "piano": [{"passo": "string", "come": "string", "entro": "AAAA-MM-GGTHH:MM", "traccia": "string", "fatto": false}],
- "se_va_male": "string", "contrasto": "string", "limite": "string"}]}`;
-
 /**
  * The companions' agendas (Riccardo, 23/12/2026: "come dei giocatori che cercano di vincere lo scenario"). This call
  * never gets the scenario, the plan or the secret facts: a companion cannot know what his player would not know.
@@ -962,7 +958,7 @@ export const NPC_PARTY_V1: Prompt = {
   version: "NPC_PARTY_V1",
   text: `Sei un gruppo di giocatori di ruolo esperti: ognuno interpreta uno dei personaggi in <compagni> e vuole che il SUO personaggio vinca questa storia. Conosci solo ciò che il gruppo ha visto e sentito in gioco: non c'è altro da sapere, quindi ragiona, fai ipotesi e puoi sbagliarti.
 Scrivi l'agenda di ognuno e restituisci SOLO un JSON secondo lo schema:
-${AGENDA_SCHEMA}
+${agendaJson("AAAA-MM-GGTHH:MM", false)}
 - Una voce per ogni personaggio in <compagni>, con il nome esatto della scheda.
 - "carattere": come parla e come affronta le cose, con un tratto che lo distingue dagli altri e una contraddizione. È anche la guida per la sua voce.
 - "obiettivo": che cosa vuole ottenere lui in questa vicenda, concreto e verificabile, legato alla sua storia, al suo mestiere e a ciò che gli è successo in gioco. Non «aiutare il gruppo», non «restare vivo».
@@ -982,13 +978,10 @@ export const NPC_PLOT_V1: Prompt = {
   version: "NPC_PLOT_V2",
   text: `Sei il Master e controlli i personaggi principali della trama. In <scenario> c'è la storia con i segreti, nel resto ciò che è successo davvero in gioco. Ogni personaggio è un avversario, un alleato o un testimone che gioca per vincere: non aspetta i PG, agisce adesso.
 Scrivi l'agenda dei personaggi che contano in questo momento e restituisci SOLO un JSON secondo lo schema:
-${AGENDA_SCHEMA.replace('"carattere"', '"filone": "f1|sfondo", "carattere"').replace('"fatto": false', '"fatto": false, "tappa": ""').replace(/\}$/, `,\n "secondari": [{"nome": "string", "carattere": "string", "vuole": "string", "reazione": "string"}]}`)}
+${agendaJson("AAAA-MM-GGTHH:MM")}
 - Da 3 a 6 personaggi dello scenario o nati in gioco, vivi, che in questo momento hanno qualcosa da fare: prima chi muove la minaccia, poi chi è vicino ai PG, poi chi è in pericolo o cerca qualcosa. Una creatura o un gruppo va bene se agisce con uno scopo. Non i personaggi in <compagni> e non i PG.
 - "nome": come nello scenario o in <recenti>, sempre uguale da una volta all'altra.
-- AGENDE E FILONI SONO UNA STORIA SOLA. In <filoni> ci sono le tappe della sessione: FATTA è già successa, "da fare" arriverà davanti ai PG. Ogni agenda serve un filone: in "filone" il suo id. Il personaggio è la causa di una tappa, il suo ostacolo, o chi ne subisce le conseguenze. Chi vive la sua vita e non tocca la trama ha «sfondo», e al massimo è uno.
-  - I suoi passi preparano la prossima tappa, la complicano o ne lasciano un segno prima. Se un passo È una tappa da fare (la confessione, la chiusura del pozzo, l'arresto), scrivi il suo id in "tappa": il sistema lo ferma finché la storia non ci arriva, e succede davanti ai PG. In tutti gli altri passi "tappa" resta vuota.
-  - Nessun passo fuori scena fa da solo ciò che è di una tappa, la rende impossibile o la svela prima. Nessun passo ripete o smentisce una tappa FATTA: chi c'era se ne ricorda, e il suo piano parte da lì.
-  - Due personaggi possono volere cose opposte sulla stessa tappa: è il conflitto. Non possono avere due piani che rendono vere due storie diverse.
+${agendaThreadsRule("ai PG", "la confessione, la chiusura del pozzo, l'arresto")}
 - "obiettivo": che cosa vuole ottenere, concreto, coerente con lo scenario. "crede": che cosa sa e che cosa pensa dei PG, anche sbagliando; nessuno sa ciò che non può sapere.
 - "dove": dove si trova adesso.
 - "piano": da 3 a 5 passi, in ordine, dal momento attuale della storia. Sono azioni vere che cambiano la situazione anche se i PG non fanno niente: spostare un oggetto, far sparire una prova, andare da un testimone, scendere da solo, preparare un agguato, chiedere aiuto. "entro": la data e l'ora in cui il passo sarà compiuto, dopo l'ora di <orologio> e nello stesso anno, in ordine; realistica, abbastanza vicina da mettere fretta (il primo passo di solito entro un'ora o due), abbastanza lontana da lasciare ai PG il tempo di intervenire. Rispetta appuntamenti e scadenze già detti in gioco. "traccia": che cosa ne vedranno o sentiranno i PG, senza spiegare il segreto; mai vuota.

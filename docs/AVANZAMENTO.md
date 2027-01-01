@@ -2169,6 +2169,20 @@ Le strade e i traguardi leggono solo ciò che i giocatori hanno già vissuto: no
 - Il server cerca negli ultimi messaggi le frasi già usate (quattro parole di fila o più) e le passa al pianificatore e al narratore, insieme alle parole consumate.
 - In Pokérole di solito agisce un solo Pokémon per turno: prima ogni messaggio faceva l'appello di tutti i compagni.
 
+### Agende complete in Pokérole (`games/pokerole/agendas.ts`)
+
+- Richiesta di Riccardo (01/01/2027): agende complete anche in Pokérole. Prima la preparazione scriveva per ognuno tre frasi (che cosa vuole, che cosa fa, che cosa farà), senza ore, e il server non controllava niente.
+- Ora è lo stesso motore di Call of Cthulhu (`match/npcs.ts`): obiettivo, che cosa crede, limite, da 3 a 5 passi con l'ora e la traccia che lasciano, più le persone minori con una mini agenda.
+- Le scrive una chiamata apposta, `pk_agendas`, dopo ogni preparazione che cambia le tappe, quando un piano è finito o bloccato, oppure dopo 8 turni. Lavora dietro le quinte: nessuno al tavolo aspetta.
+- Fuori scena un passo si compie quando arriva la sua ora. Con il gruppo diviso vale l'ora di chi è più indietro. Un passo che è una tappa aspetta i giocatori; se succede davanti a loro, avviene anche la tappa.
+- Il turno le legge in `<piani_png>` e risponde nel campo `agende`. Chi racconta legge solo voce e carattere. Annullare un turno annulla anche i passi.
+- La preparazione non scrive più agende sue, per non averne due versioni. Le storie già cominciate usano le vecchie finché non arrivano le nuove.
+- Nelle pagine dell'admin dei due giochi c'è il riquadro «Le agende dei personaggi».
+- Corretto nel motore comune, quindi anche in Call of Cthulhu: un passo fatto davanti ai giocatori ma raccontato con altre parole restava aperto, e chi faceva prima il passo dopo restava fermo a quello saltato. Ora passata l'ora basta la parola del piano, e un passo riconosciuto chiude quelli prima, mai una tappa.
+- Le agende nuove aspettano piano e preparazione al massimo 11 turni: con turni molto ravvicinati non venivano mai riscritte.
+- Token misurati su 27 turni e approvati da Riccardo il 01/01/2027: agende 17.231 in entrata e 4.438 in uscita per chiamata (al massimo 7.000, senza ragionamento), circa una ogni 9 turni. Il turno intero passa da circa 63.100/11.100 a 67.000/11.100. Call of Cthulhu non cambia.
+- Da correggere, visto nella prova: con il gruppo diviso una cosa può risultare in due posti (il cucciolo già tornato in mare, la lente sia sul faro sia nella grotta).
+
 ### Prove con il modello vero
 
 Partite simulate di 14–31 messaggi, con uno scenario inventato per gioco e due giocatori guidati dal modello.
