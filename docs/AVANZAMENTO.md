@@ -2248,4 +2248,4 @@ Un'avventura breve di Pokérole, 11 giri con quattro allenatori simulati. Difett
 
 Le regole nuove, passate sui 228 piani di tre partite di prova, scattano solo sui tre errori veri.
 
-Token approvati da Riccardo il 01/01/2027: nessuna chiamata nuova, circa 100–150 token in più in entrata al pianificatore di Pokérole (stima); in quattro giocatori la media è 41.037/2.020, il narratore 7.302/1.595.
+API pubblicata il 01/01/2027 (versione `24acd819`). Token approvati da Riccardo il 01/01/2027: nessuna chiamata nuova, circa 100–150 token in più in entrata al pianificatore di Pokérole (stima); in quattro giocatori la media è 41.037/2.020, il narratore 7.302/1.595.
