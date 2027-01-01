@@ -2036,7 +2036,7 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 
 ## Memoria degli eventi uguale nei due giochi, e più ragionamento (01/01/2027)
 
-**Stato:** fatto e provato con i test. Token approvati da Riccardo il 01/01/2027. Non ancora pubblicato.
+**Stato:** fatto e provato con i test. Token approvati da Riccardo il 01/01/2027. API pubblicata il 01/01/2027 (versione `4c2f01bb`).
 
 ### Memoria
 
@@ -2085,7 +2085,7 @@ Metodo: tre partite uguali di Pokérole (avventura inventata, due giocatori, sei
 
 ## Filoni, ritmo e colpi di scena (01/01/2027)
 
-**Stato:** scritti e provati con il modello vero, nei due giochi; distribuzione dei token approvata da Riccardo il 01/01/2027. Da pubblicare.
+**Stato:** scritti e provati con il modello vero, nei due giochi; distribuzione dei token approvata da Riccardo il 01/01/2027. API pubblicata il 01/01/2027 (versione `4c2f01bb`).
 
 Richiesta di Riccardo: il Master deve saper condurre. Una scena viva non è una storia impantanata: le scene erano piene di particolari, ma in tante partite gli indizi si accumulavano senza una svolta.
 
@@ -2233,4 +2233,4 @@ Le verifiche si dicono tutte insieme in un solo nuovo tentativo: prima in Pokér
 
 Non visto dal vivo: in Call of Cthulhu la preparazione con i campi nuovi (appuntamenti, prove e luoghi delle tappe), la Fortuna spesa, l'arrivo dopo un'attività lunga, il cambio di scena obbligato dopo 9 turni. In Pokérole il passaggio da un capitolo all'altro.
 
-Token medi per chiamata, entrata/uscita, a parità di turni (prima: turni 68–76 e 1–7 delle partite intere): pianificatore CoC 77.551/3.128 → 78.765/3.277; narratore CoC 23.735/3.036 → 22.914/3.984; pianificatore Pokérole 30.990/1.606 → 31.700/1.571; narratore Pokérole 5.251/863 → 4.605/1.886; preparazione Pokérole 19.147/40.919 → 20.279/44.186. Distribuzione approvata da Riccardo il 01/01/2027. Da pubblicare.
+Token medi per chiamata, entrata/uscita, a parità di turni (prima: turni 68–76 e 1–7 delle partite intere): pianificatore CoC 77.551/3.128 → 78.765/3.277; narratore CoC 23.735/3.036 → 22.914/3.984; pianificatore Pokérole 30.990/1.606 → 31.700/1.571; narratore Pokérole 5.251/863 → 4.605/1.886; preparazione Pokérole 19.147/40.919 → 20.279/44.186. Distribuzione approvata da Riccardo il 01/01/2027. API pubblicata il 01/01/2027 (versione `4c2f01bb`).
