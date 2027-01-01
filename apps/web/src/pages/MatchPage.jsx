@@ -351,6 +351,12 @@ function Transcript({ messages: list, before, older, colors, mine, myName, luck,
                   Scena di: {m.meta.scene_for.map((n) => (myName && n === myName ? "te" : n)).join(", ")}
                 </span>
               )}
+              {/* The Master has cut to the other group: theirs is the word now. */}
+              {m.meta?.next_for?.length > 0 && (
+                <span className={`tag scene-for ${myName && m.meta.next_for.includes(myName) ? "mine" : ""}`} title="La scena passa a loro: gli altri riprendono quando torna il loro turno">
+                  Poi: {m.meta.next_for.map((n) => (myName && n === myName ? "te" : n)).join(", ")}
+                </span>
+              )}
               {m.meta?.refused && <span className="tag warn">fuori dalla storia: azione non possibile</span>}
               {m.meta?.difficult && <span className="tag warn">quasi impossibile</span>}
               <small>{new Date(m.created_at).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })}</small>

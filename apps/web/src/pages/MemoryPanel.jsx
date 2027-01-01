@@ -88,7 +88,7 @@ const MEM_HINT = {
 };
 
 const TRIGGER_IT = { inizio: "inizio della partita", nuova_sessione: "nuova sessione", scene_finite: "scene preparate finite", fuori_piano: "giocatori fuori dal piano", admin: "a mano",
-  fronte: "un orologio è avanzato", periodico: "aggiornamento periodico", aggancio: "i giocatori perdevano il filo", lungo_termine: "nuovo master plan" };
+  fronte: "un orologio è avanzato", periodico: "aggiornamento periodico", aggancio: "i giocatori perdevano il filo", filone: "serviva il filone successivo", lungo_termine: "nuovo master plan" };
 
 const HOOK_IT = { perso: "da decidere", recupera: "si recupera", lascia: "perso per sempre", recuperato: "recuperato" };
 
@@ -131,6 +131,33 @@ export function Hooks({ drift, onDecide }) {
   );
 }
 
+const PUSH_IT = { room: "I giocatori hanno spazio.", draw: "La storia aspetta: il Master li stimola.", due: "La tappa succede al prossimo turno." };
+const BEAT_IT = { aggancio: "aggancio", indizio: "indizio", ostacolo: "ostacolo", svolta: "svolta", climax: "climax", conseguenza: "conseguenza" };
+
+/** The threads of the story, beat by beat (Riccardo, 01/01/2027: "creare dei filoni narrativi"): what has happened, and what comes next. */
+export function Threads({ threads }) {
+  if (!threads?.list.length) return null;
+  return (
+    <section className="hooks" aria-label="I filoni della storia">
+      <h4>I filoni della storia</h4>
+      <p className="muted">Ritmo adesso: {threads.pace}. {PUSH_IT[threads.push] ?? "Il filone principale è finito: il Master ne prepara un altro."}</p>
+      {threads.list.map((t) => (
+        <details key={t.id} className="pk-log" open={t.main}>
+          <summary>{t.name}{t.main ? "" : " (secondario)"}: {t.beats.filter((b) => b.done).length} tappe su {t.beats.length}</summary>
+          <p className="muted">{t.question}{t.stake && <> In gioco: {t.stake}</>}</p>
+          <ul>
+            {t.beats.map((b) => (
+              <li key={b.id}><p>{b.what} <span className={`tag ${b.done ? "ok" : b.next ? "warn" : ""}`}>{BEAT_IT[b.kind]}{b.done ? ", fatta" : b.next ? ", la prossima" : ""}</span></p></li>
+            ))}
+          </ul>
+          {t.stage?.length > 0 && <p className="muted">In scena per questo filone: {t.stage.join(", ")}.</p>}
+          {t.movers?.length > 0 && <p className="muted">Si muovono per questo filone: {t.movers.map((m) => m.name).join(", ")}.</p>}
+        </details>
+      ))}
+    </section>
+  );
+}
+
 /**
  * Session preparation (Riccardo, 20/12/2026): the scenes the Master planned before the session, the one
  * the party is in, and "Prepara la sessione" with notes. Rare and wide: it reads the scenario ahead.
@@ -165,7 +192,8 @@ export function SessionPrep({ mem, fail, refreshKey }) {
         dopo ore di pausa, quando le scene preparate finiscono o i giocatori escono dal piano; oppure qui, a mano.
       </p>
       {v.pending && <p className="prep-pending"><span className="dots"><i /><i /><i /></span> Il Master sta preparando la sessione ({TRIGGER_IT[v.pending] ?? v.pending})…</p>}
-      {/* In Pokérole the page has its own list, from the story. */}
+      {/* In Pokérole the page has its own lists, from the story. */}
+      <Threads threads={v.threads} />
       <Hooks drift={v.drift} onDecide={(id, decision, how) => mem.decideHook(id, decision, how).then(setV, fail)} />
       {v.error && !v.pending && <p className="danger-text">Ultima preparazione non riuscita: {v.error}</p>}
       {p ? (
@@ -422,7 +450,7 @@ function World({ view, run, mem }) {
   };
   return (
     <div>
-      <SceneDocument now={view.world.scopi ?? []} before={[...(view.world.usciti_di_scena ?? [])].reverse()} />
+      <SceneDocument now={view.world.scopi ?? []} before={[...(view.world.usciti_di_scena ?? [])].reverse()} threads={view.threads} />
       <table className="kv">
         <tbody>
           {Object.entries(view.world).filter(([k]) => !["scopi", "usciti_di_scena", "impegni", "attivita_in_sospeso", "agganci"].includes(k)).map(([k, v]) => (

@@ -71,6 +71,15 @@ describe("the Master's document of the scene", () => {
       expect(unprompted([CROWD], [], talk)).toBeNull();
     });
 
+    it("reminds the lines already spoken in the scene, once each, not the exclamations", () => {
+      const list = updatePurposes([], { scopi: [MIRTA] }, 1);
+      const read = ["Mirta si volta. «Una moneta e te lo dico, forestiero.» Poi ride: «Ma davvero!»", "«Una moneta e te lo dico, forestiero.»"];
+      const text = purposesText(list, [], () => 1, read);
+      expect(text[0]).toMatch(/^GIÀ DETTO in scena: .*: «Una moneta e te lo dico, forestiero\.»$/);
+      expect(text[1]).toContain("- Mirta: è qui");
+      expect(purposesText(list, [], () => 1).join()).not.toContain("GIÀ DETTO");
+    });
+
     it("comes into the story only with the reasons of the story", () => {
       const now = { ...CROWD, ruolo: "trama" as const, perche: "", coerenza: "" };
       expect(groundless([now], list)).toContain("Folla del mercato");

@@ -15,6 +15,8 @@ export interface Mission {
   /** A thing of the shops, besides the money. */
   item: { id: string; name: string } | null;
   state: "nascosta" | "presa" | "compiuta" | "fallita";
+  /** The thread of the story it grows from (match/threads.ts). */
+  thread?: string;
 }
 export interface Road {
   wild: Wild[]; people: Passer[];
@@ -28,12 +30,16 @@ export const newRoad = (): Road => ({ wild: [], people: [], secret: null, missio
 export const RoadSchema = z.object({
   persone: List(z.object({ nome: Text(60), chi_e: S(220).default(""), vuole: S(160).default(""), pokemon: List(Text(60), 2) }), 2),
   segreto: z.object({ titolo: Text(70), cosa: Text(320), come: S(220).default("") }),
-  missione: z.object({ titolo: Text(70), chi: S(60).default(""), richiesta: Text(260), compiuta_quando: Text(220), premio: S(80).default("") }),
+  missione: z.object({ titolo: Text(70), chi: S(60).default(""), richiesta: Text(260), compiuta_quando: Text(220), premio: S(80).default(""), filone: S(12).default("") }),
 });
 export type RoadPlan = z.infer<typeof RoadSchema>;
 
 const name = (map: WorldMap, id: number) => map.areas.find((a) => a.id === id)?.name ?? "";
 export const ends = (map: WorldMap, a: Area) => map.links.flatMap(([x, y]) => (x === a.id ? [name(map, y)] : y === a.id ? [name(map, x)] : []));
+
+const serves = (m: Mission) => (m.thread ? ` Serve il filone [${m.thread}]: compierla o fallirla lo muove.` : "");
+/** For who plans ahead: what the players have promised on the roads, and what waits for them on the one they are on. */
+export const errandsText = (map: WorldMap): string[] => map.areas.flatMap((a) => (a.road?.mission && (a.road.mission.state !== "nascosta" || a.id === map.here) ? [`- «${a.road.mission.title}» (${a.name}), ${a.road.mission.state === "nascosta" ? "da proporre" : a.road.mission.state}: ${a.road.mission.who} chiede: ${a.road.mission.ask}${serves(a.road.mission)}`] : []));
 
 /** The roads that matter now: the one we are on, or those that leave from here. */
 export function roadsHere(map: WorldMap): Area[] {
@@ -57,7 +63,7 @@ export function roadsText(map: WorldMap): string[] {
     if (r.wild.length) out.push(`  Selvatici, solo questi: ${common.map((w) => w.name).join(", ")}${rare.length ? `; raro: ${rare.map((w) => w.name).join(", ")}` : ""}.`);
     for (const p of r.people) out.push(`  ${p.name}: ${p.about}${p.wants ? ` Vuole: ${p.wants}` : ""}${p.team.length ? ` Pokémon: ${p.team.join(", ")}.` : ""}${a.people.some((n) => samePerson(n, p.name)) ? " (già incontrato)" : ""}`);
     if (r.secret) out.push(r.secret.found ? `  Segreto già scoperto: ${r.secret.title}.` : `  SEGRETO «${r.secret.title}»: ${r.secret.what} Si scopre: ${r.secret.how}`);
-    if (r.mission && r.mission.state === "nascosta") out.push(`  MISSIONE da proporre «${r.mission.title}»: ${r.mission.who} chiede: ${r.mission.ask} Compiuta quando: ${r.mission.done}`);
+    if (r.mission && r.mission.state === "nascosta") out.push(`  MISSIONE da proporre «${r.mission.title}»: ${r.mission.who} chiede: ${r.mission.ask} Compiuta quando: ${r.mission.done}${serves(r.mission)}`);
   }
   const taken = missions(map).filter((m) => m.state === "presa");
   if (taken.length) out.push("Missioni prese:", ...taken.map((m) => `- «${m.title}» (${m.road}, da ${m.who}): ${m.ask} Compiuta quando: ${m.done}`));

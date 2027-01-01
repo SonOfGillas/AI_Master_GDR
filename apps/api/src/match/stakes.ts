@@ -36,7 +36,9 @@ export interface Purpose { name: string; why: string; leads: string; since: numb
   /** What it is, what makes it fit here and now, and where it came in (onstage.ts). Not there in what is older. */
   kind?: "persona" | "pokemon" | "oggetto" | "evento"; fits?: string; place?: string;
   /** "sfondo": only there for the mood, never at the centre (Riccardo, 29/12/2026). Not there = part of the story. */
-  role?: Role }
+  role?: Role;
+  /** The thread of the story it serves, and the beat it leads to (threads.ts; 01/01/2027: "un unico strumento per la coerenza degli elementi in scena"). Never there for the background. */
+  thread?: string; beat?: string }
 export const ROLES = ["trama", "sfondo"] as const;
 export type Role = (typeof ROLES)[number];
 /** As the model writes it; undefined = not said, so it stays as it was. */
@@ -65,22 +67,27 @@ export function sameOne(a: string, b: string): boolean {
   return (!own(x).length || !own(y).length) && x.some((w) => y.includes(w));
 }
 
+/** What ties it to the story: as said now, or as it was. */
+export const tieOf = (said: { thread?: string; beat?: string }, was?: Purpose): Pick<Purpose, "thread" | "beat"> =>
+  said.thread ? { thread: said.thread, ...(said.beat ? { beat: said.beat } : {}) } : was?.thread ? { thread: was.thread, ...(was.beat ? { beat: was.beat } : {}) } : {};
+
 /** Those of before, with what this plan says: new ones come in, those that have done their part or left go. */
-export function updatePurposes(old: Purpose[], plan: { scopi: { nome: string; perche: string; porta_a: string; stato: string; spunto?: string; tipo?: Purpose["kind"]; coerenza?: string; ruolo?: Role }[] }, turn: number, place = ""): Purpose[] {
+export function updatePurposes(old: Purpose[], plan: { scopi: { nome: string; perche: string; porta_a: string; stato: string; spunto?: string; tipo?: Purpose["kind"]; coerenza?: string; ruolo?: Role; thread?: string; beat?: string }[] }, turn: number, place = ""): Purpose[] {
   let list = [...old];
   for (const s of plan.scopi) {
     const was = list.find((p) => sameOne(p.name, s.nome));
     list = list.filter((p) => p !== was);
     if (s.stato !== "aperto") continue;
     const role = s.ruolo ?? was?.role;
+    const tie = role === "sfondo" ? {} : tieOf(s, was);
     // From the background into the story: it begins now, with the reasons it has now.
     if (was?.role === "sfondo" && role === "trama") {
-      list.push({ name: s.nome, why: s.perche || was.why, leads: s.porta_a, since: turn, cue: s.spunto || was.cue || "", kind: was.kind ?? s.tipo ?? "persona", fits: s.coerenza || was.fits || "", place: was.place ?? place });
+      list.push({ name: s.nome, why: s.perche || was.why, leads: s.porta_a, since: turn, cue: s.spunto || was.cue || "", kind: was.kind ?? s.tipo ?? "persona", fits: s.coerenza || was.fits || "", place: was.place ?? place, ...tie });
       continue;
     }
     // Said again in other words it is still as old as it was.
     list.push({ name: s.nome, why: s.perche || was?.why || "", leads: role === "sfondo" ? "" : s.porta_a || was?.leads || "", since: was?.since ?? turn, ...(was && was.cue === undefined ? {} : { cue: was?.cue || s.spunto || "" }),
-      ...(was && was.fits === undefined && !s.coerenza ? {} : { kind: was?.kind ?? s.tipo ?? "persona", fits: was?.fits || s.coerenza || "", place: was?.place ?? place }), ...(role === "sfondo" ? { role } : {}) });
+      ...(was && was.fits === undefined && !s.coerenza ? {} : { kind: was?.kind ?? s.tipo ?? "persona", fits: was?.fits || s.coerenza || "", place: was?.place ?? place }), ...(role === "sfondo" ? { role } : {}), ...tie });
   }
   const story = list.filter((p) => p.role !== "sfondo").slice(-MOST);
   const background = list.filter((p) => p.role === "sfondo").slice(-MOST_BACKGROUND);
@@ -111,16 +118,32 @@ export function unprompted(all: { nome: string; stato: string; spunto?: string; 
   return who ? `${who} parla ai giocatori senza un motivo: in "scopi" scrivi il suo "spunto", che cosa ha appena visto, sentito o saputo di loro, o che cosa gli serve da loro, e fai partire la sua frase da lì, senza spiegare la trama. Se uno spunto non c'è, non parla: fa la sua cosa e basta` : null;
 }
 
-/** `age`: turns gone by since. */
-export function purposesText(list: Purpose[], present: string[], age: (since: number) => number): string[] {
+/**
+ * The lines already spoken in the scene, the latest last, whoever said them. Without this, who sells news offers it
+ * again at every turn with the same words: their purpose is written the same way each time.
+ */
+export function linesSaid(texts: string[], keep = 8): string[] {
+  const lines = texts.flatMap((t) => [...t.matchAll(/«([^»]*)»/g)].map((m) => m[1]!.trim())).filter((l) => l.split(/\s+/).length >= 4);
+  return [...new Set(lines)].slice(-keep).map((l) => (l.length > 110 ? `${l.slice(0, 109).trimEnd()}…` : l));
+}
+
+const end = (t: string) => t.replace(/[.\s]+$/, "");
+/** The lines already spoken, for the planner. `told`: what the players have read lately. */
+export const saidText = (told: string[]): string[] => ((said) => (said.length ? [`GIÀ DETTO in scena: nessuno lo ridice, né lo chiede o lo offre di nuovo con altre parole: ${said.map((x) => `«${x}»`).join(" ")}`] : []))(linesSaid(told));
+/** One who counts, as the planner reads it. `age`: turns gone by since. `beat`: the beat it leads to, if it is tied to one. */
+export function purposeLine(p: Purpose, age: (since: number) => number, beat = ""): string {
+  const n = age(p.since);
+  return `- ${p.name}: è qui perché ${end(p.why)}. ${p.fits ? `Qui e adesso: ${end(p.fits)}. ` : p.fits === "" ? "SENZA COERENZA: scrivila in \"scopi\", o in questo turno esce di scena. " : ""}Porta a: ${end(p.leads)}${beat}.${n >= PATIENCE ? ` DA ${n} TURNI: in questo turno porta davvero a questo, o esce di scena.` : ""}`;
+}
+/** The background, and those present with nothing written. */
+export function restText(list: Purpose[], present: string[]): string[] {
   const lost = aimless(present, list);
   const background = list.filter((p) => p.role === "sfondo");
   return [
-    ...list.filter((p) => p.role !== "sfondo").map((p) => {
-      const n = age(p.since);
-      return `- ${p.name}: è qui perché ${p.why.replace(/[.\s]+$/, "")}. ${p.fits ? `Qui e adesso: ${p.fits.replace(/[.\s]+$/, "")}. ` : p.fits === "" ? "SENZA COERENZA: scrivila in \"scopi\", o in questo turno esce di scena. " : ""}Porta a: ${p.leads.replace(/[.\s]+$/, "")}.${n >= PATIENCE ? ` DA ${n} TURNI: in questo turno porta davvero a questo, o esce di scena.` : ""}`;
-    }),
-    ...(background.length ? [`SOLO SFONDO, mai al centro: ${background.map((p) => `${p.name} (${p.why.replace(/[.\s]+$/, "")})`).join("; ")}.`] : []),
+    ...(background.length ? [`SOLO SFONDO, mai al centro: ${background.map((p) => `${p.name} (${end(p.why)})`).join("; ")}.`] : []),
     ...(lost.length ? [`Senza uno scopo scritto: ${lost.join(", ")}. Dagliene uno vero in "scopi", o "ruolo" "sfondo" se servono solo all'atmosfera, o in questo turno se ne vanno.`] : []),
   ];
 }
+/** Who and what is on stage, where there are no threads yet (else scriptText in threads.ts). */
+export const purposesText = (list: Purpose[], present: string[], age: (since: number) => number, told: string[] = []): string[] =>
+  [...saidText(told), ...list.filter((p) => p.role !== "sfondo").map((p) => purposeLine(p, age)), ...restText(list, present)];

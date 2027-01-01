@@ -5,8 +5,11 @@ import { z } from "zod";
 import { block, render } from "../../context/budget";
 import { currentScene, prepMarkdown, PrepSchema, renderPrepForTurn, type Prep, type PrepRow, type PrepTrigger, type Scene } from "../../match/prep";
 import { LlmError } from "../../llm/client";
+import { clockMost, clocksMoved, moversOf, paceForTelling, rewoven, spun, THREAD_TASK, threadsForPrep, threadsNow, tiedMovers, tiedRefs, woven, type Mover, type Step, type Thread, type Woven } from "../../match/threads";
+import { forTheLongTerm, threadOfText } from "../../match/links";
 import { adrift, hooksForPrep, hooksForTurn, rescued, RESCUE_GAP, RESCUE_TASK, type Drift } from "../../match/hooks";
 import { applyLocks, FRONT_PREFIX, frontsFromPlan, MasterPlanSchema, planMarkdown, renderFronts, renderLongTermForTurn, type Front, type LockedPlan, type PlanRow, type PlanTrigger } from "../../match/turn";
+import type { Purpose } from "../../match/stakes";
 import { estimateTokens } from "../../text/normalize";
 import { Archive, secretsIn, type Card, type Embed, type Wanted } from "./archive";
 import { askJson, firstLines, lastLines, type Llm } from "./calls";
@@ -67,6 +70,12 @@ export interface Desk {
   where(next?: Where | null): Where | null;
   /** What the players have missed, and for how long the story has not moved (match/hooks.ts). */
   drift(next?: Drift): Drift;
+  /** What of the threads of the story has happened (match/threads.ts). */
+  woven(): Woven;
+  /** The errands the players have taken or may be given, and the thread each serves (roads.ts). */
+  errands(): string[];
+  /** Who and what is on stage, and the thread each serves. */
+  stage(): Purpose[];
   /** To search the script by meaning too; null: by words alone. */
   embedder: Embed | null;
 }
@@ -121,6 +130,11 @@ export class Director {
     const w = this.d.where();
     return { row, prep, scene: currentScene(prep, w?.version === row.version ? w.id : null) };
   }
+  /** The threads of the story: the prepared ones, and those born in play. */
+  threads(): Thread[] {
+    return threadsNow(this.prepNow()?.prep.filoni, this.d.woven());
+  }
+  pace = () => paceForTelling(this.threads(), this.d.woven());
   offPlan(): number {
     return this.d.where()?.off ?? 0;
   }
@@ -259,7 +273,9 @@ export class Director {
       block("relazioni", m.relations),
       block("allenatori", firstLines(t.text.split("\n"), WIDE.trainers)),
       block("fronti", renderFronts(this.d.fronts())),
-      block("agganci_persi", hooksForPrep(this.d.drift()).join("\n")),
+      block("agganci_persi", hooksForPrep(this.d.drift(), (x) => threadOfText(x, this.threads())).join("\n")),
+      block("filoni", threadsForPrep(this.threads(), this.d.woven(), this.d.stage()).join("\n")),
+      block("missioni", this.d.errands().join("\n")),
       block("dove_sono", this.d.place()),
       block("recenti", lastLines(this.d.recent(), WIDE.recent)),
     ];
@@ -309,7 +325,7 @@ export class Director {
     const plan = this.planRow();
     const notes = this.meta("prep_notes");
     const off = this.offPlan();
-    const why = trigger === "inizio" ? "L'avventura non è ancora cominciata: la prima scena è l'inizio dello scenario." : trigger === "aggancio" ? RESCUE_TASK : `Motivo della preparazione: ${trigger.replace(/_/g, " ")}.`;
+    const why = trigger === "inizio" ? "L'avventura non è ancora cominciata: la prima scena è l'inizio dello scenario." : trigger === "aggancio" ? RESCUE_TASK : trigger === "filone" ? THREAD_TASK : `Motivo della preparazione: ${trigger.replace(/_/g, " ")}.`;
     const user = render([
       ...(await this.story(await this.text(WIDE.script, turnId, why))),
       block("lungo_termine", plan ? firstLines(planMarkdown(JSON.parse(plan.plan_json) as Record<string, unknown>, null, plan).split("\n"), WIDE.longTerm) : ""),
@@ -327,6 +343,12 @@ export class Director {
     if (prep.passaggio_capitolo?.verso_capitolo) prep.passaggio_capitolo.verso_capitolo -= 1;
     return this.d.tx(() => {
       if (!this.stillThere(basedOn, turnId)) return null;
+      // What has happened stays; without new threads, those of before go on.
+      const was = this.threads();
+      prep.filoni = prep.filoni.length ? rewoven(was, prep.filoni, this.d.woven()) : (prev?.prep.filoni ?? []);
+      tiedRefs(prep, prep.filoni);
+      // Who moves for them, on the same beats: without new ones, those of before go on too.
+      prep.agende = tiedMovers(prep.agende.length ? prep.agende : (prev?.prep.agende ?? []), prep.filoni);
       const json = JSON.stringify(prep);
       const version = this.sql.exec<{ n: number }>("SELECT coalesce(max(version), 0) + 1 AS n FROM session_preps").one().n;
       this.sql.exec(
@@ -405,27 +427,31 @@ export class Director {
   }
 
   /** What the turn's plan says of clocks and scenes. In the same transaction as its telling. */
-  apply(plan: Pick<Plan, "fronti" | "scena_preparata" | "ore">, turnId: number): { chapter: boolean; completed: boolean; advanced: boolean } {
+  apply(plan: Pick<Plan, "fronti" | "scena_preparata" | "ore"> & Partial<Pick<Plan, "ricorda">>, turnId: number, steps: Step[] = []): { chapter: boolean; completed: boolean; advanced: boolean; turned: ReturnType<typeof forTheLongTerm> } {
+    const turned = forTheLongTerm(steps, this.threads(), !!plan.ricorda?.some((r) => r.importanza === 5));
     const fronts = this.d.fronts();
     let completed = false;
     let advanced = false;
     const last = this.d.where()?.ticked;
     const time = last === undefined || plan.ore >= CLOCK_HOURS || this.turnsSince(last) >= CLOCK_EVERY - 1;
+    // The clock of a thread goes on with its beats; the next scenes already knew, so that alone prepares nothing again.
+    const own = clocksMoved(this.threads(), steps, Object.entries(fronts).map(([id, f]) => ({ id, nome: f.nome })));
     // One step a turn each, whatever was asked.
-    for (const key of new Set((time ? plan.fronti : []).map(({ id }) => (id.startsWith(FRONT_PREFIX) ? id : FRONT_PREFIX + id)))) {
+    const keys = new Set([...own, ...(time ? plan.fronti : []).map(({ id }) => (id.startsWith(FRONT_PREFIX) ? id : FRONT_PREFIX + id))]);
+    for (const key of keys) {
       const f = fronts[key];
-      if (!f || f.passi_fatti >= f.passi_totali) continue;
+      if (!f || f.passi_fatti >= clockMost(this.threads(), woven(this.d.woven(), this.threads(), steps), { id: key.slice(FRONT_PREFIX.length), ...f })) continue;
       f.passi_fatti++;
-      advanced = true;
+      advanced ||= !own.includes(key);
       completed ||= f.passi_fatti >= f.passi_totali;
     }
-    if (advanced) this.d.fronts(fronts);
+    if (keys.size) this.d.fronts(fronts);
     const pn = this.prepNow();
-    if (!pn) return { chapter: false, completed, advanced };
+    if (!pn) return { chapter: false, completed, advanced, turned };
     const to = plan.scena_preparata.trim().toLowerCase();
     const next = pn.prep.scene.find((s) => s.id === to);
     this.d.where({ version: pn.row.version, id: (next ?? pn.scene).id, off: next ? 0 : to.startsWith("fuori") ? this.offPlan() + 1 : this.offPlan(), ticked: advanced ? turnId : last });
-    return { chapter: !!next && next.capitolo !== pn.scene.capitolo, completed, advanced };
+    return { chapter: !!next && next.capitolo !== pn.scene.capitolo, completed, advanced, turned };
   }
 
   /** After a turn: is it time to think again? */
@@ -434,18 +460,28 @@ export class Director {
     if (!plan) return;
     if (moved.completed) this.queuePlan("front");
     else if (moved.chapter) this.queuePlan("chapter");
+    else if (moved.turned === "climax" || (moved.turned && this.turnsSince(plan.based_on_turn) >= PREP_MIN)) this.queuePlan("twist");
     else if (this.turnsSince(this.sql.exec<{ n: number }>("SELECT max(based_on_turn) AS n FROM master_plans").one().n) >= PLAN_EVERY) this.queuePlan("periodic");
     // A new plan brings its own preparation.
     if (this.meta("plan_trigger")) return;
     const pn = this.prepNow();
     if (!pn) return this.queuePrep("scene_finite", true);
     const outOfScenes = pn.prep.scene.at(-1)!.id === pn.scene.id || pn.scene.uscite.every((u) => u.verso === "capitolo_successivo" || u.verso === "fine");
+    const w = this.d.woven();
+    // The main thread has come to its end: the next one is born from it. None yet: an adventure of before.
+    const over = spun(this.threads(), w);
+    if (over || !this.threads().length) this.queuePrep("filone", over && (w.steps?.at(-1)?.turn ?? 0) > pn.row.based_on_turn);
     if (adrift(this.d.drift())) this.queuePrep("aggancio");
     else if (this.offPlan() >= 2) this.queuePrep("fuori_piano");
     else if (outOfScenes) this.queuePrep("scene_finite");
     else if (silence > SESSION_GAP_MS) this.queuePrep("nuova_sessione");
     else if (moved.advanced) this.queuePrep("fronte");
     else if (this.turnsSince(pn.row.based_on_turn) >= PREP_EVERY) this.queuePrep("periodico");
+  }
+
+  /** Who has an agenda, and the thread each serves. */
+  movers(): Mover[] {
+    return moversOf(this.prepNow()?.prep.agende);
   }
 
   // ---------- what a turn gets ----------
@@ -456,10 +492,10 @@ export class Director {
     const pn = this.prepNow();
     return [
       block("scenario", s ? firstLines(renderChapter(s, pn?.scene.capitolo ?? 0), TURN.scenario) : ""),
-      block("lungo_termine", plan ? firstLines(renderLongTermForTurn(plan, names).split("\n"), TURN.longTerm) : ""),
+      block("lungo_termine", plan ? firstLines(renderLongTermForTurn(plan, names, this.movers().map((m) => m.name)).split("\n"), TURN.longTerm) : ""),
       block("fronti", firstLines(renderFronts(this.d.fronts()).split("\n"), TURN.fronts)),
-      block("preparazione", pn ? firstLines(renderPrepForTurn(pn.prep, pn.scene, { wide: true }).split("\n"), TURN.prep) : ""),
-      block("agganci", firstLines(hooksForTurn(this.d.drift()), TURN.hooks)),
+      block("preparazione", pn ? firstLines(renderPrepForTurn(pn.prep, pn.scene, { wide: true, woven: this.d.woven() }).split("\n"), TURN.prep) : ""),
+      block("agganci", firstLines(hooksForTurn(this.d.drift(), (x) => threadOfText(x, this.threads())), TURN.hooks)),
     ];
   }
 

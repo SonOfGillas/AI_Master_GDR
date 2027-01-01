@@ -2,11 +2,13 @@
 // planner judges the action (it may refuse it, or make it nearly impossible), decides when to change
 // scene, and plays the party's NPCs. PCs' rolls stay buttons for their players (Luck and pushing).
 
+import { CutSchema } from "./alternate";
 import { KINDS, kindOf } from "./onstage";
 import { ROLES, roleOf } from "./stakes";
 import { likeness } from "./whereabouts";
 import { LongSchema } from "./busy";
 import { PlotSchema } from "./hooks";
+import { GuideSchema, proposes, StepSchema, TIE } from "./threads";
 import { z } from "zod";
 import { SPECIAL_EFFECTS } from "./wounds";
 import { CONDITIONS, type Condition } from "./attack";
@@ -55,11 +57,15 @@ export const TurnPlanSchema = z.object({
     /** Decided before the dice (stakes.ts; Riccardo, 28/12/2026). For the Master only: the player learns them from the result. */
     perche: S(200).optional().catch(undefined), se_riesce: S(300).optional().catch(undefined), se_fallisce: S(300).optional().catch(undefined) }), 8),
   /** Why each secondary person or thing is in the scene, and what it leads to (stakes.ts). For the Master only. */
-  scopi: Each(z.object({ nome: S(80).pipe(z.string().min(1)), tipo: z.preprocess(kindOf, z.enum(KINDS)), /** Of the story, or only background. */ ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).catch("").default(""), /** Why it is here and now (onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players, if they do. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
+  scopi: Each(z.object({ nome: S(80).pipe(z.string().min(1)), tipo: z.preprocess(kindOf, z.enum(KINDS)), /** Of the story, or only background. */ ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).catch("").default(""), /** Why it is here and now (onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players, if they do. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto"), /** The thread and the beat it serves (threads.ts). */ ...TIE }), 8),
   /** What takes an hour or more is asked about before it is done (busy.ts). */
   attivita_lunga: LongSchema,
   /** Whether the story moves, and what the players have missed (hooks.ts). */
   trama: PlotSchema,
+  /** The beat of the story that happens now (threads.ts). */
+  tappa: StepSchema,
+  /** How the answer gives the word back. */
+  guida: GuideSchema,
   /** After a roll: what each one changes now, something the players do not know yet (repeats.ts; 23/12/2026). */
   esiti_tiri: List(z.object({ chi: S(60), prova: S(100).default(""), esito: S(80).default(""), cosa_cambia: S(400).default("") }), 8),
   /** Every PC's play changes the scene, roll or not (Riccardo, 23/12/2026: "priorità assoluta"); checked in repeats.ts. */
@@ -72,8 +78,6 @@ export const TurnPlanSchema = z.object({
     /** Why this one alone cannot be done, when others act too. */
     impossibile: S(300).catch("").default(""),
   }), 14),
-  /** A question to the players, out of the story, when the scene is stuck: something else here, or on to the next? */
-  proposta: S(240).catch("").default(""),
   /** Every action of this turn waits for its roll: the Master asks the rolls first and narrates after (22/12/2026). */
   attendi_tiri: z.boolean().catch(false).default(false),
   /** Concrete details of the place and the moment, from the scenario, for the narrator (22/12/2026). */
@@ -194,9 +198,11 @@ export const TurnPlanSchema = z.object({
   })),
   /** How the answer gives the word back to the players: nothing they do not know. */
   invito: S(500).catch("").default(""),
+  /** With the party divided: the scene goes to another group (alternate.ts). */
+  stacco: CutSchema,
   rivela: List(S(300), 5),
   non_rivelare: List(S(300), 6),
-  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: z.preprocess((v) => LENGTH_ALIASES[String(v).trim().toLowerCase()] ?? v, z.coerce.number().int().min(1).max(10)).catch(5).default(5) }).default({ apertura: "", chiusura: "", lunghezza: 5 }),
+  stile: z.object({ apertura: S(80).default(""), chiusura: S(80).default(""), lunghezza: HowLong() }).default({ apertura: "", chiusura: "", lunghezza: 5 }),
 });
 export type TurnPlan = z.infer<typeof TurnPlanSchema>;
 
@@ -213,9 +219,13 @@ export function parseTurnPlan(raw: unknown): { ok: true; value: TurnPlan } | { o
  * alcune sequenze servono risposte molto brevi … altre devono essere molto lunghe … un valore numerico da 1 a
  * 7", then "metti i livelli fino a 10"). 5 by default; the old names it may still write map onto the scale.
  */
-const LENGTH_ALIASES: Record<string, number> = {
+export const LENGTH_ALIASES: Record<string, number> = {
   minima: 1, cortissima: 1, corta: 2, corto: 2, breve: 3, short: 3, media: 5, medio: 5, medium: 5, normale: 5, lunga: 8, lungo: 8, long: 8, massima: 10, lunghissima: 10,
 };
+/** How long the telling should be, 1 to 10, in both games. */
+export function HowLong() {
+  return z.preprocess((v) => LENGTH_ALIASES[String(v).trim().toLowerCase()] ?? v, z.coerce.number().int().min(1).max(10)).catch(5).default(5);
+}
 /**
  * Not a fixed limit (Riccardo, 22/12/2026: "la cosa importante è che non vi sia un limite fisso … se ci sono poche
  * cose narra poche cose, ma se è una scena nuova o una sequenza in cui i personaggi fanno tante cose bisogna
@@ -320,7 +330,7 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes, later: str
     plan.mostra.length ? `I giocatori ricevono ora da vedere: ${plan.mostra.join("; ")}. Il sistema mostra loro l'immagine: racconta come lo ottengono, senza ricopiarne il testo.` : "",
     plan.reazioni.length ? `C'è un attacco: ${plan.reazioni.map((r) => `${r.attaccante} attacca ${r.chi}`).join("; ")}. Racconta fino al colpo, senza dire se va a segno: il giocatore sceglie come reagire.` : "",
     // An instruction, not a heading: on the 50-turn bench the narrator copied "Reazione dell'ambiente:" into the text.
-    !waiting && !plan.reazioni.length && plan.invito ? `ULTIMO CAPOVERSO, L'INVITO A GIOCARE (con parole tue, breve, finisce con una domanda al PG; se non torna con ciò che è successo sopra, cambialo): ${plan.invito}` : "",
+    !waiting && !plan.reazioni.length && plan.invito ? `ULTIMO CAPOVERSO, ${proposes(plan.guida) ? "LA PROPOSTA DEL MASTER AI GIOCATORI, chiara, come si fa al tavolo" : "L'INVITO A GIOCARE"} (con parole tue, breve, finisce con una domanda al PG; se non torna con ciò che è successo sopra, cambialo): ${plan.invito}` : "",
     `Come aprire (senza nominarlo): ${plan.stile.apertura || "libero"}. Come chiudere (senza nominarlo): ${plan.stile.chiusura || "libero"}. Lunghezza indicativa: ${plan.stile.lunghezza} su 10, ${LENGTH_LIMIT[plan.stile.lunghezza]!.text}. È un'indicazione, non un limite: racconta tutto ciò che il piano e le azioni dei giocatori richiedono, e niente di più.`,
   ];
   return lines.filter((l): l is string => typeof l === "string" && l !== "").join("\n");

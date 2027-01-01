@@ -1,6 +1,7 @@
 // Phase 4 support for the MatchDO: roll requests in the Master's text, budgets, Master plan schema.
 
 import { safePurpose } from "./spoilers";
+import { sameOne } from "./stakes";
 import { z } from "zod";
 
 import { normName } from "./memory";
@@ -235,14 +236,14 @@ const Arr = <T extends z.ZodTypeAny>(t: T, max = 10) => z.array(t).max(max).defa
 
 export const MasterPlanSchema = z.object({
   punto_della_storia: S.default(""),
-  semi: Arr(z.object({ fatto_id: z.coerce.number().int().nullable().optional(), cosa: S, ritorno_previsto: S, maturo_dopo_turno: z.coerce.number().int().nullable().optional() }).passthrough()),
-  colpi_di_scena: Arr(z.object({ descrizione: S, innesco: S, prerequisiti: Arr(S, 6), segreti_coinvolti: Arr(S, 6) }).passthrough()),
-  agende_png: Arr(z.object({ nome: z.string().max(80), agenda: S }).passthrough()),
+  semi: Arr(z.object({ filone: S.default(""), fatto_id: z.coerce.number().int().nullable().optional(), cosa: S, ritorno_previsto: S, maturo_dopo_turno: z.coerce.number().int().nullable().optional() }).passthrough()),
+  colpi_di_scena: Arr(z.object({ filone: S.default(""), descrizione: S, innesco: S, prerequisiti: Arr(S, 6), segreti_coinvolti: Arr(S, 6) }).passthrough()),
+  agende_png: Arr(z.object({ nome: z.string().max(80), filone: S.default(""), agenda: S }).passthrough()),
   divergenze: Arr(z.object({ cosa: S, strade: Arr(S, 4) }).passthrough()),
   orologi: Arr(z.object({ nome: z.string().max(80), passi_fatti: z.coerce.number().int().min(0), passi_totali: z.coerce.number().int().min(1), cosa_succede_alla_fine: S }).passthrough()),
   ritmo: S.default(""),
   // Long term (22/12/2026): what each PC's own story brings, and what the other two levels get.
-  fili_pg: Arr(z.object({ pg: z.string().max(80), filo: S, prossimo_aggancio: S.default("") }).passthrough(), 8),
+  fili_pg: Arr(z.object({ pg: z.string().max(80), filone: S.default(""), filo: S, prossimo_aggancio: S.default("") }).passthrough(), 8),
   indicazioni_medio: Arr(S, 8),
   indicazioni_turno: Arr(z.string().max(300), 6),
   valutazione: z
@@ -300,8 +301,11 @@ export function renderFronts(world: Record<string, unknown>): string {
     .join("\n");
 }
 
-/** The long-term plan's part for the turn: hints for now and the agendas of who is around (a few hundred tokens). */
-export function renderLongTermForTurn(plan: Record<string, unknown>, names: string[]): string {
+/**
+ * The long-term plan's part for the turn: hints for now and the agendas of who is around (a few hundred tokens).
+ * `moving`: who has an agenda of its own by now, newer than this one: never two for the same person.
+ */
+export function renderLongTermForTurn(plan: Record<string, unknown>, names: string[], moving: string[] = []): string {
   const near = new Set(names.map(normName));
   const lines: string[] = [];
   const away: string[] = [];
@@ -310,12 +314,13 @@ export function renderLongTermForTurn(plan: Record<string, unknown>, names: stri
   for (const a of (plan.agende_png as { nome?: string; agenda?: string }[] | undefined) ?? []) {
     if (!a.nome) continue;
     const n = normName(a.nome);
+    if (moving.some((x) => sameOne(x, a.nome!))) continue;
     // "Orsola, the baker" and "Orsola" are the same person.
     if ([...near].some((x) => x === n || (x.length > 3 && n.includes(x)) || (n.length > 3 && x.includes(n)))) lines.push(`- ${a.nome} vuole: ${a.agenda ?? ""}`);
     else away.push(`- Fuori scena, ${a.nome}: ${a.agenda ?? ""}`);
   }
-  for (const f of (plan.fili_pg as { pg?: string; prossimo_aggancio?: string }[] | undefined) ?? []) {
-    if (f.pg && f.prossimo_aggancio && near.has(normName(f.pg))) lines.push(`- Aggancio per ${f.pg}: ${f.prossimo_aggancio}`);
+  for (const f of (plan.fili_pg as { pg?: string; filone?: string; prossimo_aggancio?: string }[] | undefined) ?? []) {
+    if (f.pg && f.prossimo_aggancio && near.has(normName(f.pg))) lines.push(`- Aggancio per ${f.pg}${f.filone ? ` [${f.filone}]` : ""}: ${f.prossimo_aggancio}`);
   }
   if (plan.ritmo) lines.push(`Ritmo: ${String(plan.ritmo)}`);
   // Last: the first to go when the budget is short.

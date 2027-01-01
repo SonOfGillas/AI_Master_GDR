@@ -333,8 +333,8 @@ export const inventoryKey = (name: string) => `oggetti.${name.toLowerCase().norm
 export function applyItem(list: InventoryItem[], op: { azione: "prende" | "perde"; oggetto: string; quantita: number; note: string }): InventoryItem[] {
   const norm = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   const out = list.map((x) => ({ ...x }));
-  // The archivist names the same thing in shorter or longer words ("fascicolo Winscott" for "fascicolo
-  // Winscott (atti, lettera)", live test 21/12/2026): exact first, then one name inside the other, then
+  // The archivist names the same thing in shorter or longer words ("fascicolo Conti" for "fascicolo
+  // Conti (atti, lettera)", live test 21/12/2026): exact first, then one name inside the other, then
   // the same main word (the first one) when only one item has it.
   const want = norm(op.oggetto);
   const head = want.split(" ")[0] ?? "";
@@ -375,7 +375,7 @@ export function renderDirection(world: Record<string, unknown>): string {
 export const LONG_DIRECTION_PREFIX = "piano_admin.";
 
 /** The server's own notes: each call that needs them gets them in a block of its own. */
-export const SYSTEM_KEYS = ["scopi", "usciti_di_scena", "impegni", "attivita_in_sospeso", "agganci"];
+export const SYSTEM_KEYS = ["scopi", "usciti_di_scena", "impegni", "attivita_in_sospeso", "agganci", "filo"];
 
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));

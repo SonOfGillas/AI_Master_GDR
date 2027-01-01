@@ -276,6 +276,18 @@ describe("the story in a match", () => {
     expect((await call("DELETE", `${s.base}/trainer`, undefined, s.a)).data.message).toContain("la storia è cominciata");
   });
 
+  it("is told as long as it needs: the plan says it, the beginning is never short", async () => {
+    let size: unknown = 3;
+    const s = await story({ planner: () => plan({ lunghezza: size }) });
+    const told = () => s.asked.filter((a) => a.role === "narrator").at(-1)!.user;
+    expect(told()).toContain("Lunghezza indicativa: 8 su 10, circa 330 parole. È un'indicazione, non un limite");
+    await s.turn("Guardo il mare");
+    expect(told()).toContain("Lunghezza indicativa: 3 su 10, qualche riga, circa 80 parole.");
+    size = "lunghissima";
+    await s.turn("Salgo in cima al faro");
+    expect(told()).toContain("Lunghezza indicativa: 10 su 10, circa 550 parole o più.");
+  });
+
   it("dice first: nothing is told until they are thrown, then everything once", async () => {
     let turn = 0;
     const s = await story({ planner: () => (++turn === 2 ? { tiri: [{ ...STAKES, chi: "Ada Ferri", con: "Fumo", attributo: "Percezione", abilita: "Allerta", difficolta: 2, per: "per notare che la botola è aperta" }], fatti: ["Non si deve leggere"] } : plan()) });
@@ -1583,15 +1595,19 @@ describe("growing in a match", () => {
     expect((await s.act({ do: "stop_long" })).status).toBe(400);
   });
 
-  it("two groups in two places: each has its answers and its hour, and the word goes from one to the other", async () => {
+  it("two groups in two places: each has its answers and its hour, and the word goes where the Master takes the scene", async () => {
     let who = ["Ada Ferri", "Bruno Neri"];
     let next: object = {};
     const cave = { scena: { luogo: "La grotta delle lampade", area: "Punta Nera", ambiente: "grotta" } };
     const s = await story({ planner: (a) => plan(a.user.includes("Entro nella grotta") && !a.user.includes("Chiudo le casse") ? { ...next, ...cave } : next, who) }, true);
     const planner = () => s.asked.filter((a) => a.role === "planner").at(-1)!.user;
-    next = { dove_sono: [{ chi: "Ada", luogo: "Molo di Punta Nera" }, { chi: "Bruno", luogo: "La grotta delle lampade" }] };
+    next = { dove_sono: [{ chi: "Ada", luogo: "Molo di Punta Nera" }, { chi: "Bruno", luogo: "La grotta delle lampade" }], invito: "Ada, la corda si tende: la molli?" };
     await s.act({ do: "say", text: "Resto qui" });
     let v = await s.turn("Vado alla grotta", s.b);
+    // It goes on with the one the invitation is for, and the message ends with her.
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("Si continua con Ada Ferri");
+    expect(last(v).content).toMatch(/Ada, la corda si tende: la molli\?$/);
+    expect(last(v).meta.next_for).toEqual(["Ada Ferri"]);
     expect(v.groups).toMatchObject([{ place: "Molo di Punta Nera" }, { place: "La grotta delle lampade", who: [{ name: "Bruno Neri", me: true }] }]);
     expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("GRUPPI SEPARATI");
     expect(v.scene.place).toBe("La grotta delle lampade");
@@ -1605,7 +1621,15 @@ describe("growing in a match", () => {
     expect(planner()).toContain("- Bruno Neri (La grotta delle lampade): per loro sono le");
     expect(v.scene.hour).not.toBe(hour);
     expect((await s.view(s.b)).scene).toMatchObject({ hour, place: "La grotta delle lampade" });
-    // Now it is Bruno's, who is behind: Ada may only write out of game, until the scene is hers again.
+    // Bruno is 40 minutes behind, but the Master was asking her: the scene stays hers (Riccardo, 01/01/2027).
+    expect(v.round.waiting).toEqual(["Ada Ferri"]);
+    expect(planner()).toContain("La scena è appena tornata da loro");
+    next = { minuti: 0, stacco: { a: "Bruno", sospeso: "una luce si accende sul mare", ripresa: "Alla grotta Bruno ha il piede sul primo scalino. Scende?" } };
+    v = await s.turn("Guardo il mare");
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toMatch(/STACCO: .*Ada Ferri resta in sospeso[\s\S]*una luce si accende sul mare[\s\S]*la scena passa a Bruno Neri \(La grotta delle lampade\)/);
+    expect(last(v).content).toMatch(/\n\nAlla grotta Bruno ha il piede sul primo scalino\. Scende\?$/);
+    expect(last(v).meta).toMatchObject({ scene_for: ["Ada Ferri"], next_for: ["Bruno Neri"] });
+    // Now it is Bruno's: Ada may only write out of game, until the scene is hers again.
     expect(v.round.waiting).toEqual(["Bruno Neri"]);
     expect(v.groups).toMatchObject([{ playing: false, next: false }, { playing: true }]);
     const turns = s.asked.filter((a) => a.role === "planner").length;
@@ -1620,6 +1644,13 @@ describe("growing in a match", () => {
     next = { minuti: 60 };
     await s.act({ do: "say", text: "Entro nella grotta" }, s.b);
     await s.drain();
+    expect((await s.act({ do: "say", text: "Chiudo le casse" })).status).toBe(400);
+    next = { ...cave, minuti: 0, stacco: { a: "Ada Ferri" } };
+    await s.act({ do: "say", text: "Ascolto l'eco" }, s.b);
+    await s.drain();
+    // The Master wrote nothing to take her up again: the system does.
+    expect(last(await s.view()).content).toMatch(/\n\nIntanto torniamo da Ada Ferri \(Molo di Punta Nera\)\. Che cosa fa Ada Ferri\?$/);
+    next = { minuti: 60 };
     expect((await s.act({ do: "say", text: "Chiudo le casse" })).status).toBeLessThan(300);
     await s.drain();
     const later = s.asked.filter((a) => a.role === "planner").slice(turns).map((a) => a.user);
@@ -1631,6 +1662,8 @@ describe("growing in a match", () => {
     expect(ada).toContain("Chiudo le casse");
     expect(ada).not.toContain("Entro nella grotta");
     // To do nothing is to wait for the others: no turn, their hour comes.
+    expect((await s.view()).round.waiting).toEqual(["Ada Ferri"]);
+    await s.act({ do: "pass" });
     v = await s.view(s.b);
     expect(v.round.waiting).toEqual(["Bruno Neri"]);
     await s.act({ do: "pass" }, s.b);
@@ -1647,6 +1680,39 @@ describe("growing in a match", () => {
     // Taken back, they are apart as before.
     await s.admin({ do: "undo" });
     expect((await s.view()).groups).toHaveLength(2);
+  });
+
+  it("a thread of the story goes beat by beat: the planner knows it, the players never do, and it is undone with the turn", async () => {
+    const hook = "Orsola chiede aiuto sul molo: la sua barca ha urtato gli scogli nel buio";
+    const filoni = [{ id: "f1", ruolo: "principale", nome: "Chi spegne i fari", domanda: "Dove sono le lampade?", posta: "Le barche si perdono", tappe: [
+      { tipo: "aggancio", cosa: hook }, { tipo: "svolta", cosa: "SEGRETO-SVOLTA: le lampade le ha nascoste Orsola", credono: "che sia la banda", segnali: "Orsola ha le dita nere di pece" },
+      { tipo: "climax", cosa: "SEGRETO-CLIMAX: la grotta si allaga" },
+    ] }];
+    let next: object = {};
+    const s = await story({ planner: () => plan(next), prep: () => ({ ...PREP, filoni }) });
+    const threads = async () => (await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data.threads;
+    await s.turn("Guardo le barche");
+    const planner = () => s.asked.filter((a) => a.role === "planner").at(-1)!.user;
+    expect(planner()).toMatch(/<copione>[\s\S]*PROSSIMA TAPPA \[t1\], aggancio/);
+    // Said and not there to be read: it has not happened.
+    next = { tappa: { id: "t1", filone: "f1", fatto: "Il vento gira" } };
+    await s.turn("Ascolto il mare");
+    await s.turn("Cerco Orsola");
+    expect(planner()).toContain("PROSSIMA TAPPA [t1]");
+    next = { fatti: [`${hook}.`], tappa: { id: "t1", filone: "f1", fatto: hook }, guida: "salto", invito: "Aspettate la bassa marea, o partite subito?" };
+    await s.turn("Saluto Orsola");
+    expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).toContain("la proposta del Master ai giocatori");
+    next = {};
+    const v = await s.turn("Aspettiamo la bassa marea");
+    expect(planner()).toMatch(/PROSSIMA TAPPA \[t2\], svolta[\s\S]*HAI PROPOSTO un salto nel tempo/);
+    for (const a of s.asked.filter((x) => x.role === "narrator")) expect(a.user).not.toMatch(/SEGRETO-(SVOLTA|CLIMAX)/);
+    expect(JSON.stringify(v)).not.toMatch(/SEGRETO-(SVOLTA|CLIMAX)|Chi spegne i fari/);
+    const before = JSON.stringify(await threads());
+    expect(before).toContain("Chi spegne i fari");
+    await s.admin({ do: "undo" });
+    await s.admin({ do: "undo" });
+    await s.turn("Torno al molo");
+    expect(planner()).toContain("PROSSIMA TAPPA [t1]");
   });
 
   it("what the players miss is flagged, thought again, and decided by hand if the admin wants", async () => {
@@ -2183,7 +2249,7 @@ describe("Will, Balls, contests, adventures", () => {
       expect(s.asked.filter((a) => a.role === "planner").at(-1)!.user).toContain("manca perché ci sono Mirta, postina");
       const v = await s.turn("Le chiedo della notte scorsa.");
       const user = s.asked.filter((a) => a.role === "planner").at(-1)!.user;
-      expect(user.split("<scopi>")[1]).toContain("Mirta: è qui perché cerca una lettera caduta in acqua. Qui e adesso: ogni mattina consegna la posta alle barche. Porta a: ha visto chi portava via le lampade.");
+      expect(user.split("<copione>")[1]).toContain("Mirta: è qui perché cerca una lettera caduta in acqua. Qui e adesso: ogni mattina consegna la posta alle barche. Porta a: ha visto chi portava via le lampade.");
       expect(JSON.stringify(v)).not.toMatch(/chi portava via|consegna la posta|salpa a quest/);
       expect(s.asked.filter((a) => a.role === "narrator").at(-1)!.user).not.toMatch(/chi portava via|consegna la posta/);
       const secret = (await call("GET", `/admin/matches/${s.m}/pokerole/story`)).data;

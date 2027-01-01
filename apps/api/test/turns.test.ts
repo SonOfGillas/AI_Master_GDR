@@ -2736,7 +2736,8 @@ describe("what takes long, and what the players miss (Riccardo, 29/12/2026)", ()
       s.storage.sql.exec("UPDATE messages SET content = 'Ada sale al faro.' || char(10) || char(10) || 'Bruno resta sulla porta. Che cosa fai?' WHERE role = 'master'");
     });
     expect((await log(t.m)).table.groups.map((g: any) => [g.place, g.playing])).toEqual([["Faro", false], ["Osteria", true]]);
-    const calls = mockLlm({ archivist: quiet, planner: none, narrator: "L'oste alza gli occhi. Che cosa fai?" });
+    let next: object = none, tells = "L'oste alza gli occhi. Che cosa fai?";
+    const calls = mockLlm({ archivist: quiet, planner: () => next, narrator: () => tells });
     const no = await say(t.m, "Salgo in cima");
     expect(no.status).toBe(409);
     expect(JSON.stringify(no.data)).toContain("in scena l'altro gruppo (Bruno Neri)");
@@ -2745,12 +2746,32 @@ describe("what takes long, and what the players miss (Riccardo, 29/12/2026)", ()
     expect((await say(t.m, "Quanto è alto il faro?", KEY_A, "oog")).status).toBeLessThan(300);
     await say(t.m, "Entro nell'osteria", KEY_B);
     await drainJobs(t.stub);
-    // Bruno has had his answer: now the scene is Ada's.
-    expect((await say(t.m, "Ordino da bere", KEY_B)).status).toBe(409);
+    // The Master has just asked Bruno what he does: the scene stays his (Riccardo, 01/01/2027).
+    expect((await say(t.m, "Salgo in cima")).status).toBe(409);
+    expect((await log(t.m)).table.groups.map((g: any) => g.playing)).toEqual([false, true]);
+    // Then it comes to a point, and goes to Ada: the message says so, and asks her.
+    next = { ...none, stacco: { a: "Ada", sospeso: "l'oste spegne il lume", ripresa: "Al faro Ada ha la mano sul corrimano. Sale?" } };
+    tells = "L'oste spegne il lume. Bruno, che cosa fai?";
+    await say(t.m, "Ordino da bere", KEY_B);
+    await drainJobs(t.stub);
+    expect(calls.filter((c) => c.role === "planner").at(-1)!.user).toContain("<altri_gruppi>\n- Ada Ferri (Faro)");
+    const tellingUser = calls.filter((c) => c.role === "narrator").at(-1)!.user;
+    expect(tellingUser).toContain("STACCO: con questo messaggio la scena di Bruno Neri resta in sospeso");
+    expect(tellingUser).toContain("la scena passa a Ada Ferri (Faro)");
+    const cut = (await log(t.m)).messages.filter((m: any) => m.role === "master").at(-1);
+    expect(cut.meta).toMatchObject({ scene_for: ["Bruno Neri"], next_for: ["Ada Ferri"] });
+    expect(cut.content).toBe("L'oste spegne il lume.\n\nAl faro Ada ha la mano sul corrimano. Sale?");
+    expect((await say(t.m, "Bevo", KEY_B)).status).toBe(409);
+    next = none;
     await say(t.m, "Salgo in cima");
     await drainJobs(t.stub);
-    const told = (await log(t.m)).messages.filter((m: any) => m.role === "master").slice(-2);
-    expect(told.map((m: any) => m.meta.scene_for)).toEqual([["Bruno Neri"], ["Ada Ferri"]]);
+    // And it stays hers.
+    expect((await log(t.m)).messages.filter((m: any) => m.role === "master").at(-1).meta).toMatchObject({ scene_for: ["Ada Ferri"] });
+    expect((await log(t.m)).table.groups.map((g: any) => g.playing)).toEqual([true, false]);
+    // Undone, the word is where the cut had taken it.
+    await call("POST", `/matches/${t.m}/turns/last/undo`, undefined, { admin: true });
+    await call("POST", `/matches/${t.m}/turns/last/undo`, undefined, { admin: true });
+    expect((await log(t.m)).table.groups.map((g: any) => g.playing)).toEqual([false, true]);
   });
 
   it("in a fight the scene is of the group that is in it", async () => {
@@ -2827,12 +2848,14 @@ describe("what takes long, and what the players miss (Riccardo, 29/12/2026)", ()
     expect((await say(t.m, "Salgo in cima")).status).toBe(409);
     expect(planners(calls)).toHaveLength(0);
     expect((await log(t.m)).table.groups).toMatchObject([{ place: "Faro", playing: false }, { place: "Osteria", playing: true }]);
-    // He rolls: his answer, with his play still there, and then she can play.
-    const after = mockLlm({ archivist: quiet, planner: none, narrator: "Il vento gira. Che cosa fai?" });
+    // He rolls: his answer, with his play still there, and there the Master cuts to her.
+    let next: object = { ...none, stacco: { a: "Ada", sospeso: "", ripresa: "" } };
+    const after = mockLlm({ archivist: quiet, planner: () => next, narrator: "Il vento gira. Che cosa fai?" });
     const dice = (await say(t.m, "/roll Stealth", KEY_B)).data.messages[0].roll;
     if (dice.status === "pending") await call("POST", `/matches/${t.m}/rolls/${dice.id}`, { choice: "accept" }, as(KEY_B));
     await drainJobs(t.stub);
     expect(planners(after)[0]).toMatch(/Bruno Neri: Allungo la mano verso il bancone\n {2}\(ha tirato/);
+    next = none;
     expect((await say(t.m, "Salgo in cima")).status).toBeLessThan(300);
     await drainJobs(t.stub);
     expect(planners(after).at(-1)).toContain("Salgo in cima");
@@ -2873,6 +2896,43 @@ describe("what takes long, and what the players miss (Riccardo, 29/12/2026)", ()
     expect((await call("POST", `/admin/matches/${t.m}/hooks`, { id: "a1", decision: "recupera", how: "Una copia dal notaio" })).status).toBe(202);
     expect((await call("GET", `/admin/matches/${t.m}/session-prep`)).data.drift.hooks[0]).toMatchObject({ state: "recupera", how: "Una copia dal notaio", by: "admin" });
     expect((await call("POST", `/admin/matches/${t.m}/hooks`, { id: "a7", decision: "lascia" })).status).toBe(400);
+  });
+});
+
+describe("the threads of the story, in a match (threads.ts)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  it("go beat by beat: the planner knows the next one, the teller and the players never do, and a turn undone takes it back", async () => {
+    const hook = "Il vecchio Ivo bussa alla porta del faro con la lanterna rotta e chiede aiuto";
+    const filoni = [{ id: "f1", ruolo: "principale", nome: "La lanterna rotta", domanda: "Chi la accende?", posta: "Le barche si perdono", orologio: "", tappe: [
+      { tipo: "aggancio", cosa: hook }, { tipo: "svolta", cosa: "SEGRETO-SVOLTA: la accende Ivo", credono: "che il faro sia vuoto", segnali: "Ivo odora di olio" }, { tipo: "climax", cosa: "SEGRETO-CLIMAX: la scala crolla" },
+    ] }];
+    const t = await setup("always");
+    await call("PUT", `/admin/matches/${t.m}/scenario`, { scenario_id: await uploadLighthouse(t.c) });
+    mockLlm({ master: "Il faro è buio. Cosa fate?", archivist: quiet, session_prep: { ...PREP, filoni } });
+    await call("POST", `/admin/matches/${t.m}/start`);
+    await drainJobs(t.stub);
+    let next: object = {};
+    const calls = mockLlm({ archivist: quiet, session_prep: { ...PREP, filoni }, narrator: "Il vento gira. Che cosa fate?", planner: () => ({ ...PLAN, richieste_tiro: [], ...next }) });
+    const turn = async (text: string) => {
+      await say(t.m, text);
+      await call("POST", `/matches/${t.m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+      await drainJobs(t.stub);
+    };
+    const planner = () => calls.filter((c) => c.role === "planner").at(-1)!.user;
+    next = { battute: [{ testo: `${hook}.`, condizione: "sempre" }], tappa: { id: "t1", filone: "f1", fatto: hook }, guida: "cambio_scena", invito: "Restate qui, o salite alla lanterna?" };
+    await turn("Apro la porta");
+    expect(planner()).toMatch(/<copione>[\s\S]*PROSSIMA TAPPA \[t1\], aggancio/);
+    expect(calls.filter((c) => c.role === "narrator").at(-1)!.user).toContain("LA PROPOSTA DEL MASTER AI GIOCATORI");
+    next = { battute: [{ testo: "La scala scricchiola sotto i piedi di Ada", condizione: "sempre" }] };
+    await turn("Salgo alla lanterna");
+    expect(planner()).toMatch(/PROSSIMA TAPPA \[t2\], svolta[\s\S]*HAI PROPOSTO di cambiare scena/);
+    for (const c of calls.filter((x) => x.role === "narrator")) expect(c.user).not.toMatch(/SEGRETO-(SVOLTA|CLIMAX)/);
+    expect(JSON.stringify(await log(t.m))).not.toMatch(/SEGRETO-|La lanterna rotta/);
+    expect(JSON.stringify((await call("GET", `/admin/matches/${t.m}/session-prep`)).data.threads)).toContain("La lanterna rotta");
+    for (let i = 0; i < 2; i++) expect((await call("POST", `/matches/${t.m}/turns/last/undo`)).status).toBe(200);
+    await drainJobs(t.stub);
+    await turn("Resto sulla soglia");
+    expect(planner()).toContain("PROSSIMA TAPPA [t1]");
   });
 });
 
@@ -3018,7 +3078,8 @@ describe("rounds of declarations and the Master resuming after a god correction 
 
   it("a divided party: the word goes from one group to the other; someone can say to go on without the others", async () => {
     const { m, stub } = await setup("always");
-    mockLlm({ master: "Il faro è buio. Cosa fate?", planner: { ...PLAN, richieste_tiro: [] }, archivist: quiet });
+    let cut: object | null = null;
+    mockLlm({ master: "Il faro è buio. Cosa fate?", planner: () => ({ ...PLAN, richieste_tiro: [], stacco: cut }), archivist: quiet });
     await call("POST", `/admin/matches/${m}/start`);
     await drainJobs(stub);
     // Together: Ada waits for Bruno. A player cannot send the round without the others (play by post);
@@ -3029,8 +3090,8 @@ describe("rounds of declarations and the Master resuming after a god correction 
     await drainJobs(stub);
     expect((await log(m)).messages.at(-1).role).toBe("master");
     expect((await call("POST", `/matches/${m}/turns/last/proceed`)).status).toBe(400);
-    // Apart: Ada in the lantern room, Bruno at the harbour. Each group goes on its own, one after the other
-    // (Riccardo, 29/12/2026): Ada has just played, so the scene is Bruno's, and she plays after his turn.
+    // Apart: Ada in the lantern room, Bruno at the harbour. Each group goes on its own, one at a time (Riccardo,
+    // 29/12/2026). The last message was for both: Ada has just played, so the scene is Bruno's, until the Master cuts.
     await place(stub, "ada_ferri", "Stanza della lanterna");
     await place(stub, "bruno_neri", "Porto");
     const n = (await turns(stub)).length;
@@ -3039,9 +3100,14 @@ describe("rounds of declarations and the Master resuming after a god correction 
     expect((await log(m)).table.groups).toMatchObject([{ who: ["Ada Ferri"], playing: false, next: false }, { who: ["Bruno Neri"], playing: true }]);
     expect((await say(m, "Chiedo al pescatore", KEY_B)).status).toBe(202);
     await drainJobs(stub);
+    expect((await say(m, "Guardo dalla finestra")).status).toBe(409);
+    cut = { a: "Ada Ferri", sospeso: "", ripresa: "" };
+    expect((await say(m, "Salgo sulla barca", KEY_B)).status).toBe(202);
+    await drainJobs(stub);
+    cut = null;
     expect((await say(m, "Guardo dalla finestra")).status).toBe(202);
     await drainJobs(stub);
-    expect((await turns(stub)).length).toBe(n + 2);
+    expect((await turns(stub)).length).toBe(n + 3);
     // The Master's answer says whose scene it is (Riccardo, 20/12/2026); with the party together, nothing.
     const apart = (await log(m)).messages.filter((x: { role: string }) => x.role === "master").slice(-2);
     expect(apart.map((x: any) => x.meta.scene_for)).toEqual([["Bruno Neri"], ["Ada Ferri"]]);
@@ -3338,7 +3404,7 @@ describe("every play changes the scene, nothing is said twice, stuck scenes move
     const texts: string[] = [];
     let plannerAsked = "";
     for (let i = 0; i < 12; i++) {
-      const calls = mockLlm({ planner: { ...plain, proposta: i >= 10 ? "Volete restare al faro o tornare al porto?" : "" }, narrator: `Succede ${"abcdefghijkl"[i]!.repeat(6)} nel faro.`, archivist: quiet });
+      const calls = mockLlm({ planner: { ...plain, ...(i === 11 ? { guida: "salto", invito: "Saltiamo a domattina?" } : {}) }, narrator: `Succede ${"abcdefghijkl"[i]!.repeat(6)} nel faro.`, archivist: quiet });
       await say(m, `Provo la strada numero ${i}`);
       await call("POST", `/matches/${m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
       await drainJobs(stub);
@@ -3346,8 +3412,8 @@ describe("every play changes the scene, nothing is said twice, stuck scenes move
       if (i === 10) plannerAsked = calls.find((x) => x.role === "planner")!.user;
     }
     expect(plannerAsked).toContain("LA SCENA È IMPANTANATA");
-    expect(texts.map((t) => t.includes("(Il Master: "))).toEqual([...Array(10).fill(false), true, false]);
-    expect(texts[10]).toContain("(Il Master: Volete restare al faro o tornare al porto?)");
+    // One question only, at the end: the plain invitation, the server's proposal when the plan makes none, the plan's own.
+    expect(texts.map((t) => t.split("\n\n").slice(1))).toEqual([...Array(10).fill(["Che cosa fate?"]), ["Volete fare ancora qualcosa qui, o passiamo oltre?"], ["Saltiamo a domattina?"]]);
   });
 });
 

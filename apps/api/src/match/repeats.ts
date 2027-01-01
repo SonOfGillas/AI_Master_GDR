@@ -117,6 +117,8 @@ export function cutRepeats(text: string, past: Told, scenery = false): { text: s
  */
 export function wornWords(lastMessages: string[], allowed: string): string[] {
   const free = stems(allowed);
+  // Capitals in the middle of a sentence: people, places, Pokémon. Kept from using them, a teller says "the bird" instead.
+  for (const m of lastMessages.slice(-5)) for (const [n] of m.matchAll(/(?<=[\p{Ll},;]\s|['’])\p{Lu}[\p{L}]+/gu)) for (const k of stems(n)) free.add(k);
   const seen = new Map<string, { n: number; word: string }>();
   for (const m of lastMessages.slice(-5)) {
     for (const [k, w] of new Map(words(m))) {
@@ -127,6 +129,44 @@ export function wornWords(lastMessages: string[], allowed: string): string[] {
   }
   return [...seen.values()].filter((x) => x.n >= 3).sort((a, b) => b.n - a.n).slice(0, 30).map((x) => x.word);
 }
+
+const wordsAndStops = (m: string) => m.toLowerCase().match(/\p{L}[\p{L}'’]*|[^\p{L}\s]+/gu) ?? [];
+/**
+ * Whole phrases two of the last messages have in common ("si sente dove finisce e dove ricomincia", in four answers
+ * running: 1/1/2027): a third time is too many. The longest of each, the latest first.
+ */
+export function wornPhrases(lastMessages: string[], allowed: string, most = 10): string[] {
+  const free = stems(allowed), texts = lastMessages.filter((m) => !/^(Prima i dadi|Serv(e|ono) )/.test(m)).slice(-12).map(wordsAndStops);
+  const found: { at: number; text: string }[] = [];
+  // At least two words that say something and are nobody's name.
+  const own = (run: string[]) => run.filter((x) => x.length > 3 && ![...stems(x)].some((k) => free.has(k))).length;
+  for (let b = texts.length - 1; b > 0; b--) for (let a = b - 1; a >= 0; a--) {
+    const [x, y] = [texts[a]!, texts[b]!];
+    const starts = new Map<string, number[]>();
+    x.forEach((_, i) => { const k = x.slice(i, i + 4).join(" "); starts.set(k, [...(starts.get(k) ?? []), i]); });
+    for (let j = 0; j + 4 <= y.length; j++) {
+      let long = 0;
+      for (const i of starts.get(y.slice(j, j + 4).join(" ")) ?? []) {
+        let n = 4;
+        while (x[i + n] !== undefined && x[i + n] === y[j + n]) n++;
+        long = Math.max(long, n);
+      }
+      if (!long) continue;
+      // Within a sentence: what is across a full stop is chance.
+      const run = y.slice(j, j + long), stop = run.findIndex((w) => !/\p{L}/u.test(w));
+      const text = stop < 0 ? run : run.slice(0, stop);
+      while (text.length && text.at(-1)!.length < 4) text.pop();
+      if (text.length >= 4 && own(text) >= 2) found.push({ at: b, text: text.join(" ") });
+      j += Math.max(0, (stop < 0 ? long : stop) - 1);
+    }
+  }
+  const out: string[] = [];
+  for (const f of found.sort((p, q) => q.at - p.at || q.text.length - p.text.length)) if (!out.some((o) => o.includes(f.text) || f.text.includes(o))) out.push(f.text);
+  return out.slice(0, most);
+}
+
+/** As the planner and the teller read them: the words, and the phrases between quotes. */
+export const wornText = (words: string[], phrases: string[]) => [...words, ...phrases.map((p) => `«${p}»`)].join(", ");
 
 /** Takes out of the plan what the players have already read. The beats never all go: see `nothingNew`. */
 export function dropRepeats(plan: TurnPlan, past: Told, worn: string[]): string[] {
@@ -210,7 +250,7 @@ export function renderRhythm(r: ReturnType<typeof sceneRhythm>): string {
     `Questa scena dura da ${r.turns} turni.`,
     r.askedAgo === 1 ? "Nell'ultimo messaggio hai chiesto ai giocatori se restare o passare oltre: segui la loro risposta. Se vogliono andare, cambia scena adesso." : "",
     r.stuck
-      ? "LA SCENA È IMPANTANATA. In questo turno falla sbloccare: chi blocca i PG cede, propone altro o se ne va, oppure succede un fatto nuovo. E in \"proposta\" chiedi ai giocatori se vogliono fare altro qui o passare oltre."
+      ? "LA SCENA È IMPANTANATA. In questo turno falla sbloccare: chi blocca i PG cede, propone altro o se ne va, oppure succede un fatto nuovo. E l'invito è la tua proposta di andare avanti: \"guida\" \"cambio_scena\" o \"salto\"."
       : "Ogni turno deve spostarla in avanti di un passo.",
   ].filter(Boolean).join("\n");
 }

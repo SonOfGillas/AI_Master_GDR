@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { RescueSchema } from "./hooks";
 import { ROLES, roleOf } from "./stakes";
+import { isLived, MoversSchema, ThreadsSchema, type Woven } from "./threads";
 
 /** How much of the scenario the preparation reads (tokens): far more than a turn, because it is rare. */
 export const PREP_BUDGET = {
@@ -55,7 +56,7 @@ export const SESSION_GAP_MS = 6 * 60 * 60_000;
 export const PREP_MIN_TURNS = 6;
 
 /** "aggancio": the players are losing the thread (hooks.ts). "periodico": every PREP_EVERY_TURNS narrative turns; "lungo_termine": the long-term plan changed; "fronte": a front moved on. */
-export type PrepTrigger = "inizio" | "nuova_sessione" | "scene_finite" | "fuori_piano" | "admin" | "periodico" | "lungo_termine" | "fronte" | "aggancio";
+export type PrepTrigger = "inizio" | "nuova_sessione" | "scene_finite" | "fuori_piano" | "admin" | "periodico" | "lungo_termine" | "fronte" | "aggancio" | "filone";
 
 // Too long is not wrong (Riccardo, 20/12/2026: "ritmo" over 400 characters failed an opening twice):
 // texts are shortened and lists cut, never rejected.
@@ -74,6 +75,8 @@ export const SceneSchema = z.object({
   indizi: List(z.object({ cosa: S(300), come: S(300).default(""), essenziale: z.boolean().default(false), alternative: List(S(200), 3) }).passthrough(), 8),
   png: List(z.object({ nome: S(80), vuole: S(300).default(""), reazioni: S(400).default("") }).passthrough(), 6),
   segreti: List(S(300), 6),
+  /** The beats of the threads that can happen here, «f1 t3». */
+  tappe: List(S(20), 4).catch([]),
   /** For whoever and whatever comes on stage: why, and what makes it fit there and then (onstage.ts). */
   in_scena: List(z.object({ cosa: S(100), ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).default(""), coerenza: S(240).default("") }).passthrough(), 8).catch([]),
   /** Pokérole: wild Pokémon and challengers of the scene. Cthulhu's prompt never asks for them. */
@@ -87,6 +90,10 @@ export const PrepSchema = z
   .object({
     dove_siamo: S(800, 1),
     obiettivo_sessione: S(500).default(""),
+    /** Where the story is going, beat by beat (threads.ts). Not there in what was prepared before 01/01/2027. */
+    filoni: ThreadsSchema,
+    /** Who moves for them, in the game whose people have no steps and hours of their own (npcs.ts). */
+    agende: MoversSchema,
     scene: z.array(SceneSchema).min(2, "almeno 2 scene").max(8, "al massimo 8 scene"),
     scena_corrente: z.string().trim().max(20),
     reazioni_previste: List(z.object({ se: S(300), allora: S(500) }).passthrough(), 10),
@@ -134,15 +141,20 @@ const bullets = (title: string, items: string[]) => (items.length ? [`${title}:`
 const onStage = (s: Scene) => bullets("Perché è in scena", (s.in_scena ?? []).map((x) => `${x.cosa}${x.ruolo === "sfondo" ? " (solo sfondo)" : ""}: ${[x.perche, x.coerenza].filter(Boolean).join(" Qui e allora: ")}`));
 
 /** <preparazione> in the Master's prompt: the current scene in full, the others in a line, where to go. */
-export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolean } = {}): string {
+export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolean; woven?: Woven } = {}): string {
   const exits = (s: Scene) => s.uscite.map((u) => `se ${u.se} → ${u.verso}`).join("; ");
+  // A secret is one until its beat; then it is a thing that has happened, and the Master is not told to hide it.
+  const lived = (x: string) => !!o.woven && isLived(x, o.woven);
+  const secrets = (s: Scene) => [...bullets("Segreti da non rivelare ancora", s.segreti.filter((x) => !lived(x))), ...bullets("Non più segreto, è già venuto fuori", s.segreti.filter(lived))];
+  const beats = (s: Scene) => ((xs) => (xs.length ? `Tappe che possono succedere qui: ${xs.join(", ")}` : ""))((s.tappe ?? []).filter((x) => !lived(x)).map((x) => `[${x}]`));
   const detail = (s: Scene) => [
+    beats(s),
     s.scopo && `Scopo: ${s.scopo}`,
     s.cosa_succede && `Cosa succede: ${s.cosa_succede}`,
     ...bullets("Da mostrare", s.cosa_mostrare),
     ...bullets("Indizi", s.indizi.map((i) => `${i.essenziale ? "[essenziale] " : ""}${i.cosa}${i.come ? `: ${i.come}` : ""}${i.alternative.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}`)),
     ...bullets("PNG", s.png.map((n) => `${n.nome}: vuole ${n.vuole || "—"}; ${n.reazioni}`)),
-    ...bullets("Segreti da non rivelare ancora", s.segreti),
+    ...secrets(s),
     ...onStage(s),
     ...bullets("Incontri possibili", s.incontri ?? []),
     s.tiri_probabili.length ? `Tiri probabili: ${s.tiri_probabili.join("; ")}` : "",
@@ -160,7 +172,8 @@ export function renderPrepForTurn(prep: Prep, current: Scene, o: { wide?: boolea
     ...bullets("Da mostrare", current.cosa_mostrare),
     ...bullets("Indizi", current.indizi.map((i) => `${i.essenziale ? "[essenziale] " : ""}${i.cosa}${i.come ? `: ${i.come}` : ""}${i.alternative.length ? ` (altrimenti: ${i.alternative.join("; ")})` : ""}`)),
     ...bullets("PNG", current.png.map((n) => `${n.nome}: vuole ${n.vuole || "—"}; ${n.reazioni}`)),
-    ...bullets("Segreti da non rivelare ancora", current.segreti),
+    beats(current),
+    ...secrets(current),
     ...onStage(current),
     ...bullets("Incontri possibili", current.incontri ?? []),
     current.tiri_probabili.length ? `Tiri probabili: ${current.tiri_probabili.join("; ")}` : "",

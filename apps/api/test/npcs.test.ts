@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { agendasDue, agendasToWorld, initiativeLines, invites, isIdle, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, samePerson, withInvite } from "../src/match/npcs";
+import { agendaMovers, agendasDue, agendasToWorld, beatActed, initiativeLines, invites, isIdle, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, samePerson, withInvite } from "../src/match/npcs";
+import { ThreadsSchema } from "../src/match/threads";
 import { narratorPlan, parseTurnPlan, type TurnPlan } from "../src/match/planner";
 import { told } from "../src/match/repeats";
 import { withholdSpoilers } from "../src/match/spoilers";
@@ -119,7 +120,7 @@ describe("agendas: every character plays to win", () => {
     const stopped = go(w, plan({ fuori_scena: [{ chi: "Orsola", fa: "Trova il molo sorvegliato", bloccato: "Ada le ha preso i remi" }] }), "19:00");
     expect(stopped[k].blocco).toBe("Ada le ha preso i remi");
     expect(agendasDue(stopped, [], 7, true)).toEqual(["trama"]);
-    expect(go(w, plan({ fuori_scena: [{ chi: "Orsola", fa: "Salpa", passo_compiuto: true }] }), "19:00")[k].agenda.piano[1].fatto).toBe(true);
+    expect(go(w, plan({ fuori_scena: [{ chi: "Orsola", fa: "Prende la barca e salpa", passo_compiuto: true }] }), "19:00")[k].agenda.piano[1].fatto).toBe(true);
     // The Master's secret does not reach the narrator.
     expect(narratorPlan(plan({ fuori_scena: [{ chi: "Orsola", fa: "Salpa di nascosto" }] }), {})).not.toContain("Salpa");
   });
@@ -144,6 +145,51 @@ describe("agendas: every character plays to win", () => {
     expect(agendasDue({}, party, 8, false, { party: 5 })).toEqual(["party"]);
     expect(agendasDue(plot, [], 6, true)).toEqual([]);
     expect(agendasDue(plot, [], 13, true)).toEqual(["trama"]);
+  });
+
+  it("moves for the threads of the story, and never ahead of them", () => {
+    const threads = ThreadsSchema.parse([{ id: "f1", ruolo: "principale", nome: "Il registro", tappe: [
+      { tipo: "indizio", cosa: "Nel registro della dogana manca una pagina" }, { tipo: "climax", cosa: "Orsola affonda la barca con il registro a bordo, davanti al molo" }, { tipo: "conseguenza", cosa: "Il porto sa tutto" },
+    ] }, { id: "f2", nome: "La lanterna", tappe: [{ cosa: "La lanterna del molo è rotta" }] }]);
+    const k = "piani_png.orsola", hour = (h: string) => `1931-03-03T${h}`;
+    const said = { nome: "Orsola", obiettivo: "Far sparire il registro", filone: "f1", piano: [
+      { passo: "Nota che nel registro della dogana manca una pagina", entro: hour("17:30") },
+      { passo: "Carica il registro sulla barca", entro: hour("18:00") }, { passo: "Affonda la barca con il registro", entro: hour("19:00"), tappa: "t2" }, { passo: "Scappa dai campi", entro: hour("20:00") }] };
+    const w0 = { steps: [{ thread: "f1", beat: "t1", turn: 4 }] };
+    const write = (x: object) => agendasToWorld({ agende: [x] }, "trama", {}, [], 5, hour("17:00"), undefined, { threads, w: w0 }) as Record<string, any>;
+    const plot = write(said);
+    // What has already happened is nobody's next step.
+    expect(plot[k].agenda.piano.map((x: any) => x.passo)).toEqual(["Carica il registro sulla barca", "Affonda la barca con il registro", "Scappa dai campi"]);
+    expect([write({ ...said, filone: "" })[k].agenda.filone, write({ ...said, filone: "sfondo" })[k].agenda.filone]).toEqual(["f1", ""]);
+    const go = (w: object, p: TurnPlan, at: string, o: object = {}) => ({ ...w, ...nextNpcPlans(w as Record<string, unknown>, p, {}, [], 6, { now: hour(at), weave: { threads, w: w0 }, ...o }) }) as Record<string, any>;
+    const done = (w: Record<string, any>) => w[k].agenda.piano.map((x: any) => x.fatto);
+    // The hours go by: the step that is a beat waits for it, and so does what comes after.
+    const night = go(plot, plan({}), "23:00");
+    expect(done(night)).toEqual([true, false, false]);
+    expect(renderNpcPlans(night, [], 7, { weave: { threads, w: w0 } })).toMatch(/per il filone \[f1\].*Affonda la barca.*È LA TAPPA \[t2\]/);
+    expect(agendaMovers(night, { threads, w: w0 })).toEqual([{ name: "Orsola", thread: "f1", beat: "t2" }]);
+    // Nor is it done because the plan says so, off stage; on stage the beat happens with it.
+    expect(done(go(night, plan({ fuori_scena: [{ chi: "Orsola", fa: "Affonda la barca con il registro", passo_compiuto: true }] }), "23:00"))).toEqual([true, false, false]);
+    const acted = plan({ iniziative: [{ chi: "Orsola", fa: "Affonda la barca con il registro", cosa_cambia: "Il registro è in fondo al porto", passo_compiuto: true }] });
+    expect(beatActed(acted, night, { threads, w: w0 })).toMatchObject({ id: "t2", filone: "f1" });
+    expect(beatActed(acted, plot, { threads, w: w0 })).toBeNull(); // it was not that step yet
+    // The beat has come by another way: the steps that led to it are behind.
+    expect(done(go(plot, plan({}), "17:10", { weave: { threads, w: { steps: [...w0.steps, { thread: "f1", beat: "t2", turn: 6 }] } } }))).toEqual([true, true, false]);
+    // On stage for another thread, the agenda goes there too.
+    expect(go(plot, plan({}), "17:10", { stage: [{ nome: "Orsola", thread: "f2" }] })[k].agenda).toMatchObject({ filone: "f2", piano: [{ tappa: "" }, { tappa: "" }, { tappa: "" }] });
+  });
+
+  it("takes a step as done when it is what they do, and does not write the same thing twice", () => {
+    const k = "piani_png.orsola_la_custode";
+    const away = (fa: string, w: object = plot) => nextNpcPlans(w as Record<string, unknown>, plan({ fuori_scena: [{ chi: "Orsola", fa, passo_compiuto: true }] }), {}, party, 6, { now: "1931-03-03T17:10" }) as Record<string, any>;
+    const first = away("Scrive una lettera a sua sorella");
+    expect(first[k].agenda.piano[0].fatto).toBe(false);
+    expect(away("Scrive una lettera a sua sorella.", first)[k].fatto).toHaveLength(1);
+    expect(away("Brucia il registro nella stufa")[k].agenda.piano[0].fatto).toBe(true);
+  });
+
+  it("is written again when the threads have new beats", () => {
+    expect([agendasDue(plot, [], 6, true, {}, true), agendasDue(plot, [], 6, true, { trama: 5 }, true), agendasDue(plot, [], 6, false, {}, true)]).toEqual([["trama"], [], []]);
   });
 
   it("wants a companion to act, not only the people they meet", () => {

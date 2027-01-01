@@ -2,7 +2,7 @@ import { SceneDocument } from "../SceneDocument.jsx";
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api.js";
-import { Facts, Hooks, Plan, Relations, SessionPrep } from "../MemoryPanel.jsx";
+import { Facts, Hooks, Plan, Relations, SessionPrep, Threads } from "../MemoryPanel.jsx";
 
 const VIEWS = [["sessione", "Sessione"], ["piano", "Master plan"], ["scenario", "Scenario"], ["memoria", "Memoria"]];
 const HINT = {
@@ -31,6 +31,7 @@ export default function Direction({ matchId, table, fail }) {
       </div>
       <p className="muted">{HINT[view]}</p>
       {view === "piano" && secrets.plan_error && <p className="danger-text">Ultimo aggiornamento non riuscito: {secrets.plan_error}</p>}
+      {view === "sessione" && <Threads threads={secrets.threads} />}
       {view === "sessione" && <Hooks drift={secrets.drift} onDecide={(id, decision, how) => table.storyAdmin({ do: "hook", id, decision, how }).then(load, fail)} />}
       {view === "sessione" && <SessionPrep mem={mem} fail={fail} />}
       {view === "piano" && <Plan mem={mem} fail={fail} />}
@@ -104,7 +105,7 @@ function Memory({ s, mem, fail }) {
           <Relations view={all} run={run} mem={mem} />
         </>
       ) : <Points title="Fatti da ricordare" xs={s.memory.facts} />}
-      <SceneDocument now={s.stage?.now ?? s.purposes ?? []} before={s.stage?.before ?? []} />
+      <SceneDocument now={s.stage?.now ?? s.purposes ?? []} before={s.stage?.before ?? []} threads={s.threads} />
       {!s.memory.summary && !s.memory.facts.length && <p className="muted">Ancora niente: la storia è appena cominciata.</p>}
       <h4>Spesa</h4>
       <p>{calls ? `${calls} chiamate, ${cents.toFixed(2).replace(".", ",")} centesimi di dollaro.` : "Ancora nessuna."}</p>

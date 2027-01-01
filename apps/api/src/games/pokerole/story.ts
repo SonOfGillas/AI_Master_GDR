@@ -2,17 +2,20 @@ import { newId } from "../../auth";
 import { block, render, type Block } from "../../context/budget";
 import { andList, askText, busyText, readAnswer, sayLong, stillBusyText, toAsk, type Busy, type Commitment, type LongAsk } from "../../match/busy";
 import { hooksForTurn, afterTurn, decide, NO_DRIFT, type Drift } from "../../match/hooks";
-import { askedGroup, nextGroup, otherGroupsText } from "../../match/alternate";
+import { unthreaded, beatMissing, decided, dutyOf, proposes, rolledAgain, scriptText, stepsIn, threadsNow, threadsView, tied, touchedIn, undecided, woven, type Woven } from "../../match/threads";
+import { beatsToFacts, livedNow, livedText } from "../../match/links";
+import { askedGroup, cutText, cutTo, handOver, leftAt, nextGroup, otherGroupsText, wordOf, type Apart } from "../../match/alternate";
 import { join, newScene, onePlace, sameSpot, type Scene, type Side, type Stage, type Word } from "./sides";
 import { startText, type Start } from "../../match/intro";
-import { leaks, safeInvite, withInvite } from "../../match/npcs";
+import { leaks, plainInvite, safeInvite, withInvite } from "../../match/npcs";
 import { THINK } from "../../llm/client";
+import { LENGTH_LIMIT } from "../../match/planner";
 import { undoTurnPeople } from "../../match/ids";
 import { fitLines, undoFacts, undoSummaries, type FactRow } from "../../match/memory";
 import { addSummary, bringIn, chapters, conclude, recall, remember, synopsis, tidy, toTidy, withdraw } from "../../match/past";
 import { applyRelation, relationLine, relationsAmong, undoRelations } from "../../match/relations";
 import { apart } from "../../match/registry";
-import { cutRepeats, samePerson, told, wornWords } from "../../match/repeats";
+import { cutRepeats, samePerson, told, wornPhrases, wornText, wornWords } from "../../match/repeats";
 import { onlyTry, safePurpose } from "../../match/spoilers";
 import type { TurnInfo, TurnRow } from "../../match/turn";
 import { estimateTokens } from "../../text/normalize";
@@ -31,7 +34,7 @@ import { armed, climbText, facedAs, MEDALS, officialText, grownUp, named, reward
 import { parseGod, respend, type GodOp, type GodResult } from "./god";
 import { crystalOf, GEAR, MEGA_STONE, TERA_CRYSTAL, WORN } from "./powers";
 import { chart, findArea, firstMap, mapText, NO_MAP, type WorldMap } from "./map";
-import { ends, missions, roadSecrets, RoadSchema, roadsText, roadView, settle, unwritten, type Mission } from "./roads";
+import { ends, errandsText, missions, roadSecrets, RoadSchema, roadsText, roadView, settle, unwritten, type Mission } from "./roads";
 import { evolutionNote, gapOf, HARDEST, PENSION, SESSION_HOURS, trainTogether, trainerStep, type Machine } from "./growth";
 import { alike, goalDue, GoalsSchema, measureText, wrongGoal } from "./goals";
 import { calledBalls, freshen, inWords, onlyFacts, PlanSchema, staysDown, SummarySchema, wantsContest, whole, withoutAnimals, wrong, type Plan } from "./plan";
@@ -42,7 +45,7 @@ import { ASK_MS, ASKS_A_ROUND, EFFECT_HELP, EFFECTS, LINE_CHARS, LINES_A_ROUND, 
 import { Scale, tooHard, tune, type Tuned } from "./balance";
 import { addForgotten, askAgain, inOrder, ladderText, ownerOf, shareOut, untold } from "../../match/ladder";
 import { backgroundOf, documentOf, groundless, outOfNowhere, updateStaged, upstaged, type Staged } from "../../match/onstage";
-import { aimless, idleRoll, mainName, purposesText, sameOne, settled, unprompted, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
+import { aimless, idleRoll, mainName, sameOne, settled, unprompted, updatePurposes, type Purpose, type Stakes } from "../../match/stakes";
 import { keptStory, readStory, revealName, storyName, storyToIds, WHERE } from "./ids";
 import { called, company, isOther, otherId, otherOf, othersText, ownedBy, withSeen, type Company, type Other } from "./others";
 import { activeText, boostOf, endLines, leaves, NO_STRETCH, SCENE_HOURS, sceneOver, SHORT, untilText, type Active, type Ended, type Stretch, type Why } from "./scenes";
@@ -84,13 +87,13 @@ export const LIMITS = {
   /** The Pokémon of the others, with their moves. */
   others: 500,
   /** Why those in the scene are there. */
-  purposes: 1_000,
+  script: 2_200,
   /** The admin's corrections: teams in full, and the messages one can go back to. */
   godTeams: 4_500, godMessages: 5_000,
   /** What the admin has asked for at every turn. */
   rules: 900,
 } as const;
-export const OUT = { planner: 2_400, narrator: 750, battle: 300, battleMany: 480, try: 420, moment: 220, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
+export const OUT = { planner: 3_200, battle: 300, battleMany: 480, try: 420, moment: 220, summary: 2_400, oog: 250, goals: 900, evolution: 260, road: 700, god: 3_000 } as const;
 /** What a leader gives with some medals: a machine for one use, then one for ever. */
 const GYM_PRIZES = ["dt-mossa-base", "mt-mossa-base"] as const;
 /** The script for the talk before playing, when a provider refuses it whole. */
@@ -197,7 +200,7 @@ interface Training {
   /** `label`, `difficulty`: its own exercise; a session of before 29/12/2026 has one for all, above. */
   results: { id: string; name: string; label?: string; difficulty?: number; rolls: number[][]; ok: boolean; points: number }[];
 }
-interface Meta { scene_for?: string[]; pass?: boolean; event?: string; asks?: unknown; check?: unknown; train?: Training; move?: Use }
+interface Meta { scene_for?: string[]; next_for?: string[]; pass?: boolean; event?: string; asks?: unknown; check?: unknown; train?: Training; move?: Use }
 interface Fought { won?: boolean; trainer: string; text: string; trainers?: string[]; contest?: boolean }
 interface State {
   notes: string; memory: Memory; fronts: Fronts; where: Where | null; scene: Scene; checks: CheckAsk[]; encounters: Encounter[]; fought: Fought[]; direction: string[];
@@ -244,6 +247,8 @@ interface State {
   word: Word;
   /** What the players have missed of the story, and for how long it has not moved (match/hooks.ts). */
   drift: Drift;
+  /** Which beats of the story have happened, and the small plots born in play (match/threads.ts). */
+  woven: Woven;
   /** Who walks outside the Ball, by trainer; one not here yet has the first of the team beside. */
   out: Record<string, string[]>;
   contest: (Contest & { age: number }) | null;
@@ -257,7 +262,7 @@ interface State {
 const EMPTY: State = {
   notes: "", memory: { people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], staged: [], long: null, busy: {}, apart: {}, sides: [], word: { last: 0, row: 0 }, drift: NO_DRIFT, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], staged: [], long: null, busy: {}, apart: {}, sides: [], word: { last: 0, row: 0 }, drift: NO_DRIFT, woven: {}, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
 };
 
 /** What a correction keeps with its turn: the admin's words, and the messages it took out of the chat. */
@@ -299,6 +304,7 @@ export class PokeroleStory {
       people: () => (this.past(), this.get("memory").people), recent: () => this.recent(new Set()), place: () => this.sceneText(this.players()),
       fronts: (next) => (next && this.set("fronts", next), next ?? this.get("fronts")),
       drift: (next) => (next && this.set("drift", next), next ?? this.get("drift")),
+      errands: () => errandsText(this.get("map")), woven: () => this.get("woven"), stage: () => this.get("purposes"),
       where: (next) => (next !== undefined && this.set("where", next), next === undefined ? this.get("where") : next),
       embedder: h.embedder,
     });
@@ -446,10 +452,33 @@ export class PokeroleStory {
   private withWord() {
     const all = this.parties();
     if (all.length < 2) return all;
-    const told = this.sql.exec<{ content: string; meta_json: string | null }>("SELECT content, meta_json FROM messages WHERE role = 'master' AND hidden = 0 AND closed = 0 ORDER BY id DESC LIMIT 1").toArray()[0];
-    const asked = askedGroup(told && { content: told.content, scene_for: told.meta_json ? (JSON.parse(told.meta_json) as Meta).scene_for : undefined }, all.map((g) => g.who.map((p) => p.trainer.name)));
-    const next = nextGroup(all.map((g, i) => ({ key: String(i), time: g.time, last: g.last, row: g.row, asked: i === asked })));
+    // The Master has said it: he stays with those he was speaking to, until he cuts to the others (Riccardo, 01/01/2027).
+    const word = wordOf(this.masterWords()[0], all.map((g) => g.who.map((p) => p.trainer.name)));
+    if (word !== undefined) return [all[word]!];
+    const next = nextGroup(all.map((g, i) => ({ key: String(i), time: g.time, last: g.last, row: g.row })));
     return all.filter((_, i) => next === String(i));
+  }
+
+  /** What the Master wrote last, and who it was for; a round nobody played in may pass the word too. */
+  private masterWords(most = 1): { content: string; scene_for?: string[]; next_for?: string[] }[] {
+    return this.sql.exec<Msg>("SELECT id, role, character_id, display_name, content, meta_json, turn_id FROM messages WHERE ((role = 'master' AND closed = 0) OR (role = 'system' AND meta_json LIKE '%\"next_for\"%')) AND hidden = 0 ORDER BY id DESC LIMIT ?", most).toArray()
+      .map((m) => ({ content: m.content, scene_for: metaOf(m).scene_for, next_for: metaOf(m).next_for }));
+  }
+
+  /** Where the others are, for the turn of the group under way; and how many turns in a row it has had, this one included. */
+  private otherGroups(from: number): { others: Apart[]; row: number } {
+    const sides = this.get("sides");
+    if (!sides.length) return { others: [], row: 1 };
+    const words = this.masterWords(40), last = Math.max(this.get("word").last, ...sides.map((s) => s.last));
+    return {
+      row: this.get("word").row + 1,
+      others: sides.map((s) => {
+        const who = this.players().filter((p) => s.who.includes(p.id)), names = who.map((p) => p.trainer.name);
+        const at = words.find((m) => m.scene_for?.some((n) => names.includes(n)) || (!m.scene_for && !m.next_for));
+        const busy = who.length && who.every((p) => this.taken(p.id)) ? [...new Set(who.map((p) => this.get("busy")[p.id]?.what ?? ""))].filter(Boolean).join(", ") || "altro" : "";
+        return { names, place: s.scene.luogo, at: `le ${hourOf(s.clock)}`, ahead: s.clock - from, waits: last - s.last, left: leftAt(at, names), ...(busy ? { busy } : {}) };
+      }),
+    };
   }
 
   /** Whose scene it is now, when the party is divided; null = everyone's. */
@@ -736,7 +765,9 @@ export class PokeroleStory {
         this.set("clock", until);
         this.set("scene", { ...this.get("scene"), momento: momentOf(until), hours: Math.floor(until / 60) });
         this.set("word", { last: word, row: 0 });
-        this.message("system", `${andList(own.map((p) => p.trainer.name))}: nessuna azione. Il tempo passa fino ${sayUntil(until, until)}, e tocca all'altro gruppo.`, { meta: { event: "note" } });
+        // To those who have waited longest.
+        const to = others.reduce((a, b) => (b.last < a.last ? b : a)).who.flatMap((id) => this.players().find((p) => p.id === id)?.trainer.name ?? []);
+        this.message("system", `${andList(own.map((p) => p.trainer.name))}: nessuna azione. Il tempo passa fino ${sayUntil(until, until)}, e tocca all'altro gruppo.`, { meta: { event: "note", next_for: to } });
         this.go();
         return false;
       }
@@ -2102,7 +2133,8 @@ export class PokeroleStory {
     const names = players.map((p) => p.trainer.name);
     const scene = this.sceneText(players);
     const cards = players.map((p) => this.card(p, dex, settings, true)).join("\n\n");
-    const worn = wornWords(recent.filter((l) => l.startsWith("[Master]")).slice(-5), `${action} ${cards}`).join(", ");
+    const telling = recent.filter((l) => l.startsWith("[Master]")).map((l) => l.slice(9));
+    const worn = wornText(wornWords(telling.slice(-5), `${action} ${cards}`), wornPhrases(telling, `${names.join(" ")} ${players.flatMap((p) => p.team.map((m) => m.pokemon.nickname || dex.species[m.pokemon.species]?.full_name || "")).join(" ")}`));
     const memory = await this.recalled(players, plays.map((m) => m.content).join("\n") || action, turn.id);
     const direction = this.get("direction");
     this.step(turn.id, "plan");
@@ -2120,6 +2152,12 @@ export class PokeroleStory {
     });
     const others = await this.othersHere(players, world.here, archive.text, lastTold);
     const present = this.get("scene").presenti.filter((x) => !this.isPlayer(players, x));
+    // The thread of the story, and what of the background the players have just turned to.
+    const threads = this.director.threads();
+    const duty = dutyOf(threads, this.get("woven"));
+    const away = from === null ? { others: [], row: 1 } : this.otherGroups(from);
+    const touched = turn.mode === "opening" ? [] : touchedIn(this.get("purposes"), plays.map((m) => m.content).join("\n"));
+    const stepsOf = (p: Plan) => stepsIn(p.tappa, threads, this.get("woven"), [...p.fatti, ...p.esiti.map((e) => e.conseguenza), ...p.giocate.map((g) => g.cosa_cambia)].join("\n"), turn.id);
     const blocks: Block[] = [
       ...this.director.forTurn([...this.get("scene").presenti, ...names]),
       block("archivio", archive.text),
@@ -2145,10 +2183,10 @@ export class PokeroleStory {
       block("strade", firstLines(roadsText(this.get("map")), LIMITS.roads)),
       block("scena", scene),
       block("pokemon_degli_altri", firstLines(othersText(others.list, others.dex.moves), LIMITS.others)),
-      block("scopi", firstLines(purposesText(this.get("purposes"), present, (since) => this.turnsSince(since)), LIMITS.purposes)),
+      block("copione", firstLines(scriptText({ threads, w: this.get("woven"), list: this.get("purposes"), present, age: (since) => this.turnsSince(since), told: recent.filter((l) => l.startsWith("[Master]")).slice(-6), touched, here: luogo, movers: this.director.movers() }), LIMITS.script)),
       block("mosse_usate", firstLines(uses.map(({ use, sure }) => this.useLine(use, sure, players, dex, settings)), LIMITS.moves)),
       block("regia", [...firstLines(this.get("rules").map((r) => r.text), LIMITS.rules).split("\n").filter(Boolean), ...direction, ...(stage.length ? [`${stage.join(", ")}: vuole gareggiare. Se il concorso di bellezza è qui, si comincia adesso: compila "concorso" con chi partecipa.`] : [])].map((d) => `- ${d}`).join("\n")),
-      block("altri_gruppi", otherGroupsText(this.get("sides").map((s) => ({ names: s.who.flatMap((id) => this.players().find((p) => p.id === id)?.trainer.name ?? []), place: s.scene.luogo, at: `le ${hourOf(s.clock)}`, ahead: s.clock - (from ?? s.clock) })))),
+      block("altri_gruppi", otherGroupsText(away.others, away.row)),
       block("azione", [action, correction].filter(Boolean).join("\n\n")),
       block("impegni", busyText(commits.map((c) => ({ ...c, outcome: alone && plays.some((m) => m.id === c.play) ? undefined : c.outcome })), alone, (t) => sayUntil(from ?? 0, t), (t) => Math.max(0, t - (from ?? 0))).join("\n")),
     ];
@@ -2171,6 +2209,9 @@ export class PokeroleStory {
         const named = p.tiri.map((t) => this.rollerOf(t, players, dex)?.trainer.name);
         const free = acting.filter((n) => !named.includes(n));
         const lost = named.filter((n) => !n).length;
+        // What the dice have just refused is decided. The trial of a gym may be tried again.
+        const twice = trialOf ? null : rolledAgain(p.tiri.map((t) => ({ chi: this.rollerOf(t, players, dex)?.trainer.name ?? t.chi, scopo: t.per })), this.get("woven"), (t) => this.turnsSince(t), duty);
+        if (twice) { again.push(twice); return twice; }
         if (lost && free.length > lost) return `in "tiri" manca di chi è il tiro: "chi" è uno di questi nomi: ${free.join(", ")}`;
         if (this.checksOf(p, players, dex, settings, "", acting).length) return null;
       }
@@ -2179,9 +2220,10 @@ export class PokeroleStory {
         if (o && !others.dex.species[o.species]!.moves.some(([id]) => others.dex.moves[id]?.name.toLowerCase() === x.mossa.toLowerCase())) return `${o.who} non può conoscere ${x.mossa}: conosce ${o.moves.map((id) => others.dex.moves[id]!.name).join(", ")}. Cambia anche i fatti`;
       }
       const done = from === null ? [] : over(endOf(p)).map((c) => c.name);
-      const problem = wrong(p, [...new Set([...acting, ...done])], past, rolled) ?? this.badFront(p, players) ?? this.unsettled(p, checks, players, dex) ?? (turn.mode === "opening" ? null : unprompted(this.scopiOf(p), this.get("purposes"), p.fatti)) ?? groundless(this.scopiOf(p), this.get("purposes"))
-        ?? (turn.mode === "opening" ? null : upstaged(this.scopiOf(p), this.get("purposes"), p.fatti, p.invito, [action, ...p.giocate.map((g) => g.fa)].join("\n")))
-        ?? (turn.mode === "opening" ? null : outOfNowhere(p.fatti, p.scopi, this.get("purposes"), [action, ...recent.slice(-6), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti.map((e) => e.conseguenza), ...names, ...present, p.lotta?.avversario ?? "", ...hooksForTurn(this.get("drift"))]));
+      const problem = wrong(p, [...new Set([...acting, ...done])], past, rolled) ?? this.badFront(p, players) ?? this.unsettled(p, checks, players, dex) ?? (turn.mode === "opening" ? null : unprompted(this.scopiOf(p), this.get("purposes"), p.fatti)) ?? groundless(this.scopiOf(p), this.get("purposes")) ?? unthreaded(this.scopiOf(p), threads, this.get("purposes"), this.director.movers())
+        ?? (turn.mode === "opening" ? null : upstaged(this.scopiOf(p), this.get("purposes"), p.fatti, p.invito, [action, ...p.giocate.flatMap((g) => [g.fa, g.cosa_cambia])].join("\n")))
+        ?? (turn.mode === "opening" ? null : outOfNowhere(p.fatti, p.scopi, this.get("purposes"), [action, ...recent.slice(-6), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti.map((e) => e.conseguenza), ...names, ...present, p.lotta?.avversario ?? "", ...hooksForTurn(this.get("drift")), ...threads.flatMap((t) => t.tappe.flatMap((b) => [b.cosa, b.come]))]))
+        ?? (resuming || turn.mode === "opening" ? null : undecided(touched, p.scopi) ?? beatMissing(duty, stepsOf(p), p.tappa, this.scopiOf(p), this.get("purposes")));
       if (problem) again.push(problem);
       if (problem || p.lotta || !/\b(accett\p{L}* la (sua )?sfida|pront[oaie] a(lla)? lott\p{L}*)/iu.test(p.invito) || this.get("encounters").some((e) => e.kind === "trainer")) return problem;
       return "qualcuno sfida un allenatore ma \"lotta\" è vuota: compilala, con \"presentazione\" e \"battuta\"";
@@ -2267,18 +2309,42 @@ export class PokeroleStory {
     plan.giocate = inOrder(plan.giocate.filter((g) => ownerOf(g.chi, acting)));
     const groups = this.apartAfter(plan, players, finishedNow, going, long);
     freshen(plan, past);
-    plan.invito = effects.rename(safeInvite(plan.invito, secrets, [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n"), names));
+    const readable = [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n");
+    plan.invito = effects.rename(safeInvite(plan.invito, secrets, readable, names));
+    // With the party divided, whose scene comes next: the message and the word go together (Riccardo, 01/01/2027).
+    const here = plan.scena?.luogo || luogo;
+    const off = resuming ? undefined : cutTo(plan.stacco, away.others.filter((o) => !sameSpot(o.place, here)), {
+      row: away.row, open: !!effects.encounters.length || !!plan.lotta || !!plan.concorso,
+      idle: players.every((p) => going.some((c) => c.id === p.id)),
+    });
+    const parts = players.filter((p) => !going.some((c) => c.id === p.id)).reduce<{ place: string; names: string[] }[]>((out, p) => {
+      const place = groups[p.id] ?? here, there = out.find((x) => x.place === place || sameSpot(x.place, place));
+      if (there) there.names.push(p.trainer.name);
+      else out.push({ place, names: [p.trainer.name] });
+      return out;
+    }, []);
+    let on: { names: string[]; place?: string; busy?: string } | undefined = off;
+    if (off) {
+      plan.stacco = { a: off.names.join(", "), sospeso: effects.rename(plan.stacco?.sospeso ?? ""), ripresa: plan.stacco?.ripresa ? safeInvite(plan.stacco.ripresa, secrets, [readable, ...away.others.map((o) => o.left ?? "")].join("\n"), off.names) : "" };
+      plan.invito = "";
+    } else if (parts.length > 1) {
+      // Just parted: it goes on with one of them, the one the invitation is for.
+      const asked = askedGroup({ content: plan.invito }, parts.map((x) => x.names));
+      on = parts[asked ?? Math.max(0, parts.findIndex((x) => sameSpot(x.place, here)))]!;
+      if (asked === undefined) plan.invito = plainInvite(on.names);
+    }
     this.step(turn.id, "narrate");
-    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time, acting, busy: stillBusyText(going, (t) => sayUntil(time.to, t)), apart: players.flatMap((p) => (groups[p.id] && !going.some((c) => c.id === p.id) ? [`${p.trainer.name}: ${groups[p.id]}`] : [])), voices: cast.flatMap((c) => c.person ?? []).slice(0, 2) });
+    const text = await this.narrate(turn.id, plan, effects, { action, scene, players, dex, settings, recent, worn, time, acting, busy: stillBusyText(going, (t) => sayUntil(time.to, t)), apart: players.flatMap((p) => (groups[p.id] && !going.some((c) => c.id === p.id) ? [`${p.trainer.name}: ${groups[p.id]}`] : [])), on: off ? [] : on?.names ?? [], off: off ? cutText(plan.stacco, off, names) : "", voices: cast.flatMap((c) => c.person ?? []).slice(0, 2) });
     // Not said again either: what the players wrote themselves. The last word goes back to them.
     const clean = cutRepeats(withoutAnimals(text), [...past, ...told(plays.map((m) => m.content))], true).text;
-    const cut = withInvite(addForgotten(clean, acting, this.answers(plan).map((g) => ({ ...g, cosa_cambia: effects.rename(g.cosa_cambia) }))), names);
+    const whole = addForgotten(clean, acting, this.answers(plan).map((g) => ({ ...g, cosa_cambia: effects.rename(g.cosa_cambia) })));
+    const cut = on ? handOver(whole, on, off ? plan.stacco?.ripresa : plan.invito) : withInvite(whole, names, proposes(plan.guida) ? plan.invito : "");
     // Hours of silence before this turn: it is a new session.
     const lastAt = this.sql.exec<{ at: string | null }>("SELECT max(finished_at) AS at FROM turns WHERE status = 'done' AND id < ?", turn.id).one().at;
     const silence = lastAt ? Date.parse(turn.started_at) - Date.parse(lastAt) : 0;
     this.h.tx(() => {
       this.stillOn(turn.id);
-      this.message("master", cut, { name: "Master", turn: turn.id, meta: { ...sceneFor, clock: { text: sayTime(time.to), passed: sayPassed(time.from, time.to) }, place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
+      this.message("master", cut, { name: "Master", turn: turn.id, meta: { ...sceneFor, ...(on ? { next_for: on.names } : {}), clock: { text: sayTime(time.to), passed: sayPassed(time.from, time.to) }, place: plan.scena?.luogo || undefined, encounters: effects.encounters.map((e) => e.id) } });
       this.reveal(turn.id, plan, players, cut);
       this.apply(turn.id, plan, effects, players, dex, settings, time, trained);
       // Said plainly after the telling too: nobody has to ask what a roll was for.
@@ -2289,11 +2355,14 @@ export class PokeroleStory {
         this.message("system", `${o.who}, tiro ${o.word}${text ? `: ${text}` : "."}${lost ? ` ${o.who} perde ${lost} PS.` : ""}`, { who: o.trainer, meta: { event: o.ok ? "outcome" : "outcome bad" }, turn: turn.id });
       }
       const spot = plan.scena?.luogo || luogo;
-      this.set("staged", updateStaged(this.get("staged"), this.get("purposes"), plan.scopi, turn.id, spot));
-      this.set("purposes", updatePurposes(this.get("purposes"), plan, turn.id, spot));
+      const steps = stepsOf(plan);
+      // Who is on stage, each with the thread it serves.
+      const bound = tied(plan.scopi, threads, this.get("woven"), this.get("purposes"), plays.map((m) => m.content).join("\n"), this.director.movers());
+      this.set("staged", updateStaged(this.get("staged"), this.get("purposes"), bound, turn.id, spot));
+      this.set("purposes", updatePurposes(this.get("purposes"), { scopi: bound }, turn.id, spot));
       this.set("busy", Object.fromEntries(going.map((c) => [c.id, { what: c.what, where: c.where, until: c.until, ...(c.play ? { play: c.play } : {}) }])));
       for (const c of commits) if (c.fresh && c.play && this.trainingIn(c.play)) this.set("trained", { ...this.get("trained"), [c.id]: dayOf(time.from) });
-      if (turn.mode !== "opening" && !(resuming && !plays.length)) this.set("drift", afterTurn(this.get("drift"), plan.trama, turn.id));
+      if (turn.mode !== "opening" && !(resuming && !plays.length)) this.set("drift", afterTurn(this.get("drift"), plan.trama, turn.id, livedNow(steps, threads)));
       if (!(resuming && this.get("long"))) this.set("long", null);
       this.meetFaces(cast, cut);
       this.chart(turn.id, plan, effects, players, [cut, ...recent].join("\n"), time.to);
@@ -2305,7 +2374,10 @@ export class PokeroleStory {
       this.set("direction", []);
       this.set("corrected", []);
       this.regroup(groups, players, turn.id);
-      const moved = this.director.apply(turn.mode === "opening" ? { ...plan, fronti: [] } : plan, turn.id);
+      const moved = this.director.apply(turn.mode === "opening" ? { ...plan, fronti: [] } : plan, turn.id, steps);
+      // After the clocks, which look at the threads as they were.
+      if (!(resuming && !plays.length)) this.set("woven", decided(woven(this.get("woven"), threads, steps, { idle: (!acting.length && !rolled) || plan.trama.passo === "fermo", guide: plan.guida, place: spot, lost: checks.filter((c) => c.done && !won(c)).map((c) => ({ who: this.nameOf(players, c.trainer), aim: c.purpose, turn: turn.id })) }), bound, touched, turn.id));
+      if (beatsToFacts(this.past(), { threads, w: this.get("woven") }, turn.id, [...players.map((p) => p.trainer.name), ...Object.keys(this.get("memory").people).map(shortName)])) this.learnFacts();
       this.sql.exec("UPDATE turns SET status = 'done', step = 'done', finished_at = ? WHERE id = ?", now(), turn.id);
       if (turn.mode !== "opening") this.director.upkeep(moved, silence);
     });
@@ -2458,6 +2530,7 @@ export class PokeroleStory {
       block("strada", `${a.name}, ${a.habitat}, tra ${ends(map, a).join(" e ")}.${settings.region ? ` Regione: ${settings.region}.` : ""}`),
       block("pokemon", wild.map((w) => w.name).join(", ")),
       block("premi", offered.map((i) => i.name).join(", ")),
+      block("storia", livedText(this.past(), 6).join("\n")),
       block("gia_usati", firstLines([
         ...others.flatMap((x) => [...x.road!.people.map((p) => `${p.name}, ${p.about}`), x.road!.secret?.title ?? "", x.road!.mission?.title ?? ""]).filter(Boolean),
         ...Object.keys(this.get("memory").people), ...players.map((p) => p.trainer.name),
@@ -2473,7 +2546,7 @@ export class PokeroleStory {
         wild, written: true,
         people: v.persone.map((p) => ({ name: p.nome, about: p.chi_e, wants: p.vuole, team: p.pokemon })),
         secret: { title: v.segreto.titolo, what: v.segreto.cosa, how: v.segreto.come },
-        mission: { title: v.missione.titolo, who: v.missione.chi || v.persone[0]?.nome || "Qualcuno", ask: v.missione.richiesta, done: v.missione.compiuta_quando, item: item ? { id: item.id, name: item.name } : null, state: "nascosta" },
+        mission: { title: v.missione.titolo, who: v.missione.chi || v.persone[0]?.nome || "Qualcuno", ask: v.missione.richiesta, done: v.missione.compiuta_quando, item: item ? { id: item.id, name: item.name } : null, state: "nascosta", ...(this.director.threads().some((t) => t.id === v.missione.filone) ? { thread: v.missione.filone } : {}) },
       });
       this.set("map", now);
     });
@@ -2498,8 +2571,10 @@ export class PokeroleStory {
     };
   }
 
-  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; acting: string[]; time: { from: number; to: number }; busy: string[]; apart: string[]; voices: Person[] }): Promise<string> {
+  private async narrate(turnId: number, plan: Plan, fx: Effects, c: { action: string; scene: string; players: Party[]; dex: Dex; settings: PokeroleSettings; recent: string[]; worn: string; acting: string[]; time: { from: number; to: number }; busy: string[]; apart: string[]; /** Just parted: who it goes on with. */ on: string[]; /** The scene goes elsewhere. */ off: string; voices: Person[] }): Promise<string> {
     const quiet = backgroundOf(plan.scopi, this.get("purposes"));
+    // The beginning is never short. A plan made before this has no length.
+    const size = Math.max(plan.lunghezza ?? 5, this.told() ? 1 : 8);
     const facts = [
       ...fx.outcomes.map((o) => `- TIRO di ${o.who}, ${o.word}. Questa è la conseguenza, e deve capirsi senza dubbi: ${o.text}`),
       ...plan.fatti.map((f) => `- ${fx.rename(f)}`),
@@ -2525,19 +2600,23 @@ export class PokeroleStory {
         saySpan(c.time.from, c.time.to),
         plan.scena?.luogo ? `Luogo: ${plan.scena.luogo}.${plan.scena.meteo ? ` ${plan.scena.meteo}` : ""}` : "",
         ...(ladder ? ["SCALETTA DELLE GIOCATE (succedono in quest'ordine: raccontale tutte, nominando chi le fa, ognuna con la reazione che ottiene):", ladder] : []),
-        ...(c.apart.length ? [`GRUPPI SEPARATI alla fine del turno. Nel luogo della scena ci sono gli altri; altrove ${c.apart.join("; ")}. Racconta un gruppo alla volta, ognuno nel suo capoverso, che dice subito dove siamo: chi è in un posto non vede e non sente l'altro. Dai a tutti lo stesso spazio e chiudi ogni parte su qualcosa a cui quel gruppo deve rispondere: nessuno resta senza niente da fare.`] : []),
+        ...(c.apart.length ? [`GRUPPI SEPARATI alla fine del turno. Nel luogo della scena ci sono gli altri; altrove ${c.apart.join("; ")}. Racconta un gruppo alla volta, ognuno nel suo capoverso, che dice subito dove siamo: chi è in un posto non vede e non sente l'altro. Dai a tutti lo stesso spazio.${c.on.length ? ` Si continua con ${c.on.join(" e ")}: la loro parte viene per ultima e finisce con l'invito a loro. Quella degli altri si ferma su qualcosa in sospeso, senza domande.` : ""}`] : []),
         ...c.busy,
         ...plan.scopi.filter((s) => s.spunto && s.stato !== "via").map((s) => `- Se ${s.nome} parla ai giocatori è per questo, e si capisce da ciò che dice: ${s.spunto}`),
         quiet.length ? `Solo sfondo (poche parole di passaggio, mai al centro, mai in chiusura): ${quiet.join(", ")}` : "",
+        plan.centro ? `Il centro: ${fx.rename(plan.centro)}` : "",
         "Che cosa succede:", ...facts,
         plan.dettagli.length ? `Dettagli: ${plan.dettagli.join("; ")}` : "",
         plan.chiusura ? `Situazione aperta alla fine: ${fx.rename(plan.chiusura)}` : "",
-        plan.invito ? `Ultimo capoverso, l'invito a giocare: ${plan.invito}` : "",
+        this.director.pace(),
+        `Lunghezza indicativa: ${size} su 10, ${LENGTH_LIMIT[size]!.text}. È un'indicazione, non un limite: racconta tutto ciò che il piano e le giocate richiedono, e niente di più.`,
+        plan.invito ? `Ultimo capoverso, ${proposes(plan.guida) ? "la proposta del Master ai giocatori, chiara, come si fa al tavolo" : "l'invito a giocare"}: ${plan.invito}` : "",
+        c.off,
       ].filter(Boolean).join("\n")),
       // Last, so that it weighs more than what it changes.
       block("regia", firstLines(this.get("rules").filter((r) => r.voice).map((r) => `- ${r.text}`), LIMITS.rules)),
     ];
-    const tell = async (extra = "") => (await this.h.llm("pk_narrator", NARRATOR.version, NARRATOR.text, render(blocks) + extra, { maxTokens: OUT.narrator + Math.min(450, Math.max(0, c.acting.length - 2) * 150) + THINK.room, temperature: 0.9, turnId, reasoning: THINK.telling })).trim();
+    const tell = async (extra = "") => (await this.h.llm("pk_narrator", NARRATOR.version, NARRATOR.text, render(blocks) + extra, { maxTokens: LENGTH_LIMIT[size]!.maxTokens + Math.min(450, Math.max(0, c.acting.length - 2) * 150) + THINK.room, temperature: 0.9, turnId, reasoning: THINK.telling })).trim();
     let text = await tell();
     // Nobody's play is forgotten.
     const forgotten = text ? untold(text, c.acting) : [];
@@ -3086,6 +3165,7 @@ export class PokeroleStory {
     for (let i = 0; i < 2 && left.length; i++) {
       const v = await askJson(this.h.llm, null, "pk_goals", GOALS, render([
         block("riassunto", firstLines(synopsis(this.past()).split("\n"), LIMITS.summary)),
+        block("tappe_vissute", livedText(this.past()).join("\n")),
         block("recenti", lastLines(this.recent(new Set()), LIMITS.recentNarrator)),
         block("misura", measureText(left.map((x) => x.rank))),
         block("allenatori", firstLines(left.flatMap((x) => about(x).split("\n")), LIMITS.goalTeams)),
@@ -3897,7 +3977,8 @@ export class PokeroleStory {
     const stage = documentOf([...this.get("purposes"), ...this.get("sides").flatMap((x) => x.purposes)], this.get("staged"), (n) => this.turnsSince(n));
     const steadfast = Object.fromEntries((scenario?.persone ?? []).map((p) => [p.nome, this.steadfast(p.nome)]));
     const { hooks, still, push } = this.get("drift");
-    return { drift: { hooks, still, push: push?.what ?? null }, steadfast, purposes, stage, scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
+    const threads = threadsView(threadsNow(this.director.prepNow()?.prep.filoni, this.get("woven")), this.get("woven"), this.get("purposes"), this.director.movers());
+    return { drift: { hooks, still, push: push?.what ?? null }, threads, steadfast, purposes, stage, scenario, script: this.director.script().length, archive, notes, memory, direction, usage, plan_error: this.director.planError(), god: this.gods() };
   }
 }
 

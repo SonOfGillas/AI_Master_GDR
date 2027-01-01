@@ -10,22 +10,30 @@
  * trama", "devono correre". Each has an agenda written by a call of its own: the companions' one never sees the
  * scenario, so they cannot know too much; the plot characters' one does. A step ends at a date and time of the story (clock.ts), and
  * then the server takes it as done: the story goes on whether the players follow it or not.
+ *
+ * On the same threads as the rest of the story (1/1/2027: "agende e filoni strettamente correlate, niente cose contrastanti"):
+ * a plot character's agenda says which thread it serves, and a step that is a beat of it waits for the beat (threads.ts).
  */
 import { z } from "zod";
 import type { CheckOutcomes, TurnPlan } from "./planner";
 import { addMinutes, parseTime, sameAge, sayTime } from "./clock";
-import { coverage, type Told } from "./repeats";
+import { coverage, told, type Told } from "./repeats";
+import { agendaThread, beatOf, type Mover, type Weave } from "./threads";
 
 export const NPC_PLAN_PREFIX = "piani_png.";
 
 const T = (max: number) => z.preprocess((v) => (v === null || v === undefined ? "" : typeof v === "string" ? v.trim() : JSON.stringify(v)), z.string().transform((x) => (x.length > max ? `${x.slice(0, max - 1).trimEnd()}…` : x)));
-const StepSchema = z.object({ passo: T(220).pipe(z.string().min(1)), come: T(160), entro: z.preprocess(parseTime, z.string()).default(""), traccia: T(200), fatto: z.boolean().catch(false) });
+const StepSchema = z.object({ passo: T(220).pipe(z.string().min(1)), come: T(160), entro: z.preprocess(parseTime, z.string()).default(""), traccia: T(200), fatto: z.boolean().catch(false),
+  /** The step is a beat of its thread: its id. */
+  tappa: T(12) });
 export type AgendaStep = z.infer<typeof StepSchema>;
 const some = <X extends z.ZodTypeAny>(t: X, max: number) =>
   z.preprocess((v) => (Array.isArray(v) ? v : []), z.array(z.unknown())).transform((xs) => xs.flatMap((x) => { const p = t.safeParse(x); return p.success ? [p.data as z.infer<X>] : []; }).slice(0, max));
 const AgendaSchema = z.object({
   nome: T(80).pipe(z.string().min(1)),
   /** How the character talks and faces things: the narrator reads this too, so no secrets here. */
+  /** The thread it serves, "" = background (threads.ts). */
+  filone: T(60),
   carattere: T(260), obiettivo: T(260).pipe(z.string().min(1)), crede: T(260), dove: T(120),
   piano: some(StepSchema, 5), se_va_male: T(220), contrasto: T(260), limite: T(160),
 });
@@ -79,25 +87,49 @@ export const isIdle = (what: string) => {
 
 const plansOf = (world: Record<string, unknown>) => Object.entries(world).filter(([k, v]) => k.startsWith(NPC_PLAN_PREFIX) && v && typeof v === "object") as [string, NpcPlan][];
 const stepNow = (p: NpcPlan) => p.agenda?.piano.find((x) => !x.fatto);
+/** The beat the step under way would bring about, still to come: it happens when the story calls it, never off stage. */
+const beatNow = (p: NpcPlan, weave?: Weave) => {
+  const step = weave && p.agenda?.filone ? stepNow(p) : undefined;
+  const b = step ? beatOf(step, p.agenda!.filone, weave!) : null;
+  return b && !b.done ? b.beat : null;
+};
+/** The plot characters with an agenda, each with its thread and the next of its beats. */
+export const agendaMovers = (world: Record<string, unknown>, weave: Weave): Mover[] =>
+  plansOf(world).flatMap(([, p]) => {
+    if (p.tipo !== "trama" || !p.agenda) return [];
+    const ties = p.agenda.piano.filter((x) => !x.fatto).map((x) => beatOf(x, p.agenda!.filone, weave)).filter((b) => b && !b.done);
+    return [{ name: p.nome, thread: p.agenda.filone ?? "", ...(ties[0] ? { beat: ties[0].beat.id } : {}) }];
+  });
+/** A character has just finished, before the players' eyes, the step that is a beat: the beat has happened too. */
+export function beatActed(plan: TurnPlan, world: Record<string, unknown>, weave: Weave, called: (said: string) => string = (said) => said): { id: string; filone: string; fatto: string; stimolo: string } | null {
+  for (const i of plan.iniziative) {
+    const p = i.passo_compiuto ? agendaOf(plansOf(world), called(i.chi))?.[1] : undefined;
+    const b = p && p.tipo === "trama" ? beatNow(p, weave) : null;
+    if (b) return { id: b.id, filone: p!.agenda!.filone, fatto: `${i.fa}. ${i.cosa_cambia}`, stimolo: "" };
+  }
+  return null;
+}
 
 /**
  * The <piani_png> block: aims, next steps, what was done, and who has been still for too long. The companions first,
  * then the plot's characters, on stage or not. `short`: fights and chases, only who may matter there. Who has no
  * agenda of steps is read only when on stage (`present`) or talked about (`named`), not at every turn.
  */
-export function renderNpcPlans(world: Record<string, unknown>, party: string[], turn: number, o: { short?: boolean; present?: string[]; named?: string[] } = {}): string {
+export function renderNpcPlans(world: Record<string, unknown>, party: string[], turn: number, o: { short?: boolean; present?: string[]; named?: string[]; weave?: Weave } = {}): string {
   const plans = plansOf(world).map(([, v]) => v);
   const line = (p: NpcPlan, mine: boolean) => {
     const a = p.agenda;
     const step = stepNow(p);
     const later = a?.piano.filter((x) => !x.fatto).slice(1) ?? [];
-    const tag = mine ? " (PNG del party)" : p.tipo === "trama" ? " (PNG della trama)" : p.mini ? " (PNG secondario)" : "";
+    const beat = beatNow(p, o.weave);
+    const serves = !o.weave?.threads.length || !a ? "" : a.filone ? `, per il filone [${a.filone}]` : ", di sfondo";
+    const tag = mine ? " (PNG del party)" : p.tipo === "trama" ? ` (PNG della trama${serves})` : p.mini ? " (PNG secondario)" : "";
     return [
       `- ${p.nome}${tag}: vuole ${(a?.obiettivo || p.vuole || "(da decidere)").replace(/[.\s]+$/, "")}.`,
       a?.carattere && !o.short ? ` Carattere: ${a.carattere}` : "",
       a?.crede && !o.short ? ` Crede: ${a.crede}` : "",
       a?.dove && !mine ? ` Dov'è: ${a.dove.replace(/[.\s]+$/, "")}.` : "",
-      step ? ` ADESSO: ${step.passo}${step.come ? ` (${step.come})` : ""}${mine ? "" : `${step.entro ? `, finisce ${sayTime(step.entro)}` : ""}${step.traccia ? `; traccia che lascia: ${step.traccia}` : ""}`}.` : p.prossimo ? ` Prossimo passo: ${p.prossimo}.` : "",
+      step ? ` ADESSO: ${step.passo}${step.come ? ` (${step.come})` : ""}${mine ? "" : `${step.entro ? `, finisce ${sayTime(step.entro)}` : ""}${step.traccia ? `; traccia che lascia: ${step.traccia}` : ""}`}.${beat ? ` È LA TAPPA [${beat.id}]: succede davanti ai PG quando la chiama <copione>, non prima e non fuori scena.` : ""}` : p.prossimo ? ` Prossimo passo: ${p.prossimo}.` : "",
       later.length && !o.short ? ` Poi: ${later.map((x) => `${x.passo}${!mine && x.entro ? ` (entro ${sayTime(x.entro)})` : ""}`).join(" → ")}.` : "",
       a?.se_va_male ? ` Se va male: ${a.se_va_male}` : "",
       a?.contrasto ? ` ${mine ? "Contro i PG" : "Verso i PG"}: ${a.contrasto}` : "",
@@ -127,7 +159,7 @@ export const renderCharacters = (world: Record<string, unknown>, names: string[]
  * The world keys to write after a turn: null = forgotten. `now`: the time of the story after the turn; a plot
  * character out of the scene (`present`) has ended by then the steps whose time is over, planner or not.
  */
-export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, outcomes: CheckOutcomes, party: string[], turn: number, o: { now?: string; present?: string[]; called?: (said: string) => string } = {}): Record<string, NpcPlan | null> {
+export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, outcomes: CheckOutcomes, party: string[], turn: number, o: { now?: string; present?: string[]; called?: (said: string) => string; weave?: Weave; stage?: { nome: string; thread?: string }[] } = {}): Record<string, NpcPlan | null> {
   // Whoever is meant, by the name their agenda is under.
   const called = o.called ?? ((said: string) => said);
   const out: Record<string, NpcPlan | null> = {};
@@ -136,20 +168,28 @@ export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, out
     const i = p.agenda?.piano.findIndex((x) => !x.fatto) ?? -1;
     return i < 0 ? p : { ...p, agenda: { ...p.agenda!, piano: p.agenda!.piano.map((x, k) => (k === i ? { ...x, fatto: true } : x)) } };
   };
-  const act = (chi: string, x: { vuole?: string; fa: string; prossimo?: string; compiuto: boolean; blocco?: string; failed?: boolean }) => {
+  /**
+   * A plot character's step is over when what it does is that step, not because the plan says so (1/1/2027: four steps of
+   * a brigadier "done" in four turns in which he went on writing the same telegram). Off stage, never a beat.
+   */
+  const finished = (p: NpcPlan, fa: string, away: boolean) => {
+    const step = stepNow(p);
+    return p.tipo !== "trama" || !step || (coverage(step.passo, told([fa])) >= 0.3 && !(away && beatNow(p, o.weave)));
+  };
+  const act = (chi: string, x: { vuole?: string; fa: string; prossimo?: string; compiuto: boolean; blocco?: string; failed?: boolean; away?: boolean }) => {
     const name = party.find((n) => n === chi) ?? party.find((n) => samePerson(n, chi)) ?? chi;
     const [key, saved] = agendaOf(known, name) ?? [npcPlanKey(name), null];
     const old = out[key] ?? saved;
     const { blocco: _old, ...rest } = old ?? ({} as NpcPlan);
     const next: NpcPlan = {
       ...rest, nome: old?.nome ?? name, vuole: x.vuole || old?.vuole || "", prossimo: x.prossimo ?? old?.prossimo ?? "",
-      fatto: x.fa ? [...(old?.fatto ?? []), `${x.fa}${x.failed ? " (non riuscito)" : ""}`].slice(-3) : old?.fatto ?? [], turno: turn,
+      fatto: x.fa && coverage(x.fa, told(old?.fatto.slice(-1) ?? [])) < 0.85 ? [...(old?.fatto ?? []), `${x.fa}${x.failed ? " (non riuscito)" : ""}`].slice(-3) : old?.fatto ?? [], turno: turn,
       ...(x.blocco ? { blocco: x.blocco } : {}),
     };
-    out[key] = x.compiuto && !x.failed && !x.blocco ? done(next) : next;
+    out[key] = x.compiuto && !x.failed && !x.blocco && finished(next, x.fa, !!x.away) ? done(next) : next;
   };
   for (const i of plan.iniziative) act(called(i.chi), { vuole: i.vuole, fa: i.fa, prossimo: i.prossimo_passo, compiuto: i.passo_compiuto, failed: !!i.prova && outcomes[i.prova] === false });
-  for (const f of plan.fuori_scena) if (!party.some((n) => samePerson(n, f.chi))) act(called(f.chi), { fa: f.fa, compiuto: f.passo_compiuto, blocco: f.bloccato });
+  for (const f of plan.fuori_scena) if (!party.some((n) => samePerson(n, f.chi))) act(called(f.chi), { fa: f.fa, compiuto: f.passo_compiuto, blocco: f.bloccato, away: true });
   // Someone met now, invented by the Master or not prepared: what they want stays with them from here on.
   for (const n of plan.png.map((x) => ({ ...x, nome: called(x.nome) }))) {
     if (!n.obiettivo || party.some((x) => samePerson(x, n.nome))) continue;
@@ -163,18 +203,31 @@ export function nextNpcPlans(world: Record<string, unknown>, plan: TurnPlan, out
     if (!v.agenda && !(key in out) && turn - v.turno >= lasts(v) && !mine) out[key] = null;
     const p = out[key] === undefined ? v : out[key];
     if (!o.now || mine || !p || p.blocco || (o.present ?? []).some((n) => samePerson(n, v.nome))) continue;
-    for (let q = p, step = stepNow(q); step?.entro && step.entro <= o.now; step = stepNow(q)) {
+    for (let q = p, step = stepNow(q); step?.entro && step.entro <= o.now && !beatNow(q, o.weave); step = stepNow(q)) {
       q = done({ ...q, turno: turn, fatto: [...q.fatto, `${step.passo}${step.traccia ? ` (traccia: ${step.traccia})` : ""}`].slice(-3) });
       out[key] = q;
     }
+  }
+  // One story: who is on stage for a thread has its agenda there too, and a beat that has happened takes along the steps
+  // that led to it.
+  if (o.weave?.threads.length) for (const key of new Set([...known.map(([k]) => k), ...Object.keys(out)])) {
+    let p = out[key] === undefined ? known.find(([k]) => k === key)?.[1] : out[key];
+    if (!p?.agenda || p.tipo !== "trama") continue;
+    const now = o.stage?.find((x) => x.thread && samePerson(x.nome, p!.nome))?.thread;
+    if (now && now !== p.agenda.filone) p = out[key] = { ...p, agenda: { ...p.agenda, filone: now, piano: p.agenda.piano.map((x) => ({ ...x, tappa: "" })) } };
+    const { agenda } = p, last = agenda!.piano.reduce((n, x, i) => (beatOf(x, agenda!.filone, o.weave!)?.done ? i : n), -1);
+    if (agenda!.piano.slice(0, last + 1).some((x) => !x.fatto)) out[key] = { ...p, agenda: { ...agenda!, piano: agenda!.piano.map((x, i) => (i <= last ? { ...x, fatto: true } : x)) } };
   }
   return out;
 }
 
 // ======================= the agendas =======================
 
-/** Which agendas to write again now. `withPlot`: there are a scenario and a clock. `tried`: the last turn of an attempt, so a failure does not pay at every turn. */
-export function agendasDue(world: Record<string, unknown>, party: string[], turn: number, withPlot: boolean, tried: Partial<Record<AgendaKind, number>> = {}): AgendaKind[] {
+/**
+ * Which agendas to write again now. `withPlot`: there are a scenario and a clock. `tried`: the last turn of an attempt, so a
+ * failure does not pay at every turn. `stale`: the threads have beats these agendas were written without.
+ */
+export function agendasDue(world: Record<string, unknown>, party: string[], turn: number, withPlot: boolean, tried: Partial<Record<AgendaKind, number>> = {}, stale = false): AgendaKind[] {
   const plans = plansOf(world).map(([, v]) => v);
   const over = (p: NpcPlan) => !!p.blocco || !stepNow(p);
   const need = (list: NpcPlan[], missing: boolean) => missing || list.some(over) || list.some((p) => turn - (p.agenda?.turno ?? 0) >= AGENDA.every);
@@ -183,17 +236,20 @@ export function agendasDue(world: Record<string, unknown>, party: string[], turn
   const rested = (k: AgendaKind) => tried[k] === undefined || turn < tried[k]! || turn - tried[k]! >= AGENDA.retry;
   return [
     ...(party.length && need(mine, mine.length < party.length) && rested("party") ? ["party" as const] : []),
-    ...(withPlot && need(plot, !plot.length) && rested("trama") ? ["trama" as const] : []),
+    ...(withPlot && need(plot, !plot.length || stale) && rested("trama") ? ["trama" as const] : []),
   ];
 }
 
 /** The model's agendas as world keys: known people keep what they did; a plot character left out leaves the stage. */
-export function agendasToWorld(raw: unknown, kind: AgendaKind, world: Record<string, unknown>, party: string[], turn: number, now = "", called: (said: string) => string = (said) => said): Record<string, NpcPlan | null> {
+export function agendasToWorld(raw: unknown, kind: AgendaKind, world: Record<string, unknown>, party: string[], turn: number, now = "", called: (said: string) => string = (said) => said, weave: Weave = { threads: [], w: {} }): Record<string, NpcPlan | null> {
   const list = some(AgendaSchema, kind === "party" ? party.length : AGENDA.maxPlot).parse((raw as { agende?: unknown } | null)?.agende);
   const known = plansOf(world);
   const out: Record<string, NpcPlan | null> = {};
   for (const { nome: said, ...a } of list) {
     const nome = called(said);
+    a.filone = kind === "trama" ? agendaThread(a.filone, weave.threads) : "";
+    // What has already happened in the story is nobody's next step.
+    if (a.filone) a.piano = a.piano.filter((x) => x.fatto || !beatOf(x, a.filone, weave)?.done);
     const mine = party.find((n) => n === nome) ?? party.find((n) => samePerson(n, nome));
     if ((kind === "party") !== !!mine || !a.piano.some((x) => !x.fatto)) continue;
     const name = mine ?? nome;
@@ -272,7 +328,8 @@ export function safeInvite(invite: string, secrets: string[], known: string, pla
 export const invites = (text: string) => /\?["»”')\s]*$/.test(text.trim());
 
 /** The answer, ended with an invitation when the Master did not. */
-export function withInvite(text: string, players: string[]): string {
-  // The plain one: the planner's was written before the dice and may contradict what has just been told.
-  return !text.trim() || invites(text) ? text : `${text.trimEnd()}\n\n${plainInvite(players)}`;
+export function withInvite(text: string, players: string[], proposal = ""): string {
+  // The plain one: the planner's was written before the dice and may contradict what has just been told. The Master's
+  // proposal to go on is never lost.
+  return !text.trim() || invites(text) ? text : `${text.trimEnd()}\n\n${proposal.includes("?") ? proposal : plainInvite(players)}`;
 }

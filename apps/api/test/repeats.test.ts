@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseTurnPlan, type TurnPlan } from "../src/match/planner";
-import { cutRepeats, dropRepeats, isRepeat, nothingNew, repeatedIn, sceneRhythm, told, wornWords } from "../src/match/repeats";
+import { cutRepeats, dropRepeats, isRepeat, nothingNew, repeatedIn, sceneRhythm, told, wornPhrases, wornText, wornWords } from "../src/match/repeats";
 import { withholdSpoilers } from "../src/match/spoilers";
 
 // Riccardo, 23/12/2026: nothing is said twice, and every play changes the scene. The lighthouse is invented.
@@ -48,6 +48,22 @@ describe("what the players have already read", () => {
     const m = ["Il timbro batte.", "Batte il timbro sul registro.", "Il timbro cade sul registro.", "Registro e timbro."];
     expect(wornWords(m, "")).toEqual(["timbro", "registro"]);
     expect(wornWords(m, "Ada: leggo il registro")).toEqual(["timbro"]);
+    // Names are free, whoever they belong to: without them the teller writes "the bird", "the woman".
+    const named = ["Poi Brumotto dorme vicino al timbro.", "Sul molo Brumotto guarda il timbro.", "Il timbro cade, e Brumotto si sveglia."];
+    expect(wornWords(named, "")).toEqual(["timbro"]);
+  });
+
+  it("finds the phrases that come back, the latest first, and never a name alone", () => {
+    const m = [
+      "Il canto si sente dove finisce e dove ricomincia. Mirta tace.",
+      "Mirta si passa il fazzoletto sulla fronte. La porta è chiusa.",
+      "Prima i dadi, poi il racconto. Si passa il fazzoletto sulla guancia.",
+      "Ormai si sente dove finisce e dove ricomincia, e cresce. Mirta si passa il fazzoletto sulla fronte.",
+    ];
+    expect(wornPhrases(m, "Mirta")).toEqual(["mirta si passa il fazzoletto sulla fronte", "si sente dove finisce e dove ricomincia"]);
+    expect(wornPhrases(m.slice(0, 2), "Mirta")).toEqual([]);
+    expect(wornPhrases(["Ada Ferri e Bruno Neri escono.", "Ada Ferri e Bruno Neri tornano."], "Ada Ferri Bruno Neri")).toEqual([]);
+    expect(wornText(["timbro"], ["la porta è ancora chiusa"])).toBe("timbro, «la porta è ancora chiusa»");
   });
 
   it("old details and beats leave the plan, new ones stay", () => {

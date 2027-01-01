@@ -1,7 +1,10 @@
+import { CutSchema } from "../../match/alternate";
 import { KINDS, kindOf } from "../../match/onstage";
 import { ROLES, roleOf } from "../../match/stakes";
 import { LongSchema } from "../../match/busy";
 import { PlotSchema } from "../../match/hooks";
+import { GuideSchema, StepSchema, TIE } from "../../match/threads";
+import { HowLong } from "../../match/planner";
 import { ownerOf } from "../../match/ladder";
 import { z } from "zod";
 
@@ -31,6 +34,10 @@ const Bool = z.boolean().catch(false).default(false);
 const Bond = z.coerce.number().catch(0).transform((n) => Math.sign(Math.round(n))).default(0);
 
 export const PlanSchema = z.object({
+  /** What this turn is about: written first, so that the rest stays on it. */
+  centro: S(240).default(""),
+  /** How much there is to tell, 1 to 10: a guide for the teller, as in Call of Cthulhu, never a limit. */
+  lunghezza: HowLong(),
   /** `quando`: its step in the turn (match/ladder.ts); the same number = together. */
   giocate: List(z.object({ chi: Text(60), fa: S(160).catch("").default(""), cosa_cambia: S(400).default(""), quando: z.coerce.number().int().min(1).max(12).catch(1).default(1) }), 14),
   tiri: List(z.object({ chi: Text(60), con: S(60).default("allenatore"), attributo: S(30).default(""), abilita: S(30).default(""), difficolta: z.coerce.number().int().catch(2).transform((n) => Math.min(6, Math.max(1, n))).default(2), per: S(160).default(""),
@@ -41,13 +48,17 @@ export const PlanSchema = z.object({
   /** What each roll already made has come to. */
   esiti: List(z.object({ chi: Text(60), conseguenza: Text(300) }), 6),
   /** Why each secondary person, creature or thing is in the scene, and what it is for (stakes.ts). */
-  scopi: List(z.object({ nome: Text(80), tipo: z.preprocess(kindOf, z.enum(KINDS)), /** Of the story, or only background. */ ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).catch("").default(""), /** Why it is here and now (match/onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players now. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto") }), 8),
+  scopi: List(z.object({ nome: Text(80), tipo: z.preprocess(kindOf, z.enum(KINDS)), /** Of the story, or only background. */ ruolo: z.preprocess(roleOf, z.enum(ROLES).optional()), perche: S(200).catch("").default(""), /** Why it is here and now (match/onstage.ts). */ coerenza: S(240).catch("").default(""), porta_a: S(200).catch("").default(""), /** What makes them speak to the players now. */ spunto: S(200).catch("").default(""), stato: z.enum(["aperto", "servito", "via"]).catch("aperto").default("aperto"), /** The thread and the beat it serves (threads.ts). */ ...TIE }), 8),
   /** What takes so long that the player is asked first (match/busy.ts). */
   attivita_lunga: LongSchema,
   /** Who at the end of the turn is somewhere else, and where; no place = back with the others. Only what changes. */
   dove_sono: List(z.object({ chi: Text(60), luogo: S(100).catch("").default("") }), 6),
   /** Whether the story moves, and what the players have missed (match/hooks.ts). */
   trama: PlotSchema,
+  /** The beat of the story that happens now (match/threads.ts). */
+  tappa: StepSchema,
+  /** How the answer gives the word back. */
+  guida: GuideSchema,
   fatti: List(Text(500), 8),
   pokemon: List(z.object({ nome: Text(60), gesto: Text(240) }), 2),
   dettagli: List(Text(240), 5),
@@ -108,6 +119,8 @@ export const PlanSchema = z.object({
   rifiuti: List(z.object({ chi: Text(60), motivo: Text(300) }), 4),
   chiusura: S(400).default(""),
   invito: S(400).catch("").default(""),
+  /** With the party divided: the scene goes to another group (match/alternate.ts). */
+  stacco: CutSchema,
 });
 export type Plan = z.infer<typeof PlanSchema>;
 

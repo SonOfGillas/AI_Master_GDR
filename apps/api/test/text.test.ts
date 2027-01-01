@@ -33,7 +33,7 @@ describe("bridgeQuery (16.5)", () => {
   ];
   it("keeps glossary terms and names, drops the Italian words", () => {
     expect(bridgeQuery("Quanti punti ferita fa recuperare il pronto soccorso?", "it", glossary)).toBe("First Aid");
-    expect(bridgeQuery("Comincia un inseguimento fino alla casa di Winscott", "it", glossary)).toBe("Chase Winscott");
+    expect(bridgeQuery("Comincia un inseguimento fino alla casa di Conti", "it", glossary)).toBe("Chase Conti");
   });
   it("returns nothing when there is nothing to bridge", () => {
     expect(bridgeQuery("Quando vengo attaccato posso schivare?", "it", glossary)).toBe("");

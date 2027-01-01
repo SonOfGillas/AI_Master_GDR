@@ -264,7 +264,7 @@ Il 19/12/2026 Riccardo ha approvato la rimozione di `legacy/` (vecchio backend F
   - 69 abilità, comprese tutte le specializzazioni di Fighting e Firearms;
   - nessun valore base segnalato; il blocco per il Master è di ~772 token;
   - i nomi italiani li ha scelti l'LLM: per esempio «Lotta» per Fighting e «Osservare» per Spot Hidden, che non sono nel glossario.
-  - Con il catalogo approvato, Stanley Ace ha 53 abilità al valore base e Jacob Gibson 54: circa 600 token in più nel contesto, solo per il PG che agisce.
+  - Con il catalogo approvato, Ada Ferri ha 53 abilità al valore base e Dario Colli 54: circa 600 token in più nel contesto, solo per il PG che agisce.
 
 ### Test di accettazione (piano, Fase 3)
 
@@ -347,10 +347,10 @@ In tutto: 73 test Worker verdi, 5 test Python verdi, il test dei suggerimenti ne
 
 ### Provato in locale con il modello vero (20/12/2026)
 
-In «Partita di Test», con Jacob Gibson e una chiave di prova:
+In «Partita di Test», con Dario Colli e una chiave di prova:
 - Azione: il Master ha risposto in circa 10 secondi e ha chiesto Spot Hidden. Un secondo messaggio durante il turno ha ricevuto 409.
 - Tiro fallito, accettato: il Master è ripartito da solo e ha raccontato il fallimento. L'archivista ha salvato 5 fatti e lo stato della scena. Il Master plan iniziale è nato dopo il primo turno.
-- **Difetto trovato e corretto**: il Master aveva fatto parlare STANLEY ACE, il PG di Riccardo. La regola c'era nel prompt principale ma è stata ignorata. Ora viene ripetuta in fondo al prompt con i nomi dei PG degli altri giocatori. Rigenerando, Stanley non ha più parlato né agito.
+- **Difetto trovato e corretto**: il Master aveva fatto parlare il PG di Riccardo. La regola c'era nel prompt principale ma è stata ignorata. Ora viene ripetuta in fondo al prompt con i nomi dei PG degli altri giocatori. Rigenerando, il suo personaggio non ha più parlato né agito.
 - Fuori gioco: una risposta corretta sul tiro forzato, senza toccare la storia.
 - Poi ho annullato i turni e liberato il posto. Restano visibili la domanda e la risposta fuori gioco, le righe «Ultimo turno annullato.» e il tiro.
 - **Difetto trovato e corretto**: il Master plan iniziale sopravviveva all'annullamento del primo turno. Ora si cancella anche quello, e il turno successivo lo rifà. Ho tolto a mano dal database locale quello rimasto.
@@ -366,9 +366,9 @@ Riccardo ha notato che nelle partite di prova il Master non giocava uno scenario
 - Il pulsante «Inizia la partita» (admin) fa aprire il Master con la scena iniziale dello scenario e presenta i PG senza farli agire. Prima il primo racconto arrivava solo quando un giocatore scriveva.
 - Il pulsante «Elimina» cancella per sempre una partita. Chiede di riscrivere la chiave admin, che il server ricontrolla.
 - Nei dati locali:
-  - «Doors to Darkness» ora gioca The Darkness Beneath the Hill, il primo scenario del volume. Il posto di STANLEY ACE resta, perché i personaggi non sono legati a uno scenario.
+  - «Doors to Darkness» ora gioca The Darkness Beneath the Hill, il primo scenario del volume. Il posto del PG di Riccardo resta, perché i personaggi non sono legati a uno scenario.
   - «Partita di Test», senza scenario, è stata eliminata su richiesta di Riccardo, dopo averne salvato una copia del database locale.
-- Prova vera su una partita temporanea, poi eliminata: l'apertura segue lo scenario (la casa di Power Street, Josh Winscott in cantina, il foro nel muro), con circa 13.900 token di scenario nel contesto. Un difetto minore: il PG presentato a volte fa qualche gesto (fuma, guarda il foro).
+- Prova vera su una partita temporanea, poi eliminata: l'apertura segue lo scenario (una casa, un vecchio amico in cantina, un passaggio nascosto), con circa 13.900 token di scenario nel contesto. Un difetto minore: il PG presentato a volte fa qualche gesto (fuma, guarda il foro).
 
 ### Preparazione della sessione (richiesta di Riccardo, 20/12/2026)
 
@@ -399,7 +399,7 @@ Serve un elemento strutturato per l'avanzamento della trama: il Master pianifica
 - **Pannello Memoria › Sessione** (admin): dove siamo, l'obiettivo, le scene con quella in corso evidenziata e i dettagli apribili, le reazioni previste, il pulsante con le note e le versioni.
 - **Prova vera** con The Darkness Beneath the Hill su una partita temporanea, poi eliminata:
   - la preparazione ha letto circa 16.000 token e ne ha scritti circa 5.900 (due tentativi da circa 50 secondi l'uno, perché il primo JSON non era valido);
-  - ha preparato l'invito di Winscott, le ricerche alla John Hay Library e all'Athenaeum con la lettera di Jacob Bishop, la discesa nel tunnel e le scene successive, con indizi essenziali e alternative;
+  - ha preparato l'invito di un amico, le ricerche in biblioteca con una vecchia lettera, la discesa sottoterra e le scene successive, con indizi essenziali e alternative;
   - il turno d'apertura l'ha seguita.
 - **Difetto trovato e corretto**: sull'apertura, che è lunga, l'archivista ha toccato i 500 token. Il JSON tagliato aveva l'ultima scheda incompleta, e veniva scartato tutto. Ora, dopo il secondo tentativo, si tengono gli elementi validi e si scartano solo quelli rotti, segnalandoli nel turno.
 
@@ -504,14 +504,14 @@ In tutto: 89 test Worker verdi, il test dei suggerimenti nel web, `tsc` pulito, 
 
 ### Provato in locale con il modello vero (20/12/2026)
 
-Partita temporanea con The Darkness Beneath the Hill, Jacob seduto e Jessica Brooks PNG del party, poi eliminata.
+Partita temporanea con The Darkness Beneath the Hill, un PG seduto e un PNG del party, poi eliminata.
 
 - **Cinque turni**, tutti finiti:
   - apertura;
   - visita alla breccia, dove Jessica fruga tra i detriti come deciso dal pianificatore;
   - rifiuto del lanciarazzi;
   - salto estremo;
-  - confronto con Winscott, con una relazione Jacob → Winscott «diffidente» ben articolata.
+  - confronto con un PNG, con una relazione PG → PNG «diffidente» ben articolata.
 - **Token per turno**: pianificatore circa 23.000 in ingresso e 1.000 in uscita, in circa 5 secondi; narratore circa 3.000 → 450, in circa 2,5 secondi; archivista circa 3.000 in ingresso.
 - **Costo stimato**: circa 0,5 centesimi a turno prima della cache, sopra l'obiettivo di 0,4 del piano.
 - **Difetti trovati e corretti**:
@@ -945,12 +945,12 @@ Riccardo: niente modalità in tempo reale. I giocatori non sono mai online tutti
   - `pdfimages.py` riconosce anche etichette come «Handout: Darkness 1» (formato del PDF degli handout di Doors to Darkness);
   - `ingest.py --scenario-by-label "Darkness=ID,…"` assegna le immagini allo scenario in base alla parola dell'etichetta.
 - **Prova dal vivo** (Doors to Darkness, «The Darkness Beneath the Hill»):
-  - dopo un tiro di Usare Biblioteche riuscito all'Athenaeum, il Master ha mostrato «Handout: Darkness 1» e ha raccontato la lettera con la data giusta.
+  - dopo un tiro di Usare Biblioteche riuscito, il Master ha mostrato «Handout: Darkness 1» e ha raccontato la lettera con la data giusta.
   - Caricate 27 immagini del PDF degli handout. Approvate solo Darkness 1 e 2; le altre aspettano Riccardo in Contenuti. Le pagine 17–22 non hanno etichetta né scenario.
 - **Oggetti**:
   - un documento solo consultato in biblioteca, o un giornale sfogliato e rimesso a posto, non entra più nell'inventario;
   - riconsegnare, regalare o posare un oggetto lo toglie, anche se il giocatore lo chiama con un altro nome («lampada» per «lanterna a olio»). L'archivista ora riceve il blocco `oggetti_in_mano` con gli oggetti dei PG coinvolti; `ARCHIVIST_V4`.
-  - Il nome si confronta in modo tollerante: «fascicolo Winscott» trova «fascicolo Winscott (atti, …)».
+  - Il nome si confronta in modo tollerante: «fascicolo Conti» trova «fascicolo Conti (atti, …)».
   - «Perde» di un oggetto mai avuto non aggiunge nulla.
   - Provato dal vivo: fascicolo riconsegnato, giornale non preso, lanterna regalata.
 - **Icona**: sito e app usano `AI_Master_icon.jpeg`:
@@ -2055,3 +2055,128 @@ Nessun prompt cambia. In uno scontro di prova di tre turni (10 chiamate) i testi
 - Il ragionamento conta nel limite dei token: narrazione +6.000, master plan 24.000, preparazione 64.000.
 - Se il ragionamento consuma tutto lo spazio della narrazione, la stessa richiesta riparte senza.
 - Durante master plan e preparazione i turni di Call of Cthulhu vanno avanti, come già in Pokérole.
+
+## Revisione dei prompt dei due giochi (01/01/2027)
+
+**Stato:** scritta e provata con il modello vero; in attesa dell'approvazione dei token.
+
+Metodo: tre partite uguali di Pokérole (avventura inventata, due giocatori, sei turni) giocate con i prompt di prima e rigiocate con quelli nuovi; per Call of Cthulhu, il racconto della stessa scena inventata, dieci volte per versione.
+
+### Difetti trovati e corretti
+
+- **Nomi evitati, in entrambi i giochi** («il volatile», «il felino color crema»): i nomi di persone, Pokémon e luoghi finivano tra le parole consumate che il narratore deve evitare. Ora sono sempre liberi.
+- **Battute ripetute, in entrambi i giochi:** il pianificatore riceve, in cima a `<scopi>`, le ultime battute già dette in scena. Chi ha fatto un'offerta senza risposta cambia strada.
+- **Gruppi divisi senza motivo (Pokérole):** finché ci si può vedere o chiamare si è nello stesso luogo, quindi nessuna giocata viene rifiutata perché «è in scena l'altro gruppo».
+- **Piani rifatti (Pokérole):** chi parla non è sfondo, gli animali comuni non compaiono nemmeno nei modi di dire, e chi risponde a una giocata può parlare anche se era sfondo.
+
+### Pokérole: come si racconta
+
+- Nuova sezione del pianificatore, «Che cosa rende bello un turno»: un centro per turno (`centro` nel piano), chi torna fa una cosa nuova, gesti che dicono chi è, Pokémon con un carattere, le giocate tenere o buffe valgono quanto quelle utili, un indizio per turno.
+- I fatti del piano sono appunti asciutti, non prosa: il narratore li fa accadere invece di ricopiarli.
+- Il finale è una cosa sola che aspetta una risposta, non un riassunto della scena.
+- I Pokémon non sono cibo né merce.
+- **Lunghezza come in Call of Cthulhu** (richiesta di Riccardo): tolto il limite di 60–280 parole. Il piano indica da 1 a 10 quanto c'è da raccontare, con la stessa scala dell'altro gioco; è un'indicazione, non un limite. L'apertura parte almeno da 8.
+
+### Call of Cthulhu
+
+- Tolta una contraddizione: una regola chiedeva di chiudere con una domanda, un'altra di non farlo sempre. Ora la domanda c'è sempre e nasce ogni volta da una cosa diversa.
+- Tolte le note di lavoro rimaste dentro i prompt e un errore di battitura.
+- Nomi di uno scenario vero sostituiti con nomi inventati in un prompt, in un commento, in un test e in questo documento.
+
+## Filoni, ritmo e colpi di scena (01/01/2027)
+
+**Stato:** scritti e provati con il modello vero, nei due giochi; distribuzione dei token approvata da Riccardo il 01/01/2027. Da pubblicare.
+
+Richiesta di Riccardo: il Master deve saper condurre. Una scena viva non è una storia impantanata: le scene erano piene di particolari, ma in tante partite gli indizi si accumulavano senza una svolta.
+
+### Perché non bastava un prompt
+
+- Il modello giudicava da sé se la storia andava avanti, e rispondeva sempre di sì.
+- Nessuno teneva il conto di che cosa doveva ancora succedere, né da quanti turni non succedeva.
+- I colpi di scena erano scritti in un elenco a parte: potevano restare lì per tutta la partita.
+
+### Filoni (`match/threads.ts`, uguali nei due giochi)
+
+- La preparazione della sessione scrive un filone principale e al massimo due secondari. Ogni filone ha una domanda, una posta e tappe in ordine: aggancio, indizio, ostacolo, svolta, climax, conseguenza.
+- Ogni svolta dice che cosa i giocatori credono prima, che cosa la ribalta e quali segnali la preparano. Una svolta non si regala in un dialogo qualsiasi: si vive in scena.
+- Una tappa vale come avvenuta se si legge davvero in ciò che succede nel turno: non basta che il modello lo dichiari. In una partita di prova aveva copiato una svolta dal copione senza raccontarla: sarebbe diventata un ricordo falso. Si annulla insieme al turno.
+- Finito il filone principale, parte una preparazione nuova che ne scrive un altro.
+- Filoni e tappe si vedono solo nelle pagine dell'admin.
+
+### Un copione solo
+
+- Richiesta di Riccardo: i filoni e il motivo di chi è in scena devono essere un unico strumento.
+- Il pianificatore riceve un blocco solo, `<copione>`: la prossima tappa e, sotto il suo filone, chi e che cosa è in scena, con il suo scopo. Il narratore non lo riceve: sa solo che ritmo tenere.
+- Ogni persona, oggetto o evento in scena è legato a un filone e alla tappa verso cui porta, oppure è sfondo. Il server completa o corregge il legame se il piano lo sbaglia.
+- Se i giocatori toccano lo sfondo, il piano decide subito che cosa diventa: parte della trama, una piccola sottotrama (al massimo due tappe), oppure una risposta breve che si chiude lì. Se ci tornano dopo una chiusura, l'interesse è vero: diventa trama o sottotrama.
+- Il documento della scena, nelle pagine dell'admin, dice per ogni voce il filone e la tappa.
+
+### Ritmo
+
+- Dopo ogni tappa i giocatori hanno spazio, più o meno turni secondo la tappa.
+- Passato lo spazio serve uno stimolo: un personaggio, un evento, un incontro o un oggetto. Deve avere una causa nel mondo e non obbliga a una strada.
+- Se non basta, la tappa arriva da sola. Un turno a vuoto conta doppio.
+- La lunghezza segue il ritmo: più breve quando la tensione sale, più ampia quando si arriva in un posto nuovo o dopo un climax.
+- **Il climax si chiude.** Comincia, tiene la tensione per pochi turni e poi finisce, anche con i tiri falliti: un fallimento cambia il modo in cui finisce, non lo rimanda. In una partita di prova durava otto turni per tre giri di tiri sulla stessa cosa.
+- **Un tiro fallito non si ritira:** per qualche turno lo stesso personaggio non può ritentare la stessa cosa con un altro tiro. Serve un'altra strada, e il Master ne mostra una.
+
+### L'invito finale conduce
+
+- Richiesta di Riccardo: l'ultima parte del messaggio è il punto in cui il Master guida i giocatori.
+- Il piano sceglie come (`guida`): lasciare una scelta aperta, spingere verso la prossima tappa, suggerire altro, proporre di cambiare scena, proporre un salto nel tempo.
+- Cambio di scena e salto sono proposte: succedono nel turno dopo, e solo se i giocatori accettano.
+- Dopo cinque turni nello stesso luogo il Master è invitato a proporre di andare oltre. Se la prossima tappa ha un'ora sua («stanotte»), propone il salto invece di far aspettare.
+- Di solito è una domanda sola e aperta: dopo un bivio («fai questo o quello?») il successivo non lo è.
+- In Call of Cthulhu la proposta di una scena ferma non è più una seconda domanda tra parentesi in fondo al messaggio: è l'invito stesso. Il campo `proposta` del piano non c'è più.
+
+### Agende e filoni
+
+- Richiesta di Riccardo: agende e filoni devono essere strettamente correlati, senza contrasti.
+- Trovato nelle partite di prova: il brigadiere aveva quattro passi «fatti», compresi quelli del giorno dopo, mentre in gioco era ancora la sera prima; il parroco aveva una tappa del climax a un'ora fissa, lontano dai giocatori; lo stesso personaggio poteva avere due agende.
+- Ogni agenda serve un filone o è di sfondo. Un passo che è una tappa aspetta la tappa: non si compie fuori scena né perché è passata l'ora. Quando la tappa succede, i passi che ci portavano sono fatti.
+- Le agende si riscrivono quando cambiano le tappe. Chi ne ha una viva non compare più con quella del piano a lungo termine.
+- L'orologio di un filone non arriva in fondo prima del suo climax.
+
+### Una storia sola (`match/links.ts`)
+
+Richiesta di Riccardo: tutte le meccaniche di memoria e pianificazione devono essere collegate tra loro. I filoni sono il centro: quando una tappa succede, le altre lo sanno nello stesso momento, e con l'annullamento tornano tutte indietro insieme.
+
+| Meccanica | Prima | Adesso |
+|---|---|---|
+| Fatti e svolte | una svolta dei filoni poteva non entrare in memoria, o entrarci con poco peso | la tappa diventa un fatto con il suo peso; se c'era già, prende il peso. Finito il filone, le sue svolte sono concluse |
+| Segreti delle scene | restavano vietati anche dopo essere venuti fuori | ognuno dice con quale tappa si svela, e da lì è libero |
+| Scene preparate | non dicevano quali tappe ospitavano | ogni scena ha le sue tappe |
+| Agganci persi | la storia poteva risultare ferma nel turno di una tappa | una tappa è sempre un passo avanti e recupera ciò che si era perso. L'evento che riaggancia i giocatori è il modo in cui arriva la prossima tappa |
+| Piano a lungo termine | in Call of Cthulhu una svolta prevista lo faceva riscrivere; in Pokérole non lo faceva nemmeno il climax | si riscrive dopo un climax o una svolta che nessuno aveva previsto. Colpi di scena, semi e fili dei personaggi dicono quale filone nutrono |
+| Agende (Call of Cthulhu) | scritte senza sapere come i personaggi vedono i giocatori | leggono le relazioni |
+| Strade e missioni (Pokérole) | inventate senza sapere niente della storia | nascono da ciò che i giocatori hanno vissuto, possono servire un filone, e chi prepara le scene le conosce |
+| Traguardi (Pokérole) | nascevano dal riassunto | leggono anche le tappe vissute |
+| Annullamento (Call of Cthulhu) | la preparazione scritta dopo il turno annullato restava | se ne va con il turno, come in Pokérole |
+| Ricostruzione della memoria | cancellava l'avanzamento dei filoni: la storia sarebbe ripartita dalla prima tappa | filoni, scopi e agganci restano |
+
+Le strade e i traguardi leggono solo ciò che i giocatori hanno già vissuto: non possono anticipare niente.
+
+### Passaggio tra i gruppi (`match/alternate.ts`)
+
+- Difetto segnalato da Riccardo: il gioco passava all'altro gruppo mentre il Master stava chiedendo a quello di prima che cosa faceva. Il server sceglieva il gruppo dall'orologio, dopo il racconto, senza guardare che cosa c'era scritto.
+- Ora lo decide il Master nel piano, prima del racconto (`stacco`): di norma la scena resta al gruppo che sta giocando. Si stacca quando la scena è a un punto di sospensione, quando il gruppo ha finito o quando i due possono ritrovarsi.
+- Quando si stacca, il messaggio lascia in sospeso chi esce e si chiude con una domanda a chi entra, per nome. Il server controlla che l'ultima frase e il gruppo che ha la parola siano gli stessi.
+- Non si stacca mai con un tiro, una lotta o una reazione aperti, né al primo turno di un gruppo appena tornato in scena. Dopo cinque turni di fila si stacca comunque, perché l'altro gruppo non resti fermo.
+- Nella pagina, sotto il messaggio, si legge a chi passa la scena («Poi: …»).
+
+### Parole e gesti che tornano
+
+- Il server cerca negli ultimi messaggi le frasi già usate (quattro parole di fila o più) e le passa al pianificatore e al narratore, insieme alle parole consumate.
+- In Pokérole di solito agisce un solo Pokémon per turno: prima ogni messaggio faceva l'appello di tutti i compagni.
+
+### Prove con il modello vero
+
+Partite simulate di 14–31 messaggi, con uno scenario inventato per gioco e due giocatori guidati dal modello.
+
+| | Senza filoni | Con filoni, agende e memoria collegati |
+|---|---|---|
+| Pokérole: dove arriva la storia | 28 e 30 messaggi: in una partita mai nella grotta, nell'altra né al faro né nella grotta | 24 messaggi: faro al 5°, lotta al 9°, grotta al 12°, svolta al 14°–17°, climax dal 22° |
+| Pokérole: colpi di scena | nessuno; il segreto principale detto in un dialogo | preparati da indizi e scoperti in scena |
+| Call of Cthulhu | scene vive, ma al mulino solo al 10° messaggio e nessuna svolta prima del 20° | al mulino al 9°; nella partita più lunga la svolta al 22° |
+
+Restano da migliorare: gli inviti a bivio («fai questo o quello?») sono ancora circa un terzo, qualche immagine torna, e il climax a volte prende un turno di troppo prima di scoppiare.

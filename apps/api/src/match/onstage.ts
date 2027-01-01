@@ -3,7 +3,7 @@
 // quel momento"). What is on stage is in the purposes (stakes.ts); what has done its part or left stays written here.
 // Never shown to the players: only the planner and the admin read it.
 
-import { ANYBODY, mainName, sameOne, wordsOf, type Purpose, type Role } from "./stakes";
+import { ANYBODY, mainName, sameOne, tieOf, wordsOf, type Purpose, type Role } from "./stakes";
 
 export const KINDS = ["persona", "pokemon", "oggetto", "evento"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -17,7 +17,7 @@ export function kindOf(v: unknown): Kind {
 export interface Staged extends Purpose { end: "servito" | "via"; until: number }
 const KEPT = 40;
 
-interface Entry { nome: string; tipo?: Kind; perche: string; coerenza?: string; porta_a: string; spunto?: string; stato: string; ruolo?: Role }
+interface Entry { nome: string; tipo?: Kind; perche: string; coerenza?: string; porta_a: string; spunto?: string; stato: string; ruolo?: Role; thread?: string; beat?: string }
 
 /** What leaves the stage with this plan; something that happens and ends in the same turn too. */
 export function updateStaged(old: Staged[], before: Purpose[], scopi: Entry[], turn: number, place: string): Staged[] {
@@ -30,7 +30,7 @@ export function updateStaged(old: Staged[], before: Purpose[], scopi: Entry[], t
     return [{
       name: s.nome, why: s.perche || was?.why || "", leads: s.porta_a || was?.leads || "", since: was?.since ?? turn, cue: was?.cue || s.spunto || "",
       kind: was?.kind ?? s.tipo ?? "persona", fits: was?.fits || s.coerenza || "", place: was?.place ?? place, end: s.stato, until: turn,
-      ...((s.ruolo ?? was?.role) === "sfondo" ? { role: "sfondo" as const } : {}),
+      ...((s.ruolo ?? was?.role) === "sfondo" ? { role: "sfondo" as const } : tieOf(s, was)),
     }];
   });
   return [...old, ...gone].slice(-KEPT);

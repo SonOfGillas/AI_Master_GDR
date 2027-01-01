@@ -304,7 +304,7 @@ function Message({ m, campaignId, face, fresh }) {
   return (
     <article className={`message ${oog ? `oog ${m.role}` : m.role}`}>
       {m.meta?.clock && <div className="story-clock"><strong>{m.meta.clock.text}</strong>{m.meta.clock.passed && <span>{m.meta.clock.passed}</span>}</div>}
-      <div className="message-head">{face && m.role === "player" && <Face campaignId={campaignId} face={face} name={m.display_name} className="small" />}<strong>{m.role === "master" ? "Master" : m.display_name}</strong>{m.meta?.scene_for?.length > 0 && <span className="tag scene-for" title="Siete in posti diversi: questa scena riguarda solo loro">Scena di: {m.meta.scene_for.join(", ")}</span>}{m.role === "oog_question" && <small>domanda fuori gioco</small>}</div>
+      <div className="message-head">{face && m.role === "player" && <Face campaignId={campaignId} face={face} name={m.display_name} className="small" />}<strong>{m.role === "master" ? "Master" : m.display_name}</strong>{m.meta?.scene_for?.length > 0 && <span className="tag scene-for" title="Siete in posti diversi: questa scena riguarda solo loro">Scena di: {m.meta.scene_for.join(", ")}</span>}{m.role === "master" && m.meta?.next_for?.length > 0 && <span className="tag scene-for" title="La scena passa a loro: gli altri riprendono quando torna il loro turno">Poi: {m.meta.next_for.join(", ")}</span>}{m.role === "oog_question" && <small>domanda fuori gioco</small>}</div>
       <div className="message-body">{m.content}</div>
       {m.meta?.train && <TrainResult t={m.meta.train} fresh={fresh} />}
     </article>

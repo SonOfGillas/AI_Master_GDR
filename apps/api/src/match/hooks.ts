@@ -15,7 +15,7 @@ const PUSH_WAIT = 2;
 const KEEP = 12;
 
 export interface Hook { id: string; what: string; turn: number; state: "perso" | "recupera" | "lascia" | "recuperato"; how: string; /** The admin's own word is not changed by the Master. */ by: "master" | "admin" }
-export interface Drift { hooks: Hook[]; /** Turns without a step forward. */ still: number; /** What is about to happen to them, and turns gone by since. */ push: { what: string; age: number } | null; next: number }
+export interface Drift { hooks: Hook[]; /** Turns without a step forward. */ still: number; /** What is about to happen to them, and turns gone by since. */ push: { what: string; age: number; /** The beat of the threads it brings. */ beat?: string } | null; next: number }
 export const NO_DRIFT: Drift = { hooks: [], still: 0, push: null, next: 1 };
 
 const text = (n: number) => z.coerce.string().trim().transform((x) => (x.length > n ? `${x.slice(0, n - 1).trimEnd()}…` : x)).catch("").default("");
@@ -29,6 +29,7 @@ export const RescueSchema = z.preprocess((v) => (v && typeof v === "object" && !
     return r.success && r.data.id ? [r.data] : [];
   }).slice(0, KEEP)),
   evento: text(500),
+  tappa: text(20),
 }));
 export type Rescue = z.infer<typeof RescueSchema>;
 
@@ -41,14 +42,14 @@ const same = (a: string, b: string) => {
 };
 const open = (h: Hook) => h.state === "perso" || h.state === "recupera";
 
-/** After a turn of the story. */
-export function afterTurn(d: Drift, plot: Plot, turn: number): Drift {
+/** After a turn of the story. `lived`: the beats that have happened in it (links.ts): a step forward, whatever the plan says. */
+export function afterTurn(d: Drift, plot: Plot, turn: number, lived: string[] = []): Drift {
   let next = d.next;
-  const back = (h: Hook) => open(h) && !!plot.ripreso && (h.id.toLowerCase() === plot.ripreso.toLowerCase().replace(/[[\]]/g, "") || same(h.what, plot.ripreso));
+  const back = (h: Hook) => open(h) && ((!!plot.ripreso && (h.id.toLowerCase() === plot.ripreso.toLowerCase().replace(/[[\]]/g, "") || same(h.what, plot.ripreso))) || lived.some((x) => same(h.what, x)));
   const recovered = d.hooks.some(back);
   let hooks = d.hooks.map((h) => (back(h) ? { ...h, state: "recuperato" as const } : h));
-  if (plot.perso && !hooks.some((h) => same(h.what, plot.perso))) hooks = [...hooks, { id: `a${next++}`, what: plot.perso, turn, state: "perso", how: "", by: "master" }];
-  const moved = plot.passo === "avanti" || recovered;
+  if (plot.perso && !lived.some((x) => same(plot.perso, x)) && !hooks.some((h) => same(h.what, plot.perso))) hooks = [...hooks, { id: `a${next++}`, what: plot.perso, turn, state: "perso", how: "", by: "master" }];
+  const moved = plot.passo === "avanti" || recovered || lived.length > 0;
   // The settled ones are the first to be forgotten.
   while (hooks.length > KEEP) hooks.splice(Math.max(0, hooks.findIndex((h) => !open(h))), 1);
   // An event that has not worked, or never came, makes room for another one.
@@ -65,7 +66,7 @@ export function rescued(d: Drift, r: Rescue): Drift {
     if (!said || !open(h)) return h;
     return h.by === "admin" ? { ...h, how: h.how || (h.state === "recupera" ? said.come : "") } : { ...h, state: said.decisione, how: said.come };
   });
-  return { ...d, hooks, push: r.evento ? { what: r.evento, age: 0 } : d.push };
+  return { ...d, hooks, push: r.evento ? { what: r.evento, age: 0, ...(r.tappa ? { beat: r.tappa } : {}) } : d.push };
 }
 
 /** The admin says what becomes of one. */
@@ -75,21 +76,21 @@ export function decide(d: Drift, id: string, decision: "recupera" | "lascia", ho
 }
 
 const end = (t: string) => t.replace(/[.\s]+$/, "");
-/** For the turn's planner. */
-export function hooksForTurn(d: Drift): string[] {
+/** For the turn's planner. `of`: the thread a missed thing belongs to (links.ts). */
+export function hooksForTurn(d: Drift, of: (what: string) => string = () => ""): string[] {
   return [
-    ...(d.push ? [`${d.push.age >= PUSH_WAIT ? "SUCCEDE IN QUESTO TURNO, non si rimanda più" : `DA FAR SUCCEDERE ENTRO ${PUSH_WAIT - d.push.age + 1} TURNI, ovunque siano i giocatori e qualunque cosa facciano`}: ${end(d.push.what)}.`] : []),
-    ...d.hooks.filter((h) => h.state === "recupera").map((h) => `- [${h.id}] perso, da recuperare: ${end(h.what)}.${h.how ? ` Come: ${end(h.how)}.` : ""}`),
+    ...(d.push ? [`${d.push.age >= PUSH_WAIT ? "SUCCEDE IN QUESTO TURNO, non si rimanda più" : `DA FAR SUCCEDERE ENTRO ${PUSH_WAIT - d.push.age + 1} TURNI, ovunque siano i giocatori e qualunque cosa facciano`}: ${end(d.push.what)}.${d.push.beat ? ` È il modo in cui arriva la tappa [${d.push.beat}] di <copione>: una cosa sola, non due.` : ""}`] : []),
+    ...d.hooks.filter((h) => h.state === "recupera").map((h) => `- [${h.id}] perso, da recuperare${((f) => (f ? ` per il filone [${f}]` : ""))(of(h.what))}: ${end(h.what)}.${h.how ? ` Come: ${end(h.how)}.` : ""}`),
     ...d.hooks.filter((h) => h.state === "lascia").slice(-4).map((h) => `- [${h.id}] perso per sempre, non riproporlo: ${end(h.what)}.${h.how ? ` Conseguenza: ${end(h.how)}.` : ""}`),
     ...(d.still >= 2 ? [`La storia è ferma da ${d.still} turni.`] : []),
   ];
 }
 /** For who prepares the next scenes. */
-export function hooksForPrep(d: Drift): string[] {
+export function hooksForPrep(d: Drift, of: (what: string) => string = () => ""): string[] {
   const list = d.hooks.filter((h) => h.state !== "recuperato");
   return [
     ...(d.still ? [`Da ${d.still} turni la storia non fa un passo: i giocatori non stanno trovando l'aggancio.`] : []),
-    ...list.map((h) => `- [${h.id}] ${end(h.what)}. ${h.by === "admin" ? `Deciso da chi conduce il tavolo: ${h.state === "recupera" ? "va recuperato" : "è perso"}${h.how ? `, così: ${end(h.how)}` : ""}` : h.state === "perso" ? "Da decidere" : `Deciso: ${h.state}${h.how ? `, ${end(h.how)}` : ""}`}.`),
+    ...list.map((h) => `- [${h.id}]${((f) => (f ? ` (filone ${f})` : ""))(of(h.what))} ${end(h.what)}. ${h.by === "admin" ? `Deciso da chi conduce il tavolo: ${h.state === "recupera" ? "va recuperato" : "è perso"}${h.how ? `, così: ${end(h.how)}` : ""}` : h.state === "perso" ? "Da decidere" : `Deciso: ${h.state}${h.how ? `, ${end(h.how)}` : ""}`}.`),
   ];
 }
 
