@@ -10,6 +10,8 @@ import { applyRelation, deleteRelation, loadRelations, relationsAmong, undoRelat
 import { startCombat } from "../src/match/combat";
 import type { MatchDO } from "../src/do/match";
 import { luckCheck } from "../src/match/luck";
+import { grow as growSkills, ticksOf, withGrowth } from "../src/match/growth";
+import type { SheetTemplate } from "../src/sheets/template";
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
 import { dayTime } from "../src/match/reminder";
 import { takeLeaks } from "./helpers/no-ids";
@@ -3604,5 +3606,107 @@ describe("recovering Luck (rulebook p. 99; Riccardo, 02/01/2027: every 30 turns,
     expect(luckCheck(95, scriptedRng([100, 9]))).toEqual({ roll: 100, gain: 4, from: 95, to: 99 });
     expect(luckCheck(99, scriptedRng([100, 9]))).toMatchObject({ gain: 0, to: 99 });
     expect(luckCheck(8, scriptedRng([37, 6]))).toMatchObject({ gain: 6, to: 14 });
+  });
+});
+
+describe("what a scenario teaches (rulebook p. 94; Riccardo, 02/01/2027: only when it is over)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  const over = (m: string, yes: boolean) => call("PUT", `/admin/matches/${m}/scenario-over`, { over: yes });
+  const grow = (m: string, key: string) => call("POST", `/matches/${m}/growth`, undefined, as(key));
+  const sheetOf = async (m: string, id: string, key: string) => (await call("GET", `/matches/${m}/characters/${id}`, undefined, as(key))).data;
+  const valueOf = (v: { sheet: { groups: { key: string; rows?: { name: string; value: number; half: number }[] }[] } }, name: string) => v.sheet.groups.find((g) => g.key === "abilita")!.rows!.find((r) => r.name === name)!;
+
+  it("the skills used with success get a tick, and grow once, after the admin has said the scenario is over", async () => {
+    const t = await setup();
+    const { m, ada, bruno, stub } = t;
+    await call("PUT", `/admin/matches/${m}/scenario`, { scenario_id: await uploadLighthouse(t.c) });
+    const calls = mockLlm({ master: "Il faro è buio. Che cosa fate?", archivist: quiet, session_prep: PREP });
+    expect((await over(m, true)).status).toBe(400); // not begun
+    await call("POST", `/admin/matches/${m}/start`);
+    await drainJobs(stub);
+    const roll = async (what: string, faces: number[]) => {
+      // Straight to the dice: the Master of this test asks for none.
+      const r = await runInDurableObject(stub, async (i: MatchDO, state: DurableObjectState) => {
+        i.rng = scriptedRng(faces);
+        const seat = state.storage.sql.exec("SELECT * FROM seats WHERE character_id = ?", ada).one();
+        return (await (i as unknown as { roll: (seat: unknown, args: string) => Promise<{ roll: { id: number; outcome: string; status: string } }> }).roll(seat, what)).roll;
+      });
+      await drainJobs(stub);
+      return r;
+    };
+    expect((await roll("Stealth", [1, 3])).outcome).toBe("success"); // 20 or so against 40
+    await roll("Stealth", [1, 3]); // twice is one tick
+    await roll("Spot Hidden bonus 1", [1, 3, 3]); // a bonus die: nothing learnt
+    await roll("CON", [1, 3]); // a characteristic has no tick
+    const bad = await roll("Library Use", [1, 8]); // 70 or so against 60: failed, then bought with Luck
+    expect(bad.status).toBe("pending");
+    expect((await call("POST", `/matches/${m}/rolls/${bad.id}`, { choice: "luck", level: "regular" }, as(KEY_A))).status).toBe(200);
+    await drainJobs(stub);
+
+    let v = await sheetOf(m, ada, KEY_A);
+    expect(v.growth).toEqual({ ticks: [{ name: "Stealth", value: 40, names: ["Stealth", "Stealth"] }], open: false, done: false });
+    expect((await grow(m, KEY_A)).data.message).toBe("le abilità crescono solo quando lo scenario è concluso");
+    expect((await over(m, true)).status).toBe(200);
+    expect((await over(m, true)).status).toBe(400);
+    expect((await over(m, false)).status).toBe(200); // nobody has rolled: it goes on
+    expect((await grow(m, KEY_A)).status).toBe(400);
+    await over(m, true);
+    expect((await log(m)).table).toMatchObject({ over: true, looks_over: false });
+    // What comes after the end does not count.
+    await roll("Library Use", [1, 3]);
+    v = await sheetOf(m, ada, KEY_A);
+    expect(v.growth).toMatchObject({ ticks: [{ name: "Stealth" }], open: true });
+
+    await runInDurableObject(stub, async (i: MatchDO) => { i.rng = scriptedRng([68, 3]); });
+    const won = await grow(m, KEY_A);
+    expect(won.data.messages[0]).toMatchObject({ content: "Ada Ferri, crescita delle abilità: Stealth 40 → 43 (1d100: 68).", meta: { event: { kind: "growth_roll", skills: [{ name: "Stealth", roll: 68, from: 40, to: 43 }], sanity: 0 } } });
+    v = await sheetOf(m, ada, KEY_A);
+    expect(valueOf(v, "Stealth")).toMatchObject({ value: 43, half: 21 });
+    expect(valueOf(v, "Spot Hidden").value).toBe(70);
+    expect(v.growth).toEqual({ ticks: [], open: false, done: true });
+    expect((await grow(m, KEY_A)).data.message).toBe("hai già tirato la crescita di questo scenario");
+    expect((await over(m, false)).status).toBe(400); // somebody has rolled
+    // Who has used nothing with success has nothing to roll.
+    expect((await grow(m, KEY_B)).data.message).toBe("nessuna abilità usata con successo in questo scenario");
+    expect((await sheetOf(m, bruno, KEY_B)).growth).toMatchObject({ ticks: [], open: true });
+    // None of this is told to the Master.
+    await say(m, "Torno a casa");
+    await call("POST", `/matches/${m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+    await drainJobs(stub);
+    expect(calls.filter((c) => c.role === "master").at(-1)!.user).not.toMatch(/crescita delle abilità|scenario è concluso/i);
+  });
+
+  const T = {
+    dice_system: "d100_levels", name_field: "identita.nome", groups: [
+      { key: "identita", label: "Identità", fields: [{ key: "nome", label: "Nome", type: "text" }] },
+      { key: "caratteristiche", label: "Caratteristiche", fields: [{ key: "dex", label: "DEX", type: "int" }] },
+      { key: "combattimento", label: "Combattimento", type: "list", item_fields: [{ key: "name", label: "Nome", type: "text" }, { key: "value", label: "Valore", type: "int", min: 0, max: 100 }, { key: "damage", label: "Danno", type: "dice" }] },
+      { key: "abilita", label: "Abilità", type: "list", item_fields: [{ key: "name", label: "Nome", type: "text" }, { key: "value", label: "Valore", type: "int", min: 0, max: 100 }] },
+    ],
+  } as unknown as SheetTemplate;
+  const D = { identita: { nome: "Ada" }, caratteristiche: { dex: 60 }, combattimento: [{ name: "Brawl", value: 50 }, { name: "Coltello", value: 50 }, { name: "Revolver", value: 50 }, { name: "Dodge", value: 50 }], abilita: [{ name: "Listen", value: 95 }, { name: "Credit Rating", value: 40 }] };
+  const cat = { abilita: [{ nome: "Persuade", nome_it: "Persuadere", uso: null, base: "10" }, { nome: "Science (any)", nome_it: null, uso: null, base: "1" }] };
+  const use = (ref: string, label: string, more = {}) => ({ ref, label, net: 0, level: "regular", ...more });
+  const ticks = (...u: ReturnType<typeof use>[]) => ticksOf(u, T, D, {}, cat);
+
+  it("what gives a tick and what does not", () => {
+    expect(ticks(use("abilita.listen", "Listen", { net: 1 }), use("combattimento.dodge", "Dodge", { lost: true }), use("abilita.credit_rating", "Credit Rating"), use("caratteristiche.dex", "DEX"), use("base.science_any", "Science (any) (base)"), use("abilita.listen", "Listen", { level: "failure" }))).toEqual([]);
+    expect(ticks(use("abilita.listen", "Listen", { net: -1 })).map((x) => x.name)).toEqual(["Listen"]);
+  });
+
+  it("a knife is the same skill as the fist, a revolver is not; a skill without points goes on the sheet when it grows", () => {
+    const k = ticks(use("combattimento.coltello", "Coltello"), use("combattimento.brawl", "Brawl"), use("base.persuade", "Persuade (base)"));
+    expect(k).toEqual([{ name: "Brawl", value: 50, rows: [{ group: "combattimento", name: "Brawl" }, { group: "combattimento", name: "Coltello" }] }, { name: "Persuade", value: 10, rows: [] }]);
+    const grown = growSkills(k, T, scriptedRng([51, 4, 99, 10]));
+    const next = withGrowth(T, D, grown) as typeof D;
+    expect(next.combattimento.map((x) => x.value)).toEqual([54, 54, 50, 50]);
+    expect(next.abilita.at(-1)).toEqual({ name: "Persuade", value: 20 });
+    expect(D.combattimento[0]!.value).toBe(50);
+  });
+
+  it("the dice: over the value, or over 95 whatever the value, and never past what the sheet allows", () => {
+    const listen = ticks(use("abilita.listen", "Listen"));
+    expect(growSkills(listen, T, scriptedRng([95, 9]))[0]).toMatchObject({ from: 95, to: 95 });
+    expect(growSkills(listen, T, scriptedRng([96, 9]))[0]).toMatchObject({ from: 95, to: 100 });
   });
 });

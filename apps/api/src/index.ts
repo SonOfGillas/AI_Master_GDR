@@ -491,6 +491,17 @@ const recoverLuck: Handler = async ({ env, caller, params }) => {
   return json(await stub.recoverLuck(requirePlayer(caller)));
 };
 
+/** What the scenario has taught (rulebook p. 94), once the admin has said it is over. */
+const rollGrowth: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.rollGrowth(requirePlayer(caller)));
+};
+const endScenario: Handler = async ({ request, env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  const body = await parseBody(request, z.object({ over: z.boolean() }));
+  return json(await stub.endScenario(body.over));
+};
+
 const decideRoll: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
   const keyHash = requirePlayer(caller);
@@ -757,6 +768,8 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/admin/matches/${SEG}/hooks$`), adminHook],
   ["POST", new RegExp(`^/matches/${SEG}/long/stop$`), stopLong],
   ["POST", new RegExp(`^/matches/${SEG}/luck$`), recoverLuck],
+  ["POST", new RegExp(`^/matches/${SEG}/growth$`), rollGrowth],
+  ["PUT", new RegExp(`^/admin/matches/${SEG}/scenario-over$`), endScenario],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/party/${SEG}$`), adminPartyNpc],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}/party/${SEG}$`), adminPartyNpc],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/plan-mode$`), adminPlanMode],

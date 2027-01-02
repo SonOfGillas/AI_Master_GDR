@@ -49,8 +49,9 @@ import {
 } from "../match/planner";
 import { cutText, cutTo, handOver, leftAt, nextGroup, otherGroupsText, wordOf, type Apart } from "../match/alternate";
 import { badLead, beatMissing, clockMost, clocksMoved, decided, dutyOf, ending, paceForTelling, proposes, rewoven, rolledAgain, scriptText, spun, stepsIn, THREAD_TASK, threadsForPrep, threadsNow, threadsView, tied, tiedMovers, tiedRefs, touchedIn, undecided, undiced, unthreaded, woven, askedIn, type Guide, type Thread, type Woven } from "../match/threads";
+import { grow, growthText, GROWTH_OFFER, GROWTH_ROLL, MASTERY, ticksOf, type Grown, type Tick, type Use } from "../match/growth";
 import { LUCK_CHECK, LUCK_EVERY, LUCK_OFFER, luckCheck, luckText } from "../match/luck";
-import { chaptersOf, keptChapters, onSpine, sameSpot, spineText, stepsByEvents } from "../match/spine";
+import { chapterNow, chaptersOf, keptChapters, onSpine, sameSpot, spineText, stepsByEvents } from "../match/spine";
 import { afterDates, datesText, lostBy, overrun, unkept, type Appointment, type DateSaid } from "../match/dates";
 import { lightAt, wrongLight } from "../match/light";
 import { unveil, veiled, veilText } from "../match/veil";
@@ -1671,6 +1672,117 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   // ======================= reactions to an attack (Riccardo, 20/12/2026) =======================
+  // ======================= the end of the scenario, and what it has taught (rulebook p. 94; match/growth.ts) =======================
+
+  /** When the scenario was said to be over, and the last roll that counts. */
+  private scenarioOver(): { at: string; rolls: number } | null {
+    return JSON.parse(getMeta(this.sql, "scenario_over") ?? "null") as { at: string; rolls: number } | null;
+  }
+
+  /** Every chapter of the long-term plan has had its end: the Master may say so, and only the admin decides. */
+  private looksOver(): boolean {
+    const all = this.chapters();
+    return all.length > 0 && !chapterNow(all, this.weaveNow().w);
+  }
+
+  /** What was rolled for a skill thrown once and kept, from the first turn to the end of the scenario. */
+  private usesOf(characterId: string): Use[] {
+    const from = this.sql.exec<{ t: string | null }>("SELECT min(started_at) AS t FROM turns").one().t;
+    if (!from) return [];
+    const rows = this.sql.exec<RollRow>(
+      `SELECT r.* FROM rolls r LEFT JOIN messages m ON m.id = r.message_id WHERE r.character_id = ? AND r.outcome = 'success' AND r.status = 'final'
+         AND r.luck_spent = 0 AND r.kind IN ('skill', 'combat') AND r.created_at >= ? AND r.id <= ? AND coalesce(m.hidden, 0) = 0 ORDER BY r.id`,
+      characterId, from, this.scenarioOver()?.rolls ?? Number.MAX_SAFE_INTEGER,
+    ).toArray();
+    // A blow that went home on the die, and then the other one dodged it or struck back better.
+    const lost = new Set<number>();
+    for (const e of this.sql.exec<{ id: number; meta_json: string }>(
+      `SELECT id, meta_json FROM messages WHERE role = 'system' AND character_id = ? AND hidden = 0 AND meta_json LIKE '{"event":{"kind":"defense"%'`, characterId,
+    ).toArray()) {
+      const d = (JSON.parse(e.meta_json) as { event: { attack_roll: number; winner: string } }).event;
+      const hit = d.winner === "defender" ? rows.filter((r) => r.kind === "combat" && r.message_id! < e.id && r.total === d.attack_roll).at(-1) : undefined;
+      if (hit) lost.add(hit.id);
+    }
+    return rows.flatMap((r) => {
+      const dice = JSON.parse(r.dice_json) as { net?: number; reaction?: { choice: Reaction; winner: string } };
+      const ref = /@([^\s]+)/.exec(r.expression)?.[1];
+      if (!ref) return [];
+      return [{ ref, label: r.label, net: dice.net ?? 0, level: r.outcome_level, lost: lost.has(r.id) || (!!dice.reaction && dice.reaction.choice !== "cover" && dice.reaction.winner !== "defender") }];
+    });
+  }
+
+  private growthOf(characterId: string): { grown: Grown[]; sanity: number; done: boolean } | null {
+    return JSON.parse(getMeta(this.sql, `growth:${characterId}`) ?? "null") as { grown: Grown[]; sanity: number; done: boolean } | null;
+  }
+
+  private ticksFor(c: PlayCharacter, cat: RollableCatalog | null): Tick[] {
+    return c.template.dice_system === "d100_levels" ? ticksOf(this.usesOf(c.id), c.template, c.data, this.loadState(c.id), cat) : [];
+  }
+
+  /** Admin: the scenario is over, and the investigators may have learnt something. Or it was not: until somebody rolls. */
+  endScenario(over: boolean) {
+    if (!this.storyBegun()) throw new Error("bad_request: la partita non è ancora cominciata");
+    if (this.runningTurn()) throw new Error("turn_in_progress: il Master sta rispondendo, aspetta il suo turno");
+    if (over === !!this.scenarioOver()) throw new Error(`bad_request: lo scenario ${over ? "è già concluso" : "è ancora in corso"}`);
+    if (!over && this.sql.exec("SELECT 1 FROM meta WHERE key LIKE 'growth:%' LIMIT 1").toArray().length) throw new Error("bad_request: qualcuno ha già tirato la crescita: lo scenario resta concluso");
+    this.ctx.storage.transactionSync(() => {
+      if (over) setMeta(this.sql, "scenario_over", JSON.stringify({ at: now(), rolls: this.sql.exec<{ n: number }>("SELECT coalesce(max(id), 0) AS n FROM rolls").one().n }));
+      else this.sql.exec("DELETE FROM meta WHERE key = 'scenario_over'");
+      this.systemEvent(over ? "Lo scenario è concluso: chi ha usato con successo un'abilità può vedere se ha imparato qualcosa." : "Lo scenario non è ancora concluso: si continua.", null, { kind: GROWTH_OFFER, over }, null);
+    });
+    return { over };
+  }
+
+  /** The player rolls for every tick at once; the sheet changes for good. */
+  rollGrowth(keyHash: string): Promise<{ messages: MessageRow[] }> {
+    const seat = this.seatOf(keyHash);
+    if (!seat) throw new Error("character_required: scegli un personaggio");
+    if (!this.scenarioOver()) throw new Error("bad_request: le abilità crescono solo quando lo scenario è concluso");
+    if (this.fallenIds().includes(seat.character_id)) throw new Error("bad_request: il tuo personaggio è morto");
+    if (this.growthOf(seat.character_id)?.done) throw new Error("bad_request: hai già tirato la crescita di questo scenario");
+    return this.growChecked(seat.character_id);
+  }
+
+  private async growChecked(id: string): Promise<{ messages: MessageRow[] }> {
+    const c = await this.playable(id);
+    const cat = (await this.campaign().approvedRollables()) as unknown as RollableCatalog | null;
+    // The dice are kept before the sheet is written: if that fails, the same results are written again.
+    if (!this.growthOf(id)) {
+      this.ensureState(c);
+      if (!this.scenarioOver()) throw new Error("bad_request: le abilità crescono solo quando lo scenario è concluso");
+      const ticks = this.ticksFor(c, cat);
+      if (!ticks.length) throw new Error("bad_request: nessuna abilità usata con successo in questo scenario");
+      const grown = grow(ticks, c.template, this.rng);
+      const mastered = grown.filter((g) => g.from < MASTERY && g.to >= MASTERY).length;
+      const sanity = Array.from({ length: mastered * 2 }, () => this.rng.die(6)).reduce((a, b) => a + b, 0);
+      setMeta(this.sql, `growth:${id}`, JSON.stringify({ grown, sanity, done: false }));
+    }
+    const g = this.growthOf(id)!;
+    const up = g.grown.filter((x) => x.to > x.from);
+    if (up.length) await this.campaign().growSkills(id, up.map(({ name, to, rows }) => ({ name, to, rows })));
+    return this.ctx.storage.transactionSync(() => {
+      if (this.growthOf(id)?.done) return { messages: [] }; // two clicks at once
+      const san = g.sanity ? sanField(c.template) : null;
+      let gained = 0;
+      if (san) {
+        const have = Number(this.loadState(id)[san.path] ?? NaN);
+        const most = 99 - (findRollable(c.template, c.data, this.loadState(id), "Cthulhu Mythos")?.value ?? 0);
+        const next = Math.max(have, Math.min(most, have + g.sanity));
+        if (Number.isFinite(have) && next > have) {
+          gained = next - have;
+          this.sql.exec("UPDATE character_state SET value_json = ? WHERE character_id = ? AND key = ?", JSON.stringify(next), id, san.path);
+          this.sql.exec(
+            "INSERT INTO character_state_history (character_id, key, old_json, new_json, source, reason, created_at) VALUES (?, ?, ?, ?, 'admin', 'Crescita: un''abilità a 90 o più', ?)",
+            id, san.path, JSON.stringify(have), JSON.stringify(next), now(),
+          );
+        }
+      }
+      setMeta(this.sql, `growth:${id}`, JSON.stringify({ ...g, sanity: gained, done: true }));
+      const event = { kind: GROWTH_ROLL, who: c.name, skills: g.grown.map(({ name, roll, from, to }) => ({ name, roll, from, to })), sanity: gained };
+      return { messages: [{ ...this.systemEvent(growthText(c.name, g.grown, gained), id, event, null), meta: { event } }] };
+    });
+  }
+
 
   /** The player under attack chooses: in melee dodge or fight back, against firearms dive for cover or not. */
   react(keyHash: string, messageId: number, index: number, choice: Reaction): Promise<{ messages: (MessageRow & { roll?: RollInfo })[]; turn: TurnInfo | null }> {
@@ -1896,6 +2008,8 @@ export class MatchDO extends DurableObject<Env> {
       // Where the Luck points are, for the choice after a failed check (rulebook p. 99).
       luck_key: c.template.dice_system === "d100_levels" ? luckStateKey(c.template) : null,
       // 7.5: what the character has played, regenerated at each chapter (Phase 4).
+      // The skills used with success so far, and whether it is time to see what they have taught (p. 94).
+      growth: { ticks: (this.growthOf(c.id)?.done ? [] : this.ticksFor(c, cat)).map((k) => ({ name: k.name, value: k.value, names: [k.name, ...k.rows.map((r) => r.name)] })), open: !!this.scenarioOver() && !this.growthOf(c.id)?.done && !this.fallenIds().includes(c.id), done: !!this.growthOf(c.id)?.done },
       profile: this.latestProfile(c.id) ?? null,
       // Items gained or lost in this match (Riccardo, 20/12/2026); the starting ones are on the sheet.
       items: (loadWorld(this.sql)[inventoryKey(c.name)] as InventoryItem[] | undefined) ?? [],
@@ -2447,7 +2561,8 @@ export class MatchDO extends DurableObject<Env> {
       const from = clock ? timeOf(clock, a.asks.map((x) => x.name)) : "";
       return { asks: a.asks.map((x) => ({ character_id: x.id, name: x.name, what: x.what, time: sayLong(x.minutes), until: from ? sayTime(addMinutes(from, x.minutes)) : "", yes: x.yes || yes(x.id) })), others: a.others.map(name) };
     });
-    return { groups, long, luck: this.luckWaiting() };
+    const over = !!this.scenarioOver();
+    return { groups, long, luck: this.luckWaiting(), over, looks_over: !over && this.looksOver() };
   }
 
   /** The actions of a round for the Master: every player's words, and the rolls just made. */
@@ -4990,7 +5105,7 @@ export class MatchDO extends DurableObject<Env> {
     const rows = this.sql
       .exec<MessageRow & { meta_json: string | null }>(
         `SELECT id, role, character_id, display_name, content, CASE WHEN role = 'master' THEN meta_json END AS meta_json FROM messages WHERE hidden = 0 AND role IN ('player','master','system')
-           AND NOT (role = 'system' AND coalesce(meta_json, '') LIKE '{"event":{"kind":"luck_%') ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT ${Math.max(60, Math.ceil(budget / 40))}`,
+           AND NOT (role = 'system' AND (coalesce(meta_json, '') LIKE '{"event":{"kind":"luck_%' OR coalesce(meta_json, '') LIKE '{"event":{"kind":"growth_%')) ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT ${Math.max(60, Math.ceil(budget / 40))}`,
         ...(beforeOrAt ? [beforeOrAt] : []),
       )
       .toArray();

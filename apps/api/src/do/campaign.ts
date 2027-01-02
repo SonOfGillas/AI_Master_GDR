@@ -1,3 +1,4 @@
+import { withGrowth } from "../match/growth";
 import { DurableObject } from "cloudflare:workers";
 
 import { newId, sha256Hex } from "../auth";
@@ -2266,6 +2267,12 @@ export class CampaignDO extends DurableObject<Env> {
     const data = structuredClone(prev.data) as Record<string, Record<string, unknown>>;
     data[gk!] = { ...(data[gk!] ?? {}), [fk!]: value };
     return this.updateCharacterSheet(id, data, !!prev.verified_at);
+  }
+
+  /** What a character has learnt by the end of a scenario (match/growth.ts): one new version, the verification stays. */
+  growSkills(id: string, grown: { name: string; to: number; rows: { group: string; name: string }[] }[]) {
+    const prev = this.latestSheet(id);
+    return this.updateCharacterSheet(id, withGrowth(this.templateVersion(prev.template_version), prev.data, grown), !!prev.verified_at);
   }
 
   /** God mode (Riccardo, 20/12/2026): a list group of the sheet (weapons, equipment) replaced whole. */

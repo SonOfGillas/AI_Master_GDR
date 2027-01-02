@@ -434,7 +434,7 @@ export function validateStateValue(t: SheetTemplate, data: SheetData, state: Sta
 }
 
 /** Main number of a list item: its first int field that is not derived ("value" of a skill). */
-function itemValueField(g: TemplateGroup): TemplateField | undefined {
+export function itemValueField(g: TemplateGroup): TemplateField | undefined {
   return g.item_fields?.find((f) => (f.type === "int" || f.type === "number") && !isComputed(f));
 }
 
@@ -458,7 +458,7 @@ export function resolveRef(t: SheetTemplate, data: SheetData, state: StateMap, r
   return typeof v === "number" ? v : undefined;
 }
 
-function nameKey(g: TemplateGroup): string {
+export function nameKey(g: TemplateGroup): string {
   return g.item_fields?.find((f) => f.type === "text")?.key ?? "name";
 }
 

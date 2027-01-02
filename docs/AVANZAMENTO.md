@@ -2260,4 +2260,18 @@ Richiesta di Riccardo: la Fortuna si poteva solo spendere. Regola facoltativa de
 - nessuna chiamata al modello e nessun prompt cambiato: i due messaggi in chat non arrivano al Master;
 - le partite già cominciate contano anche i turni già giocati, per un solo recupero.
 
-Coperto dai test; la scheda in chat non è ancora stata vista in un browser. Manca ancora la crescita delle abilità (p. 94).
+Coperto dai test; la scheda in chat non è ancora stata vista in un browser.
+
+### Crescita delle abilità in Call of Cthulhu (02/01/2027)
+
+Richiesta di Riccardo: «esclusivamente a conclusione dello scenario». Regola del manuale, p. 94 (`match/growth.ts`):
+
+- un'abilità usata con successo prende una spunta (✓ nella scheda). Non la danno: i tiri con un dado bonus, quelli comprati con la Fortuna (p. 99), un confronto perso, Valore di Credito e Miti di Cthulhu, le caratteristiche, una specializzazione generica al valore base («Scienza (qualsiasi)»). Un tiro forzato riuscito la dà;
+- le spunte non si scrivono: si leggono dai tiri della partita, quindi valgono anche per le partite già cominciate;
+- **lo scenario lo conclude l'admin**, dal tavolo, con «Concludi lo scenario». Quando tutti i capitoli del piano del Master sono finiti il pulsante si mette in evidenza, ma non scatta mai da solo. Si può tornare indietro finché nessuno ha tirato. La partita può continuare per l'epilogo, ma i tiri fatti dopo non contano;
+- ogni giocatore tira una volta sola, tutte le abilità insieme: 1d100 sopra il valore, o sopra 95, e guadagna 1d10 punti, fino al massimo della scheda (100). La scheda della campagna ha una nuova versione e vale anche per le avventure dopo;
+- pugno e armi bianche con lo stesso valore crescono insieme; un'abilità senza punti entra nella scheda quando cresce;
+- un'abilità che arriva a 90 dà 2d6 punti Sanità;
+- nessuna chiamata al modello, nessun prompt cambiato.
+
+Restano fuori le altre attività della stessa fase (pp. 95–96): recupero di Sanità con il proprio retroscena, Valore di Credito. Sanità e Fortuna di fine partita non passano alla partita dopo: si riparte dai valori della scheda.

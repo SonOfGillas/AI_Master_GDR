@@ -10,6 +10,7 @@ import Intro from "./Intro.jsx";
 import MemoryPanel from "./MemoryPanel.jsx";
 import RollCard from "./RollCard.jsx";
 import { groupsOf, offStage, ownGroup, stillBefore } from "./tableNow.js";
+import { GrowthCard, ScenarioEnd, SkillGrowth } from "./Growth.jsx";
 import { BusyNote, GroupBar, LongAsk, LuckRecovery, PlaceBanner, useRecent } from "./TableNow.jsx";
 
 // Loaded only by who opens a Pokérole match.
@@ -249,6 +250,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
         {myAsk && !running && <LongAsk asks={myAsk.asks.map((a) => ({ ...a, mine: a.character_id === mine }))} onAnswer={(yes) => api.postMessage(matchId, yes ? "Sì" : "No").then((res) => { merge(res.messages); if (res.turn !== undefined) setTurn(res.turn); return poll(); }).catch(fail)} />}
         {myBusy && !running && <BusyNote busy={myBusy} onStop={() => api.stopLong(matchId).then(poll).catch(fail)} />}
         {!spectator && mine && now?.luck?.includes(mine) && <LuckRecovery luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null} onRoll={() => api.recoverLuck(matchId).then((res) => { merge(res.messages); loadSheet(); return poll(); }).catch(fail)} />}
+        {!spectator && mine && now?.over && <SkillGrowth growth={sheet?.growth} onRoll={() => api.rollGrowth(matchId).then((res) => { merge(res.messages); loadSheet(); return poll(); }).catch(fail)} />}
         {round && !running && <RoundBar round={round} me={spectator ? null : myChar} isAdmin={isAdmin} matchId={matchId} fail={fail} onDone={poll} />}
         <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
         {!spectator && myChar?.fallen && <FallenChoice seats={seats} me={myChar} matchId={matchId} fail={fail} onDone={async () => { await loadSeats(); await poll(); }} />}
@@ -292,6 +294,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
               </section>
             )}
             <SeatsList seats={seats} isAdmin={isAdmin} matchId={matchId} reload={loadSeats} fail={fail} />
+            {isAdmin && now && <ScenarioEnd over={!!now.over} looksOver={!!now.looks_over} disabled={running} onSet={(over) => api.endScenario(matchId, over).then(() => { loadSheet(); return poll(); }).catch(fail)} />}
             {isAdmin && <AdminState matchId={matchId} seats={seats} fail={fail} onDone={poll} />}
           </>
         )}
@@ -637,6 +640,10 @@ function CombatEvent({ event: e, text, matchId }) {
   if (e.kind === "luck_offer") {
     return <div className="combat-event phase round" title={text}><div><span>🍀 <strong>Recupero della Fortuna</strong></span><small className="muted">{e.who.join(", ")}: {e.who.length > 1 ? "potete tirare quando volete" : "puoi tirare quando vuoi"}, la partita va avanti.</small></div></div>;
   }
+  if (e.kind === "growth_offer") {
+    return <div className="combat-event phase" title={text}><div><span>{e.over ? <>🏁 <strong>Scenario concluso</strong></> : <strong>Lo scenario continua</strong>}</span>{e.over && <small className="muted">Chi ha usato con successo un&apos;abilità può vedere se ha imparato qualcosa.</small>}</div></div>;
+  }
+  if (e.kind === "growth_roll") return <GrowthCard event={e} text={text} />;
   if (e.kind === "luck_check") {
     const pct = (v) => `${Math.max(0, Math.min(100, v))}%`;
     return (

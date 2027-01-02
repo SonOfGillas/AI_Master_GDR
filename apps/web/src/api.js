@@ -203,6 +203,9 @@ export const api = {
   decideRoll: (matchId, rollId, body) => request("POST", `/matches/${matchId}/rolls/${rollId}`, { body, asPlayer: true }),
   // The check that brings Luck back, when it is offered (table.luck).
   recoverLuck: (matchId) => request("POST", `/matches/${matchId}/luck`, { asPlayer: true }),
+  // What the scenario has taught, once the admin has said it is over (sheet.growth).
+  rollGrowth: (matchId) => request("POST", `/matches/${matchId}/growth`, { asPlayer: true }),
+  endScenario: (matchId, over) => request("PUT", `/admin/matches/${matchId}/scenario-over`, { body: { over } }),
   // Phase 4: mode "oog" asks the Master out of game (no lock, no memory).
   postMessage: (matchId, content, mode = "narrative") => request("POST", `/matches/${matchId}/messages`, { body: { content, mode }, asPlayer: true }),
   // An enemy attacks: choice is dodge | fight_back (melee) or cover | none (firearms).

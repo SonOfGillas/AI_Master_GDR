@@ -17,6 +17,8 @@ export default function CharacterSheet({ view, onChange }) {
   const { character, sheet } = view;
   if (!sheet) return null;
   const d100 = sheet.dice_system === "d100_levels";
+  // Used with success in this scenario: when it is over they may grow (rulebook p. 94).
+  const ticked = new Set((view.growth?.ticks ?? []).flatMap((t) => t.names));
   const [nameGroup, nameKey] = (view.name_field ?? "").split(".");
   const [conceptGroup, conceptKey] = (view.concept_field ?? "").split(".");
   const skip = (g, f) => (g.key === nameGroup && f.key === nameKey) || (g.key === conceptGroup && f.key === conceptKey);
@@ -44,7 +46,7 @@ export default function CharacterSheet({ view, onChange }) {
       )}
 
       {sheet.groups.map((g) => {
-        if (g.kind === "list") return <ListGroup key={g.key} g={g} d100={d100} />;
+        if (g.kind === "list") return <ListGroup key={g.key} g={g} d100={d100} ticked={ticked} />;
         const fields = g.fields.filter((f) => !skip(g, f) && shown(f.value) && !(f.dynamic && typeof f.value === "number") && !f.is_limit);
         if (fields.length === 0) return null;
         const longs = fields.filter((f) => f.type === "longtext");
@@ -96,7 +98,7 @@ export default function CharacterSheet({ view, onChange }) {
           <p className="muted small">Quelle in cui non hai punti: valgono il valore base del manuale.</p>
           <div className="cs-skills">
             {view.base_skills.map((s) => (
-              <SkillRow key={s.nome} name={s.nome_it && s.nome_it !== s.nome ? s.nome_it : s.nome} hint={s.nome_it && s.nome_it !== s.nome ? s.nome : null} value={s.value} d100={d100} />
+              <SkillRow key={s.nome} name={s.nome_it && s.nome_it !== s.nome ? s.nome_it : s.nome} hint={s.nome_it && s.nome_it !== s.nome ? s.nome : null} value={s.value} d100={d100} tick={ticked.has(s.nome)} />
             ))}
           </div>
         </details>
@@ -132,7 +134,7 @@ function Vital({ f }) {
   );
 }
 
-function ListGroup({ g, d100 }) {
+function ListGroup({ g, d100, ticked }) {
   const [q, setQ] = useState("");
   if (g.rows.length === 0) return null;
   const nameCol = g.columns.find((c) => c.type === "text");
@@ -148,7 +150,7 @@ function ListGroup({ g, d100 }) {
       </div>
       <div className="cs-skills">
         {rows.map((r, i) => (
-          <SkillRow key={i} name={nameCol ? r[nameCol.key] ?? "?" : "?"} value={valueCol ? r[valueCol.key] : null} d100={d100}
+          <SkillRow key={i} name={nameCol ? r[nameCol.key] ?? "?" : "?"} value={valueCol ? r[valueCol.key] : null} d100={d100} tick={!!nameCol && ticked.has(r[nameCol.key])}
             tags={extra.filter((c) => shown(r[c.key])).map((c) => `${c.label} ${fmt(r[c.key])}`)} />
         ))}
         {rows.length === 0 && <p className="muted small">Nessuna voce con «{q}».</p>}
@@ -157,12 +159,13 @@ function ListGroup({ g, d100 }) {
   );
 }
 
-function SkillRow({ name, hint, value, d100, tags = [] }) {
+function SkillRow({ name, hint, value, d100, tags = [], tick = false }) {
   return (
     <div className="cs-skill">
       <span className="cs-skill-name">
         {name}
         {hint && <small className="muted"> {hint}</small>}
+        {tick && <span className="cs-tick" title="Usata con successo: a scenario concluso può crescere" aria-label="usata con successo">✓</span>}
         {tags.map((t) => <span key={t} className="tag">{t}</span>)}
       </span>
       {typeof value === "number" ? (
