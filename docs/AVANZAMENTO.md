@@ -2275,3 +2275,5 @@ Richiesta di Riccardo: «esclusivamente a conclusione dello scenario». Regola d
 - nessuna chiamata al modello, nessun prompt cambiato.
 
 Restano fuori le altre attività della stessa fase (pp. 95–96): recupero di Sanità con il proprio retroscena, Valore di Credito. Sanità e Fortuna di fine partita non passano alla partita dopo: si riparte dai valori della scheda.
+
+Recupero della Fortuna e crescita delle abilità: API pubblicata il 02/01/2027 (versione `01983fa9`), da una copia pulita del commit `a39e5c9`.
