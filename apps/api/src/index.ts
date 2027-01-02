@@ -485,6 +485,12 @@ const matchImage: Handler = async ({ env, caller, params }) => {
   return new Response(f.data, { headers: { "content-type": f.mime, "cache-control": "private, max-age=3600" } });
 };
 
+/** The check that brings Luck back (rulebook p. 99), when the server has offered it. */
+const recoverLuck: Handler = async ({ env, caller, params }) => {
+  const stub = await requireMatchAccess(env, caller, params[0]!);
+  return json(await stub.recoverLuck(requirePlayer(caller)));
+};
+
 const decideRoll: Handler = async ({ request, env, caller, params }) => {
   const stub = await requireMatchAccess(env, caller, params[0]!);
   const keyHash = requirePlayer(caller);
@@ -750,6 +756,7 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", new RegExp(`^/admin/matches/${SEG}/session-prep$`), adminSessionPrep],
   ["POST", new RegExp(`^/admin/matches/${SEG}/hooks$`), adminHook],
   ["POST", new RegExp(`^/matches/${SEG}/long/stop$`), stopLong],
+  ["POST", new RegExp(`^/matches/${SEG}/luck$`), recoverLuck],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/party/${SEG}$`), adminPartyNpc],
   ["DELETE", new RegExp(`^/admin/matches/${SEG}/party/${SEG}$`), adminPartyNpc],
   ["PUT", new RegExp(`^/admin/matches/${SEG}/plan-mode$`), adminPlanMode],

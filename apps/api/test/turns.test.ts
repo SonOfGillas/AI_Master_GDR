@@ -9,6 +9,7 @@ import { loadWorld, setWorld, undoTurnRows, upsertEntity } from "../src/match/me
 import { applyRelation, deleteRelation, loadRelations, relationsAmong, undoRelations } from "../src/match/relations";
 import { startCombat } from "../src/match/combat";
 import type { MatchDO } from "../src/do/match";
+import { luckCheck } from "../src/match/luck";
 import { EXTRACTED, SOURCE, TEMPLATE } from "./fixtures/sheet";
 import { dayTime } from "../src/match/reminder";
 import { takeLeaks } from "./helpers/no-ids";
@@ -3541,5 +3542,67 @@ describe("what two whole trial games went wrong on (1/1/2027)", () => {
     await call("POST", `/matches/${t.m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
     await drainJobs(t.stub);
     expect(calls.filter((c) => c.role === "narrator").at(-1)!.user).toContain("è notte: buio, luci artificiali");
+  });
+});
+
+describe("recovering Luck (rulebook p. 99; Riccardo, 02/01/2027: every 30 turns, no pause needed)", () => {
+  const quiet = { fatti: [], operazioni_stato: [], schede_entita: [], operazioni_personaggio: [], proposte_scheda: [] };
+  type Stub = Awaited<ReturnType<typeof setup>>["stub"];
+  const past = (stub: Stub, n: number, mode = "narrative") => runInDurableObject(stub, async (_i: unknown, state: DurableObjectState) => {
+    for (let k = 0; k < n; k++) state.storage.sql.exec("INSERT INTO turns (status, mode, actor_character_id, step, started_at, archive_status) VALUES ('done', ?, '', 'done', ?, 'done')", mode, new Date().toISOString());
+  });
+  const dice = (stub: Stub, faces: number[]) => runInDurableObject(stub, async (i: MatchDO) => { i.rng = scriptedRng(faces); });
+  const recover = (m: string, key: string) => call("POST", `/matches/${m}/luck`, undefined, as(key));
+  const luckOf = async (m: string, id: string, key: string) => (await call("GET", `/matches/${m}/characters/${id}`, undefined, as(key))).data;
+
+  it("after 30 turns each player may roll once, when they like; the next comes 30 turns later and does not add up", async () => {
+    const { m, ada, bruno, stub } = await setup();
+    await past(stub, 1, "opening");
+    await past(stub, 28);
+    const calls = mockLlm({ master: "Il molo è buio. Che cosa fate?", archivist: quiet });
+    const turn = async () => {
+      await say(m, "Guardo il molo");
+      await call("POST", `/matches/${m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+      await drainJobs(stub);
+    };
+    await turn(); // 29: not yet
+    expect((await log(m)).table.luck).toEqual([]);
+    expect((await recover(m, KEY_A)).status).toBe(400);
+    await turn(); // 30
+    let now = await log(m);
+    expect([...now.table.luck].sort()).toEqual([ada, bruno].sort());
+    expect(now.messages.filter((x: { meta?: { event?: { kind: string } } }) => x.meta?.event?.kind === "luck_offer")).toHaveLength(1);
+    expect(now.turn.status).toBe("done"); // the game does not wait
+
+    // Luck 55: 82 is over it, and the 1d10 gives 7. One check each.
+    await dice(stub, [82, 7]);
+    const won = await recover(m, KEY_A);
+    expect(won.data.messages[0]).toMatchObject({ content: "Ada Ferri, recupero della Fortuna: 1d100 = 82, sopra 55 → +7 (Fortuna 55 → 62).", meta: { event: { kind: "luck_check", from: 55, to: 62, roll: 82 } } });
+    expect((await recover(m, KEY_A)).status).toBe(400);
+    const sheet = await luckOf(m, ada, KEY_A);
+    expect(sheet.state["derivati.luck"]).toBe(62);
+    expect(sheet.history[0]).toMatchObject({ key: "derivati.luck", source: "luck", reason: "Recupero della Fortuna" });
+    expect((await log(m)).table.luck).toEqual([bruno]);
+    expect((await recover(m, KEY_C)).status).toBeGreaterThanOrEqual(400); // no seat
+
+    // The Master goes on without a word of it.
+    await turn();
+    expect(calls.filter((c) => c.role === "master").at(-1)!.user).not.toMatch(/recupero della Fortuna/i);
+
+    // Bruno has not rolled: 30 turns later he has one, not two. Equal to the score is not over it.
+    await past(stub, 28);
+    await turn();
+    now = await log(m);
+    expect([...now.table.luck].sort()).toEqual([ada, bruno].sort());
+    await dice(stub, [55]);
+    expect((await recover(m, KEY_B)).data.messages[0].content).toBe("Bruno Neri, recupero della Fortuna: 1d100 = 55, non supera 55: la Fortuna resta 55.");
+    expect((await luckOf(m, bruno, KEY_B)).state["derivati.luck"]).toBe(55);
+    expect((await recover(m, KEY_B)).status).toBe(400);
+  });
+
+  it("never over 99, and never down", () => {
+    expect(luckCheck(95, scriptedRng([100, 9]))).toEqual({ roll: 100, gain: 4, from: 95, to: 99 });
+    expect(luckCheck(99, scriptedRng([100, 9]))).toMatchObject({ gain: 0, to: 99 });
+    expect(luckCheck(8, scriptedRng([37, 6]))).toMatchObject({ gain: 6, to: 14 });
   });
 });

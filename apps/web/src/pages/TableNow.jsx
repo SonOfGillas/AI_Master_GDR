@@ -107,6 +107,18 @@ export function BusyNote({ busy, disabled, onStop }) {
   );
 }
 
+/** Now and then Luck may come back (Call of Cthulhu, p. 99): the player rolls when they like, nothing waits for it. */
+export function LuckRecovery({ luck, onRoll }) {
+  const [busy, setBusy] = useState(false);
+  const roll = () => { setBusy(true); Promise.resolve(onRoll()).finally(() => setBusy(false)); };
+  return (
+    <section className="long-ask luck-ask" aria-label="Recupero della Fortuna">
+      <p>🍀 <strong>Puoi recuperare Fortuna.</strong> Si tira 1d100: {luck == null ? "se supera la tua Fortuna" : <>se supera <strong>{luck}</strong>, la tua Fortuna di adesso</>}, guadagni 1d10 punti. Non perdi niente se va male.</p>
+      <div className="row-actions"><button type="button" className="primary" disabled={busy} onClick={roll}>Tira il recupero</button></div>
+    </section>
+  );
+}
+
 /** The switch above the writing box, the same in both games. */
 export function ModeSwitch({ mode, onMode, extra = null, hint }) {
   return (

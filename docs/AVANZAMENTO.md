@@ -2249,3 +2249,15 @@ Un'avventura breve di Pokérole, 11 giri con quattro allenatori simulati. Difett
 Le regole nuove, passate sui 228 piani di tre partite di prova, scattano solo sui tre errori veri.
 
 API pubblicata il 01/01/2027 (versione `24acd819`). Token approvati da Riccardo il 01/01/2027: nessuna chiamata nuova, circa 100–150 token in più in entrata al pianificatore di Pokérole (stima); in quattro giocatori la media è 41.037/2.020, il narratore 7.302/1.595.
+
+### Recupero della Fortuna in Call of Cthulhu (02/01/2027)
+
+Richiesta di Riccardo: la Fortuna si poteva solo spendere. Regola facoltativa del manuale, p. 99 (`match/luck.ts`):
+
+- ogni **30 turni** giocati (scelta di Riccardo, senza bisogno di una pausa) ogni giocatore può tirare 1d100: se supera la Fortuna attuale guadagna 1d10 punti, fino a 99. Una partita giocata un po' alla volta non ha vere «sessioni», quindi conta i turni il server;
+- il dado lo tira il giocatore con il pulsante «Tira il recupero». La partita non aspetta, il pulsante resta; chi non lo usa non ne accumula due;
+- vale per i personaggi dei giocatori vivi, anche fuori scena o occupati;
+- nessuna chiamata al modello e nessun prompt cambiato: i due messaggi in chat non arrivano al Master;
+- le partite già cominciate contano anche i turni già giocati, per un solo recupero.
+
+Coperto dai test; la scheda in chat non è ancora stata vista in un browser. Manca ancora la crescita delle abilità (p. 94).

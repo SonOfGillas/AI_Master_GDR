@@ -49,6 +49,7 @@ import {
 } from "../match/planner";
 import { cutText, cutTo, handOver, leftAt, nextGroup, otherGroupsText, wordOf, type Apart } from "../match/alternate";
 import { badLead, beatMissing, clockMost, clocksMoved, decided, dutyOf, ending, paceForTelling, proposes, rewoven, rolledAgain, scriptText, spun, stepsIn, THREAD_TASK, threadsForPrep, threadsNow, threadsView, tied, tiedMovers, tiedRefs, touchedIn, undecided, undiced, unthreaded, woven, askedIn, type Guide, type Thread, type Woven } from "../match/threads";
+import { LUCK_CHECK, LUCK_EVERY, LUCK_OFFER, luckCheck, luckText } from "../match/luck";
 import { chaptersOf, keptChapters, onSpine, sameSpot, spineText, stepsByEvents } from "../match/spine";
 import { afterDates, datesText, lostBy, overrun, unkept, type Appointment, type DateSaid } from "../match/dates";
 import { lightAt, wrongLight } from "../match/light";
@@ -1610,6 +1611,65 @@ export class MatchDO extends DurableObject<Env> {
     return this.decideChecked(seat, r, opts, d);
   }
 
+  // ======================= recovering Luck (rulebook p. 99; match/luck.ts) =======================
+
+  /** Who may still make the check. One each: what was not used is not added to the next. */
+  private luckWaiting(): string[] {
+    const open = JSON.parse(getMeta(this.sql, "luck_open") ?? "[]") as string[];
+    return open.length ? this.playingPcIds().filter((id) => open.includes(id)) : [];
+  }
+
+  /** After a turn: enough of them since the last time, and every player may try. Never stops the game. */
+  private async offerLuck(turnId: number): Promise<void> {
+    if (this.turnsSince(Number(getMeta(this.sql, "luck_turn") ?? 0)) < LUCK_EVERY) return;
+    const who: { id: string; name: string }[] = [];
+    for (const id of this.playingPcIds()) {
+      const c = await this.playable(id);
+      if (luckStateKey(c.template)) who.push({ id, name: c.name });
+    }
+    this.ctx.storage.transactionSync(() => {
+      setMeta(this.sql, "luck_turn", String(turnId));
+      setMeta(this.sql, "luck_open", JSON.stringify(who.map((x) => x.id)));
+      if (who.length) this.systemEvent(`Recupero della Fortuna: ${who.map((x) => x.name).join(", ")} ${who.length > 1 ? "possono" : "può"} tirare.`, null, { kind: LUCK_OFFER, who: who.map((x) => x.name) }, null);
+    });
+  }
+
+  /** The player rolls: 1d100 over the present Luck, and 1d10 points come back. */
+  recoverLuck(keyHash: string): Promise<{ messages: MessageRow[] }> {
+    const seat = this.seatOf(keyHash);
+    if (!seat) throw new Error("character_required: scegli un personaggio");
+    this.requireLuckCheck(seat.character_id);
+    return this.recoverChecked(seat.character_id);
+  }
+
+  private requireLuckCheck(id: string) {
+    if (!this.luckWaiting().includes(id)) throw new Error("bad_request: adesso non c'è un recupero della Fortuna da tirare");
+  }
+
+  private async recoverChecked(id: string): Promise<{ messages: MessageRow[] }> {
+    const c = await this.playable(id);
+    const key = luckStateKey(c.template);
+    if (!key) throw new Error("bad_request: la scheda non ha la Fortuna");
+    return this.ctx.storage.transactionSync(() => {
+      this.requireLuckCheck(id); // two clicks: the second one finds nothing
+      this.ensureState(c);
+      const have = Number(this.loadState(c.id)[key] ?? NaN);
+      if (!Number.isFinite(have)) throw new Error("bad_request: la scheda non dice quanta Fortuna hai");
+      const r = luckCheck(have, this.rng);
+      setMeta(this.sql, "luck_open", JSON.stringify(this.luckWaiting().filter((id) => id !== c.id)));
+      if (r.gain) {
+        this.sql.exec("UPDATE character_state SET value_json = ? WHERE character_id = ? AND key = ?", JSON.stringify(r.to), c.id, key);
+        this.sql.exec(
+          "INSERT INTO character_state_history (character_id, key, old_json, new_json, source, reason, created_at) VALUES (?, ?, ?, ?, 'luck', 'Recupero della Fortuna', ?)",
+          c.id, key, JSON.stringify(r.from), JSON.stringify(r.to), now(),
+        );
+      }
+      const text = luckText(c.name, r);
+      const event = { kind: LUCK_CHECK, what: "luck", who: c.name, label: "Fortuna", from: r.from, to: r.to, roll: r.roll };
+      return { messages: [{ ...this.systemEvent(text, c.id, event, null), meta: { event } }] };
+    });
+  }
+
   // ======================= reactions to an attack (Riccardo, 20/12/2026) =======================
 
   /** The player under attack chooses: in melee dodge or fight back, against firearms dive for cover or not. */
@@ -2387,7 +2447,7 @@ export class MatchDO extends DurableObject<Env> {
       const from = clock ? timeOf(clock, a.asks.map((x) => x.name)) : "";
       return { asks: a.asks.map((x) => ({ character_id: x.id, name: x.name, what: x.what, time: sayLong(x.minutes), until: from ? sayTime(addMinutes(from, x.minutes)) : "", yes: x.yes || yes(x.id) })), others: a.others.map(name) };
     });
-    return { groups, long };
+    return { groups, long, luck: this.luckWaiting() };
   }
 
   /** The actions of a round for the Master: every player's words, and the rolls just made. */
@@ -2546,6 +2606,8 @@ export class MatchDO extends DurableObject<Env> {
       this.pushAfterMaster(text, requests.map((r) => r.character_id), reactions.map((r) => ({ id: r.character_id, attacker: r.attacker })));
       if (!out.meta.refused && !out.meta.long) await this.jobs.enqueue("archive_turn", { turn_id: turnId });
       if (!this.sql.exec("SELECT 1 FROM master_plans LIMIT 1").toArray().length) await this.queuePlan("start");
+      // The turn is done whatever happens here: the next one offers it again.
+      await this.offerLuck(turnId).catch((err) => console.warn("luck", err));
     } catch (err) {
       // 10.6: the lock is released, the player's message stays, "Riprova" for its author or the admin.
       this.failTurn(turnId, err instanceof LlmError && err.code === "credits_exhausted" ? "Crediti del provider LLM esauriti" : String(err instanceof Error ? err.message : err));
@@ -4927,7 +4989,8 @@ export class MatchDO extends DurableObject<Env> {
   private recentLines(beforeOrAt: number | null, budget: number): string {
     const rows = this.sql
       .exec<MessageRow & { meta_json: string | null }>(
-        `SELECT id, role, character_id, display_name, content, CASE WHEN role = 'master' THEN meta_json END AS meta_json FROM messages WHERE hidden = 0 AND role IN ('player','master','system') ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT ${Math.max(60, Math.ceil(budget / 40))}`,
+        `SELECT id, role, character_id, display_name, content, CASE WHEN role = 'master' THEN meta_json END AS meta_json FROM messages WHERE hidden = 0 AND role IN ('player','master','system')
+           AND NOT (role = 'system' AND coalesce(meta_json, '') LIKE '{"event":{"kind":"luck_%') ${beforeOrAt ? "AND id <= ?" : ""} ORDER BY id DESC LIMIT ${Math.max(60, Math.ceil(budget / 40))}`,
         ...(beforeOrAt ? [beforeOrAt] : []),
       )
       .toArray();

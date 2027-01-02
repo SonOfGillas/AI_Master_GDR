@@ -10,7 +10,7 @@ import Intro from "./Intro.jsx";
 import MemoryPanel from "./MemoryPanel.jsx";
 import RollCard from "./RollCard.jsx";
 import { groupsOf, offStage, ownGroup, stillBefore } from "./tableNow.js";
-import { BusyNote, GroupBar, LongAsk, PlaceBanner, useRecent } from "./TableNow.jsx";
+import { BusyNote, GroupBar, LongAsk, LuckRecovery, PlaceBanner, useRecent } from "./TableNow.jsx";
 
 // Loaded only by who opens a Pokérole match.
 const PokeroleMatch = lazy(() => import("./pokerole/PokeroleMatch.jsx"));
@@ -248,6 +248,7 @@ export default function MatchPage({ matchId, isAdmin, fail }) {
           }} />
         {myAsk && !running && <LongAsk asks={myAsk.asks.map((a) => ({ ...a, mine: a.character_id === mine }))} onAnswer={(yes) => api.postMessage(matchId, yes ? "Sì" : "No").then((res) => { merge(res.messages); if (res.turn !== undefined) setTurn(res.turn); return poll(); }).catch(fail)} />}
         {myBusy && !running && <BusyNote busy={myBusy} onStop={() => api.stopLong(matchId).then(poll).catch(fail)} />}
+        {!spectator && mine && now?.luck?.includes(mine) && <LuckRecovery luck={sheet?.luck_key ? sheet.state?.[sheet.luck_key] ?? null : null} onRoll={() => api.recoverLuck(matchId).then((res) => { merge(res.messages); loadSheet(); return poll(); }).catch(fail)} />}
         {round && !running && <RoundBar round={round} me={spectator ? null : myChar} isAdmin={isAdmin} matchId={matchId} fail={fail} onDone={poll} />}
         <TurnBar turn={turn} mine={mine} isAdmin={isAdmin} spectator={spectator} matchId={matchId} fail={fail} onDone={poll} />
         {!spectator && myChar?.fallen && <FallenChoice seats={seats} me={myChar} matchId={matchId} fail={fail} onDone={async () => { await loadSeats(); await poll(); }} />}
@@ -629,6 +630,25 @@ function CombatEvent({ event: e, text, matchId }) {
         <div className="ce-main">
           <span><strong>{e.who}</strong> {got ? "prende" : "non ha più"} <strong>{e.qty > 1 ? `${e.qty} × ` : ""}{e.item}</strong></span>
           {e.note && <small className="muted">{e.note}</small>}
+        </div>
+      </div>
+    );
+  }
+  if (e.kind === "luck_offer") {
+    return <div className="combat-event phase round" title={text}><div><span>🍀 <strong>Recupero della Fortuna</strong></span><small className="muted">{e.who.join(", ")}: {e.who.length > 1 ? "potete tirare quando volete" : "puoi tirare quando vuoi"}, la partita va avanti.</small></div></div>;
+  }
+  if (e.kind === "luck_check") {
+    const pct = (v) => `${Math.max(0, Math.min(100, v))}%`;
+    return (
+      <div className="combat-event stat stat-luck" title={text}>
+        <span className="ce-icon">🍀</span>
+        <div className="ce-main">
+          <span><strong>{e.who}</strong> · Recupero della Fortuna</span>
+          <div className="ce-hp">
+            <div className="hp-bar"><i style={{ width: pct(e.to) }} /></div>
+            <span>{e.to > e.from ? <>{e.from} → <strong>{e.to}</strong> <span className="stat-delta">(+{e.to - e.from})</span></> : <>resta <strong>{e.from}</strong></>}</span>
+          </div>
+          <small className="muted">1d100: {e.roll}, {e.roll > e.from ? "supera" : "non supera"} {e.from}</small>
         </div>
       </div>
     );

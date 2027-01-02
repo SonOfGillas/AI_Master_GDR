@@ -845,6 +845,7 @@ button.small { padding: 4px 10px; font-size: 13px; }
 .group-bar li.playing em::before { content: "▶ "; }
 .long-ask { margin: 8px var(--pad); padding: 12px 14px; border: 1px solid var(--accent); border-radius: 12px; background: #1c1930; font-size: 14px; }
 .long-ask p { margin: 0 0 10px; }
+.long-ask.luck-ask { border-color: #a16207; background: #241d10; }
 .long-ask .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pk-story .group-bar, .pk-story .long-ask { margin: 0; }
 .pk-story .group-bar { padding: 0; border: 0; }

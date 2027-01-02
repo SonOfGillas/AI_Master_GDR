@@ -201,6 +201,8 @@ export const api = {
   older: (matchId, before, asPlayer) => request("GET", `/matches/${matchId}/messages?before=${before}&limit=${STEP}`, { asPlayer }),
   // Luck and pushed rolls: { choice: accept | luck | push | push_confirm | push_cancel, level?, reason? }.
   decideRoll: (matchId, rollId, body) => request("POST", `/matches/${matchId}/rolls/${rollId}`, { body, asPlayer: true }),
+  // The check that brings Luck back, when it is offered (table.luck).
+  recoverLuck: (matchId) => request("POST", `/matches/${matchId}/luck`, { asPlayer: true }),
   // Phase 4: mode "oog" asks the Master out of game (no lock, no memory).
   postMessage: (matchId, content, mode = "narrative") => request("POST", `/matches/${matchId}/messages`, { body: { content, mode }, asPlayer: true }),
   // An enemy attacks: choice is dodge | fight_back (melee) or cover | none (firearms).
