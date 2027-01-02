@@ -24,7 +24,7 @@ export function onePerson(said: string): string | undefined {
 
 /** Kept by the name of whoever it is. */
 const BY_NAME = ["faces", "faced", "steadfast"];
-const WHO = [...BY_NAME, "memory", "shown", "scene", "purposes", "active", "staged", "sides", "encounters", "map", "agendas"];
+const WHO = [...BY_NAME, "memory", "shown", "scene", "purposes", "stances", "active", "staged", "sides", "encounters", "map", "agendas"];
 
 /** `create`: somebody not known yet is a new person. `owner`: whose Pokémon an "altri:" is, by the slug in it. */
 export interface StoryFinder { name: (said: string, create: boolean) => string | undefined; owner: (slug: string) => string | undefined }
@@ -81,6 +81,8 @@ export function storyToIds(key: string, value: unknown, f: StoryFinder): unknown
   if (BY_NAME.includes(key) && isObject(value)) return keyed(value);
   if (key === "memory" && isObject(value) && isObject(value.people)) return { ...value, people: keyed(value.people) };
   if (key === "scene") return scene(value);
+  // A creature may have a way of its own too: only who is somebody already.
+  if (key === "stances") return list(value).map((p) => (isObject(p) && typeof p.name === "string" ? { ...p, name: to(p.name, false) } : p));
   if (key === "purposes" || key === "staged") return stage(value);
   if (key === "active") return active(value);
   if (key === "shown" && isObject(value)) return Object.fromEntries(Object.entries(value).map(([id, x]) => [other(id), x]));
@@ -129,7 +131,7 @@ function storyToNames(key: string, value: unknown, names: Names): unknown {
   if (BY_NAME.includes(key) && isObject(value)) return keyed(value);
   if (key === "memory" && isObject(value) && isObject(value.people)) return { ...value, people: keyed(value.people) };
   if (key === "scene") return scene(value);
-  if (key === "purposes" || key === "staged") return stage(value);
+  if (key === "purposes" || key === "staged" || key === "stances") return stage(value);
   if (key === "active") return active(value);
   if (key === "shown" && isObject(value)) {
     const out: Obj = {};

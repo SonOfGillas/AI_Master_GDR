@@ -376,7 +376,7 @@ export function renderDirection(world: Record<string, unknown>): string {
 export const LONG_DIRECTION_PREFIX = "piano_admin.";
 
 /** The server's own notes: each call that needs them gets them in a block of its own. */
-export const SYSTEM_KEYS = ["scopi", "usciti_di_scena", "impegni", "attivita_in_sospeso", "agganci", "filo", "appuntamenti"];
+export const SYSTEM_KEYS = ["scopi", "usciti_di_scena", "atteggiamenti", "impegni", "attivita_in_sospeso", "agganci", "filo", "appuntamenti"];
 
 export function renderWorld(world: Record<string, unknown>, o: { skipPresence?: boolean } = {}): string {
   const one = (v: unknown): string => (v && typeof v === "object" ? Object.values(v as Record<string, unknown>).filter((x) => x !== "" && x != null).join(" ") : String(v));

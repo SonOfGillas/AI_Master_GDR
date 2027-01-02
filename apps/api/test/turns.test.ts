@@ -2561,6 +2561,24 @@ describe("rolls that count, and people who are there for a reason (Riccardo, 28/
     expect(line.id).toBeGreaterThan(r.messages.filter((x: any) => x.role === "master").at(-1).id);
   });
 
+  it("how somebody stands is kept with what they said and does not change by itself; a memory of a character stays with the facts", async () => {
+    const plain = { ...PLAN, richieste_tiro: [], giocate: [{ chi: "Ada Ferri", cosa_cambia: "la porta cede di un palmo" }], iniziative: [], png: [] };
+    const t = await begin({ ...plain, atteggiamenti: [{ chi: "Mirta", si_pone: "fredda, vuole che se ne vadano", quindi: "non ha mai visto la lanterna rossa" }, { chi: "Ada Ferri", si_pone: "allegra" }], sentire: [{ chi: "Ada Ferri", tipo: "ricordo", cosa: "il padre che le insegnava ad accendere la lampada grande" }] });
+    const world = async () => (await call("GET", `/admin/matches/${t.m}/memory`)).data;
+    expect((await world()).world.atteggiamenti).toMatchObject([{ name: "Mirta", how: "fredda, vuole che se ne vadano", said: [{ what: "non ha mai visto la lanterna rossa" }] }]);
+    expect((await world()).facts.map((f: any) => f.text)).toContain("Ricordo di Ada Ferri: il padre che le insegnava ad accendere la lampada grande");
+    const calls = mockLlm({ planner: { ...plain, giocate: [{ chi: "Ada Ferri", cosa_cambia: "la scala scricchiola e cade un gradino" }], atteggiamenti: [{ chi: "Mirta", si_pone: "calorosa, li abbraccia tutti" }] }, narrator: "Mirta alza gli occhi. Che cosa fa Ada?", archivist: { ...quiet, operazioni_stato: [{ op: "unset", chiave: "atteggiamenti" }] } });
+    await say(t.m, "Chiedo a Mirta se ha dormito");
+    await call("POST", `/matches/${t.m}/messages`, { content: "", mode: "pass" }, as(KEY_B));
+    await drainJobs(t.stub);
+    const asked = (role: string) => calls.find((x) => x.role === role)!.user;
+    expect(asked("planner")).toMatch(/<atteggiamenti>[\s\S]*- Mirta: fredda, vuole che se ne vadano\. Ha già detto o mostrato: non ha mai visto la lanterna rossa/);
+    expect(asked("narrator")).toContain("COME SI PONE Mirta: fredda, vuole che se ne vadano");
+    expect((await world()).world.atteggiamenti).toMatchObject([{ name: "Mirta", how: "fredda, vuole che se ne vadano" }]);
+    // The players see nothing of it.
+    expect(JSON.stringify(await log(t.m))).not.toContain("vuole che se ne vadano");
+  });
+
   it("who has no reason to be there is sent back once; the reason comes back to the planner alone", async () => {
     const plain = { ...PLAN, richieste_tiro: [], giocate: [{ chi: "Ada Ferri", cosa_cambia: "la porta cede di un palmo" }], iniziative: [], png: [{ nome: "Mirta la postina", obiettivo: "finire il giro" }] };
     const bare = await begin(plain);

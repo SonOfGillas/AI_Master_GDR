@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { fromInside, innerRule, innerText } from "./inner";
+import { stanceRule } from "./stance";
 import { coverage, told } from "./repeats";
 import { MAIN_MOST, moments, SIDE_MOST, SPINE_RULE, stayed, trimmed } from "./spine";
 import type { Done } from "./busy";
@@ -100,6 +102,9 @@ export interface Woven {
   lost?: Lost[];
   /** Turns since something of a secondary thread was last seen. */
   side?: number;
+  /** Turns since one of the characters last felt or remembered something by the Master's hand, and of which kind it was (inner.ts). */
+  inside?: number;
+  inner?: string;
   /** The chapters that have had their end. */
   chapters?: string[];
   /** Whom the last answers ended by speaking to, when it was one alone. */
@@ -185,7 +190,7 @@ export function sideDuty(threads: Thread[], w: Woven): { thread: Thread; beat: B
 
 const PUSHES: Record<Push, string> = {
   room: `SPAZIO AI GIOCATORI: guidano loro. Segui ciò che scelgono e rendilo bello; la tappa si avvicina con un segno, non con una spinta. Se una giocata ci arriva già adesso, falla succedere e compila "tappa".`,
-  draw: `SERVE UNO STIMOLO: la storia aspetta da un po'. In questo turno entra una cosa sola che fa venire voglia di andare verso la tappa: una persona che ha bisogno proprio di loro, un evento, un incontro, un oggetto che cambia ciò che sanno. Prima cercala tra chi è già in scena per questo filone, poi tra ciò che i giocatori hanno già incontrato; qualcosa di nuovo solo se ha una causa nel mondo, e in quel posto e a quell'ora ci starebbe anche senza di loro. Scrivi il suo nome in "stimolo", e la sua voce in "scopi". Possono coglierlo a modo loro, o no. Se basta a far succedere la tappa, compila "tappa".`,
+  draw: `SERVE UNO STIMOLO: la storia aspetta da un po'. In questo turno entra una cosa sola che fa venire voglia di andare verso la tappa: una persona che ha bisogno proprio di loro, un evento, un incontro, un oggetto che cambia ciò che sanno, oppure un ricordo o un impulso di uno di loro. Prima cercala tra chi è già in scena per questo filone, poi tra ciò che i giocatori hanno già incontrato; qualcosa di nuovo solo se ha una causa nel mondo, e in quel posto e a quell'ora ci starebbe anche senza di loro. Scrivi il suo nome in "stimolo", e la sua voce in "scopi". Possono coglierlo a modo loro, o no. Se basta a far succedere la tappa, compila "tappa".`,
   due: `IL MONDO SI MUOVE DA SOLO: la tappa succede in questo turno, attorno a loro e dove sono, comunque vadano i tiri. Se avviene altrove, a loro arriva solo ciò che da qui si può vedere, sentire o sapere (qualcuno corre a dirlo, un rumore, una voce alla radio): mai la scena lontana. Come reagire lo decidono loro. Compila "tappa".`,
 };
 /** While the climax is open: it ends soon, and not because the dice run out. */
@@ -266,7 +271,7 @@ export function stepsIn(said: StepSaid, threads: Thread[], w: Woven, seen: strin
   return left.slice(0, at + 1).map((b, i) => ({ thread: t.id, beat: b.id, turn, ...(i === at && real && said.fatto.length >= 12 ? { fact: said.fatto } : {}) }));
 }
 /** After a turn of the story. `idle`: nobody did anything, or they went round in circles. */
-export function woven(w: Woven, threads: Thread[], steps: Step[], { idle = false, guide, place, lost = [], asked, done = [] }: { idle?: boolean; done?: Done[]; guide?: Guide; place?: string; lost?: Lost[]; /** Whom the invitation was for; "" = everybody. */ asked?: string } = {}): Woven {
+export function woven(w: Woven, threads: Thread[], steps: Step[], { idle = false, guide, place, lost = [], asked, done = [], inner }: { idle?: boolean; /** What was told from inside a character, by its kind; "" = nothing. */ inner?: string; done?: Done[]; guide?: Guide; place?: string; lost?: Lost[]; /** Whom the invitation was for; "" = everybody. */ asked?: string } = {}): Woven {
   const main = dutyOf(threads, w)?.thread.id;
   const quiet = w.quiet ?? 0;
   const all = [...(w.steps ?? []), ...steps];
@@ -274,7 +279,7 @@ export function woven(w: Woven, threads: Thread[], steps: Step[], { idle = false
   const over = threads.filter((t) => t.capitolo && !(w.chapters ?? []).includes(t.capitolo) && steps.some((s) => s.thread === t.id) && t.tappe.every((b) => all.some((s) => s.thread === t.id && s.beat === b.id))).map((t) => t.capitolo!);
   // Brought back once: then it waits again, whether or not they have taken it up.
   const side = steps.some((s) => s.thread !== main) || sideDuty(threads, w) ? 0 : (w.side ?? 0) + 1;
-  return { ...w, ...(lost.length ? { lost: [...(w.lost ?? []), ...lost].slice(-6) } : {}), ...(guide ? { led: [...(w.led ?? []), guide].slice(-4) } : {}), ...(place ? { places: [...(w.places ?? []), place].slice(-14) } : {}), ...(over.length ? { chapters: [...(w.chapters ?? []), ...over] } : {}), ...(asked !== undefined ? { asked: [...(w.asked ?? []), asked].slice(-6) } : {}), ...(done.length ? { done: [...(w.done ?? []), ...done].slice(-4) } : {}), side, steps: all.slice(-60), quiet: steps.some((s) => s.thread === main) ? 0 : steps.length ? quiet : quiet + (idle ? 2 : 1) };
+  return { ...w, ...(inner ? { inside: 0, inner } : w.inside !== undefined ? { inside: w.inside + (inner === "" ? 1 : 0) } : {}), ...(lost.length ? { lost: [...(w.lost ?? []), ...lost].slice(-6) } : {}), ...(guide ? { led: [...(w.led ?? []), guide].slice(-4) } : {}), ...(place ? { places: [...(w.places ?? []), place].slice(-14) } : {}), ...(over.length ? { chapters: [...(w.chapters ?? []), ...over] } : {}), ...(asked !== undefined ? { asked: [...(w.asked ?? []), asked].slice(-6) } : {}), ...(done.length ? { done: [...(w.done ?? []), ...done].slice(-4) } : {}), side, steps: all.slice(-60), quiet: steps.some((s) => s.thread === main) ? 0 : steps.length ? quiet : quiet + (idle ? 2 : 1) };
 }
 
 /** What of a roll says what it is for. */
@@ -437,7 +442,7 @@ export function decided(w: Woven, scopi: (Entry & Tied)[], touched: string[], tu
  * The Master's secret document, one for both games: where the story goes, and under each thread who and what is on stage
  * for it. Without threads, only who is on stage.
  */
-export function scriptText(o: { threads: Thread[]; w: Woven; list: Purpose[]; present: string[]; age: (since: number) => number; told: string[]; touched?: string[]; here?: string; movers?: Mover[]; /** Who can be asked what they do. */ names?: string[]; /** Turns since the last roll of the story. */ dry?: number }): string[] {
+export function scriptText(o: { threads: Thread[]; w: Woven; list: Purpose[]; present: string[]; age: (since: number) => number; told: string[]; touched?: string[]; here?: string; movers?: Mover[]; /** Who can be asked what they do. */ names?: string[]; /** Turns since the last roll of the story. */ dry?: number; /** The memories already given to them (inner.ts). */ minds?: string[] }): string[] {
   const { threads, w, list, present, age } = o;
   const touched = touchedText(o.touched ?? [], w);
   if (!threads.length) return [...purposesText(list, present, age, o.told), ...touched];
@@ -468,6 +473,7 @@ export function scriptText(o: { threads: Thread[]; w: Woven; list: Purpose[]; pr
     ...(main ? [mine.length ? `IN SCENA PER [${main.id}]:` : `IN SCENA PER [${main.id}]: ancora nessuno.`, ...mine, ...moving(main)] : []),
     ...threads.filter((t) => t !== main).flatMap((t) => { const here = on(t); return [...(here.length ? [`IN SCENA PER [${t.id}] «${t.nome}»${loud ? ", adesso in disparte" : ""}:`, ...here] : []), ...(loud ? [] : moving(t))]; }),
     ...(loose.length ? [`SENZA FILONE: in questo turno scrivi a quale servono, o sono sfondo, o escono di scena.`, ...loose] : []),
+    innerText(w.inside, w.inner, o.minds),
     ...restText(list, present), ...saidText(o.told),
   ];
 }
@@ -477,7 +483,7 @@ export function beatMissing(d: Duty | null, steps: Step[], said: StepSaid, scopi
   if (!d || steps.some((s) => s.thread === d.thread.id)) return null;
   if (d.push === "draw") {
     const known = scopi.some((e) => !!e.coerenza && sameOne(e.nome, said.stimolo)) || before.some((p) => p.role !== "sfondo" && sameOne(p.name, said.stimolo));
-    return said.stimolo && known ? null : 'serve uno stimolo che avvicina alla tappa: in "tappa" scrivi in "stimolo" chi o che cosa lo porta, e in "scopi" la sua voce, con il "filone" e, in "coerenza", quale causa nel mondo lo mette proprio lì e proprio adesso. E fallo vedere nei fatti';
+    return said.stimolo && (known || fromInside(said.stimolo)) ? null : 'serve uno stimolo che avvicina alla tappa: in "tappa" scrivi in "stimolo" chi o che cosa lo porta, e in "scopi" la sua voce, con il "filone" e, in "coerenza", quale causa nel mondo lo mette proprio lì e proprio adesso. E fallo vedere nei fatti. Può anche nascere da dentro: in "stimolo" «ricordo» o «impulso», e che cosa in "sentire"';
   }
   if (!d.due) return null;
   const what = `la tappa [${d.beat.id}] del filone (${end(d.beat.cosa)})`;
@@ -598,7 +604,7 @@ export const stageJson = (kinds: string, to: string) => `"scopi":[{"nome":"","ti
  * The one rule for who and what is on stage and for where the story goes, the same in both games. `who`: how the players'
  * characters are called. `things`: what has an entry. `seen`: an example of how somebody starts talking. `more`: what only this game needs.
  */
-export const scriptRule = (o: { who: "i giocatori" | "i PG"; things: string; seen: string; more?: string }) => {
+export const scriptRule = (o: { who: "i giocatori" | "i PG"; things: string; seen: string; more?: string; /** What only this game asks of what the characters feel. */ inner?: string }) => {
   const { who } = o;
   const to = who === "i PG" ? "ai PG" : "ai giocatori";
   return `IL COPIONE: <copione> è il tuo documento segreto, uno solo: i filoni della storia, tappa per tappa, e sotto ogni filone chi e che cosa è in scena per lui. ${who === "i PG" ? "I PG" : "I giocatori"} non lo leggono mai, e niente di ciò che c'è scritto si dice o si spiega nei fatti.
@@ -611,11 +617,13 @@ export const scriptRule = (o: { who: "i giocatori" | "i PG"; things: string; see
 - UN OGGETTO STA IN UN POSTO SOLO. In <copione> c'è scritto chi ce l'ha o dov'è: resta lì finché qualcuno non lo prende nei fatti, e allora riscrivi la sua voce con il nuovo "dove". Non cambia aspetto, marca o colore.
 - CHI SCOPRE UNA COSA, LA SA. Una notizia già data ${to} non torna come nuova: chi la porta dopo scopre che loro la sanno, e aggiunge un pezzo o ne mostra l'effetto. Un tiro che va bene dà sempre qualcosa che prima non avevano.
 - SI VEDE SOLO CIÒ CHE SI PUÒ VEDERE DA QUI. Ciò che succede altrove non si racconta: niente «intanto, a casa di Orsola…». Arriva se qualcuno lo porta, se si sente, se si trova la traccia.
-- TUTTO VA PORTATO A TERMINE. A ogni turno chi è al centro fa un passo verso la sua tappa; gli altri aspettano il loro momento. Quando la tappa avviene, chi la portava ha finito: esce, o serve alla prossima. CHI HA GIÀ FATTO UN'OFFERTA O UNA DOMANDA non la rifà: se non ha avuto risposta cambia strada (ne dà un pezzo gratis, chiede un'altra cosa, si offende, lo racconta a un altro, se ne va). Una richiesta fatta a qualcuno riceve la risposta in questo turno: sì, no, o a che patto.
+- TUTTO VA PORTATO A TERMINE. A ogni turno chi è al centro fa un passo verso la sua tappa; gli altri aspettano il loro momento. Quando la tappa avviene, chi la portava ha finito: esce, o serve alla prossima. CHI HA GIÀ FATTO UN'OFFERTA O UNA DOMANDA non la rifà: se non ha avuto risposta cambia strada (ne dà un pezzo gratis, chiede un'altra cosa, si offende, lo racconta a un altro, se ne va), ma non dice il contrario di prima. Una richiesta fatta a qualcuno riceve la risposta in questo turno: sì, no, o a che patto.
 - SFONDO TOCCATO. Quando una giocata punta su qualcosa che era solo di contorno, anche un dettaglio del racconto che non aveva voce, chiediti a che cosa può servire e scrivi la sua voce nuova:
   - "ruolo" "trama", con il "filone": diventa un modo naturale di arrivare alla prossima tappa. È la prima scelta, se il legame regge senza forzature.
   - "ruolo" "sottotrama": merita una storia sua, breve, legata a chi l'ha toccato. Compila "sottotrama": due o tre tappe e una fine. Solo se il giocatore ci mette interesse vero.
   - "stato" "servito": il giocatore ottiene subito ciò che voleva, o una risposta gentile e completa, e nello stesso turno qualcosa rimette in moto la scena. Niente misteri, niente domande che invitano a insistere.
+${stanceRule}
+${innerRule(who, o.inner)}
 - NESSUNO ATTACCA DISCORSO DAL NULLA. Chi rivolge la parola ${to} ha uno "spunto": che cosa ha appena visto, sentito o saputo di loro, o che cosa gli serve proprio da loro. La sua prima frase parte da lì, e chi legge deve capirlo (${o.seen}). Se sono ${who} a rivolgersi a lui, lo spunto è quello. Chi passa non sa che cosa cercano né che cosa serve alla trama: non commenta da solo fatti, gruppi, simboli o storie del passato davanti a degli sconosciuti. Senza spunto non parla: passa, guarda un attimo di troppo, fa la sua cosa in un modo che si nota, e lascia loro la scelta di avvicinarsi. È già un indizio.
 - UN POSTO VIVO NON È UNA STORIA IMPANTANATA. La storia si impantana quando un turno finisce e niente è più chiaro, più vicino o più difficile di prima: questo non deve succedere mai due turni di fila. Una persona misteriosa, un oggetto strano, un rumore che inquieta appartengono a un filone o non ci sono. Prima di aggiungerne uno, fai tornare ciò che è già in scena e fai capire che cosa significa: chi è stato notato due volte, la terza fa qualcosa che conta.
 - CONDUCI SENZA STRINGERE. ${who === "i PG" ? "I PG" : "I giocatori"} scelgono che cosa fare e come; tu scegli che cosa il mondo mette loro davanti. Finché esplorano, parlano e inventano con gusto, seguili: è gioco, non tempo perso. Quando <copione> dice che serve uno stimolo, metti in scena una cosa sola che li riguarda e li fa muovere. Quando il mondo si muove da solo, la tappa succede attorno a loro e chiede una risposta, qualunque sia. Mai un ordine, mai una strada sola, mai una porta chiusa per costringerli.

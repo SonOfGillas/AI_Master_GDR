@@ -25,9 +25,11 @@ Quando un giocatore descrive cosa fa e dice il suo personaggio, il Master lo met
 
 Una ruolata ridotta a mezza riga, o ignorata, toglie la voglia di ruolare.
 
-Resta il limite di sempre: il Master non decide al posto del giocatore. Non aggiunge parole, pensieri o scelte che non ha dichiarato.
+Resta il limite di sempre: il Master non decide al posto del giocatore. Non aggiunge parole, gesti o scelte che non ha dichiarato. Può invece raccontare che cosa il personaggio sente, ricorda o ha voglia di fare (Riccardo, 02/01/2027).
 
 *Nell'app:* ogni azione e ogni frase dichiarata ha una risposta nel piano (regola 14) e il narratore la racconta dentro la scena.
+
+**Le persone che incontrano restano se stesse.** In ogni momento della storia ognuna ha un atteggiamento chiaro: che cosa prova, che cosa vuole da loro, quanto si fida. Può spingerli, insistere o rifiutare, ma sempre dalla stessa parte. Cambia solo se davanti a loro è successo qualcosa che lo spiega. Se deve dire il contrario di prima, lo ammette e dice perché (Riccardo, 02/01/2027).
 
 ## 3. Il ritmo: non correre, ma non lasciarli al buio
 

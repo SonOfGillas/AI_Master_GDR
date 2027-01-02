@@ -118,6 +118,8 @@ export function withholdSpoilers(plan: TurnPlan, known: string): string[] {
     return false;
   };
   plan.continuita = plan.continuita.filter((d) => keep("continuità", d));
+  plan.sentire = plan.sentire.filter((x) => keep("dentro", x.cosa));
+  for (const x of plan.atteggiamenti) if (x.si_pone && !keep("atteggiamento", `${x.si_pone} ${x.cambia}`)) x.si_pone = x.cambia = "";
   plan.battute = plan.battute.filter((b) => keep("battuta", b.testo));
   plan.giocate = plan.giocate.filter((g) => keep("giocata", g.cosa_cambia));
   plan.azioni_png_party = plan.azioni_png_party.filter((a) => keep("PNG del party", a.cosa_fa));

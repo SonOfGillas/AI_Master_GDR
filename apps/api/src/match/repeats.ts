@@ -195,6 +195,7 @@ export function dropRepeats(plan: TurnPlan, past: Told, worn: string[]): string[
     held.push(`dettaglio: ${d}`);
     return false;
   });
+  plan.sentire = plan.sentire.filter((x) => !again(x.cosa) || (held.push(`dentro: ${x.cosa}`), false));
   plan.rivela = plan.rivela.filter((r) => !again(r) || (held.push(`rivela: ${r}`), false));
   const fresh = plan.battute.filter((b) => !again(b.testo));
   if (fresh.length) {

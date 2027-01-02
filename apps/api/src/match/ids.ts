@@ -80,7 +80,7 @@ export function toIds(key: string, value: unknown, f: Finder): { key: string; va
     return { key, value: inFight({ ...value, ordine }, (x) => here.get(x.toLowerCase()) ?? f.name(x, false) ?? x) };
   }
   // Before `kind` was there nobody knows whether it is a person: only if it is one already known.
-  if ((key === "scopi" || key === "usciti_di_scena") && Array.isArray(value)) return { key, value: value.map(named("name", (x) => (x.kind === "persona" ? true : x.kind === undefined ? false : null))) };
+  if ((key === "scopi" || key === "usciti_di_scena" || key === "atteggiamenti") && Array.isArray(value)) return { key, value: value.map(named("name", (x) => (x.kind === "persona" ? true : x.kind === undefined ? false : null))) };
   return { key, value };
 }
 
@@ -125,7 +125,7 @@ function toNames(key: string, value: unknown, n: Names): { key: string; value: u
     }
     return { key, value: { ...value, chi } };
   }
-  if ((key === "scopi" || key === "usciti_di_scena") && Array.isArray(value)) return { key, value: value.map(named("name")) };
+  if ((key === "scopi" || key === "usciti_di_scena" || key === "atteggiamenti") && Array.isArray(value)) return { key, value: value.map(named("name")) };
   const word = (x: string) => String(say(x));
   if (isIdGroup(group) && isObject(value)) return { key, value: eachName(value, word) };
   if (key === "scena.ordine_iniziativa" && Array.isArray(value)) return { key, value: value.map(say) };
@@ -315,7 +315,7 @@ export function oldRows(sql: SqlStorage, key: string): string[] {
   return sql.exec<{ id: string }>("SELECT from_id AS id FROM people_merges").toArray().filter((r) => currentId(sql, r.id) === id).map((r) => `${group}.${r.id}`);
 }
 /** Whether a key may say who: the others are written as they are, without looking anybody up. */
-export const saysWho = (key: string) => key.split(".")[0]! in KEYED || key.startsWith("intorno.") || isIdGroup(key.split(".")[0]!) || FIGHTS.includes(key) || ["scena.presenti", "scena.ordine_iniziativa", "orologio", "scopi", "usciti_di_scena"].includes(key);
+export const saysWho = (key: string) => key.split(".")[0]! in KEYED || key.startsWith("intorno.") || isIdGroup(key.split(".")[0]!) || FIGHTS.includes(key) || ["scena.presenti", "scena.ordine_iniziativa", "orologio", "scopi", "usciti_di_scena", "atteggiamenti"].includes(key);
 
 /** The rows of the world as everybody reads them. */
 export function readRows(sql: SqlStorage, rows: { key: string; value: unknown }[]): Record<string, unknown> {

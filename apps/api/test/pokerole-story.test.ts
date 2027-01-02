@@ -1033,6 +1033,45 @@ describe("the story in a match", () => {
     expect([back.facts.every((f: any) => f.retracted), back.relations]).toEqual([true, []]);
   });
 
+  it("what goes on inside a trainer is told, kept when it is a memory, not at every turn, and undone with its turn", async () => {
+    const inside = (cosa: string, over = {}) => ({ sentire: [{ chi: "Ada Ferri", tipo: "ricordo", cosa }, { chi: "Orsola", tipo: "impulso", cosa: "scappare lontano da tutti" }], ...over });
+    const now = (user: string, text: string) => user.slice(user.indexOf("<azione>")).includes(text);
+    const s = await story({ planner: ({ user }) => plan(now(user, "Accendo il faro") ? inside("il padre che le insegnava ad accendere la lampada grande") : now(user, "Scendo") ? inside("una barca rovesciata sulla spiaggia d'inverno") : {}) });
+    const teller = () => s.asked.filter((a) => a.role === "narrator").at(-1)!.user;
+    const facts = async () => (await call("GET", `/admin/matches/${s.m}/memory`)).data.facts.filter((f: any) => !f.retracted).map((f: any) => f.text);
+    await s.turn("Accendo il faro");
+    expect(teller()).toContain("DENTRO Ada Ferri, ricordo");
+    // Who is not a player's character has gestures, not an inside.
+    expect(teller()).not.toContain("scappare lontano");
+    expect(await facts()).toContain("Ricordo di Ada Ferri: il padre che le insegnava ad accendere la lampada grande");
+    await s.turn("Scendo al molo");
+    expect(teller()).not.toContain("DENTRO Ada");
+    await s.admin({ do: "undo" });
+    await s.admin({ do: "undo" });
+    expect(await facts()).toEqual([]);
+  });
+
+  it("how somebody stands is kept with what they said, does not change by itself, and is undone with its turn", async () => {
+    const now = (user: string, text: string) => user.slice(user.indexOf("<azione>")).includes(text);
+    const s = await story({ planner: ({ user }) => plan({ atteggiamenti: now(user, "Saluto")
+      ? [{ chi: "Orsola", si_pone: "fredda, vuole che se ne vadano", quindi: "non ha mai visto la lanterna rossa" }, { chi: "Ada Ferri", si_pone: "allegra e curiosa" }]
+      : now(user, "salvo") ? [{ chi: "Orsola", si_pone: "grata, li vuole aiutare", cambia: "Ada le ha salvato la barca" }] : now(user, "Chiedo") ? [{ chi: "Orsola", si_pone: "calorosa, li abbraccia tutti" }] : [] }) });
+    const last = (role: string) => s.asked.filter((a) => a.role === role).at(-1)!.user;
+    await s.turn("Saluto la custode");
+    expect(last("narrator")).toContain("COME SI PONE Orsola: fredda, vuole che se ne vadano");
+    expect(last("narrator")).not.toContain("COME SI PONE Ada");
+    await s.turn("Chiedo a Orsola se ha dormito");
+    expect(last("planner")).toMatch(/<atteggiamenti>[\s\S]*- Orsola: fredda, vuole che se ne vadano\. Ha già detto o mostrato: non ha mai visto la lanterna rossa[\s\S]*<\/atteggiamenti>/);
+    // Warm all of a sudden, and nothing has happened: she is not.
+    expect(last("narrator")).toContain("COME SI PONE Orsola: fredda");
+    await s.turn("Le salvo la barca");
+    expect(last("narrator")).toContain("COME SI PONE Orsola: grata, li vuole aiutare. È appena cambiato, e si vede perché: Ada le ha salvato la barca");
+    await s.admin({ do: "undo" });
+    await s.turn("Chiedo a Orsola che ore sono");
+    expect(last("planner")).toContain("- Orsola: fredda");
+    expect(last("planner")).not.toContain("Ada le ha salvato la barca");
+  });
+
   it("a story of before brings in its own memory, also when one goes back to a turn of then", async () => {
     const s = await story();
     const old = JSON.stringify({ summary: "Ada cerca le lampade.", episodes: ["Ada ha visto il molo."], facts: ["Le lampade sono sparite"], people: {} });

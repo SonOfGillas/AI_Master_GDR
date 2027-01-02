@@ -84,6 +84,8 @@ export interface Desk {
   errands(): string[];
   /** Who and what is on stage, and the thread each serves. */
   stage(): Purpose[];
+  /** How each person stands now, and what they have said (match/stance.ts). */
+  stances(): string[];
   /** Who has a plan of their own (agendas.ts), and the hour everybody has reached; null: the story has not begun. */
   agendas(next?: Agendas): Agendas;
   clock(): number | null;
@@ -287,6 +289,7 @@ export class Director {
       block("fatti", m.facts),
       block("persone", lastLines(Object.entries(people).map(([n, c]) => `- ${n}: ${c}`), WIDE.people)),
       block("relazioni", m.relations),
+      block("atteggiamenti", this.d.stances().join("\n")),
       block("allenatori", firstLines(t.text.split("\n"), WIDE.trainers)),
       block("fronti", renderFronts(this.d.fronts())),
       block("agganci_persi", hooksForPrep(this.d.drift(), (x) => threadOfText(x, this.threads())).join("\n")),
@@ -577,6 +580,7 @@ export class Director {
       block("fatti", m.facts),
       block("persone", lastLines(Object.entries(this.d.people()).map(([n, c]) => `- ${n}: ${c}`), MOVERS.people)),
       block("relazioni", m.relations),
+      block("atteggiamenti", this.d.stances().join("\n")),
       block("fronti", renderFronts(this.d.fronts())),
       block("lungo_termine", plan ? firstLines(planMarkdown(JSON.parse(plan.plan_json) as Record<string, unknown>, null, plan).split("\n"), MOVERS.longTerm) : ""),
       block("filoni", threadsForPrep(this.threads(), this.d.woven(), this.d.stage()).join("\n")),

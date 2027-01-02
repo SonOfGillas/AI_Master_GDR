@@ -61,6 +61,8 @@ import { askText, astray, busyText, readAnswer, redone, sayLong, stillBusyText, 
 import { addMinutes, advance, CLOCK_KEY, minutesBetween, parseTime, readClock, renderClock, renderSpan, sameAge, sayPassed, sayTime, takeTimeLine, timeOf } from "../match/clock";
 import { Intro, startText, type IntroAct, type IntroHost, type Sources } from "../match/intro";
 import { AGENDA, agendasView, agendaMovers, agendasDue, agendasToWorld, beatActed, nextNpcPlans, nobodyActs, NPC_PLAN_PREFIX, renderCharacters, renderNpcPlans, safeInvite, withInvite, leaks, type AgendaKind, type NpcPlan } from "../match/npcs";
+import { mindsOf, rememberInner, timelyInner, type Inner } from "../match/inner";
+import { beforeDice, forgotten, holdStances, owning, reopened, stancesForPrep, stancesText, steadied, toldBy, turnedRound, withStances, type Stance } from "../match/stance";
 import { addForgotten, askAgain, inOrder, ownerOf, untold } from "../match/ladder";
 import { filePosition, positionIn, positionKey } from "../match/whereabouts";
 import { backgroundOf, groundless, offStage, outOfNowhere, spokenFor, updateStaged, upstaged, type Staged } from "../match/onstage";
@@ -234,6 +236,7 @@ type ShownImage = { id: string; label: string; description: string | null; categ
 
 /** Why the secondary ones are in the scene (stakes.ts): the Master's alone, undone with its turn. */
 const PURPOSES_KEY = "scopi";
+const STANCES_KEY = "atteggiamenti";
 /** What has been on stage (onstage.ts). */
 const STAGED_KEY = "usciti_di_scena";
 const SANITY = /sanit|\bsan\b/i;
@@ -2817,6 +2820,9 @@ export class MatchDO extends DurableObject<Env> {
     // Plays that waited for the dice, or for how long it takes: they have had no answer yet.
     const kept = (pending?.kept ?? []).filter((k) => !pending!.asks.some((a) => a.id === k.id) || agreed.some((a) => a.id === k.id));
     const left = calm ? [...this.heldPlays(turnId, group).filter((x) => !kept.some((k) => k.id === x.id)), ...kept] : [];
+    // How each person stands now (stance.ts); the players' characters are not the Master's.
+    const stances = (worldAtStart[STANCES_KEY] as Stance[] | undefined) ?? [];
+    const pcs = ctx.seated.map((x) => x.name);
     const drift = (worldAtStart[DRIFT_KEY] as Drift | undefined) ?? NO_DRIFT;
     // The thread of the story, and what of the background the players have just turned to (threads.ts).
     const wove = (worldAtStart[WOVEN_KEY] as Woven | undefined) ?? {};
@@ -2853,7 +2859,7 @@ export class MatchDO extends DurableObject<Env> {
     const names = ctx.seated.filter((x) => group.includes(x.id) && !commits.some((c) => c.id === x.id)).map((x) => x.name);
     const factsOf = (p: TurnPlan) => [...p.battute.map((b) => b.testo), ...p.giocate.map((g) => g.cosa_cambia), ...p.esiti_tiri.map((e) => e.cosa_cambia), ...p.iniziative.map((i) => `${i.fa}. ${i.cosa_cambia}`), ...p.dettagli];
     const slowIn = (p: TurnPlan) => toAsk(p.attivita_lunga, able, (n) => { const w = ownerOf(n, able.map((x) => x.name)); return able.find((x) => x.name === w)?.id; }, null, group.length);
-    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons)), block("ritmo", renderRhythm(rhythm)), block("gia_usati", spent), block("giocate_in_sospeso", left.map((x) => `- ${x.name}: ${x.text}\n  (${x.rolled ? "ha tirato: raccontala adesso, con il suo esito" : !x.waits ? "non ha ancora avuto risposta: raccontala adesso" : `aspettava il tiro di ${x.waits}: non ha ancora avuto risposta, dagliela adesso`})`).join("\n")), block("posta_dei_tiri", pledged.map((r) => r.line).join("\n")), block("impegni", busyText(commits, alone, sayTime, (t) => Math.max(0, minutesBetween(begins, t))).join("\n")), block("agganci", calm ? fitLines(hooksForTurn(drift, (x) => threadOfText(x, threads)), 600).text : ""), block("copione", calm ? fitLines(scriptText({ threads, w: wove, list: purposes, present: secondary(this.aroundNames(worldAtStart)), age: (since) => this.turnsSince(since), told: read.slice(-6), touched, here: herePlace ?? "", movers, names, dry: this.dry() }), 2_600).text : ""), block("appuntamenti", dates.length ? datesText(dates, begins, sayTime).join("\n") : ""), block("nomi", veilText(masks).join("\n")), block("altri_gruppi", otherGroupsText(apart.others, apart.row))])}\n\n${tail.text}${guard}${npcNote}`;
+    const user = `${fightHead}${ctx.prompt}\n\n${render([block("vincoli", renderConstraints(cons)), block("ritmo", renderRhythm(rhythm)), block("gia_usati", spent), block("giocate_in_sospeso", left.map((x) => `- ${x.name}: ${x.text}\n  (${x.rolled ? "ha tirato: raccontala adesso, con il suo esito" : !x.waits ? "non ha ancora avuto risposta: raccontala adesso" : `aspettava il tiro di ${x.waits}: non ha ancora avuto risposta, dagliela adesso`})`).join("\n")), block("posta_dei_tiri", pledged.map((r) => r.line).join("\n")), block("impegni", busyText(commits, alone, sayTime, (t) => Math.max(0, minutesBetween(begins, t))).join("\n")), block("agganci", calm ? fitLines(hooksForTurn(drift, (x) => threadOfText(x, threads)), 600).text : ""), block("atteggiamenti", fitLines(stancesText(stances, [...this.aroundNames(worldAtStart), ...npcsHere], `${action}\n${read.at(-1) ?? ""}`, begins, sayTime), 700).text), block("copione", calm ? fitLines(scriptText({ threads, w: wove, list: purposes, present: secondary(this.aroundNames(worldAtStart)), age: (since) => this.turnsSince(since), told: read.slice(-6), touched, here: herePlace ?? "", movers, names, dry: this.dry(), minds: mindsOf(this.sql, names) }), 2_600).text : ""), block("appuntamenti", dates.length ? datesText(dates, begins, sayTime).join("\n") : ""), block("nomi", veilText(masks).join("\n")), block("altri_gruppi", otherGroupsText(apart.others, apart.row))])}\n\n${tail.text}${guard}${npcNote}`;
     this.sql.exec("UPDATE turns SET step = 'plan', constraints_json = ? WHERE id = ?", JSON.stringify(cons), turnId);
 
     let plan: TurnPlan | null = null;
@@ -2909,7 +2915,7 @@ export class MatchDO extends DurableObject<Env> {
       const stale = plan && calm && attempt < 2 ? [
         stuck.length ? stuck.map((x) => `${x.roll.chi} non può tirare «${x.roll.prova}»: non c'è sulla sua scheda. Scegli tra: ${x.skills.join(", ")}`).join("; ") : null,
         ...(first ? [
-          offStage(factsOf(plan), `${herePlace ?? ""} ${action}`), spokenFor(factsOf(plan)),
+          offStage(factsOf(plan), `${herePlace ?? ""} ${action}`), spokenFor(factsOf(plan)), forgotten(plan.atteggiamenti, stances, factsOf(plan)), turnedRound([...factsOf(plan), plan.invito], [...read.slice(-6), ...toldBy(stances, plan.atteggiamenti.map((x) => x.chi), begins)]),
           until && !plan.richieste_tiro.length ? wrongLight([...factsOf(plan), plan.invito], begins, until) : null,
           until ? unkept(dates, begins, plan.appuntamenti) ?? (alone ? null : overrun(dates, plan.appuntamenti, begins, until, sayTime)) : null,
           undiced(threads, stepsOf(plan), turn.mode === "roll" || plan.richieste_tiro.length > 0),
@@ -3037,7 +3043,7 @@ export class MatchDO extends DurableObject<Env> {
         const told = stepsOf(plan), last = wove.places?.at(-1) ?? "";
         // Where they have got to may have been a beat: it has happened, whether or not the plan says so.
         const steps = [...told, ...stepsByEvents(threads, { ...wove, steps: [...(wove.steps ?? []), ...told] }, herePlace && last && !sameSpot(herePlace, last) ? { place: herePlace } : {}, turnId)];
-        worldAfter.push([WOVEN_KEY, decided(woven(wove, threads, steps, { asked: askedIn(plan.invito, names), done: over.map((c) => ({ who: c.name, what: c.what, where: c.where, turn: turnId })), idle: (turn.mode === "narrative" && !players.length) || plan.trama.passo === "fermo", guide: plan.guida, place: herePlace ?? "", lost: pledged.filter((r) => !r.ok).map((r) => ({ who: r.name, aim: r.aim, turn: turnId })) }), bound, touched, turnId)]);
+        worldAfter.push([WOVEN_KEY, decided(woven(wove, threads, steps, { asked: askedIn(plan.invito, names), done: over.map((c) => ({ who: c.name, what: c.what, where: c.where, turn: turnId })), idle: (turn.mode === "narrative" && !players.length) || plan.trama.passo === "fermo", guide: plan.guida, inner: plan.sentire[0]?.tipo ?? "", place: herePlace ?? "", lost: pledged.filter((r) => !r.ok).map((r) => ({ who: r.name, aim: r.aim, turn: turnId })) }), bound, touched, turnId)]);
         // The clock of a thread goes on with its beats.
         for (const key of clocksMoved(threads, steps, Object.entries(worldAtStart).filter(([k]) => k.startsWith(FRONT_PREFIX)).map(([id, f]) => ({ id, nome: (f as Front).nome })))) {
           const f = worldAtStart[key] as Front;
@@ -3052,6 +3058,12 @@ export class MatchDO extends DurableObject<Env> {
     plan.giocate = inOrder(plan.giocate.filter((g) => !g.aspetta && !g.impossibile && ownerOf(g.chi, players) && !plan!.richieste_tiro.some((x) => sameName(x.chi, g.chi))));
     const answered = [...new Set(plan.giocate.map((g) => ownerOf(g.chi, players)!))];
     const plays = [...plan.giocate];
+    plan.atteggiamenti = holdStances(plan.atteggiamenti.filter((x) => !ownerOf(x.chi, pcs)), stances);
+    plan.atteggiamenti = plan.richieste_tiro.length ? beforeDice(plan.atteggiamenti) : owning(plan.atteggiamenti, stances, factsOf(plan));
+    const heard = [...read.slice(-6), ...toldBy(stances, plan.atteggiamenti.map((x) => x.chi), begins)];
+    for (const b of plan.battute) b.testo = steadied(b.testo, heard);
+    plan.invito = steadied(plan.invito, heard);
+    plan.sentire = timelyInner(plan, wove.inside).filter((x) => ownerOf(x.chi, names));
     const repeated = calm ? dropRepeats(plan, past, worn) : [];
 
     // The same roll for the whole group (Riccardo, 20/12/2026: "vedono un cadavere, tutti tirano Sanità"):
@@ -3128,6 +3140,7 @@ export class MatchDO extends DurableObject<Env> {
       now: time?.clock.ora, present: onStage, called,
       ...(threads.length ? { weave: { threads, w: dice ? wove : ((worldAfter.find(([k]) => k === WOVEN_KEY)?.[1] as Woven | undefined) ?? wove) }, stage: bound.filter((e) => e.filone && e.tipo === "persona").map((e) => ({ nome: called(e.nome), ...(e.thread ? { thread: e.thread } : {}) })) } : {}),
     })));
+    if (plan.atteggiamenti.length) worldAfter.push([STANCES_KEY, withStances(stances, plan.atteggiamenti.map((x) => ({ ...x, chi: called(x.chi) })), turnId, time?.to ?? begins, (n) => !!ownerOf(n, pcs))]);
     if (calm && (plan.scopi.length || purposes.length)) {
       for (const s of [...plan.scopi, ...bound]) if (s.tipo === "persona") s.nome = called(s.nome);
       worldAfter.push([PURPOSES_KEY, updatePurposes(purposes, { scopi: bound }, turnId, herePlace ?? "")]);
@@ -5461,11 +5474,13 @@ export class MatchDO extends DurableObject<Env> {
       for (const f of a.fatti) {
         remember(this.sql, { text: f.testo, about: f.entita, keywords: f.parole_chiave, weight: f.importanza, secret: f.visibilita === "gm" }, turnId);
       }
+      // What the Master has made a character remember did not happen in the scene: the archivist leaves it out.
+      rememberInner(this.sql, (JSON.parse(this.sql.exec<{ p: string | null }>("SELECT plan_json AS p FROM turns WHERE id = ?", turnId).one().p ?? "{}") as { plan?: { sentire?: Inner[] } | null }).plan?.sentire, turnId);
       conclude(this.sql, a.conclusi, turnId);
       beatsToFacts(this.sql, this.weaveNow(), turnId, [...pcs.map((c) => c.name), ...Object.values(loadWorld(this.sql)).flatMap((v) => (v as { agenda?: unknown; nome?: string } | null)?.agenda ? [(v as { nome: string }).nome] : [])]);
       // Combat and enemies belong to the server (combat.ts, wounds.ts): the archivist does not write them.
       for (const op of a.operazioni_stato) {
-        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|orologio|(scopi|usciti_di_scena|impegni|attivita_in_sospeso|agganci)$|piani_png\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
+        if (/^(combattimento\.|nemici\.|attacchi\.|colpi_subiti\.|contrattacco\.|prova_cos\.|condizioni\.|rinuncia_attacco\.|munizioni\.|in_fiamme\.|cura\.|incantesimo\.|incantesimi_noti\.|orologio|(scopi|usciti_di_scena|atteggiamenti|impegni|attivita_in_sospeso|agganci)$|piani_png\.|ferita_grave\.|punti_magia\.|scena\.(combattimento|ordine_iniziativa|round)$)/.test(op.chiave)) continue;
         this.setPlaced(op.chiave, op.op === "unset" ? null : op.valore ?? null, turnId, "archivist");
       }
       // Where the party is among the prepared scenes; "fuori" counts the turns off the plan (undone with the turn).
@@ -5732,7 +5747,7 @@ export class MatchDO extends DurableObject<Env> {
     const weave = this.weaveNow(world), beats = this.beatNames();
     const known = (mine: boolean) => Object.fromEntries(Object.entries(world).filter(([k, v]) => k.startsWith(NPC_PLAN_PREFIX) && ((v as NpcPlan | null)?.tipo === "party" || party.includes((v as NpcPlan | null)?.nome ?? "")) === mine));
     const clock = readClock(world);
-    const played = [block("sinossi", synopsis), block("orologio", clock ? `Adesso: ${sayTime(clock.ora)} (${clock.ora}).` : ""), block("presenze", renderPresence(world, [...this.pcIds().map((id) => ({ name: this.characterName(id) ?? "", npc: false })).filter((x) => x.name), ...party.map((name) => ({ name, npc: true }))], null).text), block("recenti", this.recentLines(null, 6000))];
+    const played = [block("sinossi", synopsis), block("orologio", clock ? `Adesso: ${sayTime(clock.ora)} (${clock.ora}).` : ""), block("presenze", renderPresence(world, [...this.pcIds().map((id) => ({ name: this.characterName(id) ?? "", npc: false })).filter((x) => x.name), ...party.map((name) => ({ name, npc: true }))], null).text), block("atteggiamenti", this.stanceLinesForPrep(world)), block("recenti", this.recentLines(null, 6000))];
     const ask = async (kind: AgendaKind): Promise<Record<string, NpcPlan | null>> => {
       const p = kind === "party" ? NPC_PARTY_V1 : NPC_PLOT_V1;
       let blocks: Block[];
@@ -6129,6 +6144,16 @@ export class MatchDO extends DurableObject<Env> {
     return this.sessionPrepView();
   }
 
+  /** How each person stands now, for who prepares scenes, plans and agendas (stance.ts). */
+  private stanceLinesForPrep(world: Record<string, unknown>): string {
+    return stancesForPrep((world[STANCES_KEY] as Stance[] | undefined) ?? [], readClock(world)?.ora ?? "", sayTime).join("\n");
+  }
+  /** The admin has written again who somebody is, or how they see another: how they stand is to be thought again. */
+  private rethink(name: string, turnId: number | null) {
+    const all = (loadWorld(this.sql)[STANCES_KEY] as Stance[] | undefined) ?? [];
+    if (all.some((x) => samePerson(x.name, name))) setWorld(this.sql, STANCES_KEY, reopened(all, (n) => samePerson(n, name)), turnId, "admin");
+  }
+
   /**
    * What happened, for the medium and the long term (Riccardo, 22/12/2026: "meglio riempire queste chiamate di
    * informazioni più importanti"): synopsis, chapters played, facts, state, fronts, entities, every relation,
@@ -6161,6 +6186,7 @@ export class MatchDO extends DurableObject<Env> {
       block("piani_png", renderNpcPlans(world, this.partyNpcIds().map((id) => getMeta(this.sql, `name:${id}`)).filter((n): n is string => !!n), this.lastDoneTurn(), { weave: this.weaveNow(world) })),
       block("entita", fitLines(ents, B.entities).text),
       block("relazioni", past.relations),
+      block("atteggiamenti", this.stanceLinesForPrep(world)),
       block("pg", pcs.join("\n\n")),
       block("recenti", this.recentLines(null, B.recent)),
     ];
@@ -6367,7 +6393,7 @@ export class MatchDO extends DurableObject<Env> {
       this.ctx.storage.transactionSync(() => {
         // What no archivist writes stays: the threads already woven, or the prepared beats would begin again from the first.
         const world = loadWorld(this.sql);
-        const own = [WOVEN_KEY, PURPOSES_KEY, DRIFT_KEY, DATES_KEY].flatMap((k) => (world[k] ? [[k, world[k]] as const] : []));
+        const own = [WOVEN_KEY, PURPOSES_KEY, STANCES_KEY, DRIFT_KEY, DATES_KEY].flatMap((k) => (world[k] ? [[k, world[k]] as const] : []));
         for (const t of ["facts", "facts_fts", "entities", "entity_history", "world_state", "world_state_history", "summaries", "summaries_fts", "style_memory", "sheet_proposals"]) this.sql.exec(`DELETE FROM ${t}`);
         for (const [k, v] of own) setWorld(this.sql, k, v, null, "plan");
         this.sql.exec("DELETE FROM character_profiles WHERE source = 'llm'");
@@ -6751,6 +6777,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       case "entita": {
         upsertEntity(this.sql, { id: op.id, tipo: op.genere, nome: op.nome, alias: op.alias, scheda: op.scheda, visibilita: op.visibilita }, turnId, "admin");
+        this.rethink(op.nome, turnId);
         return `scheda di ${op.nome} aggiornata`;
       }
       case "elimina_entita": {
@@ -6762,6 +6789,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       case "relazione": {
         const r = applyRelation(this.sql, op, turnId, "admin");
+        this.rethink(op.da, turnId);
         return r.note ?? `relazione ${op.da} → ${op.verso}: ${op.livello}`;
       }
       case "elimina_relazione": {
@@ -7429,7 +7457,7 @@ export class MatchDO extends DurableObject<Env> {
           op.text ?? f.text, op.importance ?? f.importance, op.visibility ?? f.visibility, op.retracted === undefined ? f.retracted : op.retracted ? 1 : 0, op.closed === undefined ? f.closed_turn : op.closed ? f.closed_turn ?? Math.max(1, this.lastDoneTurn()) : null, op.text ?? f.text, op.id,
         );
         this.sql.exec("UPDATE facts_fts SET stems = ? WHERE rowid = ?", indexText(`${op.text ?? f.text} ${(JSON.parse(f.entities_json) as string[]).join(" ")}`, "it"), op.id);
-      } else if (op.kind === "relation") applyRelation(this.sql, { ...op, pensa: op.pensa ?? "", prova: op.prova ?? "", vuole: op.vuole ?? "", diffida: op.diffida ?? "" }, null, "admin");
+      } else if (op.kind === "relation") this.rethink(op.da, null), applyRelation(this.sql, { ...op, pensa: op.pensa ?? "", prova: op.prova ?? "", vuole: op.vuole ?? "", diffida: op.diffida ?? "" }, null, "admin");
       else if (op.kind === "relation_delete") deleteRelation(this.sql, op.da, op.verso);
       else if (op.kind === "entity") upsertEntity(this.sql, { id: op.id, tipo: op.tipo, nome: op.nome, alias: op.alias ?? [], scheda: op.scheda, visibilita: op.visibilita ?? "party" }, null, "admin");
       else if (op.kind === "entity_delete") {

@@ -12,6 +12,8 @@ import { z } from "zod";
 import { TidyOp } from "../../match/past";
 import { LEVELS as TRUST } from "../../match/relations";
 
+import { freshInner, InnerSchema } from "../../match/inner";
+import { AttitudesSchema } from "../../match/stance";
 import { coverage, isRepeat, repeatedIn, samePerson, type Told } from "../../match/repeats";
 import { clip } from "../../match/prep";
 import { CHALLENGE_IDS } from "./battle";
@@ -37,6 +39,8 @@ const Bond = z.coerce.number().catch(0).transform((n) => Math.sign(Math.round(n)
 export const PlanSchema = z.object({
   /** What this turn is about: written first, so that the rest stays on it. */
   centro: S(240).default(""),
+  /** How those who speak or act stand now, and what they had said (match/stance.ts). */
+  atteggiamenti: AttitudesSchema,
   /** How much there is to tell, 1 to 10: a guide for the teller, as in Call of Cthulhu, never a limit. */
   lunghezza: HowLong(),
   /** `quando`: its step in the turn (match/ladder.ts); the same number = together. */
@@ -66,6 +70,8 @@ export const PlanSchema = z.object({
   agende: List(z.object({ chi: Text(60), fa: Text(250), passo_compiuto: Bool, bloccato: S(200).catch("").default("") }), 6),
   fatti: List(Text(500), 8),
   pokemon: List(z.object({ nome: Text(60), gesto: Text(240) }), 2),
+  /** What a trainer feels, remembers or longs for (match/inner.ts). */
+  sentire: InnerSchema,
   dettagli: List(Text(240), 5),
   /** Moves used out of a battle in this turn (outside.ts), and those of before that stop here. */
   mosse: List(z.object({ /** Its trainer, a player or not; empty for a wild one. */ chi: S(60).catch("").default(""), pokemon: Text(60), mossa: Text(60), su: S(120).catch("").default(""), esito: z.enum(["riesce", "fallisce", "finisce"]).catch("riesce").default("riesce"), effetto: S(240).catch("").default(""), resta: Bool }), 8),
@@ -226,6 +232,7 @@ export function notHere(plan: Plan, absent: string[]): string | null {
 /** Details the players have already read are not worth telling again. */
 export function freshen(plan: Plan, past: Told) {
   plan.dettagli = plan.dettagli.filter((d) => !isRepeat(d, past));
+  plan.sentire = freshInner(plan.sentire, past);
 }
 
 const HITS = ["un colpo leggero", "un colpo netto", "un colpo duro"];

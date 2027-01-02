@@ -20,6 +20,8 @@ import { fitLines, undoFacts, undoSummaries, type FactRow } from "../../match/me
 import { addSummary, bringIn, chapters, conclude, recall, remember, synopsis, tidy, toTidy, withdraw } from "../../match/past";
 import { applyRelation, relationLine, relationsAmong, undoRelations } from "../../match/relations";
 import { apart } from "../../match/registry";
+import { innerLines, mindsOf, rememberInner, settleInner, timelyInner } from "../../match/inner";
+import { beforeDice, forgotten, holdStances, owning, reopened, stanceLines, stancesForPrep, stancesText, steadied, toldBy, turnedRound, withStances, type Stance } from "../../match/stance";
 import { cutRepeats, samePerson, told, wornPhrases, wornText, wornWords, noEcho } from "../../match/repeats";
 import { onlyTry, safePurpose } from "../../match/spoilers";
 import type { TurnInfo, TurnRow } from "../../match/turn";
@@ -92,6 +94,8 @@ export const LIMITS = {
   moves: 500,
   /** The Pokémon of the others, with their moves. */
   others: 500,
+  /** How who is here stands now, and what they have said. */
+  stances: 700,
   /** Why those in the scene are there. */
   script: 2_600,
   /** The admin's corrections: teams in full, and the messages one can go back to. */
@@ -246,6 +250,8 @@ interface State {
   shown: Record<string, string[]>;
   /** Why each secondary person or thing is in the scene (stakes.ts). */
   purposes: Purpose[];
+  /** How each person stands now, and what they have said of themselves (match/stance.ts). */
+  stances: Stance[];
   /** What has been on stage and is not any more (match/onstage.ts). */
   staged: Staged[];
   /** Something long somebody wants to do, waiting for a yes; who is at something long, and until when (match/busy.ts). */
@@ -277,7 +283,7 @@ interface State {
 const EMPTY: State = {
   notes: "", memory: { people: {} }, fronts: {}, where: null,
   scene: { luogo: "", momento: "", meteo: "", presenti: [], ambiente: null, centro: false, negozio: false, hours: 0 }, checks: [], encounters: [], fought: [], direction: [], held: [],
-  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], staged: [], dates: null, agendas: {}, long: null, busy: {}, apart: {}, sides: [], word: { last: 0, row: 0 }, drift: NO_DRIFT, woven: {}, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
+  clock: null, trained: {}, summarized: 0, faces: {}, climb: {}, faced: {}, steadfast: {}, legends: [], gifted: 0, map: NO_MAP, strain: {}, stretch: NO_STRETCH, active: [], shown: {}, purposes: [], stances: [], staged: [], dates: null, agendas: {}, long: null, busy: {}, apart: {}, sides: [], word: { last: 0, row: 0 }, drift: NO_DRIFT, woven: {}, out: {}, contest: null, trials: {}, rules: [], course: [], corrected: [],
 };
 
 /** What a correction keeps with its turn: the admin's words, and the messages it took out of the chat. */
@@ -320,7 +326,7 @@ export class PokeroleStory {
       people: () => (this.past(), this.get("memory").people), recent: () => this.recent(new Set()), place: () => this.sceneText(this.players()),
       fronts: (next) => (next && this.set("fronts", next), next ?? this.get("fronts")),
       drift: (next) => (next && this.set("drift", next), next ?? this.get("drift")),
-      errands: () => errandsText(this.get("map")), woven: () => this.get("woven"), stage: () => this.get("purposes"),
+      errands: () => errandsText(this.get("map")), woven: () => this.get("woven"), stage: () => this.get("purposes"), stances: () => stancesForPrep(this.get("stances"), stamp(this.clock()), sayStamp),
       dates: (said) => {
         const at = this.reached();
         if (at === null) return [];
@@ -421,6 +427,7 @@ export class PokeroleStory {
       const one = (n: string) => (shortName(n).toLowerCase() === shortName(other).toLowerCase() ? p.nome + n.slice(shortName(n).length) : n);
       if (plan.scena) plan.scena.presenti = [...new Set(plan.scena.presenti.map(one))];
       for (const s of plan.scopi) s.nome = one(s.nome);
+      for (const s of plan.atteggiamenti) s.chi = one(s.chi);
     }
     for (const s of plan.scopi) if (s.tipo === "persona") s.nome = this.known(s.nome);
   }
@@ -1945,6 +1952,7 @@ export class PokeroleStory {
         if (this.isPlayer(players, op.nome)) throw bad(`${op.nome} è di un giocatore: usa "allenatore"`);
         const old = Object.keys(memory.people).find((n) => same(n, op.nome)) ?? Object.keys(memory.people).find((n) => this.isSame(n, op.nome)) ?? op.nome;
         this.set("memory", { ...memory, people: { ...memory.people, [old]: op.scheda } });
+        this.set("stances", reopened(this.get("stances"), (n) => this.isSame(n, old)));
         return did(`${old}: ${op.scheda}`);
       }
       case "mai_resa": {
@@ -2217,6 +2225,7 @@ export class PokeroleStory {
       block("fatti", memory.facts),
       block("persone", this.sheets(`${action}\n${lastTold}`)),
       block("relazioni", memory.relations),
+      block("atteggiamenti", firstLines(stancesText(this.get("stances"), present, `${action}\n${lastTold}`, begun, sayStamp), LIMITS.stances)),
       block("personaggi_del_mondo", firstLines([
         ...(world.here.length ? ["Qui, o nominati:", ...world.here.map((p) => fullSheet(p, p.mons))] : []),
         ...(world.near.length ? ["Potrebbero passare di qui:", ...world.near.map(shortSheet)] : []),
@@ -2232,7 +2241,7 @@ export class PokeroleStory {
       block("strade", firstLines(roadsText(this.get("map")), LIMITS.roads)),
       block("scena", [scene, ...(unseen.length ? [`MAI VISTI FINORA NEL RACCONTO: ${unseen.map((x) => `${x.name} (di ${x.trainer})`).join(", ")}. Sono della squadra: falli entrare in scena, uno o due per turno, in "pokemon" o nei fatti.`] : [])].join("\n")),
       block("pokemon_degli_altri", firstLines(othersText(others.list, others.dex.moves), LIMITS.others)),
-      block("copione", firstLines(scriptText({ threads, w: this.get("woven"), list: this.get("purposes"), present, age: (since) => this.turnsSince(since), told: recent.filter((l) => l.startsWith("[Master]")).slice(-6), touched, here: luogo, movers: this.director.movers(), names: names.filter((n) => !commits.some((c) => c.name === n)), dry: this.dry() }), LIMITS.script)),
+      block("copione", firstLines(scriptText({ threads, w: this.get("woven"), list: this.get("purposes"), present, age: (since) => this.turnsSince(since), told: recent.filter((l) => l.startsWith("[Master]")).slice(-6), touched, here: luogo, minds: mindsOf(this.past(), names), movers: this.director.movers(), names: names.filter((n) => !commits.some((c) => c.name === n)), dry: this.dry() }), LIMITS.script)),
       block("appuntamenti", from === null ? "" : datesText(dates, begun, sayStamp).join("\n")),
       block("nomi", veilText(masks).join("\n")),
       block("mosse_usate", firstLines(uses.map(({ use, sure }) => this.useLine(use, sure, players, dex, settings)), LIMITS.moves)),
@@ -2249,6 +2258,7 @@ export class PokeroleStory {
     /** Why the plan was asked for again: kept with the turn, for who looks into it. */
     const again: string[] = [];
     const plan = await askJson(this.h.llm, turn.id, "pk_planner", PLANNER, render(blocks), PlanSchema, { maxTokens: OUT.planner + Math.min(600, Math.max(0, acting.length - 2) * 200), temperature: 0.5 }, (p) => {
+      settleInner(p);
       const wants = longIn(p);
       if (wants.length) {
         const twice = redone(wants, this.get("woven").done, ago);
@@ -2282,6 +2292,7 @@ export class PokeroleStory {
       const found = [wrong(p, [...new Set([...acting, ...done])], past, rolled), this.badFront(p, players), this.unsettled(p, checks, players, dex), open ? null : unprompted(scopi, this.get("purposes"), p.fatti), groundless(scopi, this.get("purposes")), unthreaded(scopi, threads, this.get("purposes"), this.director.movers()),
         open ? null : offStage(p.fatti, `${luogo} ${place}`),
         unhanded(p, names), open ? null : spokenFor(p.fatti), notHere(p, absent),
+        open ? null : forgotten(p.atteggiamenti, this.get("stances"), [...p.fatti, ...p.giocate.map((g) => g.cosa_cambia), p.chiusura]), turnedRound([...p.fatti, ...p.giocate.map((g) => g.cosa_cambia), p.chiusura, p.invito], [...recent.filter((l) => l.startsWith("[Master]")).slice(-6), ...toldBy(this.get("stances"), p.atteggiamenti.map((x) => x.chi), begun)]),
         open || !unseen.length || this.turnsSince(0) < 3 || this.turnsSince(0) % 2 || unseen.some((x) => JSON.stringify([p.pokemon, p.fatti]).toLowerCase().includes(x.name.toLowerCase())) ? null : `${unseen[0]!.name}, il Pokémon di ${unseen[0]!.trainer}, non si è ancora mai visto: in "pokemon" dagli un gesto suo, che cambia qualcosa`,
         ends === null || p.tiri.length ? null : wrongLight([...p.fatti, p.chiusura, p.invito], begun, stamp(ends)),
         ends === null || resuming ? null : unkept(dates, begun, p.appuntamenti) ?? (alone ? null : overrun(dates, p.appuntamenti, begun, stamp(ends), sayStamp)),
@@ -2296,6 +2307,11 @@ export class PokeroleStory {
       if (problem || p.lotta || !/\b(accett\p{L}* la (sua )?sfida|pront[oaie] a(lla)? lott\p{L}*)/iu.test(p.invito) || this.get("encounters").some((e) => e.kind === "trainer")) return problem;
       return "qualcuno sfida un allenatore ma \"lotta\" è vuota: compilala, con \"presentazione\" e \"battuta\"";
     });
+    if (turn.mode !== "opening") {
+      const said = [...recent.filter((l) => l.startsWith("[Master]")).slice(-6), ...toldBy(this.get("stances"), plan.atteggiamenti.map((x) => x.chi), begun)];
+      plan.fatti = plan.fatti.map((f) => steadied(f, said));
+      plan.invito = steadied(plan.invito, said);
+    }
     if (plan.scena && from !== null) plan.scena.meteo = onlyWeather(plan.scena.meteo);
     if (plan.scena) plan.scena.luogo = onePlace(plan.scena.luogo, plan.dove_sono.flatMap((d) => (d.luogo && this.find(players, d.chi) ? [d.luogo] : [])));
     this.sql.exec("UPDATE turns SET plan_json = ?, context_json = ? WHERE id = ?", JSON.stringify(plan), JSON.stringify({ blocks: blocks.map((b) => ({ name: b.name, tokens: b.tokens })), archive: [...new Set(archive.cards.map((c) => c.path))], ...(again.length ? { retried: again } : {}) }), turn.id);
@@ -2380,6 +2396,9 @@ export class PokeroleStory {
     acting.push(...finishedNow.map((c) => c.name).filter((n) => !acting.includes(n)));
     plan.giocate = inOrder(plan.giocate.filter((g) => ownerOf(g.chi, acting)));
     const groups = this.apartAfter(plan, players, finishedNow, going, long);
+    plan.atteggiamenti = holdStances(plan.atteggiamenti.filter((x) => !this.isPlayer(players, x.chi)), this.get("stances"));
+    plan.atteggiamenti = plan.tiri.length ? beforeDice(plan.atteggiamenti) : owning(plan.atteggiamenti, this.get("stances"), [...plan.fatti, ...plan.giocate.map((g) => g.cosa_cambia), plan.chiusura]);
+    plan.sentire = timelyInner(plan, this.get("woven").inside).filter((x) => this.isPlayer(players, x.chi));
     freshen(plan, past);
     const readable = [...recent, action, scene, ...plan.fatti, plan.chiusura, ...names].join("\n");
     plan.invito = unveil(effects.rename(safeInvite(plan.invito, secrets, readable, names)), masks);
@@ -2435,6 +2454,7 @@ export class PokeroleStory {
       const bound = tied(plan.scopi, threads, this.get("woven"), this.get("purposes"), plays.map((m) => m.content).join("\n"), this.director.movers());
       this.set("staged", updateStaged(this.get("staged"), this.get("purposes"), bound, turn.id, spot));
       this.set("purposes", updatePurposes(this.get("purposes"), { scopi: bound }, turn.id, spot));
+      this.set("stances", withStances(this.get("stances"), plan.atteggiamenti.map((x) => ({ ...x, chi: this.known(shortName(x.chi)) })), turn.id, stamp(time.to), (n) => this.isPlayer(players, n)));
       this.set("busy", Object.fromEntries(going.map((c) => [c.id, { what: c.what, where: c.where, until: c.until, ...(c.play ? { play: c.play } : {}) }])));
       for (const c of commits) if (c.fresh && c.play && this.trainingIn(c.play)) this.set("trained", { ...this.get("trained"), [c.id]: dayOf(time.from) });
       if (turn.mode !== "opening" && !(resuming && !plays.length)) this.set("drift", afterTurn(this.get("drift"), plan.trama, turn.id, livedNow(steps, threads)));
@@ -2451,7 +2471,7 @@ export class PokeroleStory {
       this.regroup(groups, players, turn.id);
       const moved = this.director.apply(turn.mode === "opening" ? { ...plan, fronti: [] } : plan, turn.id, steps);
       // After the clocks, which look at the threads as they were.
-      if (!(resuming && !plays.length)) this.set("woven", decided(woven(this.get("woven"), threads, steps, { idle: (!acting.length && !rolled) || plan.trama.passo === "fermo", guide: plan.guida, place: spot, lost: checks.filter((c) => c.done && !won(c)).map((c) => ({ who: this.nameOf(players, c.trainer), aim: c.purpose, turn: turn.id })), asked: askedIn(cut, names), done: finishedNow.filter((c) => !c.play || !this.trainingIn(c.play)).map((c) => ({ who: c.name, what: c.what, where: c.where, turn: turn.id })) }), bound, touched, turn.id));
+      if (!(resuming && !plays.length)) this.set("woven", decided(woven(this.get("woven"), threads, steps, { idle: (!acting.length && !rolled) || plan.trama.passo === "fermo", guide: plan.guida, inner: plan.sentire[0]?.tipo ?? "", place: spot, lost: checks.filter((c) => c.done && !won(c)).map((c) => ({ who: this.nameOf(players, c.trainer), aim: c.purpose, turn: turn.id })), asked: askedIn(cut, names), done: finishedNow.filter((c) => !c.play || !this.trainingIn(c.play)).map((c) => ({ who: c.name, what: c.what, where: c.where, turn: turn.id })) }), bound, touched, turn.id));
       if (beatsToFacts(this.past(), { threads, w: this.get("woven") }, turn.id, [...players.map((p) => p.trainer.name), ...Object.keys(this.get("memory").people).map(shortName)])) this.learnFacts();
       this.set("agendas", afterPlay(this.get("agendas"), plan.agende, turn.id, {
         now: Math.min(time.to, ...this.get("sides").map((s) => s.clock)), present: [...present, ...this.get("scene").presenti, ...this.get("sides").flatMap((s) => s.scene.presenti)], called: (n) => this.known(shortName(n)),
@@ -2659,6 +2679,8 @@ export class PokeroleStory {
       ...fx.outcomes.map((o) => `- TIRO di ${o.who}, ${o.word}. Questa è la conseguenza, e deve capirsi senza dubbi: ${o.text}`),
       ...plan.fatti.map((f) => `- ${fx.rename(f)}`),
       ...plan.pokemon.map((p) => `- ${p.nome}: ${p.gesto}`),
+      ...stanceLines(plan.atteggiamenti).map((x) => `- ${fx.rename(x)}`),
+      ...innerLines(plan.sentire).map((x) => `- ${fx.rename(x)}`),
       ...fx.encounters.map((e) => (e.kind === "wild"
         ? `- INCONTRO: davanti a ${this.namesOf(c.players, e)} ${e.species.length > 1 ? `ci sono ${countNames(e.names)} selvatici` : `c'è un ${e.names[0]} selvatico`}${e.challenge ? `, in un posto difficile (${CHALLENGES[e.challenge].split(":")[0]!.toLowerCase()})` : ""}${fx.looks.get(e.id) ? ` (${fx.looks.get(e.id)})` : ""}. ${e.boss ? "È un esemplare eccezionale, grosso e temibile: si vede subito che ci vorranno tutti. " : ""}${e.forced ? "Attacca" : "Non è ancora una lotta"}: fermati quando sono di fronte.`
         : `- SFIDA: ${e.opponent} sfida ${this.namesOf(c.players, e)}${e.challenge ? `, in un posto difficile (${CHALLENGES[e.challenge].split(":")[0]!.toLowerCase()})` : ""}${e.forced ? " e non lascia scelta" : ""}. ${e.intro ? `Presentalo così, senza ridire ciò che è già in <recenti>, e fagli dire la sua frase: ${e.intro} ` : ""}Accanto ha ${e.names[0]}. Non dire se ha altri Pokémon.${rulesText(e) ? ` Regole concordate, da dire: ${rulesText(e)}.` : ""} Fermati prima che la lotta cominci.`)),
@@ -3067,7 +3089,7 @@ export class PokeroleStory {
     }
     this.set("memory", m);
     for (const r of plan.ricorda) remember(past, { text: r.testo, about: r.chi, weight: r.importanza, secret: r.segreto }, turnId);
-    if (plan.ricorda.length) this.learnFacts();
+    if (rememberInner(past, plan.sentire, turnId) + plan.ricorda.length) this.learnFacts();
     conclude(past, plan.conclusi, turnId);
     // How a player's character sees somebody is for the player to say.
     for (const r of plan.relazioni) {

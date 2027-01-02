@@ -2277,3 +2277,60 @@ Richiesta di Riccardo: «esclusivamente a conclusione dello scenario». Regola d
 Restano fuori le altre attività della stessa fase (pp. 95–96): recupero di Sanità con il proprio retroscena, Valore di Credito. Sanità e Fortuna di fine partita non passano alla partita dopo: si riparte dai valori della scheda.
 
 Recupero della Fortuna e crescita delle abilità: API pubblicata il 02/01/2027 (versione `01983fa9`), da una copia pulita del commit `a39e5c9`.
+
+## Personaggi coerenti, e ciò che i giocatori hanno dentro (02/01/2027)
+
+Difetto visto da Riccardo in partita (Pokérole): l'ostessa consiglia di andare a fare foto «all'alba», e due messaggi dopo dice che conviene andarci subito. Le sue indicazioni, in ordine: «inserisci ricordi o impulsi inventati dal master, o altri elementi di scena»; «possono essere anche i personaggi a spingerti a fare cose l'importante è che sia coerente»; «verifica queste cose con tutte le strutture di memorizzazione»; «non è solo una questione dei consigli dati»; «è importante che sia chiara l'attitudine di un personaggio in quel momento della storia». Vale nei due giochi.
+
+**Da dove nasceva.**
+
+- La trama vinceva sulle persone: se la tappa voleva qualcosa da un personaggio, lui lo faceva anche contro ciò che aveva detto. Succedeva anche quando il piano stesso ricordava le sue parole.
+- Il server ordinava di non ridire le frasi già dette «nemmeno con altre parole», e per non ridire «all'alba» si finiva per dire il contrario.
+- Ciò che prova un personaggio dei giocatori non si poteva scrivere, quindi a spingere restava quasi solo la voce degli altri.
+
+**Le memorie, controllate una per una.** I fatti dicono che cosa è successo, le schede chi è una persona, le agende e gli scopi che cosa insegue, le relazioni come vede un altro. Nessuna diceva come si pone *adesso*, né che cosa aveva detto: viveva solo negli ultimi messaggi. Inoltre in Call of Cthulhu i ricordi inventati non si salvavano, e chi prepara scene e agende non sapeva che cosa le persone avevano già detto.
+
+**Gli atteggiamenti** (`match/stance.ts`, chiave `stances` in Pokérole e `atteggiamenti` in Call of Cthulhu):
+
+- Per ogni persona: come si pone adesso (che cosa prova, che cosa vuole dai giocatori, quanto si fida), da quando, com'era prima e che cosa l'ha cambiata; e le ultime 5 cose che ha detto di sapere, volere, promettere o di sé.
+- **Cambia solo con una causa.** Se il piano scrive un atteggiamento diverso senza dire che cosa è successo, il server tiene quello di prima.
+- Lo leggono: il piano del turno (chi è in scena o nominato, al massimo 6), chi racconta («COME SI PONE Ortensia: …»), la preparazione delle scene, il piano a lungo termine e le agende.
+- Segue i cambi di nome e si annulla con il suo turno. Se l'admin riscrive la scheda di una persona (o una sua relazione, in Call of Cthulhu), l'atteggiamento si ripensa. I giocatori non lo vedono.
+- **La trama non vale più delle persone.** Se la tappa vorrebbe il contrario di ciò che uno ha detto, il piano sceglie in `se_diverso`: o lo ammette davanti a loro, e dice perché, oppure la cosa arriva da un'altra parte. L'ammissione arriva sempre a chi racconta. Con un tiro in sospeso non si dice e non si salva, perché dipende dal dado.
+
+**I controlli del server**, entrambi con un solo rifacimento del piano:
+
+- `turnedRound`: qualcuno aveva indicato un'ora («all'alba», «domani») e adesso li manda via subito. Se succede ancora, si toglie solo la frase (`steadied`).
+- `forgotten`: qualcuno aveva detto di non sapere, o di non aver mai visto, e adesso ne parla come se niente fosse. Se succede ancora, chi racconta riceve l'ordine di farglielo ammettere (`owning`).
+- Gli altri modi di contraddirsi (carattere, promesse, storia personale) li tengono a bada la memoria e le regole, senza un controllo apposito.
+
+**I personaggi dei giocatori sentono** (`match/inner.ts`):
+
+- Il Master può raccontare sensazioni, emozioni, impulsi e ricordi. Parole, gesti e decisioni restano del giocatore. In Call of Cthulhu la paura che toglie il controllo la decide sempre la Sanità.
+- I ricordi sono inventati ma piccoli: mai parenti, lutti, colpe o segreti nuovi. Diventano un fatto della memoria nei due giochi e si annullano con il loro turno. Il piano rilegge gli ultimi 3 di ogni personaggio, per non inventarne di contrari.
+- Non a ogni turno: almeno due di pausa, a meno che serva da stimolo, e un ricordo una volta su due. Lo conta il server.
+
+Versioni: `MASTER_V12`, `PLANNER_TAIL_V26`, `NARRATOR_TAIL_V14`, `PK_PLANNER_V26`, `PK_NARRATOR_V13`.
+
+**Prova con il modello vero** (scene inventate, turni singoli):
+
+| Caso | Prima | Adesso |
+|---|---|---|
+| «Vado su adesso?», dopo il consiglio dell'alba | l'ostessa si rovescia in circa 7 risposte su 12 | nessun rovesciamento su 16; 2 al limite, 1 piano rifatto |
+| Custode ostile alla stampa, incontrato giorni prima | senza memoria non ne resta traccia: in una risposta su 6 dà la chiave | resta ostile in 17 su 17; nelle ultime 11, con la regola definitiva, quando cede il piano prevede che lo ammetta |
+| Ostessa che «non ha mai visto» un segno, e la tappa vuole che lo spieghi | 6 su 6 lo spiega come se niente fosse (con la memoria, ma senza la regola su trama e persone) | il piano affronta la cosa in 12 su 12: ammette o corregge; nel racconto si capisce in 6 su 7 |
+| La stessa, dopo che le hanno salvato il Pokémon | — | l'atteggiamento cambia per gradi; 7 piani su 10 a posto dopo il controllo, gli altri 3 con l'ammissione nel racconto |
+
+Non ancora vista in una partita intera.
+
+**Token in ingresso, misurati sul testo fisso dei prompt:**
+
+| Chiamata | Prima | Dopo | Differenza |
+|---|---:|---:|---:|
+| Pokérole, piano | 14.874 | 16.211 | +1.337 |
+| Pokérole, racconto | 2.216 | 2.614 | +398 |
+| Call of Cthulhu, piano | 20.390 | 21.757 | +1.367 |
+| Call of Cthulhu, racconto | 8.535 | 8.944 | +409 |
+| Call of Cthulhu, altre chiamate con il prompt del Master | 5.069 | 5.423 | +354 |
+
+A ogni turno si aggiungono gli atteggiamenti di chi è in scena: circa 250 token con una persona, al massimo 700. In uscita il piano cresce di circa 350 token. Preparazione, piano a lungo termine e agende ricevono fino a 12 persone. Nessuna chiamata nuova; il piano si rifà quando un controllo lo rimanda.

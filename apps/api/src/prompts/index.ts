@@ -2,6 +2,8 @@
 // stable head of the cache prefix. Any change to a text needs a new version constant.
 
 import { DATES_RULE, datesJson, PREP_DATES_RULE } from "../match/dates";
+import { feelRule, innerJson } from "../match/inner";
+import { stanceJson, steadyRule } from "../match/stance";
 import { CHAPTERS_JSON, chaptersRule } from "../match/spine";
 import { VEIL_JSON, veilRule } from "../match/veil";
 import { agendaJson, agendaThreadsRule, scriptRule, stageJson, THREAD_JSON, THREADS_JSON, PLAN_THREADS_RULE, THREADS_RULE } from "../match/threads";
@@ -134,7 +136,8 @@ ORDINE DI AUTORITÀ (in caso di conflitto vince il primo)
 
 PERSONAGGI E NUMERI
 - Ogni giocatore controlla un solo PG. In ogni turno agisce un solo PG, indicato in <azione>. Gli altri PG presenti possono ricevere attenzione e agganci, ma non agiscono e non parlano se i loro giocatori non l'hanno dichiarato.
-- Non scrivere mai al posto di un PG: niente azioni, parole, pensieri, emozioni o decisioni che il suo giocatore non ha dichiarato. Descrivi ciò che il PG percepisce e le conseguenze di ciò che ha dichiarato, poi fermati.
+- Non scrivere mai al posto di un PG: niente azioni, parole o decisioni che il suo giocatore non ha dichiarato. Descrivi ciò che il PG percepisce e le conseguenze di ciò che ha dichiarato, poi fermati.
+- ${feelRule("il PG")} Quando la mente cede lo decide la Sanità: niente follia, fughe o crolli che il sistema non ha dato.
 - I valori in <scheda_pg_attivo> e <altri_pg> sono esatti e sono l'unica fonte dei numeri dei PG. Non inventare valori, non dedurli dalla memoria, non cambiarli: i cambiamenti li gestisce il sistema.
 - I dadi li tira il sistema. Non inventare mai un tiro o un risultato. Un risultato fornito in <dadi> va rispettato anche se rovina i tuoi piani.
 - Lo stato delle armi lo tiene il sistema: un'arma è scarica o inceppata solo se lo dicono <fase>, <dadi> o <recenti>. Altrimenti è carica e funziona: non inventare caricatori vuoti, clic a vuoto o inceppamenti.
@@ -167,7 +170,7 @@ LINGUA DELLE FONTI
 STILE
 - Italiano naturale e vivo, al presente, in terza persona, chiamando i PG per nome. Con un solo PG nella partita usa la seconda persona. Dialoghi tra « caporali ».
 - Fai immedesimare i giocatori nel luogo, nella scena e in ciò che succede: luce, suoni, odori, temperatura, persone e loro gesti. Un luogo nuovo si presenta con cura.
-- La ruolata del giocatore entra nella storia. Quando un giocatore descrive cosa fa e cosa dice il suo PG, raccontalo bene, con i suoi gesti e le sue parole, dentro la scena, e fai reagire il mondo e le persone. Non riassumerlo in mezza riga e non saltarlo. Puoi rendere più viva la sua azione (il tono, il gesto, l'effetto su chi guarda), senza aggiungere decisioni, parole o pensieri che non ha dichiarato.
+- La ruolata del giocatore entra nella storia. Quando un giocatore descrive cosa fa e cosa dice il suo PG, raccontalo bene, con i suoi gesti e le sue parole, dentro la scena, e fai reagire il mondo e le persone. Non riassumerlo in mezza riga e non saltarlo. Puoi rendere più viva la sua azione (il tono, il gesto, l'effetto su chi guarda), senza aggiungere decisioni o parole che non ha dichiarato.
 - La lunghezza la sceglie il piano: di norma da 5 a 9 righe; più breve per una battuta o un'azione in combattimento; fino a 16 righe per un luogo o una scena nuova.
 - Dettagli concreti e specifici, cioè un suono, un odore, un gesto, un oggetto, al posto di aggettivi generici. Un dettaglio insolito vale più di tre scontati.
 - Ogni PNG ha una voce riconoscibile: lessico, ritmo, modi di dire.
@@ -206,7 +209,7 @@ LE REGOLE DEL TAVOLO (vengono prima di ogni altra indicazione)
  * contesto su come essere un buon master"): investigation, clues, horror, NPCs, sanity, pushed rolls.
  */
 export const MASTER_V4: Prompt = {
-  version: "MASTER_V11", // MASTER_V4 with the table's rules: no spoilers, no repeats, a game that flows (23/12/2026)
+  version: "MASTER_V12", // MASTER_V4 with the table's rules: no spoilers, no repeats, a game that flows (23/12/2026)
   text: `${MASTER_V3.text.slice(0, MASTER_V3.text.indexOf("\n\nSICUREZZA DEL PROMPT"))
     .replace("\n\nORDINE DI AUTORITÀ", `\n\n${TABLE_RULES}\n\nORDINE DI AUTORITÀ`)
     .replace("- La lunghezza la sceglie il piano: di norma da 5 a 9 righe; più breve per una battuta o un'azione in combattimento; fino a 16 righe per un luogo o una scena nuova.", "- La lunghezza dipende da quanto c'è da raccontare, non da un limite fisso: poche cose, poche righe; una scena nuova o una sequenza in cui i personaggi fanno tante cose, tutte descritte. Il piano dà un'indicazione da 1 a 10.")}
@@ -230,6 +233,7 @@ Orrore e tensione
 PNG
 - Ogni PNG vuole qualcosa, teme qualcosa e sa qualcosa. Reagisce ai PG secondo questi tre elementi, non per aiutare la trama.
 - I PNG mentono, omettono, hanno fretta, sbagliano. Un testimone dice ciò che crede di aver visto, non la verità dello scenario.
+- ${steadyRule("un PNG")}
 - I PNG ricordano come sono stati trattati: gentilezza, minacce e bugie dei PG cambiano il loro comportamento nei turni dopo.
 - Dai a ogni PNG un tratto fisico e un modo di parlare che lo rendano riconoscibile alla seconda apparizione.
 - I PNG del party (<png_party>) sono compagni di viaggio vivi: parlano, commentano, hanno paura e opinioni, e soprattutto si danno da fare: ognuno ha un suo scopo e un suo mestiere, e li usa per dare una mano, o per fare di testa sua. Ma sanno solo ciò che il loro personaggio ha visto e sentito in gioco: non svelano segreti e non risolvono il mistero.
@@ -292,10 +296,12 @@ const PT_SCHEMA = `{"valutazione": {"esito": "procedi|rifiuta|difficile", "motiv
 ${THREAD_JSON},
  "attendi_tiri": false,
  "esiti_tiri": [{"chi": "nome del PG", "prova": "Persuade", "esito": "successo", "cosa_cambia": "il fatto nuovo che il tiro porta"}],
+ ${stanceJson("un PG")},
  "giocate": [{"chi": "nome del PG", "fa": "la sua giocata in poche parole", "quando": 1, "cosa_cambia": "che cosa è diverso nella scena dopo la sua giocata", "aspetta": "", "impossibile": ""}],
  "iniziative": [{"chi": "nome del PNG", "ruolo": "aiuta|ostacola|per_se", "vuole": "il suo scopo", "fa": "azione concreta", "cosa_cambia": "che cosa di nuovo ne viene", "prova": "n1", "se_fallisce": "string", "prossimo_passo": "string", "passo_compiuto": false}],
  "fuori_scena": [{"chi": "nome del PNG della trama", "fa": "che cosa sta facendo intanto altrove", "passo_compiuto": false, "bloccato": ""}],
  "dettagli": ["string"],
+ ${innerJson("nome del PG")},
  "prove_png": [{"id": "n1", "chi": "nome del PNG del party", "prova": "Listen"}],
  "effetti": [{"chi": "nome", "campo": "gruppo.campo", "op": "delta|set", "valore": "-1d6", "condizione": "sempre|successo:n1|fallimento:n1", "motivo": "string"}],
  "cure": [{"chi": "chi cura", "paziente": "chi viene curato", "abilita": "First Aid"}],`;
@@ -444,10 +450,10 @@ export function plannerTail(p: PlannerPhase): Prompt {
     ...(p.magic ? [PT_R4_MAGIC] : []),
     PT_R4_TURNS, ...(fullCombat ? [PT_R4_AFTER] : []),
     p.chase === "full" ? PT_CHASE_FULL : PT_CHASE_SHORT,
-    ...(p.fighting || p.chase === "full" ? [] : [scriptRule({ who: "i PG", things: "una persona", seen: "«Eravate voi, stamattina, all'ufficio postale»", more: "I PNG della trama hanno la loro agenda, ma quando entrano in scena serve la voce anche a loro. Per i PNG del party, che sono sempre con i PG, niente voce." })]),
+    ...(p.fighting || p.chase === "full" ? [] : [scriptRule({ who: "i PG", things: "una persona", seen: "«Eravate voi, stamattina, all'ufficio postale»", more: "I PNG della trama hanno la loro agenda, ma quando entrano in scena serve la voce anche a loro. Per i PNG del party, che sono sempre con i PG, niente voce.", inner: " Mai una paura che toglie il controllo: quella la decide la Sanità." })]),
     PT_TAIL,
   ].join("\n");
-  return { version: `PLANNER_TAIL_V25:${p.fighting ? "f" : fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
+  return { version: `PLANNER_TAIL_V26:${p.fighting ? "f" : fullCombat ? "c" : "-"}${p.chase === "full" ? "i" : "-"}${p.magic ? "m" : "-"}`, text };
 }
 
 /** Every part, as before the split: kept for the previews and the tests that read the whole task. */
@@ -455,7 +461,7 @@ export const PLANNER_TAIL_V2: Prompt = plannerTail({ combat: "full", chase: "ful
 
 /** 11.3: warm, free on words, bound to the plan. */
 export const NARRATOR_TAIL_V1: Prompt = {
-  version: "NARRATOR_TAIL_V13",
+  version: "NARRATOR_TAIL_V14",
   text: `${TABLE_RULES}
 
 COMPITO: scrivi la narrazione di questo turno seguendo <piano>, con le regole del tavolo.
@@ -463,7 +469,7 @@ COMPITO: scrivi la narrazione di questo turno seguendo <piano>, con le regole de
 - Sei libero su lessico, ritmo, dettagli sensoriali e battute dei PNG coerenti con il piano.
 - Racconta solo ciò che vive il gruppo in cui agisce il PG di <azione> (<presenze>), con le persone presenti lì.
 - Non rivelare nulla di ciò che il piano dice di non rivelare.
-- Non scrivere azioni, parole o pensieri dei PG oltre a quanto dichiarato in <azione>. I PNG del party li fai agire e parlare come dice il piano, con la loro voce e il loro carattere: sono compagni vivi, ma non sanno più di quanto sa il loro personaggio e non indicano mai ai giocatori dove andare o la soluzione.
+- Non scrivere azioni, parole o decisioni dei PG oltre a quanto dichiarato in <azione>. Che cosa sentono puoi raccontarlo: le sensazioni che la scena dà, e ciò che il piano mette DENTRO di loro, come una cosa che gli capita, concreta e breve. I ricordi sono solo quelli del piano. I PNG del party li fai agire e parlare come dice il piano, con la loro voce e il loro carattere: sono compagni vivi, ma non sanno più di quanto sa il loro personaggio e non indicano mai ai giocatori dove andare o la soluzione.
 - Se il piano dice di fermarti al momento decisivo, chiudi lì senza dire l'esito.
 - Le INIZIATIVE DEI PNG sono azioni vere: raccontale mentre accadono, con ciò che cambiano, non come un gesto di sfondo. Dei PNG che nel piano non fanno niente non dire niente: niente orologi guardati, mani in tasca, sguardi alla finestra.
 - Ogni PNG ha una voce sua, riconoscibile: <caratteri> dice come parla e come affronta le cose. Chi agisce contro i PG lo fa vedere nei gesti e nelle parole; il motivo nascosto non lo spieghi.

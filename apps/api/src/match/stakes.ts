@@ -144,8 +144,8 @@ export function linesSaid(texts: string[], keep = 8): string[] {
 }
 
 const end = (t: string) => t.replace(/[.\s]+$/, "");
-/** The lines already spoken, for the planner. `told`: what the players have read lately. */
-export const saidText = (told: string[]): string[] => ((said) => (said.length ? [`GIÀ DETTO in scena: nessuno lo ridice, né lo chiede o lo offre di nuovo con altre parole: ${said.map((x) => `«${x}»`).join(" ")}`] : []))(linesSaid(told));
+/** The lines already spoken, for the planner. `told`: what the players have read lately. They stand: told only not to say them again, an innkeeper said the opposite (2/1/2027). */
+export const saidText = (told: string[]): string[] => ((said) => (said.length ? [`GIÀ DETTO in scena: nessuno lo ridice, né lo chiede o lo offre di nuovo con altre parole. Ma RESTA VERO: chi l'ha detto non dice il contrario, e se glielo chiedono risponde d'accordo con questo: ${said.map((x) => `«${x}»`).join(" ")}`] : []))(linesSaid(told));
 /** One who counts, as the planner reads it. `age`: turns gone by since. `beat`: the beat it leads to, if it is tied to one. */
 export function purposeLine(p: Purpose, age: (since: number) => number, beat = ""): string {
   const n = age(p.since);

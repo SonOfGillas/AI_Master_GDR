@@ -76,6 +76,8 @@ describe("the Master's document of the scene", () => {
       const read = ["Mirta si volta. «Una moneta e te lo dico, forestiero.» Poi ride: «Ma davvero!»", "«Una moneta e te lo dico, forestiero.»"];
       const text = purposesText(list, [], () => 1, read);
       expect(text[0]).toMatch(/^GIÀ DETTO in scena: .*: «Una moneta e te lo dico, forestiero\.»$/);
+      // Not said again, and not taken back either (2/1/2027).
+      expect(text[0]).toContain("RESTA VERO");
       expect(text[1]).toContain("- Mirta: è qui");
       expect(purposesText(list, [], () => 1).join()).not.toContain("GIÀ DETTO");
     });

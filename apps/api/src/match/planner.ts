@@ -6,6 +6,8 @@ import { CutSchema } from "./alternate";
 import { KINDS, kindOf } from "./onstage";
 import { ROLES, roleOf } from "./stakes";
 import { likeness } from "./whereabouts";
+import { InnerSchema, innerLines, settleInner } from "./inner";
+import { AttitudesSchema, stanceLines } from "./stance";
 import { LongSchema } from "./busy";
 import { DatesSchema } from "./dates";
 import { PlotSchema } from "./hooks";
@@ -85,6 +87,10 @@ export const TurnPlanSchema = z.object({
   attendi_tiri: z.boolean().catch(false).default(false),
   /** Concrete details of the place and the moment, from the scenario, for the narrator (22/12/2026). */
   dettagli: List(S(300), 8),
+  /** What a PC feels, remembers or longs for (inner.ts). */
+  sentire: InnerSchema,
+  /** How those who speak or act stand now, and what they had said (stance.ts). */
+  atteggiamenti: AttitudesSchema,
   // 16.8 point 4: labels from <handout> or <mappe> the players get in this turn: they see the image.
   mostra: List(S(120), 3),
   reazioni: List(z.object({ chi: S(40), attaccante: S(60), arma: z.enum(["mischia", "fuoco"]), valore: z.coerce.number().int().min(1).max(100) }), 2),
@@ -211,7 +217,7 @@ export type TurnPlan = z.infer<typeof TurnPlanSchema>;
 
 export function parseTurnPlan(raw: unknown): { ok: true; value: TurnPlan } | { ok: false; error: string } {
   const r = TurnPlanSchema.safeParse(raw);
-  if (r.success) return { ok: true, value: r.data };
+  if (r.success) return { ok: true, value: settleInner(r.data) };
   return { ok: false, error: r.error.issues.slice(0, 6).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
 }
 
@@ -322,6 +328,8 @@ export function narratorPlan(plan: TurnPlan, outcomes: CheckOutcomes, later: str
     ladder ? `SCALETTA DELLE GIOCATE (succedono in quest'ordine: raccontale tutte, nominando chi le fa, ognuna con la reazione che ottiene):\n${ladder}` : plan.giocate.length ? `COSA CAMBIA CON OGNI GIOCATA (deve vedersi nel racconto):\n${plan.giocate.map((g) => `  · ${g.chi}: ${g.cosa_cambia}`).join("\n")}` : "",
     plan.dettagli.length ? `Dettagli nuovi, da usare solo se servono:\n${plan.dettagli.map((d) => `  · ${d}`).join("\n")}` : "",
     ...plan.battute.filter((b) => holds(b.condizione, outcomes)).map((b) => `- ${b.testo}`),
+    ...stanceLines(plan.atteggiamenti).map((x) => `- ${x}`),
+    ...innerLines(plan.sentire).map((x) => `- ${x}`),
     plan.iniziative.length ? `INIZIATIVE DEI PNG (azioni vere, da raccontare per intero con ciò che cambiano):\n${initiativeLines(plan, outcomes).join("\n")}` : "",
     ...plan.azioni_png_party.map((a) => `- ${a.chi} (PNG del party): ${a.cosa_fa}`),
     plan.png.length ? `PNG: ${plan.png.map((n) => `${n.nome}${n.obiettivo ? `, vuole ${n.obiettivo}` : ""}${n.tono ? `, tono ${n.tono}` : ""}`).join("; ")}` : "",
